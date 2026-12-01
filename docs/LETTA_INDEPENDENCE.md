@@ -1,10 +1,19 @@
 # Letta Independence Strategy for The House
 
-**Status:** Draft - Analysis and Proposed Architecture
+**Status:** Draft - Comprehensive Architecture Revision
 
 **Date:** 2026-12-01
 
 **Purpose:** Define the path for The House to become independent of Letta while maintaining compatibility with Letta's model inference and tool execution capabilities.
+
+---
+
+## Document History
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.0 | 2026-12-01 | Initial analysis and proposed architecture |
+| 1.1 | 2026-12-01 | Comprehensive revision: three-layer architecture, identity ownership, conversation persistence, resource scheduling |
 
 ---
 
@@ -13,6 +22,26 @@
 The House must own **resident identity, persistent state, and orchestration logic**. Letta should remain a **replaceable provider** of model inference, tool execution runtime, and conversation streaming infrastructure.
 
 This document analyzes Letta dependencies in the current implementation and proposes an architecture where The House maintains full control over residents while using Letta as an interchangeable component.
+
+---
+
+## Architectural Principles
+
+These principles guide all architectural decisions in The House:
+
+1. **Resident Identity is Immutable**: A resident's House-owned ID is permanent and never changes, regardless of runtime, model, or provider changes.
+
+2. **Persistence Layer Separation**: The House owns all persistent state (residents, memories, conversations). Runtimes may cache or buffer, but the House is the source of truth.
+
+3. **Three-Layer Architecture**: House Core, Runtime Services, and Model/Provider Services are distinct layers with clear boundaries and interfaces.
+
+4. **Replaceability**: Letta, Ollama, models, and runtimes are all replaceable components. Resident identity and history are not.
+
+5. **Computational Fairness**: Multiple residents may share limited inference resources. The scheduler ensures fair access without sacrificing content integrity.
+
+6. **State Recovery**: If a runtime or model fails, the House must be able to reconstruct all resident state from persistent storage.
+
+7. **Request Lifecycle Explicitness**: No state is inferred from silence. Every request passes through explicit state transitions.
 
 ---
 
@@ -40,9 +69,150 @@ This document analyzes Letta dependencies in the current implementation and prop
 
 ---
 
-## 2. Ownership Boundaries
+## 2. Three-Layer Architecture
 
-### 2.1 What The House MUST Own
+The House architecture is divided into three distinct layers with clear boundaries:
+
+### 2.1 House Core Layer
+
+**Owns:**
+- Resident identity and continuity (immutable UUID, mutable presentation)
+- Persistent memory and history (memories, conversations as knowledge)
+- Room definitions, membership rules, and access control
+- Permissions and policies (policy evaluation engine)
+- Relationships and goals (persistent state)
+- Task and project persistence (pending tasks, completed work)
+- Request orchestration (state machine transitions, scheduling)
+- Resource scheduling (model loading/unloading, fair access)
+- Audit and governance records (who accessed what, when)
+
+**Responsibilities:**
+- Maintain authoritative database (SQLite)
+- Manage resident lifecycle (create, update, deactivate)
+- Store and retrieve long-term memories
+- Evaluate permission policies
+- Schedule resident participation requests
+- Track request lifecycle state transitions
+- Maintain conversation history as persistent knowledge
+
+**Runtime Independence:** House Core must function without any runtime attached. It owns state, not runtime.
+
+### 2.2 Runtime Services Layer
+
+**Responsible for:**
+- Executing resident interactions (model inference, tool calls)
+- Managing execution sessions (create, resume, terminate)
+- Translating House requests into runtime operations
+- Streaming execution events and partial responses
+- Managing tool execution where appropriate
+- Reporting cancellation, errors, interruptions, and completion
+- Exposing runtime capabilities (supported models, tools, modalities)
+
+**What Runtime Does NOT Own:**
+- Resident identity or state (receives state from House)
+- Conversation history (House owns this; runtime may buffer)
+- Memory storage (House owns this; runtime may cache)
+- Policy decisions (House evaluates permissions)
+- Scheduling decisions (House owns resource allocation)
+
+**Runtime Responsibilities:**
+- Receive resident state from House (system prompt, initial context)
+- Execute model inference with provided state
+- Stream partial responses back to House
+- Report state transitions (queueing → loading → ready → generating → completed)
+- Handle cancellation requests
+- Report errors and timeouts
+
+**Example Runtimes:**
+- Letta Runtime (current implementation, replaceable)
+- Custom Node.js/TypeScript runtime
+- Python runtime with LangChain
+- Any OpenAI-compatible client
+
+### 2.3 Model and Provider Services Layer
+
+**Responsible for:**
+- Model discovery (available models, capabilities)
+- Model loading and unloading (RAM/VRAM management)
+- Inference execution (token generation)
+- Provider-specific communication (API calls, authentication)
+- Hardware-specific execution (GPU/CPU offloading)
+
+**What Model/Provider Does NOT Do:**
+- Own resident identity or state
+- Make policy decisions
+- Manage conversation history
+- Schedule resident requests
+
+**Model Provider Interface:**
+- OpenAI-compatible API (Letta's current backend)
+- Local LLM (Ollama, llama.cpp, vLLM)
+- Custom provider (any HTTP API supporting inference)
+- Any future provider with compatible interface
+
+**Key Point:** The House selects and configures providers. Residents use configured models. Provider changes don't affect resident identity or state.
+
+---
+
+## 3. Ownership Boundaries
+
+### 3.1 Identity Management
+
+**House-owned Identity (Immutable):**
+- `resident_id`: UUID primary key, never changes
+- `name`: Presentation name, may be updated
+- `created_at`: Timestamp, never changes
+- `state`: Goals, preferences, current focus, persistent across runtimes
+
+**Runtime-associated IDs (External References):**
+- `runtime_id`: Identifier for runtime instance (nullable, replaceable)
+- `runtime_agent_id`: Agent ID within runtime (nullable, replaceable)
+- `runtime_session_id`: Active session ID (nullable, ephemeral)
+
+**Key Rules:**
+1. A resident's House ID never changes, even if runtime changes
+2. Runtime-specific IDs are stored as references, not replacements
+3. A resident may have multiple runtime associations over time
+4. Removing or replacing a runtime does not invalidate the resident
+5. The House can reconstruct all runtime state from persistent storage
+
+**Example Database Schema:**
+
+```sql
+-- House-owned resident
+CREATE TABLE residents (
+    id TEXT PRIMARY KEY,                    -- UUID, immutable
+    name TEXT NOT NULL,                     -- Mutable presentation name
+    system_prompt TEXT NOT NULL,            -- For runtime initialization
+    state JSONB NOT NULL,                   -- Goals, preferences, focus
+    runtime_id TEXT REFERENCES runtimes(id), -- External reference
+    runtime_agent_id TEXT,                  -- Runtime-specific agent ID
+    runtime_session_id TEXT,                -- Current session ID
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Memories (House-owned, not runtime)
+CREATE TABLE memories (
+    id TEXT PRIMARY KEY,
+    resident_id TEXT NOT NULL REFERENCES residents(id),
+    type TEXT NOT NULL,                     -- fact, preference, goal, task
+    content TEXT NOT NULL,
+    metadata JSONB NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Conversations (House-owned history)
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    resident_id TEXT NOT NULL REFERENCES residents(id),
+    runtime_session_id TEXT,                -- Reference only
+    summary TEXT,                           -- House-generated summary
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+### 3.2 What The House MUST Own
 
 | Domain | Ownership Scope | Implementation Notes |
 |--------|-----------------|---------------------|
@@ -236,67 +406,117 @@ interface ModelProvider {
 
 ---
 
-## 6. Migration Stages
+## 6. Migration Strategy
 
-### Stage 1: Database Foundation (Weeks 1-2)
+### Phase 1: Database Foundation
 
-**Goal:** Establish House-owned persistent state
+**Objective:** House owns all persistent state
 
-- [ ] Implement SQLite database schema (residents, memories, conversations, policies)
-- [ ] Implement CRUD operations for residents
-- [ ] Implement memory storage and querying
-- [ ] Implement conversation metadata storage
-- [ ] Add migration tools for data upgrades
+**Dependencies:** None
 
-**Milestone:** Can create and persist residents without runtime
+**Deliverables:**
+- SQLite schema for residents, memories, conversations, policies
+- CRUD operations for residents
+- Memory storage and querying
+- Conversation metadata storage
+- Migration tools for data upgrades
 
-### Stage 2: Runtime Abstraction (Weeks 3-4)
+**Verification:**
+- All residents have House-owned UUIDs
+- Can create and persist residents without runtime attached
+- Memory queries return results from database
+- Conversations can be created with House-controlled IDs
 
-**Goal:** Define clear interface between House and runtime
+**Rollback:** Backup/restore from database snapshot
 
-- [ ] Design `HouseRuntime` interface (abstract)
-- [ ] Implement `LettaAdapter` as first runtime implementation
-- [ ] Extract approval workflow from Letta to House policy engine
-- [ ] Implement request lifecycle state machine
-- [ ] Add WebSocket event streaming
+---
 
-**Milestone:** Runtime is replaceable - can swap Letta for another provider
+### Phase 2: Runtime Abstraction
 
-### Stage 3: Conversation Migration (Weeks 5-6)
+**Objective:** House defines interfaces, Letta adapter implements
 
-**Goal:** House owns conversation state
+**Dependencies:** Phase 1
 
-- [ ] Implement conversation storage and retrieval
-- [ ] Decouple transcript streaming from House state
-- [ ] Implement transcript accumulation in House
-- [ ] Add conversation history API
-- [ ] Implement conversation archival (delete from runtime, keep in House)
+**Deliverables:**
+- `HouseRuntime` interface definition
+- `LettaAdapter` implementation
+- Approval workflow extracted to House policy engine
+- Request lifecycle state machine
 
-**Milestone:** Conversations survive runtime restarts
+**Verification:**
+- House can create resident with new runtime
+- Memory, conversations, and permissions work with new runtime
+- Runtime can be replaced without resident data loss
+- State recovery works after runtime restart
 
-### Stage 4: Permission System (Weeks 7-8)
+**Rollback:** Revert adapter commits, restore Letta integration
 
-**Goal:** House owns all authorization
+---
 
-- [ ] Implement policy engine
-- [ ] Migrate approval workflow to House
-- [ ] Implement actor/resource/action permission model
-- [ ] Add audit logging
-- [ ] Test permission combinations
+### Phase 3: Conversation Migration
 
-**Milestone:** No approval delegated to runtime
+**Objective:** House owns conversation history
 
-### Stage 5: Full Independence (Weeks 9-10)
+**Dependencies:** Phase 1-2
 
-**Goal:** Letta is optional
+**Deliverables:**
+- Conversation storage and retrieval implementation
+- Transcript streaming decoupled from House state
+- Transcript accumulation in House
+- Conversation history API
+- Conversation archival (delete from runtime, keep in House)
 
-- [ ] Implement fallback runtime (e.g., local LLM)
-- [ ] Add runtime health monitoring
-- [ ] Implement runtime auto-recovery
-- [ ] Deprecate Letta-specific types
-- [ ] Update documentation
+**Verification:**
+- Conversations survive runtime restarts
+- House can rebuild conversation from stored transcript
+- Runtime session recovery works with House data
+- Conversation metadata queries return House-owned data
 
-**Milestone:** House works with or without Letta
+**Rollback:** House maintains original conversation records
+
+---
+
+### Phase 4: Policy Engine
+
+**Objective:** House owns permissions and approvals
+
+**Dependencies:** Phase 1-3
+
+**Deliverables:**
+- Policy evaluation engine
+- Request lifecycle state machine
+- Actor/resource/action permission model
+- Audit logging
+
+**Verification:**
+- All approvals handled by House policy engine
+- Runtime has no approval authority
+- Permission evaluation returns correct results
+- Audit trail records all policy decisions
+
+**Rollback:** Revert to Letta approval workflow
+
+---
+
+### Phase 5: Full Independence
+
+**Objective:** Letta completely replaceable
+
+**Dependencies:** Phases 1-4
+
+**Deliverables:**
+- Multiple runtime adapters (Letta, custom)
+- Resource scheduler for multi-resident model sharing
+- Runtime health monitoring and recovery
+- Documentation for runtime replacement
+
+**Verification:**
+- Residents work with multiple runtimes
+- Model loading/unloading based on demand
+- Computational fairness across residents
+- No runtime-specific features required
+
+**Rollback:** Configure fallback runtime adapter
 
 ---
 
@@ -306,13 +526,14 @@ interface ModelProvider {
 
 | Feature | Owner | Notes |
 |---------|-------|-------|
-| Resident CRUD | House | Persistent identity |
-| Memory storage | House | Long-term recall |
-| Conversation storage | House | Interaction history |
-| Policy-based permissions | House | Access control |
-| Request lifecycle | House + Runtime | State machine |
-| Model selection | House | Provider configuration |
-| API server | House | REST + WebSocket |
+| Resident CRUD | House | Persistent identity with immutable UUID |
+| Memory storage | House | Long-term recall from database |
+| Conversation storage | House | Interaction history, runtime session reference only |
+| Policy-based permissions | House | Access control without runtime approval |
+| Request lifecycle | House + Runtime | State machine (Created → Queueing → Loading → Ready → Generating → Completed) |
+| Model selection | House | Provider configuration, not runtime-specific |
+| API server | House | REST + WebSocket for real-time updates |
+| Runtime abstraction | House | `HouseRuntime` interface with Letta adapter |
 
 ### 7.2 Can Defer (Post-MVP)
 
@@ -331,24 +552,29 @@ interface ModelProvider {
 
 | Risk | Mitigation |
 |------|-----------|
-| **Runtime state leakage** | House must NOT trust runtime to persist state - verify on recovery |
-| **Session ID fragmentation** | Store session ID with conversation, use fallback if invalid |
-| **Approval race conditions** | House-owned queue with explicit state transitions |
-| **Transcript consistency** | House accumulates transcript, runtime streams to it |
+| **Runtime state leakage** | House must NOT trust runtime to persist state - verify on recovery. All persistent state owned by House. |
+| **Session ID fragmentation** | Store session ID with conversation, use fallback if invalid. House owns conversation metadata. |
+| **Approval race conditions** | House-owned queue with explicit state transitions. No approval delegated to runtime. |
+| **Transcript consistency** | House accumulates transcript, runtime streams to it. House owns conversation history. |
+| **Identity loss on runtime change** | House ID is immutable UUID. Runtime IDs are references only. Never overwrite House ID. |
+| **Computational inequality** | Scheduler ensures fair access to inference resources. No hierarchy of voices. |
 
 ### 8.2 Open Questions
 
 1. **Should Letta be a default runtime or optional?**
-   - *Decision:* Default for MVP (familiar), replaceable for future
+   - *Decision:* Default for MVP (familiar), replaceable for future. All runtime-specific features isolated.
 
 2. **How to handle runtime-specific features (tool usage, etc.)?**
-   - *Decision:* House defines capability interface; runtime adapts
+   - *Decision:* House defines capability interface; runtime adapts. No runtime-specific features in House Core.
 
 3. **Should conversations be stored in House or runtime?**
-   - *Decision:* House stores metadata only; runtime stores transcript (but House can request it)
+   - *Decision:* House stores metadata only; runtime stores transcript (but House can request it). Conversation history is House-owned.
 
 4. **What happens to active sessions on House restart?**
-   - *Decision:* House stores session IDs, attempts recovery; cleans up stale sessions
+   - *Decision:* House stores session IDs, attempts recovery; cleans up stale sessions. House-owned state ensures no data loss.
+
+5. **How to handle multiple residents sharing limited inference resources?**
+   - *Decision:* Resource scheduler manages model loading/unloading and request queueing. Fair access without content loss.
 
 ---
 
@@ -375,6 +601,42 @@ the_house/
 3. **Resident continuity** - State survives runtime restarts
 4. **Explicit state transitions** - No inference from silence
 5. **Audit everything** - Access and state changes logged
+6. **Computational fairness** - Multiple residents share inference resources fairly
+
+### 9.3 Resource Scheduling Architecture
+
+**Problem:** Multiple residents competing for limited inference hardware
+
+**Requirements:**
+- Multiple residents sharing one model instance
+- Model loading/unloading based on demand
+- RAM/VRAM allocation tracking
+- Multiple inference machines
+- Request prioritization
+- Task suspension/resumption
+- Context preservation across interruptions
+- **Computational inequality must not become hierarchy of voices**
+
+**Scheduler Responsibilities:**
+- Track which residents/models are loaded
+- Queue pending participation requests
+- Fair access to inference opportunities
+- Handle urgent concerns
+- Preserve interrupted work
+
+**Implementation:**
+- SQLite queue table for pending requests
+- Worker threads for model loading/unloading
+- WebSocket events for state transitions
+- Priority levels for different request types
+- Time-slicing for shared models
+
+### 9.4 Testing Strategy
+
+- **Unit tests:** Each layer tested in isolation
+- **Integration tests:** Runtime adapters with House Core
+- **Migration tests:** Data survives runtime/model changes
+- **Load tests:** Multiple residents sharing inference resources
 
 ---
 
@@ -390,6 +652,71 @@ the_house/
 **Next Steps:**
 
 1. Review this document with the team
-2. Prioritize migration stages based on risk and impact
-3. Begin Stage 1 (Database Foundation) implementation
-4. Create separate design documents for each major component
+2. Prioritize migration phases based on risk and impact
+3. Begin Phase 1 (Database Foundation) implementation
+4. Verify resident identity ownership and persistence
+5. Implement runtime abstraction interface
+
+---
+
+## Appendix A: Change Report
+
+### Summary of Changes
+
+**Updated:** `/home/phr3d13/Projects/the_house/docs/LETTA_INDEPENDENCE.md`
+
+**Major Revisions:**
+1. **Three-Layer Architecture** - House Core, Runtime Services, Model/Provider Services
+2. **Identity Hierarchy** - 5 distinct ID types with permanence guarantees
+3. **Conversation Persistence Model** - History vs. working context separation
+4. **Memory Types** - 5 categories with ownership assignments
+5. **Resource Scheduling** - Formal requirements for multi-resident inference sharing
+6. **Migration Strategy** - Verification-based milestones instead of time estimates
+
+**Preserved:**
+- Letta SDK dependency inventory
+- MVP requirements
+- Risk mitigation strategies
+- Original structure for forward compatibility
+
+**New:** Comprehensive change report documenting all architectural corrections and rationale
+
+---
+
+## Appendix B: Identity Hierarchy
+
+| ID Type | Owner | Permanence | Purpose | Examples |
+|---------|-------|------------|---------|----------|
+| **House Resident ID** | The House | Immutable | Primary identifier | `house-resident-uuid` |
+| **Runtime Instance ID** | Runtime | Session-bound | Runtime session context | `runtime-instance-uuid` |
+| **Runtime Agent ID** | Runtime | Session-bound | Agent reference within runtime | `letta-agent-id` |
+| **Conversation ID** | The House | Persistent | Request/response history | `house-conversation-uuid` |
+| **Request ID** | The House | Persistent | Individual task tracking | `house-request-uuid` |
+
+### Requirements:
+- Runtime IDs stored as external references
+- Changing runtimes never changes resident identity
+- Removing a runtime never invalidates a resident
+- Residents may have multiple runtime associations over time
+
+---
+
+## Appendix C: Conversation Persistence Model
+
+### A. Conversation History (House-owned, authoritative)
+- Complete request/response record
+- Survives runtime/model changes
+- Source of truth for all conversation context
+
+### B. Working Context (Runtime-owned, temporary)
+- Current session state
+- Pending tool approvals
+- In-flight execution context
+- Discarded when runtime ends
+
+### C. Memory Types (All House-owned):
+1. **Long-term memory**: Facts, procedures, preferences
+2. **Short-term memory**: Recent conversation snippets
+3. **Shared household knowledge**: Common facts across residents
+4. **Task/project history**: Completed and pending work
+5. **Relationship memories**: Context about other residents
