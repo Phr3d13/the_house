@@ -178,18 +178,21 @@ The House architecture is divided into three distinct layers with clear boundari
 
 **Example Database Schema:**
 
+> **SQLite Note:** This schema uses SQLite's [JSON1 extension](https://www.sqlite.org/json1.html) for JSON validation. When using SQLite, ensure the JSON1 extension is enabled. The `json_valid()` function validates JSON text in TEXT columns. For other databases, use equivalent JSON validation (e.g., PostgreSQL `JSONB`, MySQL `JSON`).
+
 ```sql
 -- House-owned resident
 CREATE TABLE residents (
-    id TEXT PRIMARY KEY,                    -- UUID, immutable
+    id TEXT PRIMARY KEY,                    -- UUID, immutable House-owned ID
     name TEXT NOT NULL,                     -- Mutable presentation name
     system_prompt TEXT NOT NULL,            -- For runtime initialization
-    state JSONB NOT NULL,                   -- Goals, preferences, focus
-    runtime_id TEXT REFERENCES runtimes(id), -- External reference
-    runtime_agent_id TEXT,                  -- Runtime-specific agent ID
-    runtime_session_id TEXT,                -- Current session ID
+    state TEXT NOT NULL,                    -- Goals, preferences, focus (JSON text with validation)
+    runtime_id TEXT REFERENCES runtimes(id), -- External reference (nullable)
+    runtime_agent_id TEXT,                  -- Runtime-specific agent ID (nullable)
+    runtime_session_id TEXT,                -- Current session ID (nullable)
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CHECK (json_valid(state))               -- SQLite JSON1 extension validation
 );
 
 -- Memories (House-owned, not runtime)
@@ -198,8 +201,9 @@ CREATE TABLE memories (
     resident_id TEXT NOT NULL REFERENCES residents(id),
     type TEXT NOT NULL,                     -- fact, preference, goal, task
     content TEXT NOT NULL,
-    metadata JSONB NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    metadata TEXT NOT NULL,                 -- JSON text with validation
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CHECK (json_valid(metadata))            -- SQLite JSON1 extension validation
 );
 
 -- Conversations (House-owned history)
@@ -225,6 +229,41 @@ CREATE TABLE conversations (
 | **System Configuration** | Server settings, provider configs | Admin-only control |
 | **Request Lifecycle** | State machine for model requests | Explicit transitions as per CORE_ARCHITECTURE.md |
 
+### 3.3 Memory Ownership and Scope
+
+**House-Owned Memory:**
+- **Personal Memories**: Resident-specific facts, preferences, goals, tasks
+  - *Ownership*: House (stored in database)
+  - *Scope*: Visible only to resident (private by default)
+  - *Persistence*: Survives runtime restarts
+  - *Query*: Available to resident via memory recall services
+- **House Knowledge**: Shared facts about the household, rooms, policies
+  - *Ownership*: House (stored in database)
+  - *Scope*: Available to all residents
+  - *Persistence*: Survives runtime restarts
+  - *Query*: Available to all residents via shared memory service
+- **Conversation History**: Full transcripts of all conversations
+  - *Ownership*: House (stored in database)
+  - *Scope*: Available to House and runtime for context reconstruction
+  - *Persistence*: Permanent storage (subject to retention policies)
+  - *Query*: Used for conversation continuity, not for runtime memory
+
+**Runtime Memory (Ephemeral):**
+- **Working Context**: Messages in current conversation, active tools, recent observations
+  - *Ownership*: Runtime (ephemeral session state)
+  - *Scope*: Single execution session
+  - *Persistence*: Destroyed on session end
+  - *Query*: Available only during active session
+- **Working Memory**: Temporarily created memories during conversation
+  - *Ownership*: Runtime (unless explicitly persisted to House)
+  - *Scope*: Single execution session
+  - *Persistence*: Destroyed on session end (unless saved to House)
+  - *Query*: Available only during active session
+
+**Key Principle**: Runtime memory is always ephemeral and cannot outlive its session. If memory must persist, it must be explicitly persisted to House-owned storage.
+
+---
+
 ### 2.2 What Letta CAN Replace
 
 | Functionality | Replacement Strategy |
@@ -241,67 +280,154 @@ CREATE TABLE conversations (
 
 ### 3.1 Core Interface (The House Controls)
 
+**House Core Services (Runtime-independent, owned by The House):**
+
 ```typescript
-// The House runtime interface - what The House requires
-interface HouseRuntime {
-  // Resident lifecycle
+// House-owned services for resident lifecycle
+interface HouseResidentService {
   createResident(resident: Resident): Promise<Resident>
   listResidents(): Promise<Resident[]>
   getResident(id: string): Promise<Resident>
   updateResident(id: string, resident: ResidentUpdate): Promise<Resident>
   deleteResident(id: string): Promise<void>
-  
-  // Conversation/interaction lifecycle
+}
+
+// House-owned services for conversation management
+interface HouseConversationService {
   createConversation(residentId: string): Promise<Conversation>
   listConversations(residentId: string): Promise<Conversation[]>
   getConversation(id: string): Promise<Conversation>
-  sendMessage(conversationId: string, message: Message): Promise<ConversationUpdate>
-  
-  // Request lifecycle (per CORE_ARCHITECTURE.md)
-  createRequest(residentId: string, request: Request): Promise<Request>
-  getRequestState(requestId: string): Promise<RequestState>
-  cancelRequest(requestId: string): Promise<void>
-  
-  // Memory management
+  addMessage(conversationId: string, message: Message): Promise<Conversation>
+  getConversationHistory(conversationId: string): Promise<Message[]>
+}
+
+// House-owned services for memory management
+interface HouseMemoryService {
   addMemory(residentId: string, memory: Memory): Promise<Memory>
   queryMemories(residentId: string, query: MemoryQuery): Promise<Memory[]>
   deleteMemory(memoryId: string): Promise<void>
-  
-  // Permission/approval
+}
+
+// House-owned services for permission evaluation
+interface HousePermissionService {
   evaluatePermission(actor: Actor, action: Action, resource: Resource): Promise<PermissionResult>
   requestApproval(request: ApprovalRequest): Promise<ApprovalResponse>
 }
 ```
 
-### 3.2 Letta Adapters (Replaceable Implementations)
+**Runtime Execution Interface (Runtime-specific, replaceable):**
 
 ```typescript
-// Letta implementation of HouseRuntime
-class LettaAdapter implements HouseRuntime {
-  private client: LettaAgentClient
+// Runtime execution interface - what the runtime provides
+interface RuntimeExecutor {
+  // Execution session management
+  createSession(residentId: string, systemPrompt: string): Promise<RuntimeSession>
+  resumeSession(sessionId: string): Promise<RuntimeSession>
+  terminateSession(sessionId: string): Promise<void>
+  
+  // Request execution
+  executeRequest(sessionId: string, request: ExecutionRequest): Promise<ExecutionResponse>
+  
+  // Streaming support
+  streamEvents(sessionId: string, callback: EventCallback): Promise<void>
+  
+  // Cancellation and errors
+  cancelExecution(executionId: string): Promise<void>
+  reportError(executionId: string, error: ErrorInfo): Promise<void>
+  
+  // Runtime capabilities
+  getCapabilities(): Promise<RuntimeCapabilities>
+}
+```
+
+**Runtime Adapter (Letta implementation combines House services with runtime execution):**
+
+```typescript
+// Letta adapter implements both House services and RuntimeExecutor
+class LettaAdapter {
+  private houseResidentService: HouseResidentService
+  private houseConversationService: HouseConversationService
+  private houseMemoryService: HouseMemoryService
+  private housePermissionService: HousePermissionService
+  private runtimeExecutor: RuntimeExecutor
+  
+  // Runtime execution methods delegate to Letta's streaming and inference
+  async executeRequest(residentId: string, request: ExecutionRequest): Promise<ExecutionResponse> {
+    // Retrieve resident state from House database
+    const resident = await this.houseResidentService.getResident(residentId)
+    
+    // Create or resume runtime session
+    const session = await this.runtimeExecutor.createSession(residentId, resident.systemPrompt)
+    
+    // Execute request with streaming
+    return await this.runtimeExecutor.executeRequest(session.id, request)
+  }
+  
+  // House service methods use House database directly
+  async createResident(resident: Resident): Promise<Resident> {
+    return await this.houseResidentService.createResident(resident)
+  }
+  
+  async addMessage(conversationId: string, message: Message): Promise<Conversation> {
+    return await this.houseConversationService.addMessage(conversationId, message)
+  }
+  
+  async evaluatePermission(actor: Actor, action: Action, resource: Resource): Promise<PermissionResult> {
+    return await this.housePermissionService.evaluatePermission(actor, action, resource)
+  }
+}
+```
+
+### 3.2 Letta Runtime Adapter (Replaceable Implementation)
+
+```typescript
+// Letta adapter implements House services + RuntimeExecutor
+class LettaRuntimeAdapter {
+  private houseResidentService: HouseResidentService
+  private houseConversationService: HouseConversationService
+  private runtimeExecutor: RuntimeExecutor
   
   async createResident(resident: Resident): Promise<Resident> {
-    // Map resident to Letta agent
-    const agentId = await this.client.createAgent({
+    // House creates resident with House-owned ID
+    const savedResident = await this.houseResidentService.createResident(resident)
+    
+    // Letta creates agent in Letta runtime (for execution only)
+    const agentId = await this.runtimeExecutor.createAgent({
       name: resident.name,
       description: resident.description,
       system: resident.systemPrompt
     })
     
-    // Store resident metadata in House database
-    await houseDb.residents.insert({ ...resident, agentId })
-    return { ...resident, id: agentId }
+    // Store runtime reference in House database (DO NOT overwrite resident ID)
+    await this.houseResidentService.updateRuntimeReferences(
+      savedResident.id,
+      { runtime_agent_id: agentId }
+    )
+    
+    // Return House resident with runtime reference (ID remains House-owned)
+    return { ...savedResident, runtime_agent_id: agentId }
   }
   
-  async sendMessage(conversationId: string, message: Message): Promise<ConversationUpdate> {
-    // Use Letta's streaming for message delivery
-    const session = this.client.resumeSession(conversationId)
-    // ... stream response and persist to House database
+  async executeRequest(residentId: string, request: ExecutionRequest): Promise<ExecutionResponse> {
+    // Retrieve resident state from House database
+    const resident = await this.houseResidentService.getResident(residentId)
+    
+    // Get conversation context from House database
+    const conversationHistory = await this.houseConversationService.getConversationHistory(
+      request.conversationId
+    )
+    
+    // Use runtime executor for model inference and streaming
+    return await this.runtimeExecutor.executeRequestWithHistory(
+      residentId,
+      conversationHistory,
+      request.prompt
+    )
   }
   
   async evaluatePermission(actor: Actor, action: Action, resource: Resource): Promise<PermissionResult> {
-    // Use House policy engine (NOT Letta's approval workflow)
-    return housePolicyEngine.evaluate(actor, action, resource)
+    // House policy engine evaluates permissions (NOT Letta's workflow)
+    return await this.houseResidentService.evaluatePermission(actor, action, resource)
   }
 }
 ```
@@ -319,10 +445,10 @@ class LettaAdapter implements HouseRuntime {
 │  │  Residents Table                                    │   │
 │  │  ├─ id (UUID, primary key)                          │   │
 │  │  ├─ name (presentation, mutable)                    │   │
-│  │  ├─ agent_id (reference to runtime, nullable)       │   │
+│  │  ├─ runtime_agent_id (reference to runtime, nullable) │   │
 │  │  ├─ system_prompt (for runtime initialization)      │   │
 │  │  ├─ created_at, updated_at                          │   │
-│  │  └─ metadata (JSONB)                                │   │
+│  │  └─ metadata (JSON text with validation)            │   │
 │  └─────────────────────────────────────────────────────┘   │
 │  ┌─────────────────────────────────────────────────────┐   │
 │  │  Memories Table                                     │   │
@@ -349,15 +475,55 @@ class LettaAdapter implements HouseRuntime {
    - Runtime returns agent ID, stored in resident record
 
 2. ** Conversation Continuity:**
-   - House stores conversation with `runtime_session_id`
+   - House stores conversation with `runtime_session_id` as external reference
+   - House owns complete conversation records (full transcripts, ordering, timestamps, roles)
+   - Runtime holds only ephemeral working context (active session state)
    - On restart, House retrieves resident's active conversations
-   - House calls `resumeSession` with stored session ID
-   - If session is stale/inactive, House creates new session
+   - House calls `resumeSession` with stored session ID if valid
+   - If session is stale/inactive, House creates new session and updates reference
 
-3. ** State Recovery:**
+3. ** Conversation Record Authority:**
+   - House database is source of truth for conversation records
+   - Runtime session is working context, not authoritative storage
+   - If runtime loses session state, House can reconstruct from database
+   - Runtime may cache recent messages but must sync to House on state transitions
+
+4. ** State Recovery:**
    - House owns all persistent state (memories, goals, preferences)
    - Runtime receives state via system prompt or initial message
    - Runtime does NOT own state - it receives it from House
+
+### 4.3 Identifier Lifetimes and Scope
+
+Each identifier has distinct scope and lifetime:
+
+| Identifier Type | Scope | Lifetime | Owner | Example Format |
+|-----------------|-------|----------|-------|----------------|
+| **House Resident ID** | Global (House-wide) | Permanent (immutable) | House | `uuid:resident/abc123...` |
+| **Runtime Instance ID** | Single runtime instance | Session duration | Runtime | `runtime/ollama/instance-42` |
+| **Runtime Agent ID** | Single runtime instance | Per-runtime-session (persistent across user sessions) | Runtime | `letta_agent/agent_7h2k...` |
+| **Runtime Session ID** | Single runtime instance | Single execution session | Runtime | `session sess_9x8y7z...` |
+| **Conversation ID** | House-wide | Permanent | House | `uuid:conv/def456...` |
+| **Request ID** | House-wide | Per-request | House | `uuid:req/req_1a2b3c...` |
+
+**Key Relationships:**
+- House Resident ID is the *only* permanent identifier across all runtimes
+- Runtime Agent ID may persist across user sessions (if supported by runtime)
+- Runtime Session ID is ephemeral, tied to active execution session
+- Conversation ID is House-owned, but runtime may reference it via `runtime_session_id`
+- Request IDs are House-owned, used for tracking execution lifecycle
+
+**Example Flow:**
+```
+1. House creates resident with permanent ID: uuid:resident/abc123
+2. House creates runtime instance: runtime/ollama/instance-42
+3. House calls runtime.createSession(residentId)
+4. Runtime creates agent with runtime-specific ID: letta_agent/agent_7h2k
+5. Runtime creates session with session ID: sess_9x8y7z
+6. House stores: { resident_id, runtime_id, runtime_agent_id, runtime_session_id }
+7. House creates conversation with permanent ID: uuid:conv/def456
+8. House links conversation to session via runtime_session_id reference
+```
 
 ---
 
@@ -403,6 +569,42 @@ interface ModelProvider {
 - **Custom Provider** - Any future provider
 
 **Key:** The House selects and configures providers; residents use configured models.
+
+### 5.3 Resource Scheduling Requirements
+
+**Durable Participation Requests:**
+- Residents can request participation in shared resources (model time, tools, workspace)
+- Requests persist across restarts and are re-evaluated on recovery
+- House maintains queue for each resource and tracks participation requests
+- Request metadata includes priority, urgency, and context preservation requirements
+
+**Fair Allocation:**
+- Resources allocated by demand/urgency, not by resident influence (no democratic voting)
+- Priority levels: system-critical, high, normal, background
+- Backpressure when resources are exhausted: queue new requests, notify residents
+- Context preservation: runtime state must be preserved during allocation transitions
+
+**Monopolization Prevention:**
+- No single resident can monopolize computational resources
+- Time-based quotas per resident (configurable per household policy)
+- Hard limits on concurrent sessions per resident
+- Emergency preemption for system-critical tasks
+
+**Separation of Computational vs. Governance Influence:**
+- Computational resource allocation ≠ governance voting power
+- A resident with more resources doesn't have more say in House policies
+- Resource usage tracked separately from governance participation
+- Policy decisions always use consensus mechanisms, not resource-weighted voting
+
+**Example Allocation Flow:**
+```
+1. Resident submits participation request for model access
+2. House scheduler evaluates: priority, quotas, context preservation needs
+3. If resources available: allocate, update queue, notify resident
+4. If resources exhausted: queue request, emit event, notify resident
+5. When resource freed: process next request from queue, notify resident
+6. Resident resumes execution with preserved context
+```
 
 ---
 
