@@ -1,33 +1,48 @@
 # Technology Decisions
 
-**Status: recommendations with tradeoff analysis.**
+**Status: MVP-focused stack; enterprise features deferred.**
 
 ## Overview
 
-This document documents the technology decisions made for The House project, including alternatives considered and tradeoffs evaluated. These decisions are informed by the principles of local-first operation, model-agnosticism, and privacy-respecting architecture.
+This document documents the technology decisions made for The House project, refined for MVP implementation. These decisions prioritize simplicity, local operation, and maintainability over enterprise scalability.
+
+## MVP Principles
+
+The following principles drive technology selection for the initial release:
+
+- **Local-first**: No mandatory external services
+- **Self-hosted**: Deployable on personal hardware
+- **Simple**: Single database engine, no complex orchestration
+- **Maintainable**: Code within reach of small development effort
+- **Working first**: Functional system before advanced features
 
 ## Database Layer
 
-### Decision: SQLite for Development, PostgreSQL for Production
+### Decision: SQLite for MVP
 
-**Decision**: Use SQLite for local development and PostgreSQL for production deployments.
+**Decision**: Use SQLite as the sole database engine for MVP and early production.
 
 **Rationale**:
 
-- **SQLite**: Zero-configuration, file-based, perfect for single-instance development and testing. Allows easy inspection and debugging.
-- **PostgreSQL**: Production-grade, supports concurrent access, robust backup tools, transaction support, and mature ecosystem.
+- Zero-configuration, file-based storage
+- Perfect for single-instance household operation
+- Easy inspection and debugging with standard tools
+- No database server to manage or backup separately
+- Sufficient for small-scale household use (single user, few residents)
+
+**Implementation**:
+
+- Database file stored in configured data directory
+- Backed up with the rest of the data directory
+- Access controlled via filesystem permissions
+- Use SQLCipher or similar for optional encryption
 
 **Tradeoffs**:
 
-- **Pros**: Simple development setup, no database server to manage locally, easy migration paths
-- **Cons**: Requires migration strategy for production, dual-storage architecture adds complexity
+- **Pros**: Simple development setup, no database server to manage, easy migration paths
+- **Cons**: Not suitable for multi-instance deployments, concurrent write contention at scale
 
-**Implementation approach**:
-
-1. Use SQLite during development with `SQLITE_DB=path/to/db.sqlite`
-2. Use PostgreSQL in production with `POSTGRES_URL=postgresql://user:pass@host:5432/db`
-3. Provide migration scripts that work with both engines
-4. Use an ORM (like Prisma or TypeORM) to abstract database differences
+**When to reconsider**: If you need multiple server instances or high-concurrency write load, migrate to PostgreSQL. The schema will remain mostly compatible; only connection string changes.
 
 ## API Layer
 
@@ -95,7 +110,7 @@ This document documents the technology decisions made for The House project, inc
 /ws/v1/subscribe/residents
 /ws/v1/subscribe/rooms
 /ws/v1/subscribe/messages
-/ws/v1/subscribe/state-changes
+/ws/v1/subscribe/requests
 ```
 
 ## Model Provider Integration
@@ -132,11 +147,9 @@ This document documents the technology decisions made for The House project, inc
 interface ProviderAdapter {
   name: string;
   capabilities: ProviderCapabilities;
-  authenticate(credentials: Credentials): Promise<AuthProvider>;
-  completions(request: CompletionsRequest): Promise<CompletionsResponse>;
+  completions(request: CompletionsRequest): AsyncGenerator<PartialResponse>;
   embeddings(request: EmbeddingsRequest): Promise<EmbeddingsResponse>;
   models(): Promise<ModelList>;
-  rateLimit(): RateLimitInfo;
 }
 ```
 
@@ -147,95 +160,108 @@ interface ProviderAdapter {
 
 ### Supported Providers (Initial)
 
-1. **OpenAI API**: GPT models via API
-2. **OpenAI-compatible APIs**: LM Studio, vLLM, etc.
-3. **Local models**: Ollama (via HTTP API)
-4. **Hugging Face**: Inference endpoints
+1. **OpenAI-compatible APIs**: LM Studio, vLLM, OpenAI API
+   - HTTP API compatible with OpenAI's /chat/completions
+   - Works with most local model servers
 
-### Future Provider Support
+2. **Ollama**: Local model server
+   - Direct integration via HTTP API
+   - No wrapper needed (Ollama is OpenAI-compatible)
+
+**Future Provider Support**:
 
 - Anthropic (Claude)
 - Google (Gemini)
-- Local inference (llama.cpp, vLLM)
+- Local inference (llama.cpp, vLLM via different API)
 - Self-hosted models
+
+### MVP Model Runtime
+
+The House manages model requests with explicit state transitions:
+
+1. **CREATED**: Request received and validated
+2. **QUEUEING**: Waiting for model availability
+3. **LOADING**: Model not loaded; initializing
+4. **READY**: Model loaded and ready
+5. **GENERATING**: Tokens streaming
+6. **COMPLETED**: All output produced
+7. **FAILED**: Error occurred
+8. **CANCELLED**: User/model cancellation
+
+Each request has an ID and state, communicated to clients via WebSocket or polling.
 
 ## Authentication and Authorization
 
-### Decision: OAuth 2.0 + API Keys + Mutual TLS
+### Decision: API Keys + Basic Auth (MVP)
 
-**Decision**: Support multiple authentication mechanisms based on use case.
+**Decision**: Support API keys for production, basic auth for simple local deployment.
 
 **Authentication Methods**:
 
-1. **OAuth 2.0**: For user-facing applications
-   - Authorization Code flow
-   - PKCE for mobile/desktop apps
-   - Refresh tokens for session management
-
-2. **API Keys**: For service-to-service communication
-   - Generated per service/client
-   - Scoped permissions
+1. **API Keys**: Primary authentication for production
+   - Generated per client/service
+   - Scoped permissions (read, write, admin)
    - Revocable and rotatable
 
-3. **Mutual TLS**: For internal service communication
-   - Client certificate verification
-   - Certificate-based authentication
-   - No token storage required
+2. **Basic Auth**: For simple local deployments (MVP only)
+   - Username `admin`, password from `HOUSE_ADMIN_PASSWORD` env var
+   - Meant for localhost-only scenarios
+   - Deprecate in favor of API keys for network deployments
 
-**Authorization**: Policy-based access control (PBAC)
+**Authorization**: Simple policy-based access control
 
 ```
 access = evaluate_policy(
   subject=resident.id,
-  actor=api_key.owner,
+  actor=is_admin,
   action=read,
-  resource=resident.memory,
-  context={session_type: "admin"}
+  resource=resident.memory
 )
 ```
 
 **Tradeoffs**:
 
-- **Pros**: Flexible, supports multiple use cases, scalable
-- **Cons**: Multiple authentication paths to maintain, complex authorization logic
+- **Pros**: Simple implementation, no OAuth complexity, works offline
+- **Cons**: No refresh tokens, no OAuth ecosystem integration
 
-### Alternative considered**: JWT-only - rejected due to:
-- No revocation mechanism
-- Token refresh complexity
-- Not ideal for service-to-service
+### Future Authentication
+
+Consider adding OAuth 2.0 or mutual TLS when:
+- Multi-user deployments needed
+- External authentication providers desired
+- Enterprise security compliance required
 
 ## Storage and Persistence
 
-### Decision: Encrypted at Rest with Key Management
+### Decision: Filesystem-Based with Optional Encryption
 
-**Decision**: Encrypt all sensitive data at rest using AES-256-GCM.
+**Decision**: Store data as files (SQLite database + config) with optional encryption.
 
 **Implementation**:
 
-1. **Key Management**:
-   - Encryption keys stored in secure vault (Vault, AWS KMS, etc.)
-   - Keys rotated periodically
-   - Key access audited
+1. **Database**: SQLite file in configured data directory
+   - Protected by filesystem permissions
+   - Backed up with data directory
 
-2. **Data Encryption**:
-   - Memory content encrypted
-   - Metadata unencrypted (for query performance)
-   - Backup data encrypted
+2. **Config**: YAML files for configuration
+   - Provider settings
+   - Model definitions
+   - Access policies
 
-3. **Vault Integration**:
-   - Environment variable for vault address
-   - Token-based authentication
-   - Auto-rotation support
+3. **Optional Encryption**: SQLCipher or similar
+   - Encrypt SQLite database
+   - Key from environment variable
+   - Enabled by default for production use
 
 **Tradeoffs**:
 
-- **Pros**: Data protection, compliance, trust
-- **Cons**: Key management complexity, performance overhead, dependency on vault
+- **Pros**: Simple, transparent, no external dependencies
+- **Cons**: Not suitable for distributed deployments
 
-### Alternative considered**: Plaintext storage - rejected due to:
-- Security risk
-- Compliance issues
-- Violates stated privacy principles
+### Alternative considered**: External vaults - deferred
+- AWS KMS, HashiCorp Vault, etc.
+- Add complexity before proven need
+- Can add later when multi-instance deployment needed
 
 ## Model and Tool Integration
 
@@ -251,8 +277,7 @@ access = evaluate_policy(
     "models": ["gpt-4", "claude-3"],
     "tools": ["web_search", "file_system"],
     "modalities": ["text", "images"],
-    "context_size": 32768,
-    "tool_call_format": "json"
+    "context_size": 32768
   }
 }
 ```
@@ -262,13 +287,6 @@ access = evaluate_policy(
 - Enables intelligent tool/model selection
 - Prevents incompatible configurations
 - Allows graceful degradation
-
-**Implementation**:
-
-1. Residents declare capabilities during creation
-2. House validates capability compatibility
-3. Runtime selects appropriate model/tool based on resident capabilities
-4. Fallback strategies for capability mismatches
 
 ## Configuration Management
 
@@ -280,29 +298,27 @@ access = evaluate_policy(
 
 ```
 .env              # Secrets (gitignored)
-config.yaml       # Application configuration
-models.yaml       # Model definitions
-providers.yaml    # Provider configurations
+data/
+  house.db        # SQLite database
+config/
+  providers.yaml  # Provider configurations
+  models.yaml     # Model definitions
+  policies.yaml   # Access policies
 ```
 
 **Environment Variables**:
 
-- Database connection strings
-- API keys and tokens
-- Vault addresses
-- Feature flags
+- `HOUSE_DATA_DIR` - Data directory path
+- `HOUSE_ADMIN_PASSWORD` - Admin password for basic auth
+- `HOUSE_ENCRYPTION_KEY` - Optional database encryption key
+- `OLLAMA_BASE_URL` - Ollama server URL (if different from default)
 
 **Config Files**:
 
-- Application settings
-- Default resident templates
-- Access control policies
+- Provider settings
+- Model definitions
+- Access policies
 - Room definitions
-
-**Tradeoffs**:
-
-- **Pros**: Clear separation of secrets and config, version control friendly
-- **Cons**: Multiple configuration sources, potential for mismatch
 
 ## Testing Strategy
 
@@ -313,20 +329,19 @@ providers.yaml    # Provider configurations
 1. **Unit Tests**: Individual functions and classes
 2. **Integration Tests**: API endpoints and database interactions
 3. **End-to-End Tests**: Full workflows through API
-4. **Security Tests**: Penetration testing, audit logging verification
+4. **Security Tests**: Audit logging verification
 
 **Test Frameworks**:
 
-- **Unit**: Jest (JavaScript) / pytest (Python for tools)
+- **Unit**: Jest (JavaScript)
 - **Integration**: Supertest (HTTP API testing)
 - **E2E**: Cypress or Playwright
-- **Security**: OWASP ZAP, custom security tests
 
 ## Deployment Strategy
 
-### Decision: Containerized with Kubernetes Support
+### Decision: Containerized with Docker (No Kubernetes)
 
-**Decision**: Package as Docker containers, with Kubernetes manifests.
+**Decision**: Package as Docker containers, with Docker Compose for local deployment.
 
 **Containerization**:
 
@@ -335,40 +350,49 @@ providers.yaml    # Provider configurations
 - Graceful shutdown support
 - Environment-based configuration
 
-**Kubernetes Support**:
+**Docker Compose**:
 
-- Deployment manifests
-- Service definitions
-- Ingress configuration
-- Persistent volume claims
+```yaml
+version: '3.8'
+services:
+  house:
+    image: house:latest
+    ports:
+      - "8000:8000"
+    environment:
+      - HOUSE_ADMIN_PASSWORD=yourpassword
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+    volumes:
+      - house-data:/data
+volumes:
+  house-data:
+```
 
 **Tradeoffs**:
 
-- **Pros**: Portable, scalable, well-supported ecosystem
-- **Cons**: Container orchestration complexity for simple deployments
+- **Pros**: Portable, well-supported, simple for single instances
+- **Cons**: No automatic scaling, not for multi-instance clusters
 
-### Alternative considered**: Monolithic binary - rejected due to:
-- Less flexible deployment options
-- No container ecosystem benefits
-- Harder to scale
+**Alternative considered**: Kubernetes - deferred
+- Too complex for initial deployment
+- Add when multi-instance deployment needed
 
 ## Logging and Observability
 
-### Decision: Structured Logging with Metrics
+### Decision: Structured Logging
 
 **Logging**:
 
-- JSON structured logs
+- JSON structured logs to stdout
 - Log levels: DEBUG, INFO, WARN, ERROR
 - Correlation IDs for request tracing
-- Sensitive data filtering
+- Sensitive data filtered
 
-**Metrics**:
+**Metrics** (MVP):
 
-- Prometheus metrics endpoint
 - Request counts and latencies
 - Error rates
-- Resource usage
+- Model loading status
 
 **Alternative considered**: Plain text logging - rejected due to:
 - Hard to parse
@@ -387,34 +411,32 @@ providers.yaml    # Provider configurations
 - Self-documenting code
 - Good ecosystem
 
-**Alternative considered**: Python - rejected due to:
-- Less suitable for real-time systems
-- weaker typing than TypeScript
-
 ## Security Considerations
 
-### Decision: Defense in Depth
+### Decision: Defense in Depth (MVP)
 
 **Security Layers**:
 
-1. **Transport Security**: TLS 1.3 only
-2. **Authentication**: Multiple mechanisms (OAuth, API keys, mTLS)
+1. **Transport Security**: TLS 1.3 when deployed on network
+2. **Authentication**: API keys or basic auth
 3. **Authorization**: Policy-based access control
-4. **Encryption**: AES-256-GCM at rest
-5. **Audit Logging**: All access decisions logged
-6. **Secret Management**: External vault integration
-7. **Rate Limiting**: Per-client quotas
-8. **Input Validation**: Strict validation on all inputs
+4. **Audit Logging**: All access decisions logged
+5. **File Permissions**: Database file protected by filesystem
+6. **Optional Encryption**: SQLCipher for database
 
 ### Security Tools
 
-- **Static Analysis**: SonarQube, Semgrep
-- **Dependency Scan**: Snyk, Dependabot
-- **Penetration Testing**: OWASP ZAP, Burp Suite
-- **Secret Detection**: Git-secrets, gitleaks
+- **Static Analysis**: Semgrep
+- **Dependency Scan**: npm audit / dependabot
+- **Secret Detection**: git-secrets
 
 ## Conclusion
 
-This document records the technology decisions for The House project, including tradeoff analysis and alternatives considered. Each decision aligns with the project's principles of local-first operation, model-agnosticism, and privacy-respecting architecture.
+This document records the MVP-focused technology decisions for The House project. Each decision prioritizes:
 
-Decisions should be revisited as the project matures and new requirements emerge.
+1. Simplicity over feature completeness
+2. Local operation over cloud dependency
+3. Maintainability over enterprise features
+4. Working first over perfect later
+
+Decisions should be revisited as the project matures and new requirements emerge. The goal is a working House on local hardware, not a theoretical enterprise platform.

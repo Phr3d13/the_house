@@ -1,302 +1,214 @@
 # Implementation Plan
 
-**Status: phased roadmap from MVP to production-ready.**
+**Status: milestone-based roadmap; MVP first, features later.**
 
 ## Overview
 
-This implementation plan breaks down The House development into manageable phases, each with clear deliverables and success criteria. The plan balances speed of delivery with robustness of implementation, prioritizing foundational capabilities before advanced features.
+This implementation plan breaks down The House development into milestones, each producing something demonstrably functional. Calendar estimates are replaced with clear deliverables.
 
-## Phase 0: Project Setup (Week 1-2)
+## Core Principles
 
-**Goal**: Establish development infrastructure and coding standards.
+- **MVP First**: Working system on local hardware before advanced features
+- **Demonstrable**: Each milestone produces functional software
+- **Incremental**: Build on previous milestones, don't start over
+- **Simplicity**: Choose straightforward solutions over complex ones
+
+## Milestone 0: Project Foundation
+
+**Goal**: Set up the repository and development environment.
 
 **Deliverables**:
 
 - [ ] Repository structure defined
   - `/api` - REST API server
-  - `/realtime` - WebSocket/real-time server
   - `/storage` - Data persistence layer
-  - `/models` - Data models and schemas
   - `/providers` - Model provider integrations
-  - `/docs` - Documentation
   - `/examples` - Example configurations and scripts
 
 - [ ] Development environment configured
-  - Local development server setup
-  - Database configuration (SQLite for dev, PostgreSQL for prod)
+  - Node.js runtime (v20+)
+  - SQLite for data storage
   - Environment variable management
-  - Logging configuration
+  - Basic logging configuration
 
 - [ ] Coding standards documented
-  - Code style guide
+  - Code style guide (ESLint, Prettier)
   - Commit message conventions
   - Pull request template
-  - Testing requirements
 
 **Success criteria**: New contributors can clone, set up, and run the development environment.
 
-**Milestones**:
+## Milestone 1: House Server
 
-1. Repository structure created
-2. Development environment works locally
-3. First "hello world" API endpoint operational
-
-## Phase 1: Core State Management (Week 3-6)
-
-**Goal**: Implement the foundational persistence layer with resident and room entities.
+**Goal**: A running House server that responds to API requests.
 
 **Deliverables**:
 
-- [ ] Data models defined and validated
-  - Resident schema with all required fields
-  - Room schema with access control policies
-  - Memory schema with type classification
-  - Versioning and migration framework
+- [ ] HTTP server on port 8000
+- [ ] Basic routing (`/health`, `/api/`)
+- [ ] Environment-based configuration
+- [ ] Logging to file and stdout
+- [ ] API key authentication (simple)
+- [ ] Error responses with consistent format
 
-- [ ] Storage layer implemented
-  - SQLite adapter for development
-  - CRUD operations for residents
-  - CRUD operations for rooms
-  - Query interface for memories
+**Success criteria**: Server starts, responds to requests, and logs activity.
 
-- [ ] API server with basic endpoints
-  - `GET /api/residents` - List residents
-  - `POST /api/residents` - Create resident
-  - `GET /api/rooms` - List rooms
-  - `POST /api/rooms` - Create room
-  - Basic access control enforcement
+**Test**: `curl http://localhost:8000/health` returns `{"status": "ok"}`
 
-**Success criteria**: Residents and rooms can be created, retrieved, updated, and deleted through the API. Basic permission checks work.
+## Milestone 2: Persistent Storage
 
-**Milestones**:
-
-1. Resident CRUD operational
-2. Room CRUD operational
-3. Access control policies enforced
-4. Database schema versioning working
-
-## Phase 2: Memory and Identity (Week 7-9)
-
-**Goal**: Implement memory persistence and identity management features.
+**Goal**: SQLite database with CRUD operations.
 
 **Deliverables**:
 
-- [ ] Memory system
-  - Store and retrieve conversation entries
-  - Fact storage with confidence scoring
-  - Preference storage
-  - Goal tracking
-  - Tagging and search
+- [ ] SQLite database in configured data directory
+- [ ] Resident CRUD operations (create, read, update, delete)
+- [ ] Room CRUD operations
+- [ ] Basic access control (admin vs user permissions)
+- [ ] Database migrations (simple version tracking)
 
-- [ ] Identity management
-  - Internal ID vs presentation name separation
-  - Name change tracking
-  - Identity metadata (roles, capabilities)
-  - Resident directory queries
+**Success criteria**: Residents and rooms can be created, retrieved, updated, and deleted through the API.
 
-- [ ] Relationship management
-  - Room membership operations
-  - Access control policy evaluation
-  - Resident discovery (which residents know which others)
+**Test**: 
+```bash
+curl -X POST http://localhost:8000/api/residents \
+  -H "X-API-Key: admin" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Alice"}'
+```
 
-**Success criteria**: Residents can have memories stored and retrieved. Name changes preserve identity continuity. Access control policies are evaluated correctly.
+## Milestone 3: Resident Identity & Memory
 
-**Milestones**:
-
-1. Memory CRUD operations working
-2. Identity continuity verified
-3. Access control policies evaluated correctly
-4. Basic search on memories functional
-
-## Phase 3: Model Integration (Week 10-14)
-
-**Goal**: Connect language models to residents through the House.
+**Goal**: Persistent memory system with identity management.
 
 **Deliverables**:
 
-- [ ] Provider abstraction layer
-  - Adapter interface for different providers
-  - Model capability discovery
-  - Authentication handling
-  - Rate limiting integration
+- [ ] Memory entity with type classification
+  - `fact`, `preference`, `goal`, `task`, `working_note`, `conversation_entry`
+- [ ] Memory CRUD operations
+- [ ] Internal ID vs presentation name separation
+- [ ] Memory queries with filtering and tags
 
-- [ ] Resident model configuration
-  - Assign models to residents
-  - Model fallback configuration
-  - Capability negotiation
+**Success criteria**: Residents can have memories stored and retrieved. Name changes preserve identity continuity.
 
-- [ ] Interaction protocol
-  - Input preprocessing
-  - Output parsing
-  - State update from interaction
-  - Memory generation from conversations
+**Test**: Store a memory, retrieve it, and verify it persists across server restarts.
 
-- [ ] Rate limiting and quotas
-  - Per-resident quotas
-  - Global rate limiting
-  - Quota exhaustion handling
+## Milestone 4: Private Rooms & Commons
 
-**Success criteria**: Residents can interact with language models. Interactions update resident state and memory. Quotas are enforced.
+**Goal**: Room management with access control.
 
-**Milestones**:
+**Deliverables**:
 
-1. Provider adapter interface complete
-2. At least one provider integration working
-3. Resident interactions update state
-4. Rate limiting functional
+- [ ] Room types: private, shared, commons
+- [ ] Room membership management
+- [ ] Access control policies
+- [ ] Room message endpoints
 
-## Phase 4: Real-time Features (Week 15-17)
+**Success criteria**: Residents can be added to rooms. Rooms have configurable access rules.
 
-**Goal**: Implement real-time communication for interactive clients.
+**Test**: Create a private room, add a member, verify they can access it.
+
+## Milestone 5: Commons & Library
+
+**Goal**: Shared knowledge spaces.
+
+**Deliverables**:
+
+- [ ] Commons: shared conversation space
+- [ ] Library: permanent knowledge storage
+- [ ] Cross-resident memory access (with permissions)
+- [ ] Search across shared content
+
+**Success criteria**: Residents can contribute to commons. Library content is accessible to all residents.
+
+**Test**: Add content to commons, verify other residents can see it.
+
+## Milestone 6: Model Integration (One Provider)
+
+**Goal**: Connect at least one model provider.
+
+**Deliverables**:
+
+- [ ] Provider adapter interface
+- [ ] Ollama integration (local models)
+- [ ] Request lifecycle management
+  - State transitions: created -> queueing -> loading -> ready -> generating -> completed/failed/cancelled
+- [ ] Streaming response support
+- [ ] Cancellation and timeout handling
+
+**Success criteria**: Residents can interact with a model. Interactions update resident state and memory.
+
+**Test**: Send a message to a resident, verify model response and state update.
+
+## Milestone 7: Real-time Communication
+
+**Goal**: WebSocket-based real-time updates.
 
 **Deliverables**:
 
 - [ ] WebSocket server
-  - Connection management
-  - Authentication for WebSocket
-  - Subscription system
+- [ ] Connection management
+- [ ] Subscription system
+- [ ] Real-time updates for residents, rooms, messages
 
-- [ ] Real-time updates
-  - Resident state change notifications
-  - Room activity notifications
-  - Message delivery
+**Success criteria**: Clients can subscribe to updates and receive them immediately.
 
-- [ ] Real-time API endpoints
-  - Subscribe to resident updates
-  - Subscribe to room updates
-  - Subscribe to messages
+**Test**: Subscribe to resident updates, trigger an update, verify WebSocket receives event.
 
-**Success criteria**: Clients can subscribe to real-time updates. Updates are delivered with low latency.
+## Milestone 8: Client Interface
 
-**Milestones**:
-
-1. WebSocket server operational
-2. Real-time updates working for residents
-3. Real-time updates working for rooms
-4. Connection management stable
-
-## Phase 5: Client Interface (Week 18-21)
-
-**Goal**: Build a basic web interface for interacting with The House.
+**Goal**: Basic web interface for interaction.
 
 **Deliverables**:
 
-- [ ] Web interface
-  - Resident list and detail views
-  - Room list and detail views
-  - Message interface
-  - Settings panel
+- [ ] Web interface served from `/public` or `/static`
+- [ ] Resident list and detail views
+- [ ] Room list and detail views
+- [ ] Message interface
+- [ ] Settings panel (basic auth/API key management)
 
-- [ ] API client library
-  - JavaScript/TypeScript client
-  - Error handling
-  - Authentication integration
+**Success criteria**: Users can interact with The House through a web interface.
 
-- [ ] Authentication UI
-  - Login screen
-  - API key management
-  - Session management
+**Test**: Open interface in browser, create a resident, send a message.
 
-**Success criteria**: Users can view residents, rooms, and messages through the web interface. Authentication works.
+## Post-MVP Milestones
 
-**Milestones**:
+### Milestone 9: Advanced Security
 
-1. Basic UI skeleton functional
-2. Residents and rooms visible
-3. Message interface working
-4. Authentication integrated
+- Encryption at rest (SQLCipher)
+- OAuth 2.0 support
+- Mutual TLS for service communication
+- Advanced audit logging
 
-## Phase 6: Advanced Features (Week 22-26)
+### Milestone 10: Advanced Features
 
-**Goal**: Implement advanced capabilities and polish.
+- Conflict resolution (version vectors)
+- Backup and recovery
+- Advanced policies
+- Observability (metrics, health checks)
 
-**Deliverables**:
+### Milestone 11: Multi-User
 
-- [ ] Conflict resolution
-  - Version vectors for state
-  - Concurrency control
-  - Conflict detection and resolution
-
-- [ ] Backup and recovery
-  - Backup creation
-  - Backup encryption
-  - Recovery procedure
-  - Point-in-time recovery
-
-- [ ] Advanced policies
-  - Complex policy expressions
-  - Policy templates
-  - Policy inheritance
-
-- [ ] Observability
-  - Structured logging
-  - Metrics collection
-  - Health check endpoints
-  - Debug endpoints
-
-**Success criteria**: System handles concurrent updates. Backups can be created and restored. Policies are flexible and powerful.
-
-**Milestones**:
-
-1. Conflict resolution tested
-2. Backup/restore working
-3. Advanced policies functional
-4. Observability setup complete
-
-## Phase 7: Production Readiness (Week 27-30)
-
-**Goal**: Prepare for production deployment.
-
-**Deliverables**:
-
-- [ ] Security audit
-  - Penetration testing
-  - Dependency review
-  - Secret management audit
-  - Network security review
-
-- [ ] Performance optimization
-  - Query optimization
-  - Caching strategy
-  - Load testing
-  - Scaling guidance
-
-- [ ] Documentation
-  - Deployment guide
-  - Administrator manual
-  - API reference
-  - Architecture documentation
-
-- [ ] Testing
-  - Integration tests
-  - End-to-end tests
-  - Performance tests
-  - Security tests
-
-**Success criteria**: Security audit passed. Performance targets met. Documentation complete. Tests passing.
-
-**Milestones**:
-
-1. Security audit passed
-2. Performance targets met
-3. Documentation complete
-4. All tests passing
+- User account management
+- Multi-resident support
+- Collaboration features
 
 ## Technical Debt and Future Work
 
-### Post-MVP Features
+### Deferred (Post-MVP)
 
 - **Advanced collaboration**: Group tasks, shared whiteboards, file collaboration
 - **Learning system**: Auto-update memories based on new information
 - **Automation**: Scheduled tasks, triggers, and workflows
 - **Plugin system**: Extensible tool ecosystem
 - **Multi-language support**: Localization and internationalization
+- **Kubernetes deployment**: Multi-instance scaling
 
-### Known Limitations
+### Known Limitations (MVP)
 
-- Initial implementation will be single-instance (no clustering)
-- Real-time features will use WebSockets (not WebRTC for P2P)
-- Memory storage is not compressed (may need optimization for large datasets)
+- Single-instance only (no clustering)
+- SQLite database (no multi-write scaling)
+- WebSockets for real-time (not WebRTC for P2P)
 - No built-in mobile apps (clients can be built separately)
 
 ## Risk Mitigation
@@ -309,10 +221,24 @@ This implementation plan breaks down The House development into manageable phase
 
 ### Development Risks
 
-- **Scope creep**: Stick to the phased approach, defer advanced features
-- **Time estimates**: Build in buffer for each phase
+- **Scope creep**: Stick to the milestone approach, defer advanced features
+- **Time estimates**: Build in buffer for each milestone
 - **Contributor onboarding**: Prioritize documentation and examples
+
+## MVP Checklist
+
+Before declaring MVP complete, verify:
+
+- [ ] House server runs on local hardware
+- [ ] Residents can be registered and managed
+- [ ] Private rooms work with access control
+- [ ] Commons is accessible to all residents
+- [ ] One model provider integration working
+- [ ] Real-time communication functional
+- [ ] Web interface basic interaction works
 
 ## Conclusion
 
-This implementation plan provides a clear path from initial setup to production deployment. Each phase builds on the previous one, with clear success criteria and milestones. The plan allows for flexibility and adjustment based on feedback and discoveries during development.
+This implementation plan provides a clear path from initial setup to a working House on local hardware. Each milestone builds on the previous one, with clear success criteria and testable deliverables.
+
+The goal is not to complete all milestones before use, but to have a working House as soon as possible, then incrementally add features.
