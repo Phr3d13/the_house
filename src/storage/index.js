@@ -143,9 +143,7 @@ export class DatabaseStorage {
       ':state': stateValue,
     });
 
-    const created = this.getResident(id);
-    console.log('Storage createResident - returned state type:', typeof created.state, 'value:', created.state);
-    return created;
+    return this.getResident(id);
   }
 
   /**
@@ -154,15 +152,11 @@ export class DatabaseStorage {
    * @returns {Object|null} Resident or null if not found
    */
   getResident(id) {
-    console.log('Storage getResident - id:', id);
     const row = this.db.prepare(
       `SELECT id, name, system_prompt, state, status, status_reason, status_updated_at,
                datetime(created_at) as created_at, datetime(updated_at) as updated_at
        FROM residents WHERE id = :id`
     ).get({ ':id': id });
-
-    console.log('Storage getResident - row:', row ? JSON.stringify(row) : 'null');
-    console.log('Storage getResident - row.state:', JSON.stringify(row?.state));
 
     if (!row) return null;
 
@@ -170,10 +164,7 @@ export class DatabaseStorage {
       let parsedState;
       try {
         parsedState = JSON.parse(row.state);
-        console.log('Storage getResident - parsedState after parse:', JSON.stringify(parsedState));
-        console.log('Storage getResident - parsedState type:', typeof parsedState);
       } catch (e) {
-        console.log('Storage getResident - JSON.parse error:', e.message);
         parsedState = row.state;
       }
       return {

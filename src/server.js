@@ -140,7 +140,6 @@ export class HouseServer {
    * Route request to appropriate handler
    */
   async #routeRequest(method, pathname, query, body) {
-    console.log('#routeRequest - method:', method, 'pathname:', pathname);
     // Health check
     if (pathname === '/health' && method === 'GET') {
       return {
@@ -151,8 +150,7 @@ export class HouseServer {
 
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
-      const path = pathname.substring(8); // Remove '/api/v1/' (8 chars)
-      console.log('#routeRequest - path:', path);
+      const path = pathname.substring(8); // Remove '/api/v1/'
 
       // Residents
       if (path === 'residents') {
@@ -161,6 +159,37 @@ export class HouseServer {
         }
         if (method === 'GET') {
           return { statusCode: 200, body: this.api.listResidents(query) };
+        }
+      }
+
+      // Memories (must come before general residents/ route)
+      if (path.startsWith('residents/') && path.includes('/memories')) {
+        // Extract resident ID from path: residents/{id}/memories
+        const match = path.match(/^residents\/([^/]+)\/memories$/);
+        if (match) {
+          const residentId = match[1];
+          if (method === 'GET') {
+            return {
+              statusCode: 200,
+              body: this.api.listMemories(residentId, {
+                type: query.type,
+                limit: parseInt(query.limit) || 50,
+                offset: parseInt(query.offset) || 0,
+              }),
+            };
+          }
+        }
+      }
+
+      // Conversations (must come before general residents/ route)
+      if (path.startsWith('residents/') && path.includes('/conversations')) {
+        // Extract resident ID from path: residents/{id}/conversations
+        const match = path.match(/^residents\/([^/]+)\/conversations$/);
+        if (match) {
+          const residentId = match[1];
+          if (method === 'GET') {
+            return { statusCode: 200, body: this.api.listConversations(residentId) };
+          }
         }
       }
 
@@ -217,24 +246,6 @@ export class HouseServer {
         }
       }
 
-      if (path.startsWith('residents/') && path.includes('/memories')) {
-        // Extract resident ID from path: residents/{id}/memories
-        const match = path.match(/^residents\/([^/]+)\/memories$/);
-        if (match) {
-          const residentId = match[1];
-          if (method === 'GET') {
-            return {
-              statusCode: 200,
-              body: this.api.listMemories(residentId, {
-                type: query.type,
-                limit: parseInt(query.limit) || 50,
-                offset: parseInt(query.offset) || 0,
-              }),
-            };
-          }
-        }
-      }
-
       // Conversations
       if (path === 'conversations') {
         if (method === 'POST') {
@@ -246,17 +257,6 @@ export class HouseServer {
         const id = path.substring(14); // Extract ID (length of 'conversations/')
         if (method === 'GET') {
           return { statusCode: 200, body: this.api.getConversation(id) };
-        }
-      }
-
-      if (path.startsWith('residents/') && path.includes('/conversations')) {
-        // Extract resident ID from path: residents/{id}/conversations
-        const match = path.match(/^residents\/([^/]+)\/conversations$/);
-        if (match) {
-          const residentId = match[1];
-          if (method === 'GET') {
-            return { statusCode: 200, body: this.api.listConversations(residentId) };
-          }
         }
       }
     }

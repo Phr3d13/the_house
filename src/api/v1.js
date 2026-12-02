@@ -42,8 +42,6 @@ export class HouseAPI {
    * @returns {Object} Created resident
    */
   createResident(body) {
-    console.log('API createResident - body.state type:', typeof body.state, 'value:', body.state);
-    
     const resident = ResidentSchema.parse({
       id: body.id,
       name: body.name,
@@ -52,22 +50,13 @@ export class HouseAPI {
       created_at: body.created_at || new Date().toISOString(),
     });
 
-    console.log('API createResident - resident.state type:', typeof resident.state, 'value:', resident.state);
     const created = this.storage.createResident(resident);
-    console.log('API createResident - created.state type:', typeof created.state, 'value:', created.state);
 
-    try {
-      const response = ApiResponseSchema.parse({
-        success: true,
-        data: created,
-        timestamp: new Date().toISOString(),
-      });
-      console.log('API createResident - response.data.state type:', typeof response.data.state, 'value:', response.data.state);
-      return response;
-    } catch (error) {
-      console.error('API createResident - response validation error:', error);
-      throw error;
-    }
+    return ApiResponseSchema.parse({
+      success: true,
+      data: created,
+      timestamp: new Date().toISOString(),
+    });
   }
 
   /**
@@ -390,6 +379,7 @@ export class HouseAPI {
     }
 
     const conversation = this.storage.createConversation({
+      id: body.id,
       resident_id,
       room_id,
       summary,
