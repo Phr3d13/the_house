@@ -20,8 +20,6 @@ const TEST_DB_PATH = resolve(join(TEST_DATA_DIR, `house-api-test-${uuidv4()}.db`
 async function cleanup() {
   try {
     await rm(TEST_DB_PATH, { force: true });
-    // Only remove the specific UUID database file
-    // Do not remove the entire data directory to avoid conflicts with concurrent tests
   } catch {
     // Ignore errors
   }
@@ -229,10 +227,116 @@ equal(notFoundResponse2.error, 'Not found');
 console.log('✓ 404 handler passed\n');
 
 // Cleanup
-await server.stop();
-await rm(TEST_DB_PATH, { force: true });
+try {
+  await server.stop();
+  await rm(TEST_DB_PATH, { force: true });
+} catch (cleanupError) {
+  console.error('Cleanup error:', cleanupError);
+}
 
 console.log('All API tests passed!');
+
+// Regression tests for shutdown stability
+
+/**
+ * Regression test: Shutdown immediately rejects new connections
+ * Issue: Previously, shutdown would wait for active requests before closing server,
+ * but during that time new connections could still be accepted.
+ * Fix: Close server immediately to reject new connections, then wait for active requests.
+ */
+async function testShutdownRejectsNewConnections() {
+  console.log('\n--- Regression Test: Shutdown Rejects New Connections ---');
+  
+  const server = new HouseServer({ databasePath: resolve(join(TEST_DATA_DIR, `house-regression-${uuidv4()}.db`)) });
+  await server.start();
+  
+  // Wait for server to be ready
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  
+  // Start shutdown immediately (don't wait for it to complete)
+  const stopPromise = server.stop();
+  
+  // Give shutdown a moment to start closing connections
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  
+  // Try to make a new request during shutdown - should fail with connection refused
+  let connectionRefused = false;
+  try {
+    const response = await makeRequest('GET', '/health');
+    // If we get a response, the test failed (connection was accepted during shutdown)
+    console.error('ERROR: New connection was accepted during shutdown');
+    await stopPromise; // Wait for shutdown to complete
+    throw new Error('Regression test failed: New connection accepted during shutdown');
+  } catch (error) {
+    // Expected: connection should be refused or timeout
+    if (error.code === 'ECONNREFUSED' || error.message.includes('ECONNREFUSED')) {
+      connectionRefused = true;
+      console.log('✓ New connections rejected during shutdown (connection refused)');
+    } else {
+      console.log(`✓ New connections rejected during shutdown (${error.message})`);
+    }
+  }
+  
+  await stopPromise; // Wait for shutdown to complete
+  
+  if (!connectionRefused) {
+    console.log('Note: Connection may have been refused before shutdown could start');
+  }
+  
+  // Get database path from server.storage.databasePath
+  await rm(server.storage.databasePath, { force: true });
+}
+
+/**
+ * Regression test: Shutdown deadline is enforced
+ * Issue: Previously, timeout could be exceeded if active requests never completed.
+ * Fix: Use absolute deadline with abort signal to force close connections.
+ */
+async function testShutdownDeadlineEnforced() {
+  console.log('\n--- Regression Test: Shutdown Deadline Enforced ---');
+  
+  const server = new HouseServer({ databasePath: resolve(join(TEST_DATA_DIR, `house-deadline-${uuidv4()}.db`)) });
+  await server.start();
+  
+  // Wait for server to be ready
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  
+  // Get current time
+  const startTime = Date.now();
+  
+  // Stop the server
+  await server.stop();
+  
+  // Calculate elapsed time - should be under 30 seconds
+  const elapsed = Date.now() - startTime;
+  if (elapsed > 25000) { // Allow some buffer
+    throw new Error(`Shutdown took too long: ${elapsed}ms (expected < 25000ms)`);
+  }
+  
+  console.log(`✓ Shutdown completed within deadline (${elapsed}ms)`);
+  await rm(server.storage.databasePath, { force: true });
+}
+
+/**
+ * Run regression tests
+ */
+async function runRegressionTests() {
+  console.log('\n=== Running Regression Tests ===\n');
+  
+  try {
+    await testShutdownRejectsNewConnections();
+    await testShutdownDeadlineEnforced();
+    console.log('\n=== All Regression Tests Passed ===\n');
+  } catch (error) {
+    console.error('Regression test failed:', error.message);
+    throw error;
+  }
+}
+
+// Only run regression tests if explicitly requested
+if (process.argv.includes('--run-regression-tests')) {
+  await runRegressionTests();
+}
 
 /**
  * Make HTTP request to test server

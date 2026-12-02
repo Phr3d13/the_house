@@ -101,10 +101,15 @@ equal(getResident2FromServer1.success, false);
 equal(getResident2FromServer1.error, 'Resident not found');
 console.log('✓ Server 1 cannot retrieve Server 2 resident\n');
 
-// Cleanup
-await server1.stop();
-await server2.stop();
-await rm(TEST_DATA_DIR, { recursive: true, force: true });
+// Cleanup - use try/finally to ensure cleanup occurs even on failure
+try {
+  await server1.stop();
+  await server2.stop();
+  await rm(TEST_DB_PATH_1, { force: true });
+  await rm(TEST_DB_PATH_2, { force: true });
+} catch (cleanupError) {
+  console.error('Cleanup error:', cleanupError);
+}
 
 console.log('All API isolation tests passed!');
 
