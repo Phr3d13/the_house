@@ -149,9 +149,16 @@ export class HouseServer {
     // Signal to abort any new requests that exceed deadline
     this.shutdownAbortController = new AbortController();
 
-    // Immediately stop accepting new connections
-    // Close the underlying handle to reject new connections
-    this.server.closeAllConnections && this.server.closeAllConnections();
+    // First, stop accepting new connections (let existing connections complete)
+    if (this.server) {
+      await new Promise((resolve, reject) => {
+        this.server.close(() => {
+          resolve();
+        });
+      }).catch((error) => {
+        console.log(`Server close: ${error.message}`);
+      });
+    }
 
     // Wait for active requests to complete, respecting deadline
     const checkInterval = 100;
@@ -167,37 +174,13 @@ export class HouseServer {
       waited += checkInterval;
     }
 
-    // Close server connection - this will reject any new connections during drain
-    if (this.server) {
-      await new Promise((resolve, reject) => {
-        const checkDeadline = () => {
-          const remaining = this.shutdownDeadline - Date.now();
-          if (remaining <= 0) {
-            // Force close any remaining connections
-            try {
-              this.server.closeAllConnections && this.server.closeAllConnections();
-            } catch (e) {
-              // Ignore errors
-            }
-            reject(new Error('Shutdown deadline exceeded'));
-            return;
-          }
-
-          try {
-            this.server.close(() => {
-              resolve();
-            });
-          } catch (error) {
-            reject(error);
-          }
-        };
-
-        // Start checking immediately
-        checkDeadline();
-      }).catch((error) => {
-        console.log(`Server close: ${error.message}`);
-        // Continue to storage close
-      });
+    // Force close any remaining connections after deadline exceeded
+    if (this.server && this.server.closeAllConnections) {
+      try {
+        this.server.closeAllConnections();
+      } catch (e) {
+        // Ignore errors
+      }
     }
 
     // Close storage only after server is fully closed
@@ -247,6 +230,16 @@ export class HouseServer {
       return {
         statusCode: 200,
         body: this.api.health(),
+      };
+    }
+
+    // Debug endpoint for testing
+    if (pathname === '/debug/sleep' && method === 'POST') {
+      const { ms } = body || { ms: 5000 };
+      await this.api.sleep(ms);
+      return {
+        statusCode: 200,
+        body: { success: true, slept: ms },
       };
     }
 

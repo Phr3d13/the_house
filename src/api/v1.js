@@ -11,6 +11,7 @@ import {
   getCurrentTimestamp,
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
+import { setTimeout } from 'timers/promises';
 
 export class HouseAPI {
   /**
@@ -18,6 +19,12 @@ export class HouseAPI {
    */
   constructor(storage) {
     this.storage = storage;
+  }
+
+  // Debug endpoint for testing
+  async sleep(ms) {
+    await setTimeout(ms);
+    return { slept: ms };
   }
 
   // ==================== Health Check ====================
