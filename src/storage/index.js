@@ -34,6 +34,9 @@ export class DatabaseStorage {
     // Connect to database
     this.db = new sqlite.Database(this.databasePath);
 
+    // Enable foreign key enforcement
+    this.db.exec('PRAGMA foreign_keys = ON');
+
     // Ensure schema_version table exists (for initial setup or empty DB)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS schema_version (
@@ -362,6 +365,19 @@ export class DatabaseStorage {
     ).all(params);
   }
 
+  /**
+   * Delete a room
+   * @param {string} id - Room ID
+   * @returns {boolean} True if deleted, false if not found
+   */
+  deleteRoom(id) {
+    const existing = this.getRoom(id);
+    if (!existing) return false;
+
+    this.db.prepare('DELETE FROM rooms WHERE id = :id').run({ ':id': id });
+    return true;
+  }
+
   // ==================== Memory Operations ====================
 
   /**
@@ -510,5 +526,155 @@ export class DatabaseStorage {
        FROM conversations WHERE resident_id = :resident_id
        ORDER BY created_at DESC`
     ).all({ ':resident_id': resident_id });
+  }
+
+  // ==================== Room Member Operations ====================
+
+  /**
+   * Add a member to a room
+   * @param {string} room_id - Room ID
+   * @param {string} resident_id - Resident ID
+   * @param {string} role - Member role (default: 'member')
+   * @returns {Object} Created room member
+   */
+  addRoomMember(room_id, resident_id, role = 'member') {
+    this.db.prepare(
+      `INSERT INTO room_members (room_id, resident_id, role, joined_at)
+       VALUES (:room_id, :resident_id, :role, CURRENT_TIMESTAMP)`
+    ).run({
+      ':room_id': room_id,
+      ':resident_id': resident_id,
+      ':role': role,
+    });
+
+    return this.getRoomMember(room_id, resident_id);
+  }
+
+  /**
+   * Retrieve a room member
+   * @param {string} room_id - Room ID
+   * @param {string} resident_id - Resident ID
+   * @returns {Object|null} Room member or null if not found
+   */
+  getRoomMember(room_id, resident_id) {
+    const row = this.db.prepare(
+      `SELECT room_id, resident_id, role, datetime(joined_at) as joined_at
+       FROM room_members WHERE room_id = :room_id AND resident_id = :resident_id`
+    ).get({ ':room_id': room_id, ':resident_id': resident_id });
+
+    return row || null;
+  }
+
+  /**
+   * List members of a room
+   * @param {string} room_id - Room ID
+   * @returns {Object[]} Room members
+   */
+  listRoomMembers(room_id) {
+    return this.db.prepare(
+      `SELECT room_id, resident_id, role, datetime(joined_at) as joined_at
+       FROM room_members WHERE room_id = :room_id`
+    ).all({ ':room_id': room_id });
+  }
+
+  /**
+   * Remove a member from a room
+   * @param {string} room_id - Room ID
+   * @param {string} resident_id - Resident ID
+   * @returns {boolean} True if removed, false if not found
+   */
+  removeRoomMember(room_id, resident_id) {
+    const existing = this.getRoomMember(room_id, resident_id);
+    if (!existing) return false;
+
+    this.db.prepare('DELETE FROM room_members WHERE room_id = :room_id AND resident_id = :resident_id')
+      .run({ ':room_id': room_id, ':resident_id': resident_id });
+    return true;
+  }
+
+  // ==================== Conversation Message Operations ====================
+
+  /**
+   * Create a new conversation message
+   * @param {Object} message - Message data
+   * @param {string} message.id - Message ID
+   * @param {string} message.conversation_id - Conversation ID
+   * @param {string} message.role - Message role (user, assistant, system, tool)
+   * @param {string} message.content - Message content
+   * @param {Object} message.metadata - Message metadata (optional)
+   * @returns {Object} Created message
+   */
+  createConversationMessage(message) {
+    const { id, conversation_id, role, content, metadata } = message;
+
+    this.db.prepare(
+      `INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at)
+       VALUES (:id, :conversation_id, :role, :content, :metadata, CURRENT_TIMESTAMP)`
+    ).run({
+      ':id': id,
+      ':conversation_id': conversation_id,
+      ':role': role,
+      ':content': content,
+      ':metadata': metadata ? (typeof metadata === 'string' ? metadata : JSON.stringify(metadata)) : null,
+    });
+
+    return this.getConversationMessage(id);
+  }
+
+  /**
+   * Retrieve a conversation message by ID
+   * @param {string} id - Message ID
+   * @returns {Object|null} Message or null if not found
+   */
+  getConversationMessage(id) {
+    const row = this.db.prepare(
+      `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
+       FROM conversation_messages WHERE id = :id`
+    ).get({ ':id': id });
+
+    if (!row) return null;
+
+    return {
+      ...row,
+      metadata: row.metadata ? JSON.parse(row.metadata) : null,
+    };
+  }
+
+  /**
+   * List messages for a conversation
+   * @param {string} conversation_id - Conversation ID
+   * @param {Object} options - Query options
+   * @param {number} options.limit - Limit results
+   * @param {number} options.offset - Offset for pagination
+   * @returns {Object[]} Messages
+   */
+  listConversationMessages(conversation_id, options = {}) {
+    const { limit = 50, offset = 0 } = options;
+
+    return this.db.prepare(
+      `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
+       FROM conversation_messages WHERE conversation_id = :conversation_id
+       ORDER BY created_at ASC LIMIT :limit OFFSET :offset`
+    ).all({
+      ':conversation_id': conversation_id,
+      ':limit': limit,
+      ':offset': offset,
+    }).map(row => ({
+      ...row,
+      metadata: row.metadata ? JSON.parse(row.metadata) : null,
+    }));
+  }
+
+  /**
+   * Delete a conversation
+   * @param {string} id - Conversation ID
+   * @returns {boolean} True if deleted, false if not found
+   */
+  deleteConversation(id) {
+    const existing = this.getConversation(id);
+    if (!existing) return false;
+
+    this.db.prepare('DELETE FROM conversations WHERE id = :id').run({ ':id': id });
+    return true;
   }
 }

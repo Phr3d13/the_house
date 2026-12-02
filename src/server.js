@@ -23,6 +23,8 @@ export class HouseServer {
     this.api = new HouseAPI(this.storage);
     this.server = null;
     this.isRunning = false;
+    this.activeRequests = 0;
+    this.shuttingDown = false;
   }
 
   /**
@@ -45,39 +47,54 @@ export class HouseServer {
     await this.initialize();
 
     this.server = createServer(async (req, res) => {
-      // Set CORS headers
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
-      res.setHeader('Content-Type', 'application/json');
+      // Increment active request counter
+      this.activeRequests++;
 
-      // Handle preflight requests
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204);
-        res.end();
-        return;
+      // Handle request
+      try {
+        // Set CORS headers
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
+        res.setHeader('Content-Type', 'application/json');
+
+        // Handle preflight requests
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        // Parse request
+        const url = parse(req.url, true);
+        const pathname = url.pathname;
+        const method = req.method;
+        const query = url.query;
+
+        // Read request body for POST/PATCH
+        let body = null;
+        if (method === 'POST' || method === 'PATCH') {
+          body = await this.#readRequestBody(req);
+        }
+
+        // Route request
+        const response = await this.#routeRequest(method, pathname, query, body);
+
+        // Send response
+        res.writeHead(response.statusCode || 200, {
+          'Content-Type': 'application/json',
+        });
+        res.end(JSON.stringify(response.body));
+      } catch (error) {
+        console.error('Request error:', error);
+        res.writeHead(500, {
+          'Content-Type': 'application/json',
+        });
+        res.end(JSON.stringify({ error: 'Internal server error' }));
+      } finally {
+        // Decrement active request counter
+        this.activeRequests--;
       }
-
-      // Parse request
-      const url = parse(req.url, true);
-      const pathname = url.pathname;
-      const method = req.method;
-      const query = url.query;
-
-      // Read request body for POST/PATCH
-      let body = null;
-      if (method === 'POST' || method === 'PATCH') {
-        body = await this.#readRequestBody(req);
-      }
-
-      // Route request
-      const response = await this.#routeRequest(method, pathname, query, body);
-
-      // Send response
-      res.writeHead(response.statusCode || 200, {
-        'Content-Type': 'application/json',
-      });
-      res.end(JSON.stringify(response.body));
     });
 
     this.server.listen(this.port, () => {
@@ -106,11 +123,35 @@ export class HouseServer {
     }
 
     console.log('Stopping House Core server...');
-    await this.storage.close();
-    this.server.close(() => {
-      this.isRunning = false;
-      console.log('Server stopped');
+    this.shuttingDown = true;
+
+    // Stop accepting new connections first
+    await new Promise((resolve) => {
+      this.server.close(resolve);
     });
+
+    console.log('Server stopped accepting connections');
+
+    // Wait for active requests to complete (with timeout)
+    const maxWaitTime = 5000; // 5 seconds
+    const checkInterval = 100;
+    let waited = 0;
+
+    while (this.activeRequests > 0 && waited < maxWaitTime) {
+      await new Promise((resolve) => setTimeout(resolve, checkInterval));
+      waited += checkInterval;
+    }
+
+    if (this.activeRequests > 0) {
+      console.log(`Forcing shutdown with ${this.activeRequests} active request(s) remaining`);
+    }
+
+    // Close storage
+    await this.storage.close();
+
+    this.isRunning = false;
+    this.shuttingDown = false;
+    console.log('Server stopped');
   }
 
   /**

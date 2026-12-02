@@ -6,17 +6,21 @@
 import { ok, equal, deepEqual } from 'assert';
 import { createServer } from 'http';
 import { request } from 'http';
-import { resolve } from 'path';
+import { resolve, join } from 'path';
 import { rm, mkdir } from 'fs/promises';
 import { HouseServer } from '../src/server.js';
+import { v4 as uuidv4 } from 'uuid';
 
-const TEST_DB_PATH = resolve('./test/data/api-test.db');
+const TEST_DATA_DIR = resolve('./test/data/api');
+
+// Generate unique database path for each test run
+const TEST_DB_PATH = resolve(join(TEST_DATA_DIR, `house-api-test-${uuidv4()}.db`));
 
 // Clean up test database before running tests
 async function cleanup() {
   try {
     await rm(TEST_DB_PATH, { force: true });
-    await rm(resolve('./test/data'), { recursive: true, force: true });
+    // Only clean up API-specific files
   } catch {
     // Ignore errors
   }
@@ -26,7 +30,7 @@ async function cleanup() {
 console.log('Running API tests...\n');
 
 // Start server
-const server = new HouseServer({ dataDir: './test/data' });
+const server = new HouseServer({ dataDir: TEST_DATA_DIR });
 await server.start();
 
 // Wait for server to start
@@ -225,7 +229,7 @@ console.log('✓ 404 handler passed\n');
 
 // Cleanup
 await server.stop();
-await cleanup();
+await rm(TEST_DATA_DIR, { recursive: true, force: true });
 
 console.log('All API tests passed!');
 
