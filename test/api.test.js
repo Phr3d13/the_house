@@ -20,7 +20,8 @@ const TEST_DB_PATH = resolve(join(TEST_DATA_DIR, `house-api-test-${uuidv4()}.db`
 async function cleanup() {
   try {
     await rm(TEST_DB_PATH, { force: true });
-    // Only clean up API-specific files
+    // Only remove the specific UUID database file
+    // Do not remove the entire data directory to avoid conflicts with concurrent tests
   } catch {
     // Ignore errors
   }
@@ -29,8 +30,8 @@ async function cleanup() {
 // Test suite
 console.log('Running API tests...\n');
 
-// Start server
-const server = new HouseServer({ dataDir: TEST_DATA_DIR });
+// Start server with UUID-specific database path
+const server = new HouseServer({ databasePath: TEST_DB_PATH });
 await server.start();
 
 // Wait for server to start
@@ -229,7 +230,7 @@ console.log('✓ 404 handler passed\n');
 
 // Cleanup
 await server.stop();
-await rm(TEST_DATA_DIR, { recursive: true, force: true });
+await rm(TEST_DB_PATH, { force: true });
 
 console.log('All API tests passed!');
 

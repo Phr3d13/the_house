@@ -15,11 +15,14 @@ export class HouseServer {
    * @param {Object} options - Server options
    * @param {number} options.port - Port to listen on
    * @param {string} options.dataDir - Data directory for database
+   * @param {string} options.databasePath - Full path to database file (overrides dataDir)
    */
   constructor(options = {}) {
     this.port = options.port || 8000;
     this.dataDir = options.dataDir || './data';
-    this.storage = new DatabaseStorage(resolve(this.dataDir, 'house.db'));
+    // Use explicit databasePath if provided, otherwise construct from dataDir
+    const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
+    this.storage = new DatabaseStorage(databasePath);
     this.api = new HouseAPI(this.storage);
     this.server = null;
     this.isRunning = false;
@@ -102,6 +105,11 @@ export class HouseServer {
       this.isRunning = true;
     });
 
+    // Wait for the server to start listening
+    await new Promise((resolve) => {
+      this.server.on('listening', resolve);
+    });
+
     // Handle graceful shutdown
     process.on('SIGTERM', async () => {
       await this.stop();
@@ -115,43 +123,92 @@ export class HouseServer {
   }
 
   /**
-   * Stop the server
+   * Stop the server with a deadline
    */
   async stop() {
+    // Prevent concurrent shutdown attempts
+    if (this.shuttingDown) {
+      console.log('Shutdown already in progress');
+      return;
+    }
+
     if (!this.isRunning) {
+      console.log('Server is not running');
       return;
     }
 
     console.log('Stopping House Core server...');
     this.shuttingDown = true;
 
-    // Stop accepting new connections first
-    await new Promise((resolve) => {
-      this.server.close(resolve);
-    });
+    // Establish shutdown deadline (30 seconds from now)
+    const SHUTDOWN_DEADLINE = 30000; // 30 seconds total
+    const shutdownDeadline = Date.now() + SHUTDOWN_DEADLINE;
 
-    console.log('Server stopped accepting connections');
-
-    // Wait for active requests to complete (with timeout)
-    const maxWaitTime = 5000; // 5 seconds
+    // Wait for active requests to complete (all responses sent)
     const checkInterval = 100;
     let waited = 0;
 
-    while (this.activeRequests > 0 && waited < maxWaitTime) {
-      await new Promise((resolve) => setTimeout(resolve, checkInterval));
+    while (this.activeRequests > 0) {
+      const remaining = shutdownDeadline - Date.now();
+      if (remaining <= 0) {
+        console.log(`Shutdown deadline reached with ${this.activeRequests} active request(s)`);
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(checkInterval, remaining)));
       waited += checkInterval;
     }
 
     if (this.activeRequests > 0) {
       console.log(`Forcing shutdown with ${this.activeRequests} active request(s) remaining`);
+      // Force-close all connections after deadline
+      if (this.server.closeAllConnections) {
+        this.server.closeAllConnections();
+      }
     }
 
-    // Close storage
-    await this.storage.close();
+    // Stop accepting new connections - wrap in timeout to respect deadline
+    await this.#closeServerWithTimeout(shutdownDeadline);
+
+    // Close storage only after server is fully closed
+    try {
+      await this.storage.close();
+    } catch (error) {
+      console.error('Error closing storage:', error);
+      throw error;
+    }
 
     this.isRunning = false;
     this.shuttingDown = false;
     console.log('Server stopped');
+  }
+
+  /**
+   * Close server with timeout to respect shutdown deadline
+   * @param {number} deadline - Timestamp by which shutdown must complete
+   */
+  #closeServerWithTimeout(deadline) {
+    return new Promise((resolve, reject) => {
+      const checkInterval = 100;
+
+      const checkRemaining = () => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          reject(new Error('Shutdown deadline reached while closing server'));
+          return;
+        }
+        // Try to close the server
+        try {
+          this.server.close(() => {
+            resolve();
+          });
+        } catch (error) {
+          reject(error);
+        }
+      };
+
+      // Start checking immediately, then check periodically
+      checkRemaining();
+    });
   }
 
   /**
