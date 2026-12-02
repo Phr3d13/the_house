@@ -1,0 +1,277 @@
+/**
+ * House Core Server
+ * REST API server for resident identity and persistence
+ */
+
+import { createServer } from 'http';
+import { parse } from 'url';
+import { resolve } from 'path';
+import { readFile } from 'fs/promises';
+import { DatabaseStorage } from './storage/index.js';
+import { HouseAPI } from './api/v1.js';
+
+export class HouseServer {
+  /**
+   * @param {Object} options - Server options
+   * @param {number} options.port - Port to listen on
+   * @param {string} options.dataDir - Data directory for database
+   */
+  constructor(options = {}) {
+    this.port = options.port || 8000;
+    this.dataDir = options.dataDir || './data';
+    this.storage = new DatabaseStorage(resolve(this.dataDir, 'house.db'));
+    this.api = new HouseAPI(this.storage);
+    this.server = null;
+    this.isRunning = false;
+  }
+
+  /**
+   * Initialize the server
+   */
+  async initialize() {
+    await this.storage.initialize();
+    console.log(`House Core server initialized with data directory: ${this.dataDir}`);
+  }
+
+  /**
+   * Start the server
+   */
+  async start() {
+    if (this.isRunning) {
+      console.log('Server is already running');
+      return;
+    }
+
+    await this.initialize();
+
+    this.server = createServer(async (req, res) => {
+      // Set CORS headers
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
+      res.setHeader('Content-Type', 'application/json');
+
+      // Handle preflight requests
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      // Parse request
+      const url = parse(req.url, true);
+      const pathname = url.pathname;
+      const method = req.method;
+      const query = url.query;
+
+      // Read request body for POST/PATCH
+      let body = null;
+      if (method === 'POST' || method === 'PATCH') {
+        body = await this.#readRequestBody(req);
+      }
+
+      // Route request
+      const response = await this.#routeRequest(method, pathname, query, body);
+
+      // Send response
+      res.writeHead(response.statusCode || 200, {
+        'Content-Type': 'application/json',
+      });
+      res.end(JSON.stringify(response.body));
+    });
+
+    this.server.listen(this.port, () => {
+      console.log(`House Core server listening on port ${this.port}`);
+      this.isRunning = true;
+    });
+
+    // Handle graceful shutdown
+    process.on('SIGTERM', async () => {
+      await this.stop();
+      process.exit(0);
+    });
+
+    process.on('SIGINT', async () => {
+      await this.stop();
+      process.exit(0);
+    });
+  }
+
+  /**
+   * Stop the server
+   */
+  async stop() {
+    if (!this.isRunning) {
+      return;
+    }
+
+    console.log('Stopping House Core server...');
+    await this.storage.close();
+    this.server.close(() => {
+      this.isRunning = false;
+      console.log('Server stopped');
+    });
+  }
+
+  /**
+   * Read request body
+   */
+  async #readRequestBody(req) {
+    return new Promise((resolve, reject) => {
+      let body = '';
+
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+
+      req.on('end', () => {
+        try {
+          resolve(body ? JSON.parse(body) : null);
+        } catch (error) {
+          reject(error);
+        }
+      });
+
+      req.on('error', reject);
+    });
+  }
+
+  /**
+   * Route request to appropriate handler
+   */
+  async #routeRequest(method, pathname, query, body) {
+    console.log('#routeRequest - method:', method, 'pathname:', pathname);
+    // Health check
+    if (pathname === '/health' && method === 'GET') {
+      return {
+        statusCode: 200,
+        body: this.api.health(),
+      };
+    }
+
+    // API v1 routes
+    if (pathname.startsWith('/api/v1/')) {
+      const path = pathname.substring(8); // Remove '/api/v1/' (8 chars)
+      console.log('#routeRequest - path:', path);
+
+      // Residents
+      if (path === 'residents') {
+        if (method === 'POST') {
+          return { statusCode: 201, body: this.api.createResident(body) };
+        }
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.listResidents(query) };
+        }
+      }
+
+      if (path.startsWith('residents/')) {
+        // Check for deactivate endpoint first (must be before ID extraction)
+        if (path.endsWith('/deactivate') && method === 'POST') {
+          const id = path.substring(10, path.length - 11); // Extract ID, excluding '/deactivate'
+          return { statusCode: 200, body: this.api.deactivateResident(id, body) };
+        }
+
+        const id = path.substring(10); // Extract ID (length of 'residents/')
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.getResident(id) };
+        }
+        if (method === 'PATCH') {
+          return { statusCode: 200, body: this.api.updateResident(id, body) };
+        }
+        if (method === 'DELETE') {
+          return { statusCode: 200, body: this.api.deleteResident(id) };
+        }
+      }
+
+      // Rooms
+      if (path === 'rooms') {
+        if (method === 'POST') {
+          return { statusCode: 201, body: this.api.createRoom(body) };
+        }
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.listRooms(query.type || null) };
+        }
+      }
+
+      if (path.startsWith('rooms/')) {
+        const id = path.substring(6); // Extract ID (length of 'rooms/')
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.getRoom(id) };
+        }
+      }
+
+      // Memories
+      if (path === 'memories') {
+        if (method === 'POST') {
+          return { statusCode: 201, body: this.api.createMemory(body) };
+        }
+      }
+
+      if (path.startsWith('memories/')) {
+        const id = path.substring(9); // Extract ID (length of 'memories/')
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.getMemory(id) };
+        }
+        if (method === 'DELETE') {
+          return { statusCode: 200, body: this.api.deleteMemory(id) };
+        }
+      }
+
+      if (path.startsWith('residents/') && path.includes('/memories')) {
+        // Extract resident ID from path: residents/{id}/memories
+        const match = path.match(/^residents\/([^/]+)\/memories$/);
+        if (match) {
+          const residentId = match[1];
+          if (method === 'GET') {
+            return {
+              statusCode: 200,
+              body: this.api.listMemories(residentId, {
+                type: query.type,
+                limit: parseInt(query.limit) || 50,
+                offset: parseInt(query.offset) || 0,
+              }),
+            };
+          }
+        }
+      }
+
+      // Conversations
+      if (path === 'conversations') {
+        if (method === 'POST') {
+          return { statusCode: 201, body: this.api.createConversation(body) };
+        }
+      }
+
+      if (path.startsWith('conversations/')) {
+        const id = path.substring(14); // Extract ID (length of 'conversations/')
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.getConversation(id) };
+        }
+      }
+
+      if (path.startsWith('residents/') && path.includes('/conversations')) {
+        // Extract resident ID from path: residents/{id}/conversations
+        const match = path.match(/^residents\/([^/]+)\/conversations$/);
+        if (match) {
+          const residentId = match[1];
+          if (method === 'GET') {
+            return { statusCode: 200, body: this.api.listConversations(residentId) };
+          }
+        }
+      }
+    }
+
+    // Default: 404 Not Found
+    return {
+      statusCode: 404,
+      body: {
+        success: false,
+        error: 'Not found',
+        timestamp: new Date().toISOString(),
+      },
+    };
+  }
+}
+
+// Create and export a singleton server instance
+export const houseServer = new HouseServer();

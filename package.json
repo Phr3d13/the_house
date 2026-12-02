@@ -1,0 +1,27 @@
+{
+  "name": "the-house",
+  "version": "0.1.0",
+  "description": "A local-first, self-hosted environment for independent AI residents",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/**/*.test.js",
+    "test:watch": "node --test --watch test/**/*.test.js"
+  },
+  "dependencies": {
+    "uuid": "^11.0.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.0"
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "persistent",
+    "local-first"
+  ],
+  "license": "AGPL-3.0-or-later"
+}

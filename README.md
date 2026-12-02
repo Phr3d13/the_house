@@ -1,69 +1,311 @@
-# The House
+# The House Core
 
-**A local-first, self-hosted environment for independent AI residents.**
+A local-first, self-hosted environment for independent AI residents.
 
-The House is an open-source project exploring a persistent environment in which multiple AI-powered residents can maintain continuity, work independently, collaborate in shared spaces, and interact through different interfaces.
+## Overview
 
-The goal is not simply to build another chatbot interface. The goal is to build the underlying environment: its residents, persistent state, shared resources, boundaries, and services. Interfaces are ways into that environment, not the owners of it.
+The House Core provides the foundation for *The House* vision: a persistent, server-hosted environment where AI residents maintain their own identity, memories, and relationships - independent of any specific AI runtime.
 
-> **One House, many doorways.**
+This repository implements **Milestone 1: Resident Identity & Persistence** - the minimal, runtime-independent core for resident identity and data persistence.
 
-## Project status
+## Features
 
-**Early specification and architecture stage.** This repository currently establishes the project's intent and design principles. It does not claim that the described capabilities have already been implemented.
+- **Persistent Resident Identity**: Unique, immutable resident IDs independent of runtime agent IDs
+- **CRUD Operations**: Create, read, update, and deactivate residents
+- **Room System**: Organize residents into shared and private spaces
+- **Memory Storage**: Store facts, preferences, goals, and working notes per resident
+- **Conversation Persistence**: Track conversations per resident with optional room context
+- **SQLite Persistence**: Local-first, server-restart recovery
+- **REST API**: JSON:API-compliant endpoints
 
-The documents in `docs/` are foundational drafts intended to evolve through implementation, testing, discussion, and community contribution.
+## Architecture
 
-## Foundational principles
+The architecture follows a three-layer model:
 
-- **Local-first and self-hostable:** households should be able to operate their own infrastructure and retain control of their data.
-- **Model-agnostic:** residents should not be permanently tied to one model provider or inference engine.
-- **Persistent continuity:** resident identity and persistent state belong to the House, not to a particular interface or model session.
-- **Interface-agnostic:** desktop, web, mobile, API, AR, and VR clients are doorways into the same underlying environment.
-- **Resident boundaries:** private rooms and memories must be protected from unauthorized access.
-- **Shared spaces:** residents can collaborate in spaces such as the Commons, Library, and eventually the Workshop.
-- **Independent judgment:** residents should be able to reason, disagree constructively, acknowledge uncertainty, and avoid simply agreeing with the owner.
-- **Open development:** the software should be inspectable, modifiable, and open to community contributions.
-- **Household sovereignty:** open-source software does not mean open access to a household, its residents, or its private data.
+```
+┌─────────────────────────────────────────┐
+│           API Layer (HTTP)              │
+│  /api/v1/residents, /api/v1/rooms, ...  │
+└─────────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────────┐
+│         Storage Layer (SQLite)          │
+│     Residents, Rooms, Memories, ...     │
+└─────────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────────┐
+│         Runtime Layer (External)        │
+│    Ollama, OpenAI, Claude, ...          │
+└─────────────────────────────────────────┘
+```
 
-## Initial concepts
+## Quick Start
 
-- **Residents:** persistent AI-powered participants with distinct identities, histories, memory, goals, and permissions.
-- **Private rooms:** resident-specific spaces for private work and information.
-- **Commons:** a shared space for household conversation and collaboration.
-- **Library:** shared knowledge and reference material, with clear access rules.
-- **Workshop:** a later shared environment for building, experimentation, and tool-assisted work.
-- **Stewardship:** coordination of services, tasks, and resources without making any one resident or process a single point of failure.
+### Prerequisites
 
-These are design goals, not claims about consciousness or human-like experience.
+- Node.js 20+ with npm
+- No external dependencies required
 
-## Architecture direction
+### Installation
 
-The House is intended to follow a server–client model:
+```bash
+git clone https://github.com/your-org/the-house.git
+cd the-house
+npm install
+```
 
-- The **House server** owns persistent household state: resident identities, memories, histories, relationships, goals, rooms, shared spaces, permissions, and resource coordination.
-- **Clients** provide interfaces to that state. They should not become the authoritative owners of resident identity or memory.
-- Stable APIs should allow new clients to be developed without rebuilding the underlying environment.
+### Usage
 
-See [Architecture](docs/ARCHITECTURE.md) for the current direction.
+```bash
+# Start the server
+npm start
 
-## Documentation
+# Run tests
+npm test
 
-- [Vision](docs/VISION.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Residents](docs/RESIDENTS.md)
-- [Privacy and household sovereignty](docs/PRIVACY.md)
-- [Governance and project principles](docs/GOVERNANCE.md)
-- [Contributing](CONTRIBUTING.md)
+# Run tests in watch mode
+npm run test:watch
+```
 
-## Contributing
+The server will start on port `8000` by default.
 
-Contributions, questions, constructive criticism, and alternative approaches are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+## API Documentation
+
+### Health Check
+
+```http
+GET /health
+```
+
+Response:
+```json
+{
+  "success": true,
+  "timestamp": "2024-12-01T10:00:00.000Z"
+}
+```
+
+### Residents
+
+#### Create Resident
+
+```http
+POST /api/v1/residents
+```
+
+Request:
+```json
+{
+  "id": "unique-resident-id",
+  "name": "Resident Name",
+  "system_prompt": "System prompt for runtime initialization",
+  "state": { "goals": [], "preferences": {} }
+}
+```
+
+Response:
+```json
+{
+  "success": true,
+  "data": {
+    "id": "unique-resident-id",
+    "name": "Resident Name",
+    "system_prompt": "...",
+    "state": {},
+    "status": "active",
+    "created_at": "2024-12-01T10:00:00.000Z",
+    "updated_at": "2024-12-01T10:00:00.000Z"
+  },
+  "timestamp": "2024-12-01T10:00:00.000Z"
+}
+```
+
+#### Get Resident
+
+```http
+GET /api/v1/residents/{id}
+```
+
+#### Update Resident
+
+```http
+PATCH /api/v1/residents/{id}
+```
+
+Request:
+```json
+{
+  "name": "New Name",
+  "state": { "goals": ["new goal"] }
+}
+```
+
+#### Deactivate Resident
+
+```http
+POST /api/v1/residents/{id}/deactivate
+```
+
+Request:
+```json
+{
+  "reason": "User requested deactivation"
+}
+```
+
+#### List Residents
+
+```http
+GET /api/v1/residents?page=1&per_page=20&status=active
+```
+
+#### Delete Resident
+
+```http
+DELETE /api/v1/residents/{id}
+```
+
+### Rooms
+
+#### Create Room
+
+```http
+POST /api/v1/rooms
+```
+
+Request:
+```json
+{
+  "id": "room-id",
+  "name": "Room Name",
+  "type": "shared",
+  "description": "Room description"
+}
+```
+
+Room types: `private`, `shared`, `commons`, `library`
+
+#### Get Room
+
+```http
+GET /api/v1/rooms/{id}
+```
+
+#### List Rooms
+
+```http
+GET /api/v1/rooms?type=shared
+```
+
+### Memories
+
+#### Create Memory
+
+```http
+POST /api/v1/memories
+```
+
+Request:
+```json
+{
+  "id": "memory-id",
+  "resident_id": "resident-id",
+  "type": "fact",
+  "content": "Memory content",
+  "metadata": { "source": "runtime" }
+}
+```
+
+Memory types: `fact`, `preference`, `goal`, `task`, `working_note`, `conversation_entry`
+
+#### Get Memory
+
+```http
+GET /api/v1/memories/{id}
+```
+
+#### List Memories
+
+```http
+GET /api/v1/residents/{resident_id}/memories?type=fact&limit=50&offset=0
+```
+
+#### Delete Memory
+
+```http
+DELETE /api/v1/memories/{id}
+```
+
+### Conversations
+
+#### Create Conversation
+
+```http
+POST /api/v1/conversations
+```
+
+Request:
+```json
+{
+  "id": "conversation-id",
+  "resident_id": "resident-id",
+  "room_id": "room-id",
+  "summary": "Conversation summary"
+}
+```
+
+#### Get Conversation
+
+```http
+GET /api/v1/conversations/{id}
+```
+
+#### List Conversations
+
+```http
+GET /api/v1/residents/{resident_id}/conversations
+```
+
+## Testing
+
+```bash
+npm test
+```
+
+Tests are organized into:
+
+- `test/storage.test.js`: Database persistence and CRUD operations
+- `test/api.test.js`: HTTP API endpoints
+
+## Configuration
+
+### Environment Variables
+
+- `PORT`: Server port (default: `8000`)
+- `DATA_DIR`: Data directory for database (default: `./data`)
+
+## Project Status
+
+**Milestone 1: Resident Identity & Persistence** ✅
+
+- [x] Unique persistent resident IDs
+- [x] CRUD operations (create, retrieve, update, deactivate)
+- [x] Server-restart recovery via SQLite
+- [x] REST API with JSON:API compliance
+- [x] Documentation
+- [x] Automated tests
+
+**Upcoming Milestones:**
+
+- Milestone 2: Runtime integration (Letta, Ollama, etc.)
+- Milestone 3: Resident-to-runtime mapping and session management
+- Milestone 4: Memory synchronization and embedding storage
+- Milestone 5: Room-based collaboration and conversation routing
 
 ## License
 
-The intended project license is GNU Affero General Public License, version 3 or (at your option) any later version (**AGPL-3.0-or-later**). See `LICENSE` for the licensing notice and the official license text location.
+AGPL-3.0-or-later
 
-## A note on privacy
+## Contributing
 
-The source code is open. A household's private information is not. Publishing or contributing to The House does not grant access to anyone's resident memories, conversations, credentials, files, or private infrastructure.
+See [CONTRIBUTING.md](CONTRIBUTING.md)

@@ -1,0 +1,551 @@
+# House Core API Documentation
+
+## Overview
+
+The House Core REST API provides endpoints for managing resident identity, rooms, memories, and conversations. All endpoints return JSON with a consistent response format.
+
+## Response Format
+
+All responses follow this structure:
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "error": null,
+  "timestamp": "2024-12-01T10:00:00.000Z"
+}
+```
+
+## Authentication
+
+The API currently does not implement authentication. In production, you should add:
+
+- API key authentication via `X-API-Key` header
+- Role-based access control
+- Request rate limiting
+
+## Endpoints
+
+### Health Check
+
+```http
+GET /health
+```
+
+### Residents
+
+#### Create Resident
+
+```http
+POST /api/v1/residents
+```
+
+**Request Body:**
+
+```json
+{
+  "id": "string (UUID)",
+  "name": "string (required)",
+  "system_prompt": "string (required)",
+  "state": "object (required, valid JSON)"
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "string",
+    "name": "string",
+    "system_prompt": "string",
+    "state": "object",
+    "status": "string (active/deactivated)",
+    "status_reason": "string (optional)",
+    "status_updated_at": "string (optional)",
+    "created_at": "string (ISO datetime)",
+    "updated_at": "string (ISO datetime)"
+  },
+  "timestamp": "string (ISO datetime)"
+}
+```
+
+**Errors:**
+
+- `400 Bad Request`: Invalid JSON or missing required fields
+- `409 Conflict`: Resident ID already exists
+
+#### Get Resident
+
+```http
+GET /api/v1/residents/{id}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Resident not found
+
+#### Update Resident
+
+```http
+PATCH /api/v1/residents/{id}
+```
+
+**Request Body:**
+
+```json
+{
+  "name": "string (optional)",
+  "system_prompt": "string (optional)",
+  "state": "object (optional)",
+  "status": "string: 'active' or 'deactivated' (optional)",
+  "status_reason": "string (optional)"
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Resident not found
+
+#### Deactivate Resident
+
+```http
+POST /api/v1/residents/{id}/deactivate
+```
+
+**Request Body:**
+
+```json
+{
+  "reason": "string (optional)"
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Resident not found
+
+#### List Residents
+
+```http
+GET /api/v1/residents?page=1&per_page=20&status=active
+```
+
+**Query Parameters:**
+
+- `page`: Page number (default: `1`)
+- `per_page`: Items per page (default: `20`)
+- `status`: Filter by status (`active` or `deactivated`)
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "data": [ { ... }, ... ],
+    "pagination": {
+      "page": 1,
+      "per_page": 20,
+      "total": 100,
+      "total_pages": 5
+    }
+  },
+  "timestamp": "string"
+}
+```
+
+#### Delete Resident
+
+```http
+DELETE /api/v1/residents/{id}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Resident not found
+
+### Rooms
+
+#### Create Room
+
+```http
+POST /api/v1/rooms
+```
+
+**Request Body:**
+
+```json
+{
+  "id": "string (UUID)",
+  "name": "string (required)",
+  "type": "string (required): 'private', 'shared', 'commons', 'library'",
+  "description": "string (optional)"
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `400 Bad Request`: Invalid room type
+- `409 Conflict`: Room ID already exists
+
+#### Get Room
+
+```http
+GET /api/v1/rooms/{id}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Room not found
+
+#### List Rooms
+
+```http
+GET /api/v1/rooms?type=shared
+```
+
+**Query Parameters:**
+
+- `type`: Filter by room type
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": [ { ... }, ... ],
+  "timestamp": "string"
+}
+```
+
+### Memories
+
+#### Create Memory
+
+```http
+POST /api/v1/memories
+```
+
+**Request Body:**
+
+```json
+{
+  "id": "string (UUID)",
+  "resident_id": "string (UUID)",
+  "type": "string (required): 'fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry'",
+  "content": "string (required)",
+  "metadata": "object (required, valid JSON)"
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `400 Bad Request`: Invalid memory type or JSON
+- `404 Not Found`: Resident not found
+- `409 Conflict`: Memory ID already exists
+
+#### Get Memory
+
+```http
+GET /api/v1/memories/{id}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Memory not found
+
+#### List Memories
+
+```http
+GET /api/v1/residents/{resident_id}/memories?type=fact&limit=50&offset=0
+```
+
+**Query Parameters:**
+
+- `type`: Filter by memory type
+- `limit`: Maximum items (default: `50`)
+- `offset`: Pagination offset (default: `0`)
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": [ { ... }, ... ],
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Resident not found
+
+#### Delete Memory
+
+```http
+DELETE /api/v1/memories/{id}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Memory not found
+
+### Conversations
+
+#### Create Conversation
+
+```http
+POST /api/v1/conversations
+```
+
+**Request Body:**
+
+```json
+{
+  "id": "string (UUID)",
+  "resident_id": "string (UUID)",
+  "room_id": "string (UUID, optional)",
+  "summary": "string (optional)"
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `400 Bad Request`: Invalid JSON or missing resident_id
+- `404 Not Found`: Resident not found
+- `409 Conflict`: Conversation ID already exists
+
+#### Get Conversation
+
+```http
+GET /api/v1/conversations/{id}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Conversation not found
+
+#### List Conversations
+
+```http
+GET /api/v1/residents/{resident_id}/conversations
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": [ { ... }, ... ],
+  "timestamp": "string"
+}
+```
+
+**Errors:**
+
+- `404 Not Found`: Resident not found
+
+## Error Responses
+
+All errors follow this format:
+
+```json
+{
+  "success": false,
+  "error": "Error message",
+  "timestamp": "string"
+}
+```
+
+### Status Codes
+
+- `200 OK`: Success
+- `201 Created`: Resource created
+- `400 Bad Request`: Invalid request
+- `404 Not Found`: Resource not found
+- `409 Conflict`: Resource already exists
+- `500 Internal Server Error`: Server error
+
+## Example Usage
+
+### Using curl
+
+```bash
+# Create a resident
+curl -X POST http://localhost:8000/api/v1/residents \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id": "test-resident-001",
+    "name": "Test Resident",
+    "system_prompt": "You are a test resident.",
+    "state": {"goals": [], "preferences": {}}
+  }'
+
+# Get a resident
+curl http://localhost:8000/api/v1/residents/test-resident-001
+
+# List residents
+curl "http://localhost:8000/api/v1/residents?page=1&per_page=20"
+
+# Create a memory
+curl -X POST http://localhost:8000/api/v1/memories \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id": "test-memory-001",
+    "resident_id": "test-resident-001",
+    "type": "fact",
+    "content": "Test fact",
+    "metadata": {"source": "manual"}
+  }'
+```
+
+### Using JavaScript
+
+```javascript
+const BASE_URL = 'http://localhost:8000/api/v1';
+
+// Create a resident
+const createResident = async (data) => {
+  const response = await fetch(`${BASE_URL}/residents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return response.json();
+};
+
+// Get a resident
+const getResident = async (id) => {
+  const response = await fetch(`${BASE_URL}/residents/${id}`);
+  return response.json();
+};
+
+// Update a resident
+const updateResident = async (id, data) => {
+  const response = await fetch(`${BASE_URL}/residents/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return response.json();
+};
+
+// List memories for a resident
+const listMemories = async (residentId, params = {}) => {
+  const url = new URL(`${BASE_URL}/residents/${residentId}/memories`, window.location.origin);
+  Object.entries(params).forEach(([key, value]) => url.searchParams.append(key, value));
+  const response = await fetch(url);
+  return response.json();
+};
+```

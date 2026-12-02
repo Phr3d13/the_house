@@ -1,40 +1,25 @@
-# Secrets and local configuration
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-secrets/
-credentials/
-
-# Local runtime data
-data/
-storage/
-database/
-*.sqlite
-*.sqlite3
-*.db
-logs/
-*.log
-transcripts/
-memories/
-backups/
-
 # Dependencies
 node_modules/
-vendor/
 
-# Build outputs
-dist/
-build/
-out/
-coverage/
+# Data directory
+data/
+test/data/
 
-# Editor and OS files
-.DS_Store
-Thumbs.db
+# Logs
+*.log
+npm-debug.log*
+
+# IDE
 .idea/
 .vscode/
 *.swp
 *.swo
-*~
+
+# Build artifacts
+dist/
+build/
+
+# Environment variables
+.env
+.env.local
+.env.*.local

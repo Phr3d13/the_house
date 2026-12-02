@@ -1,0 +1,111 @@
+/**
+ * SQLite Schema for House Core
+ * Defines the database structure for resident identity and persistence
+ */
+
+export const SCHEMA_VERSION = '1.0.0';
+
+export const DATABASE_MIGRATIONS = [
+  {
+    version: '1.0.0',
+    up: `
+      -- Create residents table
+      CREATE TABLE IF NOT EXISTS residents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        system_prompt TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(json_valid(state)),
+        status TEXT DEFAULT 'active' CHECK(status IN ('active', 'deactivated')),
+        status_reason TEXT,
+        status_updated_at TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      -- Create rooms table
+      CREATE TABLE IF NOT EXISTS rooms (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        type TEXT NOT NULL CHECK(type IN ('private', 'shared', 'commons', 'library')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      -- Create room_members table
+      CREATE TABLE IF NOT EXISTS room_members (
+        room_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT DEFAULT 'member' CHECK(role IN ('member', 'admin')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, resident_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+
+      -- Create memories table
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY,
+        resident_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry')),
+        content TEXT NOT NULL,
+        metadata TEXT NOT NULL CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+
+      -- Create conversations table
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY,
+        resident_id TEXT NOT NULL,
+        room_id TEXT,
+        summary TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE SET NULL
+      );
+
+      -- Create conversation_messages table
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system', 'tool')),
+        content TEXT NOT NULL,
+        metadata TEXT CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+
+      -- Create indexes for performance
+      CREATE INDEX IF NOT EXISTS idx_memories_resident_id ON memories(resident_id);
+      CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(type);
+      CREATE INDEX IF NOT EXISTS idx_conversations_resident_id ON conversations(resident_id);
+      CREATE INDEX IF NOT EXISTS idx_room_members_resident_id ON room_members(resident_id);
+      CREATE INDEX IF NOT EXISTS idx_room_members_room_id ON room_members(room_id);
+
+      -- Create version tracking table
+      CREATE TABLE IF NOT EXISTS schema_version (
+        version TEXT PRIMARY KEY,
+        applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_messages;
+      DROP TABLE IF EXISTS conversations;
+      DROP TABLE IF EXISTS memories;
+      DROP TABLE IF EXISTS room_members;
+      DROP TABLE IF EXISTS rooms;
+      DROP TABLE IF EXISTS residents;
+      DROP TABLE IF EXISTS schema_version;
+    `,
+  },
+];
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.0.0',
+    },
+  },
+];
