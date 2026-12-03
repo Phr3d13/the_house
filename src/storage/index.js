@@ -6,7 +6,13 @@
 import sqlite from 'node:sqlite';
 import path from 'path';
 import fs from 'fs/promises';
+import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
+
+// Helper function to create UUIDs
+function createId() {
+  return uuidv7();
+}
 
 export class DatabaseStorage {
   /**
@@ -534,17 +540,20 @@ export class DatabaseStorage {
   createConversation(conversation) {
     const { id, resident_id, room_id, summary } = conversation;
 
+    // Generate ID if not provided
+    const conversationId = id || createId();
+
     this.db.prepare(
       `INSERT INTO conversations (id, resident_id, room_id, summary, created_at)
        VALUES (:id, :resident_id, :room_id, :summary, CURRENT_TIMESTAMP)`
     ).run({
-      ':id': id,
+      ':id': conversationId,
       ':resident_id': resident_id,
       ':room_id': room_id || null,
       ':summary': summary || null,
     });
 
-    return this.getConversation(id);
+    return this.getConversation(conversationId);
   }
 
   /**
@@ -653,18 +662,21 @@ export class DatabaseStorage {
   createConversationMessage(message) {
     const { id, conversation_id, role, content, metadata } = message;
 
+    // Generate ID if not provided
+    const messageId = id || createId();
+
     this.db.prepare(
       `INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at)
        VALUES (:id, :conversation_id, :role, :content, :metadata, CURRENT_TIMESTAMP)`
     ).run({
-      ':id': id,
+      ':id': messageId,
       ':conversation_id': conversation_id,
       ':role': role,
       ':content': content,
       ':metadata': metadata ? (typeof metadata === 'string' ? metadata : JSON.stringify(metadata)) : null,
     });
 
-    return this.getConversationMessage(id);
+    return this.getConversationMessage(messageId);
   }
 
   /**

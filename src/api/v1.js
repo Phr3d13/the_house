@@ -9,6 +9,10 @@ import {
   MemorySchema,
   ApiResponseSchema,
   getCurrentTimestamp,
+  createResident,
+  createRoom,
+  createMemory,
+  createId,
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
 
@@ -42,8 +46,8 @@ export class HouseAPI {
    * @returns {Object} Created resident
    */
   createResident(body) {
-    const resident = ResidentSchema.parse({
-      id: body.id,
+    // Use helper function to ensure ID is generated
+    const resident = createResident({
       name: body.name,
       system_prompt: body.system_prompt,
       state: body.state,
@@ -192,13 +196,10 @@ export class HouseAPI {
    * @returns {Object} Created room
    */
   createRoom(body) {
-    const room = RoomSchema.parse({
-      id: body.id,
+    const room = createRoom({
       name: body.name,
       type: body.type,
       description: body.description,
-      created_at: getCurrentTimestamp(),
-      updated_at: getCurrentTimestamp(),
     });
 
     const created = this.storage.createRoom(room);
@@ -259,13 +260,11 @@ export class HouseAPI {
    * @returns {Object} Created memory
    */
   createMemory(body) {
-    const memory = MemorySchema.parse({
-      id: body.id,
+    const memory = createMemory({
       resident_id: body.resident_id,
       type: body.type,
       content: body.content,
       metadata: typeof body.metadata === 'string' ? body.metadata : JSON.stringify(body.metadata),
-      created_at: getCurrentTimestamp(),
     });
 
     const created = this.storage.createMemory(memory);
@@ -366,7 +365,7 @@ export class HouseAPI {
    * @returns {Object} Created conversation
    */
   createConversation(body) {
-    const { resident_id, room_id, summary } = body;
+    const { resident_id, room_id, summary, id } = body;
 
     // Check if resident exists
     const resident = this.storage.getResident(resident_id);
@@ -378,8 +377,11 @@ export class HouseAPI {
       });
     }
 
+    // Generate ID if not provided
+    const conversationId = id || createId();
+
     const conversation = this.storage.createConversation({
-      id: body.id,
+      id: conversationId,
       resident_id,
       room_id,
       summary,
@@ -531,6 +533,64 @@ export class HouseAPI {
     });
   }
 
+  // ==================== Conversation Messages API ====================
+
+  /**
+   * Add a message to a conversation
+   * POST /api/v1/conversations/{conversation_id}/messages
+   * @param {string} conversation_id - Conversation ID
+   * @param {Object} body - Message data
+   * @returns {Object} Created message
+   */
+  addConversationMessage(conversation_id, body) {
+    const { role, content, metadata } = body;
+
+    // Validate role
+    if (!['user', 'assistant', 'system', 'tool'].includes(role)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Invalid role. Must be one of: user, assistant, system, tool',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const created = this.storage.createConversationMessage({
+      id: body.id,
+      conversation_id,
+      role,
+      content,
+      metadata: metadata ? JSON.stringify(metadata) : '{}',
+    });
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: created,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * List messages in a conversation
+   * GET /api/v1/conversations/{conversation_id}/messages
+   * @param {string} conversation_id - Conversation ID
+   * @param {Object} query - Query parameters
+   * @returns {Object} Messages
+   */
+  listConversationMessages(conversation_id, query = {}) {
+    const { limit = 50, offset = 0 } = query;
+
+    const messages = this.storage.listConversationMessages(conversation_id, {
+      limit,
+      offset,
+    });
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: messages,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   /**
    * Check for crash recovery needs
    * GET /api/v1/residents/crash-recovery
@@ -571,6 +631,81 @@ export class HouseAPI {
     return ApiResponseSchema.parse({
       success: true,
       data: updated,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // ==================== Runtime Attachment API ====================
+
+  /**
+   * Attach a runtime to a resident (mark as running)
+   * POST /api/v1/residents/{id}/runtime-attach
+   * @param {string} id - Resident ID
+   * @param {Object} body - Runtime info
+   * @returns {Object} Updated resident
+   */
+  attachRuntime(id, body) {
+    const resident = this.storage.getResident(id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Update runtime info and heartbeat
+    const runtimeInfo = body.runtime_info || {};
+    const updatedState = {
+      ...(typeof resident.state === 'object' ? resident.state : {}),
+      runtime_attached: true,
+      runtime_id: runtimeInfo.id || body.runtime_id,
+      runtime_started_at: new Date().toISOString(),
+    };
+
+    this.storage.updateResident(id, {
+      state: updatedState,
+    });
+
+    // Update heartbeat
+    this.storage.updateHeartbeat(id);
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: this.storage.getResident(id),
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Detach runtime from a resident (mark as stopped)
+   * POST /api/v1/residents/{id}/runtime-detach
+   * @param {string} id - Resident ID
+   * @returns {Object} Success or error
+   */
+  detachRuntime(id) {
+    const resident = this.storage.getResident(id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const updatedState = {
+      ...(typeof resident.state === 'object' ? resident.state : {}),
+      runtime_attached: false,
+      runtime_stopped_at: new Date().toISOString(),
+    };
+
+    this.storage.updateResident(id, {
+      state: updatedState,
+    });
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: this.storage.getResident(id),
       timestamp: new Date().toISOString(),
     });
   }
