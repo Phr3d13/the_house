@@ -16,6 +16,9 @@ const TEST_DATA_DIR = resolve('./test/data/api');
 // Generate unique database path for each test run
 const TEST_DB_PATH = resolve(join(TEST_DATA_DIR, `house-api-test-${uuidv4()}.db`));
 
+// Server port for API tests
+const TEST_PORT = 9004;
+
 // Clean up test database before running tests
 async function cleanup() {
   try {
@@ -28,8 +31,8 @@ async function cleanup() {
 // Test suite
 console.log('Running API tests...\n');
 
-// Start server with UUID-specific database path
-const server = new HouseServer({ databasePath: TEST_DB_PATH });
+// Start server with UUID-specific database path and fixed port
+const server = new HouseServer({ databasePath: TEST_DB_PATH, port: 9004 });
 await server.start();
 
 // Wait for server to start
@@ -343,7 +346,7 @@ if (process.argv.includes('--run-regression-tests')) {
  */
 function makeRequest(method, path, body = null) {
   return new Promise((resolve, reject) => {
-    const url = `http://localhost:8000${path}`;
+    const url = `http://localhost:${TEST_PORT}${path}`;
     const parsedUrl = new URL(url);
     
     const options = {

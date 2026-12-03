@@ -19,6 +19,13 @@ export class DatabaseStorage {
   }
 
   /**
+   * Get the database connection (for advanced operations)
+   */
+  getDatabase() {
+    return this.db;
+  }
+
+  /**
    * Initialize the database connection and run migrations
    */
   async initialize() {
@@ -54,6 +61,15 @@ export class DatabaseStorage {
       this.#insertInitialData();
     }
 
+    // Crash recovery check: mark any residents with stale heartbeats as needing recovery
+    const staleResidents = this.getStaleResidents(300); // 5 minutes
+    if (staleResidents.length > 0) {
+      console.warn(`Found ${staleResidents.length} resident(s) with stale heartbeats - marking for crash recovery`);
+      for (const resident of staleResidents) {
+        this.setCrashRecovery(resident.id, true);
+      }
+    }
+
     this.initialized = true;
   }
 
@@ -62,6 +78,12 @@ export class DatabaseStorage {
    */
   async close() {
     if (this.db) {
+      // Force WAL checkpoint before closing (ensures data is written to disk)
+      try {
+        this.db.exec('PRAGMA wal_checkpoint(FULL)');
+      } catch (e) {
+        console.error('WAL checkpoint error:', e.message);
+      }
       this.db.close();
       this.db = null;
     }
@@ -85,12 +107,36 @@ export class DatabaseStorage {
     );
 
     for (const migration of migrations) {
-      this.db.exec(migration.up);
+      let hasShutdownLock = false;
+      
+      // For v1.1.0, check if columns already exist before adding
+      if (migration.version === '1.1.0') {
+        // Check if shutdown_lock column exists using table_info
+        const columnCheck = this.db.prepare(
+          "PRAGMA table_info(residents)"
+        ).all();
+        
+        hasShutdownLock = columnCheck.some(col => col.name === 'shutdown_lock');
+        
+        if (!hasShutdownLock) {
+          // Column doesn't exist, run migration
+          this.db.exec(migration.up);
+        } else {
+          // Column exists, just update schema version
+          this.db.prepare(
+            'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
+          ).run({ ':version': migration.version });
+        }
+      } else {
+        this.db.exec(migration.up);
+      }
 
-      // Update version tracking
-      this.db.prepare(
-        'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
-      ).run({ ':version': migration.version });
+      // Update version tracking (except when we already did it above)
+      if (migration.version !== '1.1.0' || !hasShutdownLock) {
+        this.db.prepare(
+          'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
+        ).run({ ':version': migration.version });
+      }
     }
   }
 
@@ -676,5 +722,172 @@ export class DatabaseStorage {
 
     this.db.prepare('DELETE FROM conversations WHERE id = :id').run({ ':id': id });
     return true;
+  }
+
+  // ==================== Shutdown State Management ====================
+
+  /**
+   * Set shutdown lock for a resident (prevents shutdown while busy)
+   * @param {string} id - Resident ID
+   * @param {boolean} locked - Whether to lock shutdown
+   * @returns {Object} Updated resident
+   */
+  setShutdownLock(id, locked) {
+    const existing = this.getResident(id);
+    if (!existing) return null;
+
+    this.db.prepare('UPDATE residents SET shutdown_lock = :locked, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+      .run({ ':id': id, ':locked': locked ? 1 : 0 });
+
+    return this.getResident(id);
+  }
+
+  /**
+   * Mark resident as shutdown ready
+   * @param {string} id - Resident ID
+   * @returns {Object} Updated resident
+   */
+  markShutdownReady(id) {
+    const existing = this.getResident(id);
+    if (!existing) return null;
+
+    this.db.prepare(
+      `UPDATE residents 
+       SET shutdown_ready = 1, 
+           shutdown_at = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP 
+       WHERE id = :id`
+    ).run({ ':id': id });
+
+    return this.getResident(id);
+  }
+
+  /**
+   * Check if all active residents are shutdown ready
+   * @returns {Object} Shutdown readiness status
+   */
+  allShutdownReady() {
+    const rows = this.db.prepare(
+      `SELECT id, name, shutdown_lock, shutdown_ready, shutdown_at
+       FROM residents 
+       WHERE status = 'active' AND shutdown_lock = 0`
+    ).all();
+
+    const readyCount = rows.filter(r => r.shutdown_ready === 1).length;
+    const totalCount = rows.length;
+    const allReady = totalCount > 0 && readyCount === totalCount;
+
+    return {
+      all_ready: allReady,
+      ready_count: readyCount,
+      total_count: totalCount,
+      residents: rows,
+    };
+  }
+
+  /**
+   * Mark all active residents as shutdown ready
+   * @returns {Object} Count of residents marked
+   */
+  markAllShutdownReady() {
+    const result = this.db.prepare(
+      `UPDATE residents 
+       SET shutdown_ready = 1, 
+           shutdown_at = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP 
+       WHERE status = 'active'`
+    ).run();
+
+    return {
+      marked: result.changes,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Record shutdown state transitions
+   * @param {string} step - Shutdown step name
+   */
+  recordShutdownStep(step) {
+    const timestamp = new Date().toISOString();
+    this.db.prepare(
+      `INSERT OR REPLACE INTO shutdown_state (id, ${step}_at)
+       VALUES ('main', :timestamp)`
+    ).run({ ':timestamp': timestamp });
+  }
+
+  /**
+   * Get shutdown state
+   * @returns {Object} Current shutdown state
+   */
+  getShutdownState() {
+    const row = this.db.prepare('SELECT * FROM shutdown_state WHERE id = :id')
+      .get({ ':id': 'main' });
+    return row || null;
+  }
+
+  /**
+   * Update last heartbeat for a resident (detects hung residents)
+   * @param {string} id - Resident ID
+   * @returns {Object} Updated resident
+   */
+  updateHeartbeat(id) {
+    const existing = this.getResident(id);
+    if (!existing) return null;
+
+    this.db.prepare('UPDATE residents SET last_heartbeat = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+      .run({ ':id': id });
+
+    return this.getResident(id);
+  }
+
+  /**
+   * Get residents with stale heartbeats (potential crashes)
+   * @param {number} maxAgeSeconds - Maximum age of heartbeat in seconds
+   * @returns {Object[]} Stale residents
+   */
+  getStaleResidents(maxAgeSeconds = 300) {
+    const rows = this.db.prepare(
+      `SELECT id, name, last_heartbeat, crash_recovery
+       FROM residents 
+       WHERE status = 'active' 
+         AND last_heartbeat IS NOT NULL 
+         AND datetime(last_heartbeat) < datetime('now', '-${maxAgeSeconds} seconds')`
+    ).all();
+
+    return rows;
+  }
+
+  /**
+   * Mark resident for crash recovery
+   * @param {string} id - Resident ID
+   * @param {boolean} needsRecovery - Whether to mark for recovery
+   * @returns {Object} Updated resident
+   */
+  setCrashRecovery(id, needsRecovery) {
+    const existing = this.getResident(id);
+    if (!existing) return null;
+
+    this.db.prepare('UPDATE residents SET crash_recovery = :needs, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+      .run({ ':id': id, ':needs': needsRecovery ? 1 : 0 });
+
+    return this.getResident(id);
+  }
+
+  /**
+   * Get residents needing crash recovery
+   * @returns {Object[]} Residents needing recovery
+   */
+  getCrashRecoveryList() {
+    const rows = this.db.prepare(
+      `SELECT id, name, state, crash_recovery, last_heartbeat
+       FROM residents 
+       WHERE crash_recovery = 1 AND status = 'active'`
+    ).all();
+
+    return rows.map(r => ({
+      ...r,
+      state: typeof r.state === 'string' ? JSON.parse(r.state) : r.state,
+    }));
   }
 }

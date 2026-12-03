@@ -11,7 +11,6 @@ import {
   getCurrentTimestamp,
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
-import { setTimeout } from 'timers/promises';
 
 export class HouseAPI {
   /**
@@ -19,12 +18,6 @@ export class HouseAPI {
    */
   constructor(storage) {
     this.storage = storage;
-  }
-
-  // Debug endpoint for testing
-  async sleep(ms) {
-    await setTimeout(ms);
-    return { slept: ms };
   }
 
   // ==================== Health Check ====================
@@ -445,6 +438,139 @@ export class HouseAPI {
     return ApiResponseSchema.parse({
       success: true,
       data: conversations,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // ==================== Shutdown Negotiation API ====================
+
+  /**
+   * Mark a resident as ready for shutdown
+   * POST /api/v1/residents/{id}/shutdown/ready
+   * @param {string} id - Resident ID
+   * @returns {Object} Success or error
+   */
+  residentShutdownReady(id) {
+    const resident = this.storage.getResident(id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Update resident state to mark shutdown ready
+    this.storage.updateResident(id, {
+      state: {
+        ...(typeof resident.state === 'object' ? resident.state : {}),
+        shutdown_ready: true,
+        shutdown_at: new Date().toISOString(),
+      },
+    });
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: this.storage.getResident(id),
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Check if all residents are ready for shutdown
+   * GET /api/v1/shutdown/ready
+   * @returns {Object} Shutdown readiness status
+   */
+  allResidentsShutdownReady() {
+    const allResidents = this.storage.listResidents({ perPage: 1000 });
+    const residents = allResidents.data || allResidents;
+
+    const readyCount = residents.filter(r => {
+      const state = typeof r.state === 'object' ? r.state : {};
+      return state.shutdown_ready === true;
+    }).length;
+
+    const totalCount = residents.length;
+    const allReady = totalCount > 0 && readyCount === totalCount;
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        all_ready: allReady,
+        ready_count: readyCount,
+        total_count: totalCount,
+        timestamp: new Date().toISOString(),
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Send heartbeat to indicate resident is active
+   * POST /api/v1/residents/{id}/heartbeat
+   * @param {string} id - Resident ID
+   * @returns {Object} Success or error
+   */
+  residentHeartbeat(id) {
+    const resident = this.storage.getResident(id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Update heartbeat timestamp
+    const updated = this.storage.updateHeartbeat(id);
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: updated,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Check for crash recovery needs
+   * GET /api/v1/residents/crash-recovery
+   * @returns {Object} Residents needing recovery
+   */
+  getCrashRecoveryList() {
+    const residents = this.storage.getCrashRecoveryList();
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        residents,
+        count: residents.length,
+        timestamp: new Date().toISOString(),
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Clear crash recovery flag for a resident
+   * POST /api/v1/residents/{id}/crash-recovery/cleared
+   * @param {string} id - Resident ID
+   * @returns {Object} Success or error
+   */
+  clearCrashRecovery(id) {
+    const resident = this.storage.getResident(id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const updated = this.storage.setCrashRecovery(id, false);
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: updated,
       timestamp: new Date().toISOString(),
     });
   }

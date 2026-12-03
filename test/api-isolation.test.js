@@ -30,8 +30,8 @@ async function cleanup() {
 console.log('Running API isolation tests...\n');
 
 // Start two servers with different database paths
-const server1 = new HouseServer({ databasePath: TEST_DB_PATH_1, port: 8002 });
-const server2 = new HouseServer({ databasePath: TEST_DB_PATH_2, port: 8003 });
+const server1 = new HouseServer({ databasePath: TEST_DB_PATH_1, port: 9002 });
+const server2 = new HouseServer({ databasePath: TEST_DB_PATH_2, port: 9003 });
 
 await server1.start();
 await server2.start();
@@ -48,13 +48,13 @@ const resident1 = {
   state: { goals: ['server1'], preferences: {} },
 };
 
-const createResident1 = await makeRequest(8002, 'POST', '/api/v1/residents', resident1);
+const createResident1 = await makeRequest(9002, 'POST', '/api/v1/residents', resident1);
 equal(createResident1.success, true);
 equal(createResident1.data.id, '01a2341e-71da-742a-a8b6-4bd40c15761b');
 console.log('✓ Server 1 resident created successfully');
 
 // Server 2 should not see this resident
-const listServer2 = await makeRequest(8003, 'GET', '/api/v1/residents');
+const listServer2 = await makeRequest(9003, 'GET', '/api/v1/residents');
 equal(listServer2.success, true);
 equal(listServer2.data.data.length, 0, 'Server 2 should have no residents');
 console.log('✓ Server 2 does not see Server 1 resident\n');
@@ -68,13 +68,13 @@ const resident2 = {
   state: { goals: ['server2'], preferences: {} },
 };
 
-const createResident2 = await makeRequest(8003, 'POST', '/api/v1/residents', resident2);
+const createResident2 = await makeRequest(9003, 'POST', '/api/v1/residents', resident2);
 equal(createResident2.success, true);
 equal(createResident2.data.id, '02b3452f-82eb-753b-b9c7-5ce51d26872c');
 console.log('✓ Server 2 resident created successfully');
 
 // Server 1 should not see this resident
-const listServer1 = await makeRequest(8002, 'GET', '/api/v1/residents');
+const listServer1 = await makeRequest(9002, 'GET', '/api/v1/residents');
 equal(listServer1.success, true);
 equal(listServer1.data.data.length, 1, 'Server 1 should only have 1 resident');
 equal(listServer1.data.data[0].id, '01a2341e-71da-742a-a8b6-4bd40c15761b');
@@ -82,21 +82,21 @@ console.log('✓ Server 1 does not see Server 2 resident\n');
 
 // Test 3: Server 1 can retrieve its own resident
 console.log('Test 3: Server 1 retrieves its own resident');
-const getResident1 = await makeRequest(8002, 'GET', '/api/v1/residents/01a2341e-71da-742a-a8b6-4bd40c15761b');
+const getResident1 = await makeRequest(9002, 'GET', '/api/v1/residents/01a2341e-71da-742a-a8b6-4bd40c15761b');
 equal(getResident1.success, true);
 equal(getResident1.data.id, '01a2341e-71da-742a-a8b6-4bd40c15761b');
 console.log('✓ Server 1 can retrieve its own resident\n');
 
 // Test 4: Server 2 can retrieve its own resident
 console.log('Test 4: Server 2 retrieves its own resident');
-const getResident2 = await makeRequest(8003, 'GET', '/api/v1/residents/02b3452f-82eb-753b-b9c7-5ce51d26872c');
+const getResident2 = await makeRequest(9003, 'GET', '/api/v1/residents/02b3452f-82eb-753b-b9c7-5ce51d26872c');
 equal(getResident2.success, true);
 equal(getResident2.data.id, '02b3452f-82eb-753b-b9c7-5ce51d26872c');
 console.log('✓ Server 2 can retrieve its own resident\n');
 
 // Test 5: Server 1 cannot retrieve Server 2 resident
 console.log('Test 5: Server 1 cannot retrieve Server 2 resident');
-const getResident2FromServer1 = await makeRequest(8002, 'GET', '/api/v1/residents/02b3452f-82eb-753b-b9c7-5ce51d26872c');
+const getResident2FromServer1 = await makeRequest(9002, 'GET', '/api/v1/residents/02b3452f-82eb-753b-b9c7-5ce51d26872c');
 equal(getResident2FromServer1.success, false);
 equal(getResident2FromServer1.error, 'Resident not found');
 console.log('✓ Server 1 cannot retrieve Server 2 resident\n');

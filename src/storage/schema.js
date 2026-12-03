@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.0.0';
+export const SCHEMA_VERSION = '1.1.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -99,13 +99,51 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS schema_version;
     `,
   },
+  {
+    version: '1.1.0',
+    up: `
+      -- Add crash resilience fields to residents table
+      -- Note: SQLite ALTER TABLE doesn't support IF NOT EXISTS for columns
+      -- We add the columns unconditionally (safe in migrations since they only run once per version)
+      -- shutdown_lock: When set, system should NOT shut down (residents are busy)
+      ALTER TABLE residents ADD COLUMN shutdown_lock INTEGER DEFAULT 0;
+      
+      -- shutdown_ready: When true, resident has finished work and is safe to shutdown
+      ALTER TABLE residents ADD COLUMN shutdown_ready INTEGER DEFAULT 0;
+      
+      -- shutdown_at: When shutdown was initiated
+      ALTER TABLE residents ADD COLUMN shutdown_at TEXT;
+      
+      -- last_heartbeat: For detecting hung residents
+      ALTER TABLE residents ADD COLUMN last_heartbeat TEXT;
+      
+      -- crash_recovery: Marks if resident needs recovery on startup
+      ALTER TABLE residents ADD COLUMN crash_recovery INTEGER DEFAULT 0;
+      
+      -- Create shutdown_state table for system-wide shutdown coordination
+      CREATE TABLE IF NOT EXISTS shutdown_state (
+        id TEXT PRIMARY KEY DEFAULT 'main',
+        shutdown_initiated_at TEXT,
+        all_residents_ready_at TEXT,
+        storage_closed_at TEXT,
+        fully_shutdown_at TEXT
+      );
+      
+      -- Insert initial shutdown state if not exists
+      INSERT OR IGNORE INTO shutdown_state (id) VALUES ('main');
+    `,
+    down: `
+      -- SQLite does not support dropping columns
+      -- We skip downgrade for v1.1.0
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.0.0',
+      version: '1.1.0',
     },
   },
 ];

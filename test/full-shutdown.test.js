@@ -16,7 +16,7 @@ async function testFullShutdown() {
   
   const server = new HouseServer({ 
     databasePath: resolve(TEST_DATA_DIR, 'house-full-' + uuidv4() + '.db'),
-    port: 8004
+    port: 9005
   });
   await server.start();
   
@@ -27,7 +27,7 @@ async function testFullShutdown() {
   const responsePromise = new Promise((resolve, reject) => {
     const req = request({
       hostname: 'localhost',
-      port: 8004,
+      port: 9005,
       path: '/health',
       method: 'GET'
     }, (r) => {

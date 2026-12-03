@@ -63,7 +63,7 @@ async function testSlowShutdown() {
     // Start a slow request
     const req = request({
       hostname: 'localhost',
-      port: 8003,
+      port: 9006,
       path: '/slow',
       method: 'GET'
     }, (r) => {

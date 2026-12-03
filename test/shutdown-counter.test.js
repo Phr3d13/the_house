@@ -11,12 +11,16 @@ import { ok, equal, strictEqual } from 'assert';
 
 const TEST_DATA_DIR = '../test/data/shutdown-counter';
 
+// Use port 9000 instead of 8000 to avoid conflicts
+const TEST_PORT = 9000;
+
 // Create a test that verifies the counter decrements correctly
 async function testCounterBehavior() {
   console.log('=== Testing activeRequests Counter Behavior ===\n');
   
   const server = new HouseServer({ 
-    databasePath: resolve(TEST_DATA_DIR, 'house-counter-' + uuidv4() + '.db') 
+    databasePath: resolve(TEST_DATA_DIR, 'house-counter-' + uuidv4() + '.db'),
+    port: TEST_PORT
   });
   await server.start();
   
@@ -30,7 +34,7 @@ async function testCounterBehavior() {
   const res1 = await new Promise((resolve) => {
     const req = request({
       hostname: 'localhost',
-      port: 8000,
+      port: TEST_PORT,
       path: '/health',
       method: 'GET'
     }, (r) => {
@@ -58,7 +62,7 @@ async function testCounterBehavior() {
   // Create a new server for this test with different port
   const server2 = new HouseServer({ 
     databasePath: resolve(TEST_DATA_DIR, 'house-counter-2-' + uuidv4() + '.db'),
-    port: 8001
+    port: 9001
   });
   await server2.start();
   
@@ -69,7 +73,7 @@ async function testCounterBehavior() {
   
   const req = request({
     hostname: 'localhost',
-    port: 8001,
+    port: 9001,
     path: '/health',
     method: 'GET'
   }, (r) => {
@@ -78,11 +82,13 @@ async function testCounterBehavior() {
     r.on('data', chunk => data += chunk);
     r.on('end', () => {
       requestCompleted = true;
+      req.destroy(); // Destroy the request to free up resources
     });
   });
   req.on('error', (e) => {
     console.log('Request error:', e.code);
     requestCompleted = true;
+    req.destroy();
   });
   req.end();
   
@@ -103,6 +109,10 @@ async function testCounterBehavior() {
   await rm(server2.storage.databasePath, { force: true });
   
   console.log('\n=== Test Complete ===');
+  
+  // Force exit to avoid event loop hanging
+  process.exit(0);
 }
 
+// Run test
 await testCounterBehavior();

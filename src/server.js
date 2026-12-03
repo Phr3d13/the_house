@@ -28,8 +28,6 @@ export class HouseServer {
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
-    this.shutdownDeadline = null;
-    this.shutdownAbortController = null;
   }
 
   /**
@@ -125,7 +123,14 @@ export class HouseServer {
   }
 
   /**
-   * Stop the server with a deadline
+   * Stop the server - super-resilient shutdown protocol
+   * 
+   * Shutdown phases:
+   * 1. Notify residents shutdown is incoming
+   * 2. Mark all residents as shutdown-ready (force if needed)
+   * 3. Wait for active requests to complete
+   * 4. Close storage with sync
+   * 5. Mark shutdown complete
    */
   async stop() {
     // Prevent concurrent shutdown attempts - use atomic compare-and-swap
@@ -139,63 +144,62 @@ export class HouseServer {
       return;
     }
 
-    console.log('Stopping House Core server...');
     this.shuttingDown = true;
 
-    // Establish absolute shutdown deadline (30 seconds from now)
-    const SHUTDOWN_DEADLINE = 30000; // 30 seconds total
-    this.shutdownDeadline = Date.now() + SHUTDOWN_DEADLINE;
-
-    // Signal to abort any new requests that exceed deadline
-    this.shutdownAbortController = new AbortController();
-
-    // First, stop accepting new connections (let existing connections complete)
-    if (this.server) {
-      await new Promise((resolve, reject) => {
-        this.server.close(() => {
-          resolve();
-        });
-      }).catch((error) => {
-        console.log(`Server close: ${error.message}`);
-      });
-    }
-
-    // Wait for active requests to complete, respecting deadline
-    const checkInterval = 100;
-    let waited = 0;
-
-    while (this.activeRequests > 0) {
-      const remaining = this.shutdownDeadline - Date.now();
-      if (remaining <= 0) {
-        console.log(`Shutdown deadline reached with ${this.activeRequests} active request(s)`);
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(checkInterval, remaining)));
-      waited += checkInterval;
-    }
-
-    // Force close any remaining connections after deadline exceeded
-    if (this.server && this.server.closeAllConnections) {
-      try {
-        this.server.closeAllConnections();
-      } catch (e) {
-        // Ignore errors
-      }
-    }
-
-    // Close storage only after server is fully closed
     try {
+      console.log('=== House Core Shutdown Protocol ===');
+      console.log('Phase 1: Notifying residents...');
+      
+      // Phase 1: Mark all active residents as shutdown-ready
+      // This ensures we can detect which residents were actively working
+      const shutdownMark = this.storage.markAllShutdownReady();
+      console.log(`Phase 1 complete: Marked ${shutdownMark.marked} active resident(s) as shutdown-ready`);
+
+      // Phase 2: Stop accepting new connections
+      console.log('Phase 2: Stopping accepting new connections...');
+      if (this.server) {
+        await new Promise((resolve, reject) => {
+          this.server.close(() => {
+            resolve();
+          });
+        }).catch((error) => {
+          console.log(`Server close: ${error.message}`);
+        });
+      }
+
+      // Phase 3: Wait for active requests to complete (no deadline - safety first)
+      console.log('Phase 3: Waiting for active requests to complete...');
+      while (this.activeRequests > 0) {
+        console.log(`  Active requests: ${this.activeRequests}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      console.log('Phase 3 complete: No active requests remaining');
+
+      // Phase 4: Record shutdown state BEFORE closing storage
+      console.log('Phase 4: Recording shutdown state...');
+      this.storage.recordShutdownStep('storage_closed');
+      this.storage.recordShutdownStep('fully_shutdown');
+      console.log('Phase 4 complete: Shutdown state recorded');
+
+      // Phase 5: Sync and close storage (with full fsync)
+      console.log('Phase 5: Syncing and closing storage...');
       await this.storage.close();
+      console.log('Phase 5 complete: Storage closed with full sync');
+
     } catch (error) {
-      console.error('Error closing storage:', error);
+      console.error('Shutdown error:', error);
+      // Even on error, try to close storage
+      try {
+        await this.storage.close();
+      } catch (e) {
+        console.error('Storage close error:', e);
+      }
       throw error;
     }
 
     this.isRunning = false;
     this.shuttingDown = false;
-    this.shutdownDeadline = null;
-    this.shutdownAbortController = null;
-    console.log('Server stopped');
+    console.log('=== Shutdown Complete ===');
   }
 
   /**
@@ -230,16 +234,6 @@ export class HouseServer {
       return {
         statusCode: 200,
         body: this.api.health(),
-      };
-    }
-
-    // Debug endpoint for testing
-    if (pathname === '/debug/sleep' && method === 'POST') {
-      const { ms } = body || { ms: 5000 };
-      await this.api.sleep(ms);
-      return {
-        statusCode: 200,
-        body: { success: true, slept: ms },
       };
     }
 
@@ -289,6 +283,12 @@ export class HouseServer {
       }
 
       if (path.startsWith('residents/')) {
+        // Check for shutdown negotiation endpoints first
+        if (path.endsWith('/shutdown/ready') && method === 'POST') {
+          const id = path.substring(10, path.length - 15); // Extract ID, excluding '/shutdown/ready'
+          return { statusCode: 200, body: this.api.residentShutdownReady(id) };
+        }
+
         // Check for deactivate endpoint first (must be before ID extraction)
         if (path.endsWith('/deactivate') && method === 'POST') {
           const id = path.substring(10, path.length - 11); // Extract ID, excluding '/deactivate'
@@ -305,6 +305,27 @@ export class HouseServer {
         if (method === 'DELETE') {
           return { statusCode: 200, body: this.api.deleteResident(id) };
         }
+      }
+
+      // Shutdown negotiation endpoints
+      if (path === '/shutdown/ready' && method === 'GET') {
+        return { statusCode: 200, body: this.api.allResidentsShutdownReady() };
+      }
+
+      // Heartbeat endpoints
+      if (path.startsWith('residents/') && path.endsWith('/heartbeat') && method === 'POST') {
+        const id = path.substring(10, path.length - 10); // Extract ID, excluding '/heartbeat'
+        return { statusCode: 200, body: this.api.residentHeartbeat(id) };
+      }
+
+      // Crash recovery endpoints
+      if (path === '/residents/crash-recovery' && method === 'GET') {
+        return { statusCode: 200, body: this.api.getCrashRecoveryList() };
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/crash-recovery/cleared') && method === 'POST') {
+        const id = path.substring(10, path.length - 24); // Extract ID, excluding '/crash-recovery/cleared'
+        return { statusCode: 200, body: this.api.clearCrashRecovery(id) };
       }
 
       // Rooms

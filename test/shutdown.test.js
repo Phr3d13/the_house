@@ -24,7 +24,7 @@ async function cleanup() {
 
 // Create fresh storage instance for tests
 function createServer() {
-  return new HouseServer({ databasePath: TEST_DB_PATH, port: 8001 });
+  return new HouseServer({ databasePath: TEST_DB_PATH, port: 9007 });
 }
 
 // Test suite
@@ -58,7 +58,7 @@ await server2.start();
 // Make a request that will still be active when shutdown starts
 // We'll use a timeout to hold the request
 let requestFinished = false;
-const req = request({ hostname: 'localhost', port: 8001, path: '/health', method: 'GET' }, (res) => {
+const req = request({ hostname: 'localhost', port: 9007, path: '/health', method: 'GET' }, (res) => {
   let data = '';
   res.on('data', (chunk) => { data += chunk; });
   res.on('end', () => {
@@ -135,7 +135,7 @@ console.log('All shutdown tests passed!');
  */
 function makeRequest(method, path, body = null) {
   return new Promise((resolve, reject) => {
-    const url = `http://localhost:8001${path}`;
+    const url = `http://localhost:9007${path}`;
     const parsedUrl = new URL(url);
 
     const options = {
