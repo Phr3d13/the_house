@@ -11,7 +11,7 @@ export const DATABASE_MIGRATIONS = [
     up: `
       -- Create residents table
       CREATE TABLE IF NOT EXISTS residents (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
         system_prompt TEXT NOT NULL,
         state TEXT NOT NULL CHECK(json_valid(state)),
@@ -24,7 +24,7 @@ export const DATABASE_MIGRATIONS = [
 
       -- Create rooms table
       CREATE TABLE IF NOT EXISTS rooms (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
         type TEXT NOT NULL CHECK(type IN ('private', 'shared', 'commons', 'library')),
@@ -45,7 +45,7 @@ export const DATABASE_MIGRATIONS = [
 
       -- Create memories table
       CREATE TABLE IF NOT EXISTS memories (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         resident_id TEXT NOT NULL,
         type TEXT NOT NULL CHECK(type IN ('fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry')),
         content TEXT NOT NULL,
@@ -56,7 +56,7 @@ export const DATABASE_MIGRATIONS = [
 
       -- Create conversations table
       CREATE TABLE IF NOT EXISTS conversations (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         resident_id TEXT NOT NULL,
         room_id TEXT,
         summary TEXT,
@@ -67,7 +67,7 @@ export const DATABASE_MIGRATIONS = [
 
       -- Create conversation_messages table
       CREATE TABLE IF NOT EXISTS conversation_messages (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         conversation_id TEXT NOT NULL,
         role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system', 'tool')),
         content TEXT NOT NULL,

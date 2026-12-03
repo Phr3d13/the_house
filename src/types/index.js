@@ -19,7 +19,7 @@ export const ResidentSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(255),
   system_prompt: z.string().min(1),
-  state: z.any().transform((val) => typeof val === 'string' ? val : JSON.stringify(val)),
+  state: z.any().transform((val) => typeof val === 'string' ? val : JSON.stringify(val)).default('{}'),
   created_at: z.string().datetime(),
   updated_at: z.string().datetime().optional(),
 });

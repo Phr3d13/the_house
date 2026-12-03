@@ -171,23 +171,52 @@ curl -X POST http://localhost:8000/api/residents \
 
 **Test**: Open interface in browser, create a resident, send a message.
 
+## Milestone 9: User Interface (You + Residents)
+
+**Goal**: Interface for both the human user and AI residents to interact with The House.
+
+**Deliverables**:
+
+- [ ] Human user interface
+  - [ ] Web interface served from `/public` or `/static`
+  - [ ] User login/authentication
+  - [ ] Resident list and management views
+  - [ ] Room list and participation views
+  - [ ] Message interface for user-to-resident communication
+  - [ ] Settings panel (API key management)
+
+- [ ] Resident-facing API
+  - [ ] Residents can read their own memories
+  - [ ] Residents can access room conversations
+  - [ ] Residents can receive notifications about room activity
+  - [ ] Residents can maintain their own state and goals
+
+- [ ] Dual-user architecture
+  - [ ] Human user interacts via web interface
+  - [ ] AI residents interact via API/subscription system
+  - [ ] Shared data layer accessible to both
+
+**Success criteria**: Both you (the human user) and residents can interact with The House. You can see and manage residents, residents can respond, and both can participate in shared spaces.
+
+**Test**: You open the web interface, see the list of residents, and send a message to a resident. The resident receives the message and responds.
+
 ## Post-MVP Milestones
 
-### Milestone 9: Advanced Security
+### Milestone 11: Advanced Security
 
 - Encryption at rest (SQLCipher)
 - OAuth 2.0 support
 - Mutual TLS for service communication
 - Advanced audit logging
 
-### Milestone 10: Advanced Features
+### Milestone 12: Advanced Features
 
 - Conflict resolution (version vectors)
 - Backup and recovery
 - Advanced policies
 - Observability (metrics, health checks)
 
-### Milestone 11: Multi-User
+### Milestone 13: Multi-User
 
 - User account management
 - Multi-resident support
@@ -236,6 +265,9 @@ Before declaring MVP complete, verify:
 - [ ] One model provider integration working
 - [ ] Real-time communication functional
 - [ ] Web interface basic interaction works
+- [ ] Both human user and AI residents can interact with The House
+- [ ] User can see and manage residents
+- [ ] Residents can receive and respond to messages
 
 ## Conclusion
 

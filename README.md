@@ -301,6 +301,8 @@ Tests are organized into:
 - Milestone 3: Resident-to-runtime mapping and session management
 - Milestone 4: Memory synchronization and embedding storage
 - Milestone 5: Room-based collaboration and conversation routing
+- Milestone 6: User Interface (human + resident interaction)
+- Milestone 7: Real-time communication (WebSocket)
 
 ## License
 

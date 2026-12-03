@@ -251,6 +251,29 @@ export class HouseServer {
         }
       }
 
+      // Room Member operations (must come before generic rooms/ route)
+      if (path.startsWith('residents/') && path.endsWith('/join-room') && method === 'POST') {
+        const id = path.substring(10, path.length - 10); // Extract ID, excluding '/join-room'
+        return { statusCode: 201, body: this.api.joinRoom(id, body) };
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/leave-room') && method === 'POST') {
+        const id = path.substring(10, path.length - 11); // Extract ID, excluding '/leave-room'
+        return { statusCode: 200, body: this.api.leaveRoom(id, body) };
+      }
+
+      if (path.startsWith('rooms/') && path.endsWith('/members') && method === 'GET') {
+        const id = path.substring(6, path.length - 8); // Extract ID, excluding '/members'
+        return { statusCode: 200, body: this.api.listRoomMembers(id) };
+      }
+
+      if (path.startsWith('rooms/')) {
+        const id = path.substring(6); // Extract ID (length of 'rooms/')
+        if (method === 'GET') {
+          return { statusCode: 200, body: this.api.getRoom(id) };
+        }
+      }
+
       // Memories (must come before general residents/ route)
       if (path.startsWith('residents/') && path.includes('/memories')) {
         // Extract resident ID from path: residents/{id}/memories
@@ -328,6 +351,37 @@ export class HouseServer {
         return { statusCode: 200, body: this.api.clearCrashRecovery(id) };
       }
 
+      // Runtime attachment endpoints
+      if (path.startsWith('residents/') && path.endsWith('/runtime-attach') && method === 'POST') {
+        const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-attach'
+        return { statusCode: 200, body: this.api.attachRuntime(id, body) };
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {
+        const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-detach'
+        return { statusCode: 200, body: this.api.detachRuntime(id) };
+      }
+
+      // Conversation messages endpoints
+      if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'POST') {
+        const match = path.match(/^conversations\/([^/]+)\/messages$/);
+        if (match) {
+          const conversationId = match[1];
+          return { statusCode: 201, body: this.api.addConversationMessage(conversationId, body) };
+        }
+      }
+
+      if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'GET') {
+        const match = path.match(/^conversations\/([^/]+)\/messages$/);
+        if (match) {
+          const conversationId = match[1];
+          return { statusCode: 200, body: this.api.listConversationMessages(conversationId, {
+            limit: parseInt(query.limit) || 50,
+            offset: parseInt(query.offset) || 0,
+          }) };
+        }
+      }
+
       // Rooms
       if (path === 'rooms') {
         if (method === 'POST') {
@@ -335,13 +389,6 @@ export class HouseServer {
         }
         if (method === 'GET') {
           return { statusCode: 200, body: this.api.listRooms(query.type || null) };
-        }
-      }
-
-      if (path.startsWith('rooms/')) {
-        const id = path.substring(6); // Extract ID (length of 'rooms/')
-        if (method === 'GET') {
-          return { statusCode: 200, body: this.api.getRoom(id) };
         }
       }
 
@@ -375,6 +422,20 @@ export class HouseServer {
           return { statusCode: 200, body: this.api.getConversation(id) };
         }
       }
+
+      // Room Member operations
+      if (path.startsWith('residents/') && path.endsWith('/join-room') && method === 'POST') {
+        const id = path.substring(10, path.length - 10); // Extract ID, excluding '/join-room'
+        return { statusCode: 201, body: this.api.joinRoom(id, body) };
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/leave-room') && method === 'POST') {
+        const id = path.substring(10, path.length - 11); // Extract ID, excluding '/leave-room'
+        return { statusCode: 200, body: this.api.leaveRoom(id, body) };
+      }
+
+      // Debug routes (removed)
+      // The room member routes are now before the generic rooms/ route
     }
 
     // Default: 404 Not Found
@@ -391,3 +452,8 @@ export class HouseServer {
 
 // Create and export a singleton server instance
 export const houseServer = new HouseServer();
+
+// Main entry point (ES module)
+if (import.meta.url === `file://${process.argv[1]}`) {
+  await houseServer.start();
+}

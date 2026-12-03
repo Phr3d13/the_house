@@ -726,3 +726,61 @@ When making changes, consider:
 3. **Deferred**: Write a design document before implementing; don't let these block MVP.
 
 The architecture is intentionally flexible where change is likely, and rigid where consistency is critical.
+
+## Dual-User Architecture
+
+The House supports two types of users: human operators and AI residents. Both interact with the same persistent data layer but through different interfaces and with different permissions.
+
+### Human User Interface
+
+The human user interacts with The House through a web interface that provides:
+
+- **Resident management**: Create, configure, and monitor AI residents
+- **Room oversight**: View room membership, manage access policies
+- **Communication**: Send messages to residents, view conversation history
+- **System configuration**: Manage providers, models, and system settings
+- **Audit and monitoring**: View access logs and system status
+
+The human user has administrative privileges but should not have automatic access to private resident content without explicit permission.
+
+### AI Resident Interface
+
+AI residents interact with The House through:
+
+- **Persistent identity**: Immutable UUID for all references and permissions
+- **Memory access**: Read and write long-term memory (facts, preferences, goals)
+- **Room participation**: Join rooms, receive notifications, contribute to shared spaces
+- **State management**: Update personal state, goals, and preferences
+- **Runtime integration**: Connect to model providers (Letta, Ollama, etc.)
+
+Residents have access to their own data and shared spaces according to room membership and access policies.
+
+### Shared Data Layer
+
+Both users share the same data layer but with different access patterns:
+
+| Data Type | Human Access | Resident Access | Notes |
+|-----------|--------------|-----------------|-------|
+| Resident identity | Read/write (admin) | Read-only | UUID, name, metadata |
+| Resident state | Read/write (admin) | Read/write (own) | Goals, preferences |
+| Long-term memory | Read/write (admin) | Read/write (own) | Facts, preferences, goals |
+| Room definitions | Read/write (admin) | Read (participation) | Room types, membership rules |
+| Room content | Read (admin) | Read/write (member) | Messages, shared notes |
+| System config | Read/write (admin) | Read-only | Providers, models, settings |
+
+### Security Model
+
+The architecture enforces:
+
+1. **Resident boundaries**: Private resident content never accessible to other residents
+2. **Administrative access**: Operators can configure policies but not automatic access to private content
+3. **Audit logging**: All access decisions logged for accountability
+4. **Separation of concerns**: Human interface (web) vs resident interface (API/WS)
+
+### Implementation Notes
+
+- Human interface: Web application served from `/public` or `/static`
+- Resident interface: API endpoints with authentication, WebSocket for real-time updates
+- Both use the same storage layer but with different authorization checks
+- Human interface should never expose private resident data without explicit permission
+

@@ -709,4 +709,125 @@ export class HouseAPI {
       timestamp: new Date().toISOString(),
     });
   }
+
+  // ==================== Room Member API ====================
+
+  /**
+   * Join a room
+   * POST /api/v1/residents/{resident_id}/join-room
+   * @param {string} resident_id - Resident ID
+   * @param {Object} body - Room join data
+   * @returns {Object} Room member or error
+   */
+  joinRoom(resident_id, body) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const { room_id, role = 'member' } = body;
+
+    // Check if room exists
+    const room = this.storage.getRoom(room_id);
+    if (!room) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Room not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Check if already a member
+    const existing = this.storage.getRoomMember(room_id, resident_id);
+    if (existing) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Already a member of this room',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const member = this.storage.addRoomMember(room_id, resident_id, role);
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        ...member,
+        room,
+        resident,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Leave a room
+   * POST /api/v1/residents/{resident_id}/leave-room
+   * @param {string} resident_id - Resident ID
+   * @param {Object} body - Room leave data
+   * @returns {Object} Success or error
+   */
+  leaveRoom(resident_id, body) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const { room_id } = body;
+
+    const removed = this.storage.removeRoomMember(room_id, resident_id);
+
+    if (!removed) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Not a member of this room',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: { room_id, resident_id, left_at: new Date().toISOString() },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * List room members
+   * GET /api/v1/rooms/{room_id}/members
+   * @param {string} room_id - Room ID
+   * @returns {Object[]} Room members
+   */
+  listRoomMembers(room_id) {
+    const room = this.storage.getRoom(room_id);
+    if (!room) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Room not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const members = this.storage.listRoomMembers(room_id);
+
+    // Enrich with resident details
+    const enrichedMembers = members.map(member => ({
+      ...member,
+      resident: this.storage.getResident(member.resident_id),
+    }));
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: enrichedMembers,
+      timestamp: new Date().toISOString(),
+    });
+  }
 }
