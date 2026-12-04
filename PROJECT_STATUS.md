@@ -16,6 +16,13 @@
 - Fixed `GET /api/v1/rooms/{id}/members` endpoint
 - Reordered routes so specific routes before generic ones
 
+#### Milestone 6: Runtime Integration - ID Generation & API Async Fix ✅ (Emergent Fix)
+- Fixed dynamic `await import()` in ESM by using static import at top of file
+- Added async/await for API calls in `HouseAPI` methods (`createResident`, `createRoom`, `createMemory`)
+- Fixed `#routeRequest` to properly await async API method calls
+- Added runtime parameter to `HouseAPI` constructor for attach/detach operations
+- Fixed null body handling in `attachRuntime` with optional chaining
+
 ### In Progress / Ready for Work
 
 #### Milestone 3: Resident Identity & Memory

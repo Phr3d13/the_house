@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.1.0';
+export const SCHEMA_VERSION = '1.2.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -137,13 +137,35 @@ export const DATABASE_MIGRATIONS = [
       -- We skip downgrade for v1.1.0
     `,
   },
+  {
+    version: '1.2.0',
+    up: `
+      -- Add runtime_info column to residents table for Letta runtime integration
+      ALTER TABLE residents ADD COLUMN runtime_info TEXT CHECK(json_valid(runtime_info));
+      
+      -- Add server_instance table for cross-process server tracking
+      CREATE TABLE IF NOT EXISTS server_instance (
+        id TEXT PRIMARY KEY DEFAULT 'main',
+        pid INTEGER,
+        started_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        last_heartbeat TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+      
+      -- Insert initial server instance if not exists
+      INSERT OR IGNORE INTO server_instance (id) VALUES ('main');
+    `,
+    down: `
+      -- SQLite does not support dropping columns
+      -- We skip downgrade for v1.2.0
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.1.0',
+      version: '1.2.0',
     },
   },
 ];

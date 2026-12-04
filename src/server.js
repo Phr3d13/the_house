@@ -9,6 +9,7 @@ import { resolve } from 'path';
 import { readFile } from 'fs/promises';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
+import { LettaRuntime } from './runtime/index.js';
 
 export class HouseServer {
   /**
@@ -16,6 +17,8 @@ export class HouseServer {
    * @param {number} options.port - Port to listen on
    * @param {string} options.dataDir - Data directory for database
    * @param {string} options.databasePath - Full path to database file (overrides dataDir)
+   * @param {Object} options.runtime - Runtime integration options
+   * @param {string} options.runtime.model - Model to use for Letta agents
    */
   constructor(options = {}) {
     this.port = options.port || 8000;
@@ -23,19 +26,42 @@ export class HouseServer {
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
-    this.api = new HouseAPI(this.storage);
+    this.api = new HouseAPI(this.storage, { runtime: null }); // Runtime will be set in initialize()
     this.server = null;
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
+    
+    // Runtime integration (Letta)
+    this.runtime = null;
+    this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
   }
 
   /**
    * Initialize the server
    */
   async initialize() {
+    if (this.isInitialized) {
+      console.log('Server is already initialized');
+      return;
+    }
+    
     await this.storage.initialize();
     console.log(`House Core server initialized with data directory: ${this.dataDir}`);
+    
+    // Set server instance reference for runtime access
+    this.storage.setServerInstance(this);
+    
+    // Initialize runtime integration (only once)
+    if (!this.runtime) {
+      this.runtime = new LettaRuntime({ model: this.runtimeModel });
+    }
+    await this.runtime.initialize();
+    
+    // Pass runtime to API for attach/detach operations
+    this.api.runtime = this.runtime;
+    
+    this.isInitialized = true;
   }
 
   /**
@@ -148,6 +174,14 @@ export class HouseServer {
 
     try {
       console.log('=== House Core Shutdown Protocol ===');
+      console.log('Phase 0: Stopping runtime integration...');
+      
+      // Phase 0: Stop runtime integration first
+      if (this.runtime) {
+        await this.runtime.stop();
+        console.log('Phase 0 complete: Runtime integration stopped');
+      }
+      
       console.log('Phase 1: Notifying residents...');
       
       // Phase 1: Mark all active residents as shutdown-ready
@@ -233,7 +267,7 @@ export class HouseServer {
     if (pathname === '/health' && method === 'GET') {
       return {
         statusCode: 200,
-        body: this.api.health(),
+        body: await this.api.health(),
       };
     }
 
@@ -244,27 +278,27 @@ export class HouseServer {
       // Residents
       if (path === 'residents') {
         if (method === 'POST') {
-          return { statusCode: 201, body: this.api.createResident(body) };
+          return { statusCode: 201, body: await this.api.createResident(body) };
         }
         if (method === 'GET') {
-          return { statusCode: 200, body: this.api.listResidents(query) };
+          return { statusCode: 200, body: await this.api.listResidents(query) };
         }
       }
 
       // Room Member operations (must come before generic rooms/ route)
       if (path.startsWith('residents/') && path.endsWith('/join-room') && method === 'POST') {
         const id = path.substring(10, path.length - 10); // Extract ID, excluding '/join-room'
-        return { statusCode: 201, body: this.api.joinRoom(id, body) };
+        return { statusCode: 201, body: await this.api.joinRoom(id, body) };
       }
 
       if (path.startsWith('residents/') && path.endsWith('/leave-room') && method === 'POST') {
         const id = path.substring(10, path.length - 11); // Extract ID, excluding '/leave-room'
-        return { statusCode: 200, body: this.api.leaveRoom(id, body) };
+        return { statusCode: 200, body: await this.api.leaveRoom(id, body) };
       }
 
       if (path.startsWith('rooms/') && path.endsWith('/members') && method === 'GET') {
         const id = path.substring(6, path.length - 8); // Extract ID, excluding '/members'
-        return { statusCode: 200, body: this.api.listRoomMembers(id) };
+        return { statusCode: 200, body: await this.api.listRoomMembers(id) };
       }
 
       if (path.startsWith('rooms/')) {
@@ -385,17 +419,17 @@ export class HouseServer {
       // Rooms
       if (path === 'rooms') {
         if (method === 'POST') {
-          return { statusCode: 201, body: this.api.createRoom(body) };
+          return { statusCode: 201, body: await this.api.createRoom(body) };
         }
         if (method === 'GET') {
-          return { statusCode: 200, body: this.api.listRooms(query.type || null) };
+          return { statusCode: 200, body: await this.api.listRooms(query.type || null) };
         }
       }
 
       // Memories
       if (path === 'memories') {
         if (method === 'POST') {
-          return { statusCode: 201, body: this.api.createMemory(body) };
+          return { statusCode: 201, body: await this.api.createMemory(body) };
         }
       }
 
@@ -432,6 +466,17 @@ export class HouseServer {
       if (path.startsWith('residents/') && path.endsWith('/leave-room') && method === 'POST') {
         const id = path.substring(10, path.length - 11); // Extract ID, excluding '/leave-room'
         return { statusCode: 200, body: this.api.leaveRoom(id, body) };
+      }
+
+      // Runtime Integration operations
+      if (path.startsWith('residents/') && path.endsWith('/runtime-attach') && method === 'POST') {
+        const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-attach'
+        return { statusCode: 200, body: this.api.attachRuntime(id, { ...body, serverInstance: this }) };
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {
+        const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-detach'
+        return { statusCode: 200, body: this.api.detachRuntime(id) };
       }
 
       // Debug routes (removed)

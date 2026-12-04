@@ -22,6 +22,23 @@ export class DatabaseStorage {
     this.databasePath = databasePath;
     this.db = null;
     this.initialized = false;
+    this.serverInstance = null;
+  }
+
+  /**
+   * Set the server instance reference (for runtime integration access)
+   * @param {Object} server - Server instance
+   */
+  setServerInstance(server) {
+    this.serverInstance = server;
+  }
+
+  /**
+   * Get the server instance reference
+   * @returns {Object|null} Server instance or null
+   */
+  getServerInstance() {
+    return this.serverInstance;
   }
 
   /**
@@ -209,27 +226,37 @@ export class DatabaseStorage {
   getResident(id) {
     const row = this.db.prepare(
       `SELECT id, name, system_prompt, state, status, status_reason, status_updated_at,
-               datetime(created_at) as created_at, datetime(updated_at) as updated_at
+               runtime_info, datetime(created_at) as created_at, datetime(updated_at) as updated_at
        FROM residents WHERE id = :id`
     ).get({ ':id': id });
 
     if (!row) return null;
 
+    let parsedState;
     if (typeof row.state === 'string') {
-      let parsedState;
       try {
         parsedState = JSON.parse(row.state);
       } catch (e) {
         parsedState = row.state;
       }
-      return {
-        ...row,
-        state: parsedState,
-      };
+    } else {
+      parsedState = row.state;
     }
-    
-    // state is already an object
-    return row;
+
+    let parsedRuntimeInfo;
+    if (row.runtime_info) {
+      try {
+        parsedRuntimeInfo = JSON.parse(row.runtime_info);
+      } catch (e) {
+        parsedRuntimeInfo = row.runtime_info;
+      }
+    }
+
+    return {
+      ...row,
+      state: parsedState,
+      runtime_info: parsedRuntimeInfo,
+    };
   }
 
   /**
@@ -264,17 +291,40 @@ export class DatabaseStorage {
 
     const rows = this.db.prepare(
       `SELECT id, name, system_prompt, state, status, status_reason, status_updated_at,
-               datetime(created_at) as created_at, datetime(updated_at) as updated_at
+               runtime_info, datetime(created_at) as created_at, datetime(updated_at) as updated_at
        FROM residents ${status ? 'WHERE status = :status' : ''}
        ORDER BY created_at DESC
        LIMIT :limit OFFSET :offset`
     ).all(params);
 
     return {
-      data: rows.map((row) => ({
-        ...row,
-        state: JSON.parse(row.state),
-      })),
+      data: rows.map((row) => {
+        let parsedState;
+        if (typeof row.state === 'string') {
+          try {
+            parsedState = JSON.parse(row.state);
+          } catch (e) {
+            parsedState = row.state;
+          }
+        } else {
+          parsedState = row.state;
+        }
+
+        let parsedRuntimeInfo;
+        if (row.runtime_info) {
+          try {
+            parsedRuntimeInfo = JSON.parse(row.runtime_info);
+          } catch (e) {
+            parsedRuntimeInfo = row.runtime_info;
+          }
+        }
+
+        return {
+          ...row,
+          state: parsedState,
+          runtime_info: parsedRuntimeInfo,
+        };
+      }),
       pagination: {
         page,
         per_page: perPage,
@@ -294,7 +344,7 @@ export class DatabaseStorage {
     const existing = this.getResident(id);
     if (!existing) return null;
 
-    const { name, system_prompt, state, status, status_reason } = updates;
+    const { name, system_prompt, state, status, status_reason, runtime_info } = updates;
 
     // Build dynamic update query
     const fields = [];
@@ -324,6 +374,11 @@ export class DatabaseStorage {
     if (status_reason !== undefined) {
       fields.push('status_reason = :status_reason');
       params[':status_reason'] = status_reason;
+    }
+
+    if (runtime_info !== undefined) {
+      fields.push('runtime_info = :runtime_info');
+      params[':runtime_info'] = typeof runtime_info === 'string' ? runtime_info : JSON.stringify(runtime_info);
     }
 
     fields.push('updated_at = CURRENT_TIMESTAMP');

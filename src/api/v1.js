@@ -19,9 +19,12 @@ import { DatabaseStorage } from '../storage/index.js';
 export class HouseAPI {
   /**
    * @param {DatabaseStorage} storage - Database storage instance
+   * @param {Object} [options] - Additional options
+   * @param {Object} [options.runtime] - Runtime instance for attach/detach operations
    */
-  constructor(storage) {
+  constructor(storage, options = {}) {
     this.storage = storage;
+    this.runtime = options.runtime || null;
   }
 
   // ==================== Health Check ====================
@@ -45,16 +48,23 @@ export class HouseAPI {
    * @param {Object} body - Resident data
    * @returns {Object} Created resident
    */
-  createResident(body) {
-    // Use helper function to ensure ID is generated
-    const resident = createResident({
+  async createResident(body) {
+    // If ID is provided in body, use it; otherwise generate a new one
+    const residentData = {
       name: body.name,
       system_prompt: body.system_prompt,
       state: body.state,
       created_at: body.created_at || new Date().toISOString(),
-    });
+    };
 
-    const created = this.storage.createResident(resident);
+    // Preserve provided ID if present, otherwise generate one
+    if (body.id) {
+      residentData.id = body.id;
+    } else {
+      residentData.id = createId();
+    }
+
+    const created = this.storage.createResident(residentData);
 
     return ApiResponseSchema.parse({
       success: true,
@@ -195,14 +205,22 @@ export class HouseAPI {
    * @param {Object} body - Room data
    * @returns {Object} Created room
    */
-  createRoom(body) {
-    const room = createRoom({
+  async createRoom(body) {
+    // If ID is provided in body, use it; otherwise generate a new one
+    const roomData = {
       name: body.name,
       type: body.type,
       description: body.description,
-    });
+    };
 
-    const created = this.storage.createRoom(room);
+    // Preserve provided ID if present, otherwise generate one
+    if (body.id) {
+      roomData.id = body.id;
+    } else {
+      roomData.id = createId();
+    }
+
+    const created = this.storage.createRoom(roomData);
 
     return ApiResponseSchema.parse({
       success: true,
@@ -259,15 +277,23 @@ export class HouseAPI {
    * @param {Object} body - Memory data
    * @returns {Object} Created memory
    */
-  createMemory(body) {
-    const memory = createMemory({
+  async createMemory(body) {
+    // If ID is provided in body, use it; otherwise generate a new one
+    const memoryData = {
       resident_id: body.resident_id,
       type: body.type,
       content: body.content,
       metadata: typeof body.metadata === 'string' ? body.metadata : JSON.stringify(body.metadata),
-    });
+    };
 
-    const created = this.storage.createMemory(memory);
+    // Preserve provided ID if present, otherwise generate one
+    if (body.id) {
+      memoryData.id = body.id;
+    } else {
+      memoryData.id = createId();
+    }
+
+    const created = this.storage.createMemory(memoryData);
 
     return ApiResponseSchema.parse({
       success: true,
@@ -827,6 +853,104 @@ export class HouseAPI {
     return ApiResponseSchema.parse({
       success: true,
       data: enrichedMembers,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // ==================== Runtime Integration API ====================
+
+  /**
+   * Attach runtime to a resident
+   * POST /api/v1/residents/{resident_id}/runtime-attach
+   * @param {string} resident_id - Resident ID
+   * @param {Object} body - Runtime options (optional)
+   * @returns {Object} Runtime session info
+   */
+  attachRuntime(resident_id, body = {}) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Get runtime from body.serverInstance or from this.runtime (server instance)
+    const server = body?.serverInstance || (this.runtime ? { runtime: this.runtime } : null);
+    if (!server || !server.runtime) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not available',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Create resident in runtime
+    const result = server.runtime.createResident(resident);
+
+    // Update resident with runtime info
+    this.storage.updateResident(resident_id, {
+      runtime_info: {
+        agentId: result.agentId,
+        sessionId: result.sessionId,
+        attachedAt: new Date().toISOString(),
+      },
+    });
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: result,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Detach runtime from a resident
+   * POST /api/v1/residents/{resident_id}/runtime-detach
+   * @param {string} resident_id - Resident ID
+   * @returns {Object} Success or error
+   */
+  detachRuntime(resident_id) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Get runtime from server instance
+    const server = this.storage.getServerInstance();
+    if (!server || !server.runtime) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not available',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Check if resident has runtime info
+    if (!resident.runtime_info) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not attached to this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Delete resident from runtime
+    server.runtime.deleteResident(resident_id);
+
+    // Remove runtime info from resident
+    this.storage.updateResident(resident_id, {
+      runtime_info: null,
+    });
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: { resident_id, detachedAt: new Date().toISOString() },
       timestamp: new Date().toISOString(),
     });
   }

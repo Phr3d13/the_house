@@ -11,6 +11,7 @@
     "test:watch": "node --test --watch test/**/*.test.js"
   },
   "dependencies": {
+    "@letta-ai/letta-agent-sdk": "^0.8.90",
     "uuid": "^11.0.0",
     "zod": "^3.23.0"
   },
