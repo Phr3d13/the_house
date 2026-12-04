@@ -964,7 +964,7 @@ export class HouseAPI {
    * @param {boolean} [body.stream=false] - Whether to stream response
    * @returns {Object} Response data
    */
-  async sendMessage(resident_id, body = {}) {
+  async sendMessage(resident_id, body = {}, options = {}) {
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
@@ -993,20 +993,37 @@ export class HouseAPI {
       });
     }
 
-    // Store the user's message as a memory
-    const memoryData = {
-      id: createId(),
-      resident_id: resident_id,
-      type: 'conversation_entry',
+    // Get or create conversation for this resident
+    // If conversation_id is provided in options, use it; otherwise create new
+    let conversation = null;
+    if (options.conversation_id) {
+      conversation = this.storage.getConversation(options.conversation_id);
+    } else {
+      // Find most recent conversation for this resident
+      const conversations = this.storage.listConversations(resident_id);
+      if (conversations.length > 0) {
+        conversation = conversations[0];
+      }
+    }
+
+    // Create conversation if none exists
+    if (!conversation) {
+      conversation = this.storage.createConversation({
+        resident_id,
+        summary: `Conversation started on ${new Date().toISOString()}`,
+      });
+    }
+
+    // Store the user's message in conversation_messages
+    const userMessage = this.storage.createConversationMessage({
+      conversation_id: conversation.id,
+      role: 'user',
       content: message,
       metadata: {
         source: 'api',
-        role: 'user',
         timestamp: new Date().toISOString(),
       },
-      created_at: new Date().toISOString(),
-    };
-    this.storage.createMemory(memoryData);
+    });
 
     // Send message to runtime and collect response
     let responseContent = '';
@@ -1025,27 +1042,25 @@ export class HouseAPI {
         }
       }
 
-      // Store the assistant's response as a memory
-      const responseMemory = {
-        id: createId(),
-        resident_id: resident_id,
-        type: 'conversation_entry',
+      // Store the assistant's response in conversation_messages
+      const assistantMessage = this.storage.createConversationMessage({
+        conversation_id: conversation.id,
+        role: 'assistant',
         content: responseContent,
         metadata: {
           source: 'api',
-          role: 'assistant',
           timestamp: new Date().toISOString(),
         },
-        created_at: new Date().toISOString(),
-      };
-      this.storage.createMemory(responseMemory);
+      });
 
       return ApiResponseSchema.parse({
         success: true,
         data: {
           message: responseContent,
           resident_id,
-          memory_id: responseMemory.id,
+          conversation_id: conversation.id,
+          user_message_id: userMessage.id,
+          assistant_message_id: assistantMessage.id,
         },
         timestamp: new Date().toISOString(),
       });
