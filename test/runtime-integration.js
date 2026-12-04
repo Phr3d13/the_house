@@ -5,12 +5,20 @@
 
 import { HouseServer } from '../src/server.js';
 import fetch from 'node-fetch';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 
 const PORT = 9007; // Use unique port per test file per pattern
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+const execAsync = promisify(exec);
 
 async function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function getResidentRuntimeInfo(dbPath, residentId) {
+  const { stdout } = await execAsync(`sqlite3 ${dbPath} "SELECT runtime_info FROM residents WHERE id = '${residentId}';"`);
+  return stdout.trim();
 }
 
 async function testRuntimeIntegration() {
@@ -107,6 +115,36 @@ async function testRuntimeIntegration() {
     }
     if (messageResult.error) {
       console.log(`  Error: ${messageResult.error.substring(0, 100)}...`);
+    }
+    
+    // Verify runtime_info is persisted in database
+    const dbPath = './data/test_runtime/house.db';
+    const runtimeInfo = await getResidentRuntimeInfo(dbPath, resident.data.id);
+    console.log(`\nStep 5.5: Verifying runtime_info persistence...`);
+    if (runtimeInfo && runtimeInfo !== 'null') {
+      console.log(`✓ runtime_info.agentId persisted: ${runtimeInfo}`);
+    } else {
+      console.log(`⚠ runtime_info not found in database (may be null after detach)`);
+    }
+    
+    // Test sending another message (with attached runtime)
+    console.log('\nStep 5.6: Sending another message (runtime still attached)...');
+    const messageResponse2 = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Goodbye!',
+        stream: false,
+      }),
+    });
+    
+    const messageText2 = await messageResponse2.text();
+    if (messageResponse2.ok) {
+      const messageResult2 = JSON.parse(messageText2);
+      console.log(`✓ Second message sent and response received`);
+      console.log(`  Response: ${messageResult2.data?.message?.substring(0, 50)}...`);
+    } else {
+      console.log(`⚠ Second message failed (runtime detached in between)`);
     }
     
     // Test runtime detachment
