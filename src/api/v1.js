@@ -866,7 +866,7 @@ export class HouseAPI {
    * @param {Object} body - Runtime options (optional)
    * @returns {Object} Runtime session info
    */
-  attachRuntime(resident_id, body = {}) {
+  async attachRuntime(resident_id, body = {}) {
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
@@ -886,8 +886,17 @@ export class HouseAPI {
       });
     }
 
-    // Create resident in runtime
-    const result = server.runtime.createResident(resident);
+    // Check if runtime is already attached to this resident
+    if (resident.runtime_info && resident.runtime_info.agentId) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime is already attached to this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Create resident in runtime (must await since it's async)
+    const result = await server.runtime.createResident(resident);
 
     // Update resident with runtime info
     this.storage.updateResident(resident_id, {
@@ -1030,28 +1039,58 @@ export class HouseAPI {
     const chunks = [];
 
     try {
-      const stream = await server.runtime.sendMessage(resident_id, message, (msg) => {
+      const messages = await server.runtime.sendMessage(resident_id, message, (msg) => {
         chunks.push(msg);
         // If streaming is enabled, we'd send chunks here
       });
 
-      // Collect all response chunks
-      for await (const chunk of stream) {
-        if (chunk.type === 'message' && chunk.content) {
-          responseContent += chunk.content;
+      // Collect all response chunks from messages
+      let success = true;
+      let error = '';
+      
+      for (const msg of messages) {
+        // Check for result messages (type: "result" in SDK)
+        if (msg.type === 'result') {
+          if (msg.result) {
+            responseContent += msg.result;
+          }
+          if (!msg.success) {
+            success = false;
+            error = msg.error || msg.errorDetail || 'Unknown error';
+          }
+        }
+        // Check for assistant messages (type: "assistant" in SDK)
+        else if (msg.type === 'assistant' && msg.content) {
+          responseContent += msg.content;
+        }
+        // Also check for message type (for compatibility)
+        else if (msg.type === 'message' && msg.content) {
+          responseContent += msg.content;
         }
       }
 
-      // Store the assistant's response in conversation_messages
-      const assistantMessage = this.storage.createConversationMessage({
-        conversation_id: conversation.id,
-        role: 'assistant',
-        content: responseContent,
-        metadata: {
-          source: 'api',
+      // Store the assistant's response in conversation_messages (only if successful)
+      let assistantMessage = null;
+      if (success && responseContent) {
+        assistantMessage = this.storage.createConversationMessage({
+          conversation_id: conversation.id,
+          role: 'assistant',
+          content: responseContent,
+          metadata: {
+            source: 'api',
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      // Return response with error if present
+      if (!success) {
+        return {
+          success: false,
+          error: error,
           timestamp: new Date().toISOString(),
-        },
-      });
+        };
+      }
 
       return ApiResponseSchema.parse({
         success: true,
@@ -1060,7 +1099,7 @@ export class HouseAPI {
           resident_id,
           conversation_id: conversation.id,
           user_message_id: userMessage.id,
-          assistant_message_id: assistantMessage.id,
+          assistant_message_id: assistantMessage?.id || null,
         },
         timestamp: new Date().toISOString(),
       });

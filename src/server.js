@@ -388,12 +388,12 @@ export class HouseServer {
       // Runtime attachment endpoints
       if (path.startsWith('residents/') && path.endsWith('/runtime-attach') && method === 'POST') {
         const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-attach'
-        return { statusCode: 200, body: this.api.attachRuntime(id, body) };
+        return { statusCode: 200, body: await this.api.attachRuntime(id, body) };
       }
 
       if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {
         const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-detach'
-        return { statusCode: 200, body: this.api.detachRuntime(id) };
+        return { statusCode: 200, body: await this.api.detachRuntime(id) };
       }
 
       if (path.startsWith('residents/') && path.endsWith('/message') && method === 'POST') {

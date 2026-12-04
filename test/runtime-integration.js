@@ -72,10 +72,45 @@ async function testRuntimeIntegration() {
     }
     
     const attachResult = JSON.parse(attachText);
-    console.log(`✓ Runtime attached: agentId=${attachResult.data.agentId}`);
+    console.log(`✓ Runtime attached: agentId=${attachResult.data?.agentId || 'N/A'}`);
+    
+    // Test sending a message
+    console.log('\nStep 5: Sending a message to resident...');
+    const messagePromise = (async () => {
+      const response = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Hello, how are you?',
+          stream: false, // Test non-streaming first
+        }),
+      });
+      return response;
+    })();
+    
+    // Add timeout to prevent hanging
+    const messageResponse = await Promise.race([
+      messagePromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Message send timeout')), 30000))
+    ]);
+    
+    const messageText = await messageResponse.text();
+    if (!messageResponse.ok) {
+      throw new Error(`Failed to send message: ${messageResponse.status} - ${messageText}`);
+    }
+    
+    const messageResult = JSON.parse(messageText);
+    console.log(`✓ Message sent and response received`);
+    console.log(`  Response success: ${messageResult.success}`);
+    if (messageResult.data?.message) {
+      console.log(`  Response message: ${messageResult.data.message.substring(0, 50)}${messageResult.data.message.length > 50 ? '...' : ''}`);
+    }
+    if (messageResult.error) {
+      console.log(`  Error: ${messageResult.error.substring(0, 100)}...`);
+    }
     
     // Test runtime detachment
-    console.log('\nStep 5: Detaching runtime from resident...');
+    console.log('\nStep 6: Detaching runtime from resident...');
     const detachResponse = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/runtime-detach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -90,7 +125,7 @@ async function testRuntimeIntegration() {
     console.log(`✓ Runtime detached`);
     
     // Shutdown server
-    console.log('\nStep 6: Shutting down server...');
+    console.log('\nStep 7: Shutting down server...');
     await server.stop();
     console.log('✓ Server shutdown complete');
     

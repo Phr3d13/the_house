@@ -141,6 +141,28 @@ export class LettaRuntime {
       throw new Error('Runtime not initialized');
     }
 
+    // Check if resident already has an agent ID (restart scenario)
+    if (resident.runtime_info?.agentId) {
+      const existingAgentId = resident.runtime_info.agentId;
+      
+      // Resume the existing session
+      const session = await this.client.resumeSession(existingAgentId);
+      
+      this.activeSessions.set(resident.id, {
+        agentId: existingAgentId,
+        session,
+        residentId: resident.id
+      });
+
+      console.log(`Resumed existing resident ${resident.id} with agent ID: ${existingAgentId}`);
+
+      return {
+        agentId: existingAgentId,
+        residentId: resident.id,
+        sessionId: session.sessionId
+      };
+    }
+
     // Build system prompt with resident metadata
     const systemPrompt = this.#buildSystemPrompt(resident);
 
@@ -152,8 +174,9 @@ export class LettaRuntime {
       // But for LettaAgentClient, we use 'remote' backend so no environment options
     });
 
-    // Store mapping between House resident ID and Letta agent ID
-    const session = await this.client.resumeSession(agentId);
+    // Create session from agent ID (for fresh agents, use createSession)
+    // For remote backend, createSession creates a new conversation for the agent
+    const session = await this.client.createSession(agentId);
     
     this.activeSessions.set(resident.id, {
       agentId,
@@ -215,18 +238,11 @@ export class LettaRuntime {
       throw new Error(`No active session for resident ${residentId}`);
     }
 
-    // Send message and stream responses
-    const stream = sessionData.session.stream(message);
-
-    for await (const msg of stream) {
-      if (onMessage) {
-        onMessage(msg);
-      }
-    }
-
-    console.log(`Sent message to resident ${residentId}`);
-
-    return stream;
+    // Send message and get response (blocking)
+    const result = await sessionData.session.sendAndWaitForResult(message);
+    
+    // Return the result as a single-element array for consistency
+    return [result];
   }
 
   /**
@@ -242,7 +258,7 @@ export class LettaRuntime {
     
     if (sessionData) {
       // Delete the agent via SDK
-      await this.client.deleteAgent(sessionData.agentId);
+      await this.client.agents.delete(sessionData.agentId);
       
       // Clean up session mapping
       this.activeSessions.delete(residentId);

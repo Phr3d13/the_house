@@ -130,18 +130,35 @@ export class DatabaseStorage {
     );
 
     for (const migration of migrations) {
-      let hasShutdownLock = false;
+      let columnsExist = false;
       
-      // For v1.1.0, check if columns already exist before adding
+      // Check if columns already exist before adding for known migrations
       if (migration.version === '1.1.0') {
         // Check if shutdown_lock column exists using table_info
         const columnCheck = this.db.prepare(
           "PRAGMA table_info(residents)"
         ).all();
         
-        hasShutdownLock = columnCheck.some(col => col.name === 'shutdown_lock');
+        columnsExist = columnCheck.some(col => col.name === 'shutdown_lock');
         
-        if (!hasShutdownLock) {
+        if (!columnsExist) {
+          // Column doesn't exist, run migration
+          this.db.exec(migration.up);
+        } else {
+          // Column exists, just update schema version
+          this.db.prepare(
+            'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
+          ).run({ ':version': migration.version });
+        }
+      } else if (migration.version === '1.2.0') {
+        // Check if runtime_info column exists
+        const columnCheck = this.db.prepare(
+          "PRAGMA table_info(residents)"
+        ).all();
+        
+        columnsExist = columnCheck.some(col => col.name === 'runtime_info');
+        
+        if (!columnsExist) {
           // Column doesn't exist, run migration
           this.db.exec(migration.up);
         } else {
@@ -155,7 +172,7 @@ export class DatabaseStorage {
       }
 
       // Update version tracking (except when we already did it above)
-      if (migration.version !== '1.1.0' || !hasShutdownLock) {
+      if ((migration.version !== '1.1.0' || !columnsExist) && (migration.version !== '1.2.0' || !columnsExist)) {
         this.db.prepare(
           'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
         ).run({ ':version': migration.version });
