@@ -1034,20 +1034,24 @@ export class HouseAPI {
       },
     });
 
+    // Determine if streaming is enabled
+    const isStreaming = body.stream === true;
+
     // Send message to runtime and collect response
     let responseContent = '';
-    const chunks = [];
+    let success = true;
+    let error = '';
+    
+    const messages = await server.runtime.sendMessage(resident_id, message, {
+      stream: isStreaming,
+      onMessage: isStreaming ? (chunk) => {
+        // For streaming, chunks are accumulated via callback
+        responseContent += chunk;
+      } : null
+    });
 
-    try {
-      const messages = await server.runtime.sendMessage(resident_id, message, (msg) => {
-        chunks.push(msg);
-        // If streaming is enabled, we'd send chunks here
-      });
-
-      // Collect all response chunks from messages
-      let success = true;
-      let error = '';
-      
+    // For non-streaming, process response messages
+    if (!isStreaming) {
       for (const msg of messages) {
         // Check for result messages (type: "result" in SDK)
         if (msg.type === 'result') {
@@ -1069,29 +1073,41 @@ export class HouseAPI {
         }
       }
 
-      // Store the assistant's response in conversation_messages (only if successful)
-      let assistantMessage = null;
-      if (success && responseContent) {
-        assistantMessage = this.storage.createConversationMessage({
-          conversation_id: conversation.id,
-          role: 'assistant',
-          content: responseContent,
-          metadata: {
-            source: 'api',
-            timestamp: new Date().toISOString(),
-          },
-        });
-      }
-
       // Return response with error if present
       if (!success) {
-        return {
+        return ApiResponseSchema.parse({
           success: false,
           error: error,
           timestamp: new Date().toISOString(),
-        };
+        });
       }
+    }
 
+    // Store the assistant's response in conversation_messages (only if successful)
+    let assistantMessage = null;
+    if (success && responseContent) {
+      assistantMessage = this.storage.createConversationMessage({
+        conversation_id: conversation.id,
+        role: 'assistant',
+        content: responseContent,
+        metadata: {
+          source: isStreaming ? 'stream' : 'api',
+          timestamp: new Date().toISOString(),
+        },
+      });
+    }
+
+    // Return response with error if present
+    if (!success) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // For streaming, we'd return a stream response (not yet implemented)
+    if (isStreaming) {
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -1100,16 +1116,22 @@ export class HouseAPI {
           conversation_id: conversation.id,
           user_message_id: userMessage.id,
           assistant_message_id: assistantMessage?.id || null,
+          stream: true,
         },
         timestamp: new Date().toISOString(),
       });
-    } catch (error) {
-      console.error('Error sending message:', error);
-      return ApiResponseSchema.parse({
-        success: false,
-        error: error.message || 'Failed to send message',
-        timestamp: new Date().toISOString(),
-      });
     }
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        message: responseContent,
+        resident_id,
+        conversation_id: conversation.id,
+        user_message_id: userMessage.id,
+        assistant_message_id: assistantMessage?.id || null,
+      },
+      timestamp: new Date().toISOString(),
+    });
   }
 }

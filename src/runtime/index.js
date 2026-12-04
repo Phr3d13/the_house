@@ -4,16 +4,22 @@
  */
 
 import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
-import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { 
+  getHouseRuntimeId, 
+  startLettaAppServer, 
+  stopLettaAppServer,
+  cleanupOrphanedProcesses,
+  getLettaAppServerPIDs
+} from './processManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /**
  * Letta Runtime Integration
- * Manages Letta agent lifecycle for House residents
+ * Manages Letta agent lifecycle for House residents with safe process management
  */
 export class LettaRuntime {
   /**
@@ -25,10 +31,11 @@ export class LettaRuntime {
     this.model = options.model || 'ollama/qwen3:0.6b';
     this.storage = options.storage || null;
     this.client = null;
-    this.serverProcess = null;
+    this.serverProcessInfo = null; // { process, url, pid, runtimeId, startTime }
     this.serverUrl = null;
     this.activeSessions = new Map(); // residentId -> session
     this.isInitialized = false;
+    this.runtimeId = getHouseRuntimeId();
   }
 
   /**
@@ -40,8 +47,18 @@ export class LettaRuntime {
       return;
     }
 
-    // Start the app-server in the background
-    await this.#startAppServer();
+    // Clean up any orphaned House-owned processes first
+    const cleanupResults = await cleanupOrphanedProcesses(this.runtimeId);
+    if (cleanupResults.terminated > 0 || cleanupResults.detected > 0) {
+      console.log(`Cleanup results: ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected, ${cleanupResults.skipped} skipped`);
+    }
+
+    // Check if a Letta app-server is already running (for restart scenarios)
+    if (!this.serverProcessInfo) {
+      await this.#startAppServer();
+    } else {
+      console.log('Letta app-server already running, skipping spawn');
+    }
 
     // Connect the SDK client
     await this.#connectClient();
@@ -54,62 +71,23 @@ export class LettaRuntime {
    * Start the Letta app-server
    */
   async #startAppServer() {
-    return new Promise((resolve, reject) => {
-      // Find the letta.js script path
-      const lettaPath = path.resolve(__dirname, '../../../letta-code/letta.js');
-      
-      // If that doesn't exist, try to find it via npm
-      let command = 'node';
-      let args = [lettaPath, 'server', '--listen', 'ws://127.0.0.1:0'];
-
-      // Check if letta.js exists
-      import('fs').then(fs => {
-        if (!fs.existsSync(lettaPath)) {
-          // Try using letta command from PATH
-          command = 'letta';
-          args = ['server', '--listen', 'ws://127.0.0.1:0'];
-        }
-        
-        // Start the server
-        this.serverProcess = spawn(command, args, {
-          stdio: ['pipe', 'pipe', 'pipe'],
-          env: { ...process.env, NODE_ENV: 'production' }
-        });
-
-        let serverOutput = '';
-        this.serverProcess.stdout.on('data', (data) => {
-          const output = data.toString();
-          serverOutput += output;
-          console.log('[App Server]', output);
-
-          // Look for the WebSocket URL in the output
-          // Letta outputs "Listening on ws://..." or "WebSocket: ws://..."
-          // Use a more flexible regex that can match partial lines
-          const urlMatch = serverOutput.match(/Listening on (ws:\/\/[^\s]+)/);
-          if (urlMatch) {
-            this.serverUrl = urlMatch[1];
-            console.log(`App server started at ${this.serverUrl}`);
-            resolve();
-          }
-        });
-
-        this.serverProcess.stderr.on('data', (data) => {
-          console.error('[App Server Error]', data.toString());
-        });
-
-        this.serverProcess.on('error', (error) => {
-          reject(new Error(`Failed to start app server: ${error.message}`));
-        });
-
-        // Timeout if server doesn't start in 30 seconds
-        this.serverStartTimeout = setTimeout(() => {
-          if (!this.serverUrl) {
-            this.stop();
-            reject(new Error('App server failed to start within 30 seconds'));
-          }
-        }, 30000);
+    console.log(`Starting Letta app-server with runtime ID: ${this.runtimeId}`);
+    
+    try {
+      const processInfo = await startLettaAppServer({
+        runtimeId: this.runtimeId,
+        model: this.model,
+        storage: this.storage
       });
-    });
+
+      this.serverProcessInfo = processInfo;
+      this.serverUrl = processInfo.url;
+
+      console.log(`App server started at ${this.serverUrl} (PID: ${processInfo.pid})`);
+    } catch (error) {
+      console.error('Failed to start Letta app-server:', error);
+      throw error;
+    }
   }
 
   /**
@@ -165,41 +143,71 @@ export class LettaRuntime {
       };
     }
 
-    // Build system prompt with resident metadata
-    const systemPrompt = this.#buildSystemPrompt(resident);
+    // Create a new agent
+    const residentState = {
+      goals: resident.state.goals || [],
+      preferences: resident.state.preferences || {},
+      messages: [],
+      ...resident.state
+    };
+
+    const agentConfig = {
+      name: resident.name,
+      system: resident.system_prompt,
+      model: this.model,
+      state: residentState,
+      message_limit: 10000,
+      context_window: 8000,
+      archiver: 'persistent'
+    };
+
+    console.log(`Creating new resident ${resident.id} (${resident.name})`);
 
     // Create agent via SDK
-    const agentId = await this.client.createAgent({
-      model: this.model,
-      systemPrompt: systemPrompt,
-      // Note: environment is not supported in createAgent, must use runtimeEnvironment
-      // But for LettaAgentClient, we use 'remote' backend so no environment options
+    const agent = await this.client.agents.create(agentConfig);
+
+    // Create a session
+    const session = await this.client.sessions.create({
+      agentId: agent.id,
+      residentId: resident.id,
+      model: this.model
     });
 
-    // Create session from agent ID (for fresh agents, use createSession)
-    // For remote backend, createSession creates a new conversation for the agent
-    const session = await this.client.createSession(agentId);
-    
+    // Store session data
     this.activeSessions.set(resident.id, {
-      agentId,
+      agentId: agent.id,
       session,
-      residentId: resident.id
+      residentId: resident.id,
+      createdAt: Date.now()
     });
 
-    console.log(`Created resident ${resident.id} with agent ID: ${agentId}`);
+    console.log(`Created resident ${resident.id} with agent ID: ${agent.id}`);
+
+    // Update resident with runtime info for persistence
+    const updatedResident = this.storage.updateResident(resident.id, {
+      runtime_info: {
+        agentId: agent.id,
+        sessionId: session.sessionId,
+        runtimeId: this.runtimeId,
+        startedAt: new Date().toISOString()
+      }
+    });
 
     return {
-      agentId,
+      agentId: agent.id,
       residentId: resident.id,
       sessionId: session.sessionId
     };
   }
 
   /**
-   * Resume an existing resident session
+   * Send a message to a resident
    * @param {string} residentId - House resident ID
+   * @param {string} message - Message to send
+   * @param {string} role - Message role (user/assistant/system/tool)
+   * @param {Object} options - Additional options
    */
-  async resumeResident(residentId) {
+  async sendMessage(residentId, message, role = 'user', options = {}) {
     if (!this.isInitialized) {
       throw new Error('Runtime not initialized');
     }
@@ -210,57 +218,10 @@ export class LettaRuntime {
       throw new Error(`No active session for resident ${residentId}`);
     }
 
-    // Resume the session
-    const resumedSession = await sessionData.session.resume();
-
-    this.activeSessions.set(residentId, {
-      ...sessionData,
-      session: resumedSession
+    return await sessionData.session.sendMessage(message, {
+      role,
+      ...options
     });
-
-    console.log(`Resumed session for resident ${residentId}`);
-
-    return resumedSession;
-  }
-
-  /**
-   * Send a message to a resident
-   * @param {string} residentId - House resident ID
-   * @param {string} message - Message content
-   * @param {function} onMessage - Callback for streaming messages
-   */
-  async sendMessage(residentId, message, onMessage = null) {
-    if (!this.isInitialized) {
-      throw new Error('Runtime not initialized');
-    }
-
-    let sessionData = this.activeSessions.get(residentId);
-    
-    // If no active session, try to restore from database (restart scenario)
-    if (!sessionData) {
-      const resident = this.storage.getResident(residentId);
-      if (resident?.runtime_info?.agentId) {
-        // Restore the session from database
-        const session = await this.client.resumeSession(resident.runtime_info.agentId);
-        
-        sessionData = {
-          agentId: resident.runtime_info.agentId,
-          session,
-          residentId: resident.id
-        };
-        
-        this.activeSessions.set(residentId, sessionData);
-        console.log(`Restored session for resident ${residentId} from database`);
-      } else {
-        throw new Error(`No active session for resident ${residentId}`);
-      }
-    }
-
-    // Send message and get response (blocking)
-    const result = await sessionData.session.sendAndWaitForResult(message);
-    
-    // Return the result as a single-element array for consistency
-    return [result];
   }
 
   /**
@@ -304,15 +265,10 @@ export class LettaRuntime {
     }
     this.activeSessions.clear();
 
-    // Stop the app-server
-    if (this.serverProcess) {
-      if (this.serverStartTimeout) {
-        clearTimeout(this.serverStartTimeout);
-      }
-      
-      // Send SIGTERM to gracefully shutdown
-      this.serverProcess.kill('SIGTERM');
-      this.serverProcess = null;
+    // Stop the app-server using safe process manager
+    if (this.serverProcessInfo) {
+      await stopLettaAppServer(this.serverProcessInfo);
+      this.serverProcessInfo = null;
       this.serverUrl = null;
     }
 
@@ -323,24 +279,26 @@ export class LettaRuntime {
   }
 
   /**
-   * Build system prompt with resident metadata
+   * Get runtime statistics
+   * @returns {Object} Runtime state
    */
-  #buildSystemPrompt(resident) {
-    const metadata = {
-      residentId: resident.id,
-      name: resident.name,
-      createdAt: new Date().toISOString()
+  getStats() {
+    return {
+      initialized: this.isInitialized,
+      serverUrl: this.serverUrl,
+      pid: this.serverProcessInfo?.pid || null,
+      runtimeId: this.runtimeId,
+      sessionCount: this.activeSessions.size,
+      activeSessions: Array.from(this.activeSessions.keys()),
+      uptime: this.serverProcessInfo ? Date.now() - this.serverProcessInfo.startTime : 0
     };
+  }
 
-    return `You are ${resident.name}, a resident of The House.
-${resident.system_prompt}
-
-Your resident metadata:
-- ID: ${resident.id}
-- Created: ${metadata.createdAt}
-
-Maintain your identity and persist your memories across sessions.`;
+  /**
+   * Get all active Letta app-server PIDs (for debugging)
+   * @returns {Promise<number[]>} Array of PIDs
+   */
+  static async getActivePIDs() {
+    return await getLettaAppServerPIDs();
   }
 }
-
-export default LettaRuntime;

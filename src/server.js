@@ -430,7 +430,12 @@ export class HouseServer {
         const match = path.match(/^residents\/([^/]+)\/message$/);
         if (match) {
           const residentId = match[1];
-          return { statusCode: 201, body: await this.api.sendMessage(residentId, body) };
+          // Extract stream flag from body, default to false
+          const stream = body.stream || false;
+          return { 
+            statusCode: 201, 
+            body: await this.api.sendMessage(residentId, body, { stream })
+          };
         }
       }
 
