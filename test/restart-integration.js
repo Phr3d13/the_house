@@ -129,20 +129,21 @@ async function testRestartIntegration() {
     const runtimeInfoAfterRestart = await getResidentRuntimeInfo(TEST_DB_PATH, residentId);
     console.log(`✓ runtime_info still present after restart: ${runtimeInfoAfterRestart ? 'yes' : 'no'}`);
     
-    // Try to attach runtime again (should resume instead of create)
-    console.log('\nPhase 4: Resuming runtime on restart');
+    // Try to attach runtime again (should reject duplicate)
+    console.log('\nPhase 4: Verifying duplicate attachment is rejected');
     const resumeResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/runtime-attach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
     
-    const resumeText = await resumeResponse.text();
-    if (!resumeResponse.ok) {
-      // This is expected - runtime_info already exists
-      console.log(`✓ Attach rejected (expected): ${resumeText.substring(0, 100)}...`);
+    const resumeResult = await resumeResponse.json();
+    
+    // API always returns HTTP 200, check success field
+    if (!resumeResult.success) {
+      console.log(`✓ Duplicate attach rejected (expected): ${resumeResult.error || 'No error message'}`);
     } else {
-      const resumeResult = JSON.parse(resumeText);
-      console.log(`⚠ Attach succeeded (unexpected): ${resumeResult.data?.agentId || 'N/A'}`);
+      console.log(`✗ Attach succeeded when it should reject: ${JSON.stringify(resumeResult)}`);
+      process.exit(1);
     }
     
     // Verify messages persisted across restart
@@ -161,6 +162,48 @@ async function testRestartIntegration() {
       }
     } else {
       console.log('⚠ No conversation found (may be empty after restart)');
+    }
+    
+    // Phase 5: Send another message through the resumed session (CRITICAL TEST)
+    console.log('\nPhase 5: Sending message through resumed session');
+    const secondMessageResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Hello again after restart',
+        stream: false,
+      }),
+    });
+    
+    const secondMessageResult = await secondMessageResponse.json();
+    
+    if (secondMessageResponse.ok) {
+      console.log(`✓ Second message sent successfully through resumed session`);
+      console.log(`  Response: ${secondMessageResult.data?.message || 'N/A'}`);
+    } else {
+      console.log(`✗ Second message failed: ${JSON.stringify(secondMessageResult)}`);
+      process.exit(1);
+    }
+    
+    // Verify the new message was persisted
+    const newMessagesResponse = await fetch(`${BASE_URL}/api/v1/conversations/${conversationId}/messages`);
+    const newMessages = await newMessagesResponse.json();
+    console.log(`✓ Messages after second send: ${newMessages.data?.length || 0} messages`);
+    
+    if (newMessages.data?.length >= 2) {
+      const preRestartMessage = newMessages.data.find(m => m.content.includes('Hello, this is the first'));
+      const postRestartMessage = newMessages.data.find(m => m.content.includes('Hello again after restart'));
+      
+      if (preRestartMessage && postRestartMessage) {
+        console.log(`✓ Both pre-restart and post-restart messages present`);
+        console.log(`  Conversation continuity verified`);
+      } else {
+        console.log(`✗ Missing messages: pre=${!!preRestartMessage}, post=${!!postRestartMessage}`);
+        process.exit(1);
+      }
+    } else {
+      console.log(`✗ Expected at least 2 messages, got ${newMessages.data?.length || 0}`);
+      process.exit(1);
     }
     
     // Shutdown

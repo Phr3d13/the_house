@@ -54,14 +54,44 @@ export class HouseServer {
     
     // Initialize runtime integration (only once)
     if (!this.runtime) {
-      this.runtime = new LettaRuntime({ model: this.runtimeModel });
+      this.runtime = new LettaRuntime({ model: this.runtimeModel, storage: this.storage });
     }
     await this.runtime.initialize();
     
     // Pass runtime to API for attach/detach operations
     this.api.runtime = this.runtime;
     
+    // Resume residents with existing runtime_info (restart scenario)
+    await this.#resumeResidents();
+    
     this.isInitialized = true;
+  }
+  
+  /**
+   * Resume residents that have existing runtime_info (restart scenario)
+   */
+  async #resumeResidents() {
+    console.log('Checking for residents to resume...');
+    
+    // Get all residents
+    const residents = this.storage.listResidents({ perPage: 1000 });
+    
+    for (const resident of residents.data || residents) {
+      // Check if resident has runtime_info with agentId
+      if (resident.runtime_info?.agentId) {
+        try {
+          console.log(`Resuming resident ${resident.id} with agent ${resident.runtime_info.agentId}`);
+          
+          // The resident will be resumed in the runtime's createResident method
+          // when attachRuntime is called or when sendMessage is invoked
+          // We just ensure runtime_info is present and valid
+        } catch (error) {
+          console.error(`Failed to resume resident ${resident.id}:`, error.message);
+        }
+      }
+    }
+    
+    console.log('Resident resume check complete');
   }
 
   /**

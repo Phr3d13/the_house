@@ -19,9 +19,11 @@ export class LettaRuntime {
   /**
    * @param {Object} options - Runtime options
    * @param {string} options.model - Model to use for residents (e.g., 'ollama/qwen3:0.6b')
+   * @param {Object} options.storage - Storage instance for resident data
    */
   constructor(options = {}) {
     this.model = options.model || 'ollama/qwen3:0.6b';
+    this.storage = options.storage || null;
     this.client = null;
     this.serverProcess = null;
     this.serverUrl = null;
@@ -232,10 +234,26 @@ export class LettaRuntime {
       throw new Error('Runtime not initialized');
     }
 
-    const sessionData = this.activeSessions.get(residentId);
+    let sessionData = this.activeSessions.get(residentId);
     
+    // If no active session, try to restore from database (restart scenario)
     if (!sessionData) {
-      throw new Error(`No active session for resident ${residentId}`);
+      const resident = this.storage.getResident(residentId);
+      if (resident?.runtime_info?.agentId) {
+        // Restore the session from database
+        const session = await this.client.resumeSession(resident.runtime_info.agentId);
+        
+        sessionData = {
+          agentId: resident.runtime_info.agentId,
+          session,
+          residentId: resident.id
+        };
+        
+        this.activeSessions.set(residentId, sessionData);
+        console.log(`Restored session for resident ${residentId} from database`);
+      } else {
+        throw new Error(`No active session for resident ${residentId}`);
+      }
     }
 
     // Send message and get response (blocking)
