@@ -396,6 +396,14 @@ export class HouseServer {
         return { statusCode: 200, body: this.api.detachRuntime(id) };
       }
 
+      if (path.startsWith('residents/') && path.endsWith('/message') && method === 'POST') {
+        const match = path.match(/^residents\/([^/]+)\/message$/);
+        if (match) {
+          const residentId = match[1];
+          return { statusCode: 201, body: await this.api.sendMessage(residentId, body) };
+        }
+      }
+
       // Conversation messages endpoints
       if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'POST') {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);

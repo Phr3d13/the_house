@@ -954,4 +954,108 @@ export class HouseAPI {
       timestamp: new Date().toISOString(),
     });
   }
+
+  /**
+   * Send a message to a resident
+   * POST /api/v1/residents/{resident_id}/message
+   * @param {string} resident_id - Resident ID
+   * @param {Object} body - Message data
+   * @param {string} body.message - Message content
+   * @param {boolean} [body.stream=false] - Whether to stream response
+   * @returns {Object} Response data
+   */
+  async sendMessage(resident_id, body = {}) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Get runtime from server instance
+    const server = this.storage.getServerInstance();
+    if (!server || !server.runtime) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not attached to this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const message = body.message;
+    if (!message) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Message content is required',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Store the user's message as a memory
+    const memoryData = {
+      id: createId(),
+      resident_id: resident_id,
+      type: 'conversation_entry',
+      content: message,
+      metadata: {
+        source: 'api',
+        role: 'user',
+        timestamp: new Date().toISOString(),
+      },
+      created_at: new Date().toISOString(),
+    };
+    this.storage.createMemory(memoryData);
+
+    // Send message to runtime and collect response
+    let responseContent = '';
+    const chunks = [];
+
+    try {
+      const stream = await server.runtime.sendMessage(resident_id, message, (msg) => {
+        chunks.push(msg);
+        // If streaming is enabled, we'd send chunks here
+      });
+
+      // Collect all response chunks
+      for await (const chunk of stream) {
+        if (chunk.type === 'message' && chunk.content) {
+          responseContent += chunk.content;
+        }
+      }
+
+      // Store the assistant's response as a memory
+      const responseMemory = {
+        id: createId(),
+        resident_id: resident_id,
+        type: 'conversation_entry',
+        content: responseContent,
+        metadata: {
+          source: 'api',
+          role: 'assistant',
+          timestamp: new Date().toISOString(),
+        },
+        created_at: new Date().toISOString(),
+      };
+      this.storage.createMemory(responseMemory);
+
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          message: responseContent,
+          resident_id,
+          memory_id: responseMemory.id,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error('Error sending message:', error);
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error.message || 'Failed to send message',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
 }
