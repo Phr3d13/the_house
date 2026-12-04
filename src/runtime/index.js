@@ -6,12 +6,15 @@
 import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import fs from 'fs/promises';
 import { 
+  getHouseIdentity, 
   getHouseRuntimeId, 
   startLettaAppServer, 
   stopLettaAppServer,
   cleanupOrphanedProcesses,
-  getLettaAppServerPIDs
+  getLettaAppServerPIDs,
+  setHouseDataDir
 } from './processManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -26,6 +29,7 @@ export class LettaRuntime {
    * @param {Object} options - Runtime options
    * @param {string} options.model - Model to use for residents (e.g., 'ollama/qwen3:0.6b')
    * @param {Object} options.storage - Storage instance for resident data
+   * @param {Object} options.dataDir - House data directory for persistent identity
    */
   constructor(options = {}) {
     this.model = options.model || 'ollama/qwen3:0.6b';
@@ -35,7 +39,13 @@ export class LettaRuntime {
     this.serverUrl = null;
     this.activeSessions = new Map(); // residentId -> session
     this.isInitialized = false;
-    this.runtimeId = getHouseRuntimeId();
+    this.houseIdentity = null;
+    this.runtimeId = null;
+    
+    // Set data directory if provided
+    if (options.dataDir) {
+      setHouseDataDir(options.dataDir);
+    }
   }
 
   /**
@@ -46,6 +56,14 @@ export class LettaRuntime {
       console.log('Runtime is already initialized');
       return;
     }
+
+    // Get the stable House identity for orphan recovery
+    this.houseIdentity = await getHouseIdentity();
+    console.log(`House identity: ${this.houseIdentity}`);
+    
+    // Generate session runtime ID using the stable identity
+    this.runtimeId = getHouseRuntimeId(this.houseIdentity);
+    console.log(`Session runtime ID: ${this.runtimeId}`);
 
     // Clean up any orphaned House-owned processes first
     const cleanupResults = await cleanupOrphanedProcesses(this.runtimeId);

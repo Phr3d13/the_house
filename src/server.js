@@ -54,7 +54,11 @@ export class HouseServer {
     
     // Initialize runtime integration (only once)
     if (!this.runtime) {
-      this.runtime = new LettaRuntime({ model: this.runtimeModel, storage: this.storage });
+      this.runtime = new LettaRuntime({ 
+        model: this.runtimeModel, 
+        storage: this.storage,
+        dataDir: this.dataDir
+      });
     }
     await this.runtime.initialize();
     

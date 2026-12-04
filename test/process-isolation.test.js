@@ -231,6 +231,10 @@ async function runProcessIsolationTests() {
   const server6 = new HouseServer({ databasePath: dbPath6, port: 9009 });
   
   await server6.start();
+  
+  // Small delay to ensure startTime has passed (avoid race condition)
+  await setTimeout(10);
+  
   const stats = server6.runtime.getStats();
   
   console.log(`Runtime stats:`);
