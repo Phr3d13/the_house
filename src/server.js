@@ -518,7 +518,7 @@ export class HouseServer {
       // Runtime Integration operations
       if (path.startsWith('residents/') && path.endsWith('/runtime-attach') && method === 'POST') {
         const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-attach'
-        return { statusCode: 200, body: this.api.attachRuntime(id, { ...body, serverInstance: this }) };
+        return { statusCode: 200, body: await this.api.attachRuntime(id, { ...body, serverInstance: { runtime: this.runtime } }) };
       }
 
       if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {

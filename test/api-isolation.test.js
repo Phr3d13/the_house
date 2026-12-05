@@ -9,6 +9,7 @@ import { resolve, join } from 'path';
 import { rm, mkdir } from 'fs/promises';
 import { HouseServer } from '../src/server.js';
 import { v4 as uuidv4 } from 'uuid';
+import { setTimeout } from 'timers/promises';
 
 const TEST_DATA_DIR = resolve('./test/data/api-isolation');
 
@@ -37,7 +38,7 @@ await server1.start();
 await server2.start();
 
 // Wait for servers to start
-await new Promise((resolve) => setTimeout(resolve, 100));
+await setTimeout(100);
 
 // Test 1: Server 1 creates resident, Server 2 should not see it
 console.log('Test 1: Server isolation - Server 1 resident not visible to Server 2');
@@ -103,10 +104,16 @@ console.log('✓ Server 1 cannot retrieve Server 2 resident\n');
 
 // Cleanup - use try/finally to ensure cleanup occurs even on failure
 try {
+  console.log('API isolation test cleanup: stopping servers...');
   await server1.stop();
+  console.log('API isolation test cleanup: server1 stopped');
   await server2.stop();
+  console.log('API isolation test cleanup: server2 stopped');
+  await setTimeout(1000); // Wait for processes to fully terminate (increased from 500ms)
+  console.log('API isolation test cleanup: waiting for processes...');
   await rm(TEST_DB_PATH_1, { force: true });
   await rm(TEST_DB_PATH_2, { force: true });
+  console.log('API isolation test cleanup: databases removed');
 } catch (cleanupError) {
   console.error('Cleanup error:', cleanupError);
 }

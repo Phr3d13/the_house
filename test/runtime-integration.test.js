@@ -39,6 +39,7 @@ const server = new HouseServer({
 
 try {
   await server.initialize();
+  await server.start();
   console.log('✓ Runtime initialized successfully\n');
 } catch (error) {
   console.error('✗ Failed to initialize runtime:', error.message);
@@ -67,6 +68,23 @@ try {
     console.log('✓ Resident created with runtime integration');
     console.log('  Resident ID:', data.data.id);
     console.log('  Runtime agent ID:', data.data.runtime?.agentId);
+    
+    // Test attachRuntime to create agent via WebSocket
+    console.log('\nTest 2b: Attach runtime to resident (WebSocket agent creation)');
+    const attachResponse = await fetch(`http://127.0.0.1:${server.port}/api/v1/residents/${data.data.id}/runtime-attach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    
+    const attachData = await attachResponse.json();
+    
+    if (attachData.success) {
+      console.log('✓ Runtime attached successfully');
+      console.log('  Runtime agent ID:', attachData.data.agentId);
+    } else {
+      console.error('✗ Failed to attach runtime:', attachData.error);
+    }
   } else {
     console.error('✗ Failed to create resident:', data.error);
     // This is expected if Letta is not configured - that's okay for this test
@@ -80,7 +98,7 @@ try {
 console.log('\nTest 3: Send message to resident');
 if (server.runtime?.activeSessions?.size > 0) {
   try {
-    const residentId = Object.keys(server.runtime.activeSessions)[0];
+    const residentId = server.runtime.activeSessions.keys().next().value;
     const response = await fetch(`http://127.0.0.1:${server.port}/api/v1/residents/${residentId}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

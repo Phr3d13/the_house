@@ -15,7 +15,10 @@ import {
   isHouseOwnedProcess, 
   terminateProcess,
   getProcessInfo,
-  getProcessRuntimeId
+  getProcessRuntimeId,
+  cleanupStaleProcesses,
+  killProcessOnPort,
+  isPortFree
 } from './helpers/processVerification.js';
 import { getHouseRuntimeId, cleanupOrphanedProcesses } from '../src/runtime/processManager.js';
 
@@ -47,15 +50,19 @@ function isInsideLetta() {
  */
 async function getHouseOwnedPIDs(runtimeId = null) {
   const pids = await getLettaAppServerPIDs();
+  console.log(`getHouseOwnedPIDs: found ${pids.length} Letta app-server PIDs: ${pids.join(', ') || 'none'}`);
   const houseOwned = [];
   
   for (const pid of pids) {
+    console.log(`getHouseOwnedPIDs: checking PID ${pid}...`);
     const owned = await isHouseOwnedProcess(pid, runtimeId);
+    console.log(`getHouseOwnedPIDs: PID ${pid} is ${owned ? 'House-owned' : 'not House-owned'} (runtimeId=${runtimeId})`);
     if (owned) {
       houseOwned.push(pid);
     }
   }
   
+  console.log(`getHouseOwnedPIDs: returning ${houseOwned.length} House-owned PIDs: ${houseOwned.join(', ') || 'none'}`);
   return houseOwned;
 }
 
@@ -69,24 +76,53 @@ async function runProcessIsolationTests() {
     console.log('Running inside Letta interface - some tests may be limited');
   }
   
+  // Clean up any stale processes that might be holding ports
+  await cleanupStaleProcesses();
+  
   // Clean up any orphaned House-owned processes first
-  const cleanupResults = await cleanupOrphanedProcesses();
+  console.log('About to call cleanupOrphanedProcesses() from test...');
+  const cleanupResults = await cleanupOrphanedProcesses(null, 'test');
+  console.log(`Test cleanup results (${JSON.stringify(cleanupResults)}): ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected, ${cleanupResults.skipped} skipped`);
+  if (cleanupResults.skipped > 0) {
+    console.log(`Note: ${cleanupResults.skipped} processes were skipped - they may not be House-owned`);
+  }
   if (cleanupResults.terminated > 0 || cleanupResults.detected > 0) {
-    console.log(`Initial cleanup: ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected`);
+    console.log(`Initial cleanup: ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected, ${cleanupResults.skipped} skipped`);
+    if (cleanupResults.skipped > 0) {
+      console.log(`Note: ${cleanupResults.skipped} processes were skipped - they may not be House-owned`);
+    }
   }
   
   const initialHousePIDs = await getHouseOwnedPIDs();
   console.log(`Initial House-owned Letta app-server PIDs: ${initialHousePIDs.join(', ') || 'none'}`);
   
+  // Check runtime IDs of initial House-owned processes
+  for (const pid of initialHousePIDs) {
+    const runtimeId = await getProcessRuntimeId(pid);
+    console.log(`Initial House-owned PID ${pid} runtime ID: ${runtimeId || 'none'}`);
+  }
+  
   // Test 1: House starts and stops cleanly
   console.log('\n--- Test 1: Clean start/stop cycle ---');
+  console.log('Before initialHousePIDsAfterCleanup');
   
   // Get initial PIDs after cleanup to establish baseline
   const initialHousePIDsAfterCleanup = await getHouseOwnedPIDs();
   console.log(`Initial House-owned PIDs (after cleanup): ${initialHousePIDsAfterCleanup.join(', ') || 'none'}`);
   
   const dbPath1 = resolve(TEST_DATA_DIR, `house-isolation-1-${uuidv4()}.db`);
-  const server1 = new HouseServer({ databasePath: dbPath1, port: 9002 });
+  const server1 = new HouseServer({ databasePath: dbPath1, port: 9005 });
+  
+  // Check port one more time right before starting
+  const finalPortCheck = await isPortFree(9005);
+  console.log(`Port 9005 free before start: ${finalPortCheck}`);
+  if (!finalPortCheck) {
+    await killProcessOnPort(9005);
+    await setTimeout(1000);
+  }
+  
+  // Wait for port to be released
+  await setTimeout(100);
   
   await server1.start();
   const runtimePID1 = server1.runtime.serverProcessInfo.pid;
@@ -115,6 +151,28 @@ async function runProcessIsolationTests() {
   console.log(`House PIDs before: ${initialHousePIDsAfterCleanup.join(', ')}`);
   console.log(`House PIDs after: ${housePidsAfterCleanup.join(', ')}`);
   console.log(`New House PIDs: ${newHousePIDs.join(', ') || 'none'}`);
+  
+  // Check if new House-owned processes are from API isolation test
+  if (newHousePIDs.length > 0) {
+    console.log('Checking new House-owned processes...');
+    for (const pid of newHousePIDs) {
+      const runtimeId = await getProcessRuntimeId(pid);
+      console.log(`PID ${pid} runtime ID: ${runtimeId}`);
+      if (runtimeId) {
+        console.log(`PID ${pid} is a Letta runtime (runtime ID: ${runtimeId})`);
+      } else {
+        console.log(`PID ${pid} is not a Letta runtime`);
+      }
+    }
+  }
+  
+  // Also check all House-owned PIDs for debugging
+  console.log('All House-owned PIDs for debugging:');
+  for (const pid of housePidsAfterCleanup) {
+    const runtimeId = await getProcessRuntimeId(pid);
+    console.log(`  PID ${pid} runtime ID: ${runtimeId || 'none'}`);
+  }
+  
   equal(newHousePIDs.length, 0, `No new House-owned processes created: ${newHousePIDs.join(', ') || 'none'}`);
   console.log('✓ No new House-owned processes created during test');
   
