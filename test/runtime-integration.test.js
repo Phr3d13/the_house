@@ -108,8 +108,11 @@ if (server.runtime?.activeSessions?.size > 0) {
     const data = await response.json();
     
     if (data.success) {
-      console.log('✓ Message sent successfully');
-      console.log('  Response:', data.data.message?.substring(0, 50) + '...');
+      console.log('✓ Message sent successfully (queued)');
+      console.log('  Response:', data.data);
+      if (data.data.queued) {
+        console.log('  Note: Message was queued for processing (fire-and-forget model)');
+      }
     } else {
       console.error('✗ Failed to send message:', data.error);
     }

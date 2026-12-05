@@ -661,6 +661,108 @@ export class HouseAPI {
     });
   }
 
+  /**
+   * Get responses for a resident
+   * GET /api/v1/residents/{resident_id}/responses
+   * @param {string} resident_id - Resident ID
+   * @returns {Object} List of responses
+   */
+  getResponses(resident_id) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const server = this.storage.getServerInstance();
+    const residentManager = server?.residentManager;
+    
+    // If resident manager is available, use it to get responses
+    if (residentManager) {
+      const responses = residentManager.getResponses(resident_id);
+      
+      // Also get responses from conversation_messages table
+      const conversation = this.storage.listConversations(resident_id)[0];
+      const conversationResponses = conversation ? 
+        this.storage.listConversationMessages(conversation.id, 'assistant') : [];
+      
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          responses,
+          conversation_responses: conversationResponses,
+          timestamp: new Date().toISOString()
+        },
+        timestamp: new Date().toISOString()
+      });
+    }
+    
+    // Fallback: Get responses from conversation_messages table
+    const conversation = this.storage.listConversations(resident_id)[0];
+    const responses = conversation ? 
+      this.storage.listConversationMessages(conversation.id, 'assistant') : [];
+    
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        responses,
+        timestamp: new Date().toISOString()
+      },
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  /**
+   * Clear responses for a resident
+   * POST /api/v1/residents/{resident_id}/responses/clear
+   * @param {string} resident_id - Resident ID
+   * @returns {Object} Success or error
+   */
+  clearResponses(resident_id) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const server = this.storage.getServerInstance();
+    const residentManager = server?.residentManager;
+    
+    // If resident manager is available, clear responses there
+    if (residentManager) {
+      residentManager.clearResponses(resident_id);
+    }
+    
+    // Also clear conversation messages
+    const conversation = this.storage.listConversations(resident_id)[0];
+    if (conversation) {
+      // Get all messages in the conversation
+      const messages = this.storage.listConversationMessages(conversation.id);
+      
+      // Delete assistant messages
+      for (const msg of messages) {
+        if (msg.role === 'assistant') {
+          this.storage.deleteConversationMessage(msg.id);
+        }
+      }
+    }
+    
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        message: 'Responses cleared',
+        timestamp: new Date().toISOString()
+      },
+      timestamp: new Date().toISOString()
+    });
+  }
+
   // ==================== Runtime Attachment API ====================
 
   /**
@@ -983,16 +1085,6 @@ export class HouseAPI {
       });
     }
 
-    // Get runtime from server instance
-    const server = this.storage.getServerInstance();
-    if (!server || !server.runtime) {
-      return ApiResponseSchema.parse({
-        success: false,
-        error: 'Runtime not attached to this resident',
-        timestamp: new Date().toISOString(),
-      });
-    }
-
     const message = body.message;
     if (!message) {
       return ApiResponseSchema.parse({
@@ -1034,104 +1126,81 @@ export class HouseAPI {
       },
     });
 
-    // Determine if streaming is enabled
+    // Determine if streaming is enabled (not yet supported with fire-and-forget)
     const isStreaming = body.stream === true;
 
-    // Send message to runtime and collect response
-    let responseContent = '';
-    let success = true;
-    let error = '';
+    // Use resident manager to queue the message for processing
+    const server = this.storage.getServerInstance();
+    const residentManager = server?.residentManager;
     
-    const messages = await server.runtime.sendMessage(resident_id, message, {
-      stream: isStreaming,
-      onMessage: isStreaming ? (chunk) => {
-        // For streaming, chunks are accumulated via callback
-        responseContent += chunk;
-      } : null
-    });
-
-    // For non-streaming, process response messages
-    if (!isStreaming) {
-      for (const msg of messages) {
-        // Check for result messages (type: "result" in SDK)
-        if (msg.type === 'result') {
-          if (msg.result) {
-            responseContent += msg.result;
-          }
-          if (!msg.success) {
-            success = false;
-            error = msg.error || msg.errorDetail || 'Unknown error';
-          }
-        }
-        // Check for assistant messages (type: "assistant" in SDK)
-        else if (msg.type === 'assistant' && msg.content) {
-          responseContent += msg.content;
-        }
-        // Also check for message type (for compatibility)
-        else if (msg.type === 'message' && msg.content) {
-          responseContent += msg.content;
-        }
-      }
-
-      // Return response with error if present
-      if (!success) {
-        return ApiResponseSchema.parse({
-          success: false,
-          error: error,
-          timestamp: new Date().toISOString(),
+    // If resident manager is available, use it to queue the message
+    if (residentManager) {
+      // Get or create resident in the manager
+      let managerResident = residentManager.getResident(resident_id);
+      if (!managerResident) {
+        // Create a new resident in the manager with the same data
+        managerResident = residentManager.createResident({
+          id: resident_id,
+          name: resident.name,
+          systemPrompt: resident.system_prompt,
+          state: resident.state // Already parsed by storage
         });
+        // Set runtime if available
+        if (server.runtime) {
+          managerResident.runtime = server.runtime;
+        }
       }
-    }
-
-    // Store the assistant's response in conversation_messages (only if successful)
-    let assistantMessage = null;
-    if (success && responseContent) {
-      assistantMessage = this.storage.createConversationMessage({
+      
+      // Queue the message for processing
+      await managerResident.queueMessage({
+        type: 'user',
+        content: message,
         conversation_id: conversation.id,
-        role: 'assistant',
-        content: responseContent,
-        metadata: {
-          source: isStreaming ? 'stream' : 'api',
-          timestamp: new Date().toISOString(),
-        },
+        user_message_id: userMessage.id
       });
-    }
-
-    // Return response with error if present
-    if (!success) {
-      return ApiResponseSchema.parse({
-        success: false,
-        error: error,
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    // For streaming, we'd return a stream response (not yet implemented)
-    if (isStreaming) {
+      
+      // Return immediate response - message has been queued
       return ApiResponseSchema.parse({
         success: true,
         data: {
-          message: responseContent,
-          resident_id,
+          queued: true,
+          message_id: userMessage.id,
           conversation_id: conversation.id,
-          user_message_id: userMessage.id,
-          assistant_message_id: assistantMessage?.id || null,
-          stream: true,
+          resident_id: resident_id,
+          note: 'Message queued for processing. Check /api/v1/residents/' + resident_id + '/responses for the assistant reply.',
+          timestamp: new Date().toISOString()
         },
+        timestamp: new Date().toISOString()
+      });
+    }
+    
+    // Fallback: Use runtime if resident manager is not available
+    if (!server || !server.runtime) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not attached to this resident',
         timestamp: new Date().toISOString(),
       });
     }
-
+    
+    // Note: The fire-and-forget runtime.sendMessage doesn't return responses
+    // So we just queue it and return immediately
+    server.runtime.sendMessage(resident_id, message, 'user', {
+      stream: isStreaming
+    });
+    
+    // Return immediate response
     return ApiResponseSchema.parse({
       success: true,
       data: {
-        message: responseContent,
-        resident_id,
+        queued: true,
+        message_id: userMessage.id,
         conversation_id: conversation.id,
-        user_message_id: userMessage.id,
-        assistant_message_id: assistantMessage?.id || null,
+        resident_id: resident_id,
+        note: 'Message queued for processing',
+        timestamp: new Date().toISOString()
       },
-      timestamp: new Date().toISOString(),
+      timestamp: new Date().toISOString()
     });
   }
 }

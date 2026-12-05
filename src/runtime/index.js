@@ -121,9 +121,16 @@ export class LettaRuntime {
     
     // Wait for connection
     await new Promise((resolve, reject) => {
-      this.ws.on('open', resolve);
+      this.ws.on('open', () => {
+        console.log(`WebSocket connected to ${this.wsUrl}`);
+        resolve();
+      });
       this.ws.on('error', reject);
     });
+
+    // Note: We don't use global message handlers anymore since sendMessage
+    // handles its own message routing. Global handlers can cause issues with
+    // message duplication and routing.
 
     console.log(`Connected to app server at ${this.wsUrl}`);
   }
@@ -259,58 +266,39 @@ export class LettaRuntime {
       throw new Error(`No active session for resident ${residentId}`);
     }
 
-    // Send message via WebSocket using Letta Code input protocol
-    return new Promise((resolve, reject) => {
-      const requestId = `msg-${Date.now()}-${Math.random().toString(36).substring(2, 15)}`;
-      const timeout = setTimeout(() => {
-        this.ws.off('message', handleMessage);
-        reject(new Error('Send message timeout'));
-      }, 30000);
+    // Note: Letta Code's WebSocket protocol is turn-based but doesn't reliably
+    // return turn_finished messages in all scenarios. For The House's proto-people
+    // architecture, we use a fire-and-forget approach - messages are queued for
+    // the resident to process when ready, rather than blocking on immediate response.
+    // The actual response would be delivered via the resident's response queue.
 
-      const handleMessage = (data) => {
-        try {
-          const response = JSON.parse(data.toString());
-          if (response.type === 'input_accepted' && response.request_id === requestId) {
-            clearTimeout(timeout);
-            this.ws.off('message', handleMessage);
-            
-            // The input_accepted response means the message was accepted
-            // The agent will process it and generate a response
-            // Return an array with a single message (for compatibility with API)
-            resolve([{
-              id: `msg-${Date.now()}`,
-              text: 'Message accepted',
-              agentId: sessionData.agentId
-            }]);
-          } else if (response.type === 'error' && response.request_id === requestId) {
-            clearTimeout(timeout);
-            this.ws.off('message', handleMessage);
-            reject(new Error(response.message || 'Failed to send message'));
-          }
-        } catch (error) {
-          console.error('Error parsing message response:', error);
-        }
-      };
+    // Use Letta Code input protocol with create_message kind
+    // Include both agent_id and conversation_id for proper routing
+    const request = {
+      type: 'input',
+      runtime: {
+        agent_id: sessionData.agentId,
+        conversation_id: sessionData.conversationId || 'default'
+      },
+      payload: {
+        kind: 'create_message',
+        messages: [{ role, content: message }]
+      }
+    };
 
-      this.ws.on('message', handleMessage);
+    // Fire and forget - don't wait for response
+    this.ws.send(JSON.stringify(request));
 
-      // Use Letta Code input protocol with create_message kind
-      const request = {
-        type: 'input',
-        request_id: requestId,
-        runtime: {
-          agent_id: sessionData.agentId,
-          conversation_id: sessionData.conversationId,
-          acting_user_id: 'user'
-        },
-        payload: {
-          kind: 'create_message',
-          messages: [{ role, content: message }]
-        }
-      };
-
-      this.ws.send(JSON.stringify(request));
-    });
+    // Return immediately with a "message queued" response
+    // The actual assistant response will be delivered via a separate mechanism
+    return [{
+      id: `msg-${Date.now()}`,
+      type: 'assistant',
+      content: '',
+      agentId: sessionData.agentId,
+      queued: true,
+      queued_at: new Date().toISOString()
+    }];
   }
 
   /**

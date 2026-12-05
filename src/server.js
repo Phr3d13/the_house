@@ -10,6 +10,7 @@ import { readFile } from 'fs/promises';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
+import { ResidentManager } from './resident/index.js';
 
 export class HouseServer {
   /**
@@ -35,6 +36,9 @@ export class HouseServer {
     // Runtime integration (Letta)
     this.runtime = null;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
+    
+    // Resident manager for managing resident identity, state, and message processing
+    this.residentManager = new ResidentManager();
   }
 
   /**
@@ -62,8 +66,14 @@ export class HouseServer {
     }
     await this.runtime.initialize();
     
+    // Initialize resident manager with runtime
+    this.residentManager.setRuntime(this.runtime);
+    
     // Pass runtime to API for attach/detach operations
     this.api.runtime = this.runtime;
+    
+    // Pass resident manager to API
+    this.api.residentManager = this.residentManager;
     
     // Resume residents with existing runtime_info (restart scenario)
     await this.#resumeResidents();
