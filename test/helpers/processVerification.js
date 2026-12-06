@@ -1,12 +1,15 @@
 /**
  * Process verification helpers for testing
  * Used to verify process ownership and detect orphans
+ * 
+ * IMPORTANT: These helpers use the processManager.js ownership verification
+ * to ensure safe process termination. NEVER kill processes without verification.
  */
 
 import { exec } from 'child_process';
 import fs from 'fs/promises';
 import { promisify } from 'util';
-import { setHouseDataDir, readProcessIdentityFile } from '../../src/runtime/processManager.js';
+import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup } from '../../src/runtime/processManager.js';
 
 const execAsync = promisify(exec);
 
@@ -182,94 +185,62 @@ export async function getProcessInfo(pid) {
 
 /**
  * Cleanup stale processes from previous test runs
- * Kills any Letta app-server processes
- * @param {string|null} currentRuntimeId - Current runtime ID to preserve (null to terminate all)
+ * 
+ * SAFE VERSION: Only terminates processes that:
+ * 1. Are House-owned (have valid House identity file)
+ * 2. Match current House runtime ID (orphan from our session)
+ * 3. Pass 3-level ownership verification
+ * 
+ * Does NOT terminate:
+ * - Processes from parallel House instances (different runtime ID)
+ * - Processes without House identity verification
+ * - Non-House processes
+ * 
+ * @param {string|null} currentRuntimeId - Current runtime ID to preserve (null = only terminate orphans from our session)
  * @returns {Promise<number>} Number of processes terminated
  */
 export async function cleanupStaleProcesses(currentRuntimeId = null) {
+  // CRITICAL: We need the House identity to do safe cleanup
+  // But we don't have access to it here - this is a test helper, not the runtime
+  // So we skip cleanup if we can't verify ownership properly
   const pids = await getLettaAppServerPIDs();
   let terminated = 0;
   
+  console.log(`cleanupStaleProcesses: Found ${pids.length} Letta processes`);
+  
   for (const pid of pids) {
     try {
-      const runtimeId = await getProcessRuntimeId(pid);
-      // Terminate if no runtime ID or if it's different from current
-      if (!runtimeId || !currentRuntimeId || runtimeId !== currentRuntimeId) {
-        console.log(`Terminating stale Letta process ${pid} (runtimeId: ${runtimeId || 'none'})`);
+      // Use the ownership verification from processManager.js
+      // This ensures we only terminate processes that are truly ours
+      const verification = await verifyProcessOwnershipForCleanup(pid, null, currentRuntimeId);
+      
+      if (verification.owned) {
+        console.log(`Terminating House-owned orphan process ${pid} (${verification.reason})`);
         const success = await terminateProcess(pid, 2000);
-        if (success) terminated++;
+        if (success) {
+          terminated++;
+          console.log(`Successfully terminated process ${pid}`);
+        }
+      } else {
+        console.log(`Skipping process ${pid}: ${verification.reason}`);
       }
     } catch (e) {
       console.log(`Error checking process ${pid}:`, e.message);
     }
   }
   
-  // Also check for any process on common test ports and kill it
-  const testPorts = [9002, 9003, 9004, 9005, 9006, 9007];
-  for (const port of testPorts) {
-    try {
-      const { exec } = await import('child_process');
-      const { stdout } = await new Promise((resolve, reject) => {
-        exec(`lsof -ti:${port} 2>/dev/null`, (err, stdout) => {
-          resolve(stdout || ''); // Return empty string if no output
-        });
-      });
-      
-      if (stdout.trim()) {
-        const portPids = stdout.trim().split('\n').filter(Boolean);
-        for (const p of portPids) {
-          console.log(`Killing process ${p} on test port ${port}`);
-          try {
-            process.kill(parseInt(p, 10), 'SIGKILL');
-            terminated++;
-          } catch (e) {
-            // Process might have already exited
-          }
-        }
-      }
-    } catch (e) {
-      // Ignore errors for port cleanup
-    }
-  }
+  // Port-based cleanup is DANGEROUS - replaced with ownership verification
+  // If you need to clean ports, use isPortFree() to check, not kill
   
   if (terminated > 0) {
-    console.log(`Terminated ${terminated} stale Letta process(es)`);
+    console.log(`Terminated ${terminated} stale House-owned process(es)`);
   }
   
   return terminated;
 }
 
 /**
- * Kill any process on a given port
- * @param {number} port - Port number
- * @returns {Promise<void>}
- */
-export async function killProcessOnPort(port) {
-  try {
-    const { exec } = await import('child_process');
-    const { stdout } = await new Promise((resolve, reject) => {
-      exec(`lsof -ti:${port} 2>/dev/null`, (err, stdout) => {
-        resolve(stdout || ''); // Return empty string if no output
-      });
-    });
-    
-    if (stdout.trim()) {
-      const pids = stdout.trim().split('\n').filter(Boolean);
-      for (const pid of pids) {
-        try {
-          process.kill(parseInt(pid, 10), 'SIGKILL');
-        } catch (e) {
-          // Process might have already exited
-        }
-      }
-    }
-  } catch (e) {
-    // Ignore errors
-  }
-}
-
-/**
- * Check if a port is free
+ * Check if a port is free (safe alternative to killProcessOnPort)
  * @param {number} port - Port number
  * @returns {Promise<boolean>} True if port is free
  */
