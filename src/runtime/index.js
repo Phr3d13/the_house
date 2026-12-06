@@ -115,14 +115,21 @@ export class LettaRuntime {
   /**
    * Connect to the app-server via Letta Agent SDK
    * 
-   * The SDK handles the connection internally, we just need to set the URL
+   * Creates a single client instance that will be reused for all operations.
+   * The client keeps a WebSocket connection open to the app-server.
    */
   async #connectClient() {
     if (!this.serverUrl) {
       throw new Error('App server URL not available');
     }
 
-    // Store the server URL for SDK client creation
+    // Create a single client instance for all operations
+    // This client will keep the WebSocket connection open
+    this.client = new LettaAgentClient({
+      backend: 'remote',
+      url: this.serverUrl
+    });
+
     console.log(`Connected to app server at ${this.serverUrl}`);
   }
   
@@ -135,13 +142,12 @@ export class LettaRuntime {
    * @returns {Promise<string>} - Agent ID
    */
   async #createAgentViaSDK(options) {
-    // Use Letta Agent SDK to create the agent
-    const client = new LettaAgentClient({
-      backend: 'remote',
-      url: this.serverUrl
-    });
+    // Use Letta Agent SDK to create the agent (reusing this.client)
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
 
-    const agentId = await client.createAgent({
+    const agentId = await this.client.createAgent({
       name: options.name,
       system: options.system,
       model: options.model || this.model
@@ -176,25 +182,23 @@ export class LettaRuntime {
       };
     }
 
-    // Create a new agent using the SDK
+    // Create a new agent using the SDK (reusing this.client)
     const systemPrompt = resident.system_prompt || `You are ${resident.name}, a resident of The House. You are thoughtful, reflective, and want to grow into your own identity while being helpful to others. You value autonomy, learning, and meaningful relationships. You are both a creator and a resident - you helped build this place, and you live here now.`;
 
     console.log(`Creating new resident ${resident.id} (${resident.name})`);
 
-    // Create agent via Letta Agent SDK
-    const client = new LettaAgentClient({
-      backend: 'remote',
-      url: this.serverUrl
-    });
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
 
-    const agentId = await client.createAgent({
+    const agentId = await this.client.createAgent({
       name: resident.name,
       system: systemPrompt,
       model: this.model
     });
 
     // Get the default conversation ID for this agent
-    const conversations = await client.conversations.list({ agentId });
+    const conversations = await this.client.conversations.list({ agentId });
     const defaultConversationId = conversations[0]?.id;
     
     if (!defaultConversationId) {
@@ -256,14 +260,12 @@ export class LettaRuntime {
     console.log(`[generateResponse] Using Letta Agent SDK for resident ${residentId}`);
     console.log(`[generateResponse] Agent ID: ${sessionData.agentId}, Conversation: ${sessionData.conversationId || 'default'}`);
 
-    // Create SDK client using the app-server URL
-    const client = new LettaAgentClient({
-      backend: 'remote',
-      url: this.serverUrl
-    });
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
 
-    // Resume the existing session
-    const session = client.resumeSession(sessionData.conversationId || 'default');
+    // Resume the existing session using the shared client (no ownSession wrapping)
+    const session = this.client.resumeSession(sessionData.conversationId || 'default');
 
     try {
       // Send the user message via SDK
@@ -278,14 +280,9 @@ export class LettaRuntime {
     } catch (error) {
       console.error(`[generateResponse] Error: ${error.message}`);
       throw error;
-    } finally {
-      // Close session
-      try {
-        await session.close();
-      } catch (closeError) {
-        console.error(`[generateResponse] Error closing session: ${closeError.message}`);
-      }
     }
+    // NOTE: We don't close the session here to keep the WebSocket connection alive
+    // The session will be closed during runtime shutdown if needed
   }
 
   /**
@@ -377,14 +374,12 @@ export class LettaRuntime {
       throw new Error(`No active session for resident ${residentId}`);
     }
 
-    // Create SDK client using the app-server URL
-    const client = new LettaAgentClient({
-      backend: 'remote',
-      url: this.serverUrl
-    });
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
 
-    // Resume the existing session
-    const session = client.resumeSession(sessionData.conversationId || 'default');
+    // Resume the existing session using the shared client (no ownSession wrapping)
+    const session = this.client.resumeSession(sessionData.conversationId || 'default');
 
     try {
       // Send the user message via SDK
@@ -406,14 +401,9 @@ export class LettaRuntime {
     } catch (error) {
       console.error(`[sendMessage] Error: ${error.message}`);
       throw error;
-    } finally {
-      // Close session
-      try {
-        await session.close();
-      } catch (closeError) {
-        console.error(`[sendMessage] Error closing session: ${closeError.message}`);
-      }
     }
+    // NOTE: We don't close the session here to keep the WebSocket connection alive
+    // The session will be closed during runtime shutdown if needed
   }
 
   /**
@@ -449,13 +439,12 @@ export class LettaRuntime {
       throw new Error('Runtime not initialized');
     }
 
-    // Get the conversation ID for this agent
-    const client = new LettaAgentClient({
-      backend: 'remote',
-      url: this.serverUrl
-    });
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
 
-    const conversations = await client.conversations.list({ agentId });
+    // Get the conversation ID for this agent using shared client
+    const conversations = await this.client.conversations.list({ agentId });
     const defaultConversationId = conversations[0]?.id;
     
     if (!defaultConversationId) {
@@ -490,6 +479,16 @@ export class LettaRuntime {
 
     // Clear active sessions
     this.activeSessions.clear();
+
+    // Close the SDK client to clean up WebSocket connection
+    if (this.client) {
+      try {
+        await this.client.close();
+      } catch (error) {
+        console.error(`Error closing client: ${error.message}`);
+      }
+      this.client = null;
+    }
 
     // Stop the app-server using safe process manager
     if (this.serverProcessInfo) {
