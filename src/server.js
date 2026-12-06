@@ -186,14 +186,28 @@ export class HouseServer {
       this.server.on('listening', resolve);
     });
 
-    // Handle graceful shutdown
-    process.on('SIGTERM', async () => {
-      await this.stop();
+    // Handle graceful shutdown - DEBUG: Log when signals received
+    process.on('SIGTERM', async (signal) => {
+      console.log(`[House server] Received SIGTERM at ${new Date().toISOString()}`);
+      console.log(`[House server] Signal: ${signal}, PID: ${process.pid}, PPID: ${process.ppid}`);
+      try {
+        await this.stop();
+      } catch (e) {
+        console.error('[House server] Error during stop:', e);
+      }
+      console.log('[House server] Calling process.exit(0)');
       process.exit(0);
     });
 
-    process.on('SIGINT', async () => {
-      await this.stop();
+    process.on('SIGINT', async (signal) => {
+      console.log(`[House server] Received SIGINT at ${new Date().toISOString()}`);
+      console.log(`[House server] Signal: ${signal}, PID: ${process.pid}, PPID: ${process.ppid}`);
+      try {
+        await this.stop();
+      } catch (e) {
+        console.error('[House server] Error during stop:', e);
+      }
+      console.log('[House server] Calling process.exit(0)');
       process.exit(0);
     });
   }

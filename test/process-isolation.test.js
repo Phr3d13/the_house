@@ -76,8 +76,11 @@ async function runProcessIsolationTests() {
     console.log('Running inside Letta interface - some tests may be limited');
   }
   
-  // Clean up any stale processes that might be holding ports
-  await cleanupStaleProcesses();
+  // Clean up ALL Letta app-server processes (not just "stale" ones)
+  // This ensures we start with a clean slate since earlier test suites may have left processes running
+  console.log('Terminating all Letta app-server processes before process-isolation tests...');
+  await cleanupStaleProcesses(null); // null runtimeId = terminate all
+  await setTimeout(500); // Brief delay to ensure termination
   
   // Clean up any orphaned House-owned processes first
   console.log('About to call cleanupOrphanedProcesses() from test...');
