@@ -19,7 +19,7 @@ import {
   cleanupStaleProcesses,
   isPortFree
 } from './helpers/processVerification.js';
-import { getHouseRuntimeId, cleanupOrphanedProcesses } from '../src/runtime/processManager.js';
+import { getHouseRuntimeId } from '../src/runtime/processManager.js';
 
 const TEST_DATA_DIR = resolve('./test/data/process-isolation');
 
@@ -75,25 +75,10 @@ async function runProcessIsolationTests() {
     console.log('Running inside Letta interface - some tests may be limited');
   }
   
-  // Clean up ALL Letta app-server processes (not just "stale" ones)
-  // This ensures we start with a clean slate since earlier test suites may have left processes running
-  console.log('Terminating all Letta app-server processes before process-isolation tests...');
-  await cleanupStaleProcesses(null); // null runtimeId = terminate all
-  await setTimeout(500); // Brief delay to ensure termination
-  
-  // Clean up any orphaned House-owned processes first
-  console.log('About to call cleanupOrphanedProcesses() from test...');
-  const cleanupResults = await cleanupOrphanedProcesses(null, 'test');
-  console.log(`Test cleanup results (${JSON.stringify(cleanupResults)}): ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected, ${cleanupResults.skipped} skipped`);
-  if (cleanupResults.skipped > 0) {
-    console.log(`Note: ${cleanupResults.skipped} processes were skipped - they may not be House-owned`);
-  }
-  if (cleanupResults.terminated > 0 || cleanupResults.detected > 0) {
-    console.log(`Initial cleanup: ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected, ${cleanupResults.skipped} skipped`);
-    if (cleanupResults.skipped > 0) {
-      console.log(`Note: ${cleanupResults.skipped} processes were skipped - they may not be House-owned`);
-    }
-  }
+  // Note: cleanupOrphanedProcesses() now requires a currentRuntimeId to terminate processes
+  // Since tests don't have a "current" runtime (they're external), they don't clean up
+  // In production, House runtime calls cleanupOrphanedProcesses(this.runtimeId) to clean up its own orphans
+  console.log('Process isolation test - no cleanup of orphaned processes (each House instance is independent)');
   
   const initialHousePIDs = await getHouseOwnedPIDs();
   console.log(`Initial House-owned Letta app-server PIDs: ${initialHousePIDs.join(', ') || 'none'}`);

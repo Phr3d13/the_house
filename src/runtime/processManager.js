@@ -277,13 +277,26 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
     return { owned: false, reason: `House identity mismatch (expected ${houseIdentity}, got ${identityData.houseIdentity})` };
   }
   
-  // CRITICAL: If runtime ID differs from current runtime ID, this is from another parallel House instance
-  // Do NOT terminate processes from other parallel House instances (same House identity, different runtime ID)
-  if (currentRuntimeId && identityData.runtimeId !== currentRuntimeId) {
-    return { owned: false, reason: `Runtime ID differs from current session (PID ${pid} is from another parallel House instance)` };
+  // CRITICAL: If runtime ID differs from current runtime ID, this is from another House session
+  // Do NOT terminate processes from other House sessions (same House identity, different runtime ID)
+  // 
+  // When currentRuntimeId is null: 
+  //   - We cannot determine if this is an orphan from our session or a different session
+  //   - Safe default: do NOT terminate (return owned: false)
+  //   - Callers MUST provide currentRuntimeId to terminate orphans
+  // 
+  // When currentRuntimeId is provided:
+  //   - Terminate only if runtime ID matches (orphan from our session)
+  //   - Skip if runtime ID differs (different House session)
+  if (currentRuntimeId === null) {
+    return { owned: false, reason: 'Cannot verify orphan status without current runtime ID (call with currentRuntimeId to enable cleanup)' };
   }
   
-  // For cleanup, we terminate processes with the same runtime ID (orphans from our previous sessions)
+  if (identityData.runtimeId !== currentRuntimeId) {
+    return { owned: false, reason: `Runtime ID differs from current session (PID ${pid} is from another House session)` };
+  }
+  
+  // Only terminate if runtime ID matches (this is an orphan from our session)
   return { owned: true, reason: 'Verified (cleanup mode)', data: identityData };
 }
 

@@ -9,7 +9,7 @@
 import { exec } from 'child_process';
 import fs from 'fs/promises';
 import { promisify } from 'util';
-import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup } from '../../src/runtime/processManager.js';
+import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup, getHouseIdentity, getHouseRuntimeId } from '../../src/runtime/processManager.js';
 
 const execAsync = promisify(exec);
 
@@ -196,23 +196,47 @@ export async function getProcessInfo(pid) {
  * - Processes without House identity verification
  * - Non-House processes
  * 
- * @param {string|null} currentRuntimeId - Current runtime ID to preserve (null = only terminate orphans from our session)
+ * @param {string|null} currentRuntimeId - Current runtime ID to preserve (null = try to get from House data dir)
  * @returns {Promise<number>} Number of processes terminated
  */
 export async function cleanupStaleProcesses(currentRuntimeId = null) {
-  // CRITICAL: We need the House identity to do safe cleanup
-  // But we don't have access to it here - this is a test helper, not the runtime
-  // So we skip cleanup if we can't verify ownership properly
+  // First get the House identity - we need it to verify ownership
+  let houseIdentity = null;
+  try {
+    houseIdentity = await getHouseIdentity();
+    console.log(`cleanupStaleProcesses: Got House identity: ${houseIdentity}`);
+  } catch (err) {
+    console.log(`cleanupStaleProcesses: Could not get House identity: ${err.message}, cannot perform safe cleanup`);
+    return 0; // Cannot safely cleanup without House identity
+  }
+  
+  // If currentRuntimeId is null, try to get it from House data directory
+  if (currentRuntimeId === null) {
+    try {
+      currentRuntimeId = getHouseRuntimeId(houseIdentity);
+      console.log(`cleanupStaleProcesses: Got runtime ID from House data: ${currentRuntimeId}`);
+    } catch (err) {
+      console.log(`cleanupStaleProcesses: Could not get runtime ID from House data: ${err.message}`);
+    }
+  }
+  
+  // CRITICAL: If we still don't have a runtime ID, don't terminate anything
+  // This prevents accidentally terminating processes from other House instances
+  if (currentRuntimeId === null) {
+    console.log('cleanupStaleProcesses: No runtime ID available, skipping cleanup (safe default)');
+    return 0;
+  }
+  
   const pids = await getLettaAppServerPIDs();
   let terminated = 0;
   
-  console.log(`cleanupStaleProcesses: Found ${pids.length} Letta processes`);
+  console.log(`cleanupStaleProcesses: Found ${pids.length} Letta processes, checking for orphans with runtime ID ${currentRuntimeId}`);
   
   for (const pid of pids) {
     try {
       // Use the ownership verification from processManager.js
-      // This ensures we only terminate processes that are truly ours
-      const verification = await verifyProcessOwnershipForCleanup(pid, null, currentRuntimeId);
+      // Pass houseIdentity so we can verify the process is House-owned
+      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId);
       
       if (verification.owned) {
         console.log(`Terminating House-owned orphan process ${pid} (${verification.reason})`);

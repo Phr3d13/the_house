@@ -70,13 +70,8 @@ export class LettaRuntime {
     this.runtimeId = getHouseRuntimeId(this.houseIdentity);
     console.log(`Session runtime ID: ${this.runtimeId}`);
 
-    // Clean up any orphaned House-owned processes first
-    const cleanupResults = await cleanupOrphanedProcesses(this.runtimeId, 'runtime-init');
-    if (cleanupResults.terminated > 0 || cleanupResults.detected > 0) {
-      console.log(`Cleanup results: ${cleanupResults.terminated} terminated, ${cleanupResults.detected} detected, ${cleanupResults.skipped} skipped`);
-    }
-
-    // Check if a Letta app-server is already running (for restart scenarios)
+    // Each House instance is independent - do not clean up processes from other House instances
+    // Check if a Letta app-server is already running (for restart scenarios of THIS House instance)
     if (!this.serverProcessInfo) {
       await this.#startAppServer();
     } else {
