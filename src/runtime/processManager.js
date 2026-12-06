@@ -244,6 +244,50 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
 }
 
 /**
+ * Verify a process is House-owned for cleanup purposes
+ * More permissive than verifyProcessOwnership: accepts any process from the same House identity
+ * but NOT if it matches the current runtime ID (which means it's from another parallel House instance)
+ * @param {number} pid - Process ID
+ * @param {string} houseIdentity - Expected House identity
+ * @param {string|null} currentRuntimeId - Current House session runtime ID (null for any)
+ * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
+ */
+export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId = null) {
+  // First check process exists
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return { owned: false, reason: 'Process does not exist' };
+  }
+  
+  // Check if process is a Letta app-server
+  const isLetta = await verifyLettaProcess(pid);
+  if (!isLetta) {
+    return { owned: false, reason: 'Process is not a Letta app-server' };
+  }
+  
+  // Read the identity file
+  const identityData = await readProcessIdentityFile(pid);
+  if (!identityData) {
+    return { owned: false, reason: 'No House identity file found' };
+  }
+  
+  // Verify House identity matches
+  if (identityData.houseIdentity !== houseIdentity) {
+    return { owned: false, reason: `House identity mismatch (expected ${houseIdentity}, got ${identityData.houseIdentity})` };
+  }
+  
+  // CRITICAL: If runtime ID differs from current runtime ID, this is from another parallel House instance
+  // Do NOT terminate processes from other parallel House instances (same House identity, different runtime ID)
+  if (currentRuntimeId && identityData.runtimeId !== currentRuntimeId) {
+    return { owned: false, reason: `Runtime ID differs from current session (PID ${pid} is from another parallel House instance)` };
+  }
+  
+  // For cleanup, we terminate processes with the same runtime ID (orphans from our previous sessions)
+  return { owned: true, reason: 'Verified (cleanup mode)', data: identityData };
+}
+
+/**
  * Verify that a process is a Letta app-server with proper ownership handshake
  * @param {number} pid - Process ID to verify
  * @param {string} expectedRuntimeId - Expected House runtime ID
@@ -459,10 +503,20 @@ export async function startLettaAppServer(options = {}) {
     });
 
     serverProcess.on('error', (error) => {
+      console.log(`[House runtime] Letta app-server error: ${error.message}`);
       reject(new Error(`Failed to start app-server: ${error.message}`));
     });
 
+    // DEBUG: Log all signals received by app-server
+    serverProcess.on('SIGTERM', (signal) => {
+      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) received SIGTERM at ${new Date().toISOString()}`);
+    });
+    serverProcess.on('SIGINT', (signal) => {
+      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) received SIGINT at ${new Date().toISOString()}`);
+    });
+
     serverProcess.on('exit', (code, signal) => {
+      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) exited: code=${code}, signal=${signal}`);
       if (code !== 0 || signal) {
         reject(new Error(`App-server exited unexpectedly: code ${code}, signal ${signal}. Stderr: ${stderrOutput.join('')}`));
       }
@@ -550,9 +604,8 @@ export async function stopLettaAppServer(processInfo) {
  * 1. Get the stable House identity
  * 2. Find all Letta processes that have a House runtime ID file
  * 3. For each such process:
- *    - If it matches the current runtime ID: terminate (our orphan)
- *    - If it doesn't match: it's from a previous House instance, still terminate
- *      (House owns cleanup of all its historical orphans)
+ *    - If runtime ID differs from current runtime ID: skip (another parallel House instance)
+ *    - If runtime ID matches current runtime ID: terminate (our orphan from previous session)
  *    - If we can't verify: skip (safety constraint)
  * 
  * @param {string} currentRuntimeId - Current House session runtime ID (optional)
@@ -611,8 +664,10 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
 
       results.detected++;
 
-      // Use the new secure verification - verifyProcessOwnership
-      const verification = await verifyProcessOwnership(pid, currentRuntimeId, houseIdentity);
+      // Use a more permissive verification for cleanupOrphanedProcesses
+      // House owns ALL Letta processes it has ever spawned, not just current session
+      // But DO NOT terminate processes with different runtime IDs (they're from another parallel House instance)
+      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId);
       
       console.log(`[${callId}] Verification for PID ${pid}: owned=${verification.owned}, reason=${verification.reason}`);
       if (verification.data) {
