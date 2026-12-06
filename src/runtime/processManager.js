@@ -523,14 +523,14 @@ export async function stopLettaAppServer(processInfo) {
   // Send SIGTERM first
   processToStop.kill('SIGTERM');
 
-  // Wait for graceful exit with timeout
+  // Wait for graceful exit with longer timeout (Letta app-server can take time to shutdown cleanly)
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       // Force kill if process doesn't exit gracefully
-      console.log(`Process ${pid} did not exit gracefully, sending SIGKILL...`);
+      console.log(`Process ${pid} did not exit gracefully within 10s, sending SIGKILL...`);
       processToStop.kill('SIGKILL');
-      reject(new Error(`Letta app-server process ${pid} did not exit within 5 seconds`));
-    }, 5000);
+      reject(new Error(`Letta app-server process ${pid} did not exit within 10 seconds`));
+    }, 10000);
 
     processToStop.on('exit', (code, signal) => {
       clearTimeout(timeout);

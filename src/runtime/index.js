@@ -45,6 +45,7 @@ export class LettaRuntime {
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
+    this.shutdownInProgress = false;
     
     // Set data directory if provided
     if (options.dataDir) {
@@ -299,6 +300,12 @@ export class LettaRuntime {
     console.log(`[waitForAssistantResponse] Starting poll, lastMessageId: ${lastMessageId}`);
 
     while (Date.now() - startTime < timeoutMs) {
+      // Check for shutdown during polling
+      if (this.shutdownInProgress) {
+        console.log('[waitForAssistantResponse] Shutdown in progress, aborting wait');
+        throw new Error('Shutdown in progress');
+      }
+
       try {
         // Get recent messages from the conversation
         const result = await session.listMessages({ order: 'asc', limit: 20 });
@@ -477,20 +484,30 @@ export class LettaRuntime {
       return;
     }
 
-    // Clear active sessions
+    console.log('Marking shutdown as ready to prevent new operations...');
+    this.shutdownReady = true;
+    this.shutdownInProgress = true;
+
+    // Wait briefly for any in-progress operations to complete
+    await new Promise(resolve => setTimeout(resolve, 500));
+
+    // Clear active sessions (they'll be resumed on next startup)
     this.activeSessions.clear();
 
-    // Close the SDK client to clean up WebSocket connection
+    // Close the SDK client first to gracefully close the WebSocket connection
+    // This prevents "App-server socket closed" errors from appearing during shutdown
     if (this.client) {
       try {
         await this.client.close();
+        console.log('SDK client closed successfully');
       } catch (error) {
-        console.error(`Error closing client: ${error.message}`);
+        console.log(`SDK client close completed (error: ${error.message})`);
       }
       this.client = null;
     }
 
     // Stop the app-server using safe process manager
+    // This will gracefully terminate the process (SIGTERM -> 10s -> SIGKILL)
     if (this.serverProcessInfo) {
       await stopLettaAppServer(this.serverProcessInfo);
       this.serverProcessInfo = null;
