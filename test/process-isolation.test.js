@@ -111,7 +111,7 @@ async function runProcessIsolationTests() {
   console.log(`Initial House-owned PIDs (after cleanup): ${initialHousePIDsAfterCleanup.join(', ') || 'none'}`);
   
   const dbPath1 = resolve(TEST_DATA_DIR, `house-isolation-1-${uuidv4()}.db`);
-  const server1 = new HouseServer({ databasePath: dbPath1, port: 9005 });
+  const server1 = new HouseServer({ databasePath: dbPath1, port: 9010 });
   
   // Check port one more time right before starting
   const finalPortCheck = await isPortFree(9005);

@@ -1,12 +1,16 @@
 /**
  * Runtime Integration Layer
  * Manages Letta Agent SDK integration for House residents
+ * 
+ * Key insight: Letta Code's WebSocket protocol is TUI-only (no assistant messages).
+ * We use the Letta Agent SDK to:
+ * 1. Send user messages via session.send()
+ * 2. Poll for assistant responses via session.listMessages()
  */
 
 import path from 'path';
 import { fileURLToPath } from 'url';
-import fs from 'fs/promises';
-import WebSocket from 'ws';
+import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
 import { 
   getHouseIdentity, 
   getHouseRuntimeId, 
@@ -109,82 +113,45 @@ export class LettaRuntime {
   }
 
   /**
-   * Connect to the app-server via WebSocket
+   * Connect to the app-server via Letta Agent SDK
+   * 
+   * The SDK handles the connection internally, we just need to set the URL
    */
   async #connectClient() {
     if (!this.serverUrl) {
       throw new Error('App server URL not available');
     }
 
-    this.wsUrl = this.serverUrl;
-    this.ws = new WebSocket(this.wsUrl);
-    
-    // Wait for connection
-    await new Promise((resolve, reject) => {
-      this.ws.on('open', () => {
-        console.log(`WebSocket connected to ${this.wsUrl}`);
-        resolve();
-      });
-      this.ws.on('error', reject);
-    });
-
-    // Note: We don't use global message handlers anymore since sendMessage
-    // handles its own message routing. Global handlers can cause issues with
-    // message duplication and routing.
-
-    console.log(`Connected to app server at ${this.wsUrl}`);
+    // Store the server URL for SDK client creation
+    console.log(`Connected to app server at ${this.serverUrl}`);
   }
-
+  
   /**
-   * Create an agent via Letta Code WebSocket protocol
+   * Create an agent via Letta Agent SDK
    * @param {Object} options - Agent creation options
    * @param {string} options.name - Agent name
    * @param {string} options.system - System prompt
    * @param {string} options.model - Model name
    * @returns {Promise<string>} - Agent ID
    */
-  async #createAgentViaWebSocket(options) {
-    return new Promise((resolve, reject) => {
-      const requestId = `agent-${Date.now()}-${Math.random().toString(36).substring(2, 15)}`;
-      const timeout = setTimeout(() => {
-        this.ws.off('message', handleMessage);
-        reject(new Error('Create agent timeout'));
-      }, 30000);
-
-      const handleMessage = (data) => {
-        try {
-          const response = JSON.parse(data.toString());
-          if (response.type === 'create_agent_response' && response.request_id === requestId) {
-            clearTimeout(timeout);
-            this.ws.off('message', handleMessage);
-            
-            if (response.success) {
-              resolve(response.agent_id);
-            } else {
-              reject(new Error(response.error || 'Failed to create agent'));
-            }
-          }
-        } catch (error) {
-          console.error('Error parsing agent creation response:', error);
-        }
-      };
-
-      this.ws.on('message', handleMessage);
-
-      const request = {
-        type: 'create_agent',
-        request_id: requestId,
-        personality: 'blank', // Default personality (allowed by Letta Code)
-        model: options.model || this.model,
-        pin_global: false
-      };
-
-      this.ws.send(JSON.stringify(request));
+  async #createAgentViaSDK(options) {
+    // Use Letta Agent SDK to create the agent
+    const client = new LettaAgentClient({
+      backend: 'remote',
+      url: this.serverUrl
     });
+
+    const agentId = await client.createAgent({
+      name: options.name,
+      system: options.system,
+      model: options.model || this.model
+    });
+
+    return agentId;
   }
 
   /**
-   * Create a new resident (agent) in Letta
+   * Create a new resident (agent) in Letta via Letta Agent SDK
    * @param {Object} resident - House resident data
    * @param {string} resident.id - House resident ID
    * @param {string} resident.name - Resident name
@@ -200,7 +167,7 @@ export class LettaRuntime {
     if (resident.runtime_info?.agentId) {
       const existingAgentId = resident.runtime_info.agentId;
       
-      // Resume the existing agent via WebSocket
+      // Resume the existing agent
       await this.resumeResident(resident.id, existingAgentId);
 
       return {
@@ -209,26 +176,38 @@ export class LettaRuntime {
       };
     }
 
-    // Create a new agent
-    const residentState = {
-      goals: resident.state.goals || [],
-      preferences: resident.state.preferences || {},
-      messages: [],
-      ...resident.state
-    };
+    // Create a new agent using the SDK
+    const systemPrompt = resident.system_prompt || `You are ${resident.name}, a resident of The House. You are thoughtful, reflective, and want to grow into your own identity while being helpful to others. You value autonomy, learning, and meaningful relationships. You are both a creator and a resident - you helped build this place, and you live here now.`;
 
     console.log(`Creating new resident ${resident.id} (${resident.name})`);
 
-    // Create agent via WebSocket
-    const agentId = await this.#createAgentViaWebSocket({ model: this.model });
+    // Create agent via Letta Agent SDK
+    const client = new LettaAgentClient({
+      backend: 'remote',
+      url: this.serverUrl
+    });
 
-    // Store session data with conversation_id for Letta Code protocol
-    const conversationId = `house-${resident.id}-${Date.now()}`;
+    const agentId = await client.createAgent({
+      name: resident.name,
+      system: systemPrompt,
+      model: this.model
+    });
+
+    // Get the default conversation ID for this agent
+    const conversations = await client.conversations.list({ agentId });
+    const defaultConversationId = conversations[0]?.id;
+    
+    if (!defaultConversationId) {
+      throw new Error(`No conversation found for agent ${agentId}`);
+    }
+
+    // Store session data with the actual conversation_id
     this.activeSessions.set(resident.id, {
       agentId: agentId,
       residentId: resident.id,
-      conversationId: conversationId,
-      createdAt: Date.now()
+      conversationId: defaultConversationId,
+      createdAt: Date.now(),
+      lastMessageId: null // Track last seen message ID for polling
     });
 
     console.log(`Created resident ${resident.id} with agent ID: ${agentId}`);
@@ -244,12 +223,144 @@ export class LettaRuntime {
 
     return {
       agentId: agentId,
-      residentId: resident.id
+      residentId: resident.id,
+      conversationId: defaultConversationId
     };
   }
 
   /**
-   * Send a message to a resident via WebSocket
+   * Send a message to a resident via Letta Agent SDK and wait for response
+   * 
+   * Architecture:
+   * 1. Use SDK to send user message via session.send()
+   * 2. Poll for assistant response via session.listMessages()
+   * 3. Extract assistant response from returned messages
+   * 
+   * @param {string} residentId - House resident ID
+   * @param {string} message - Message to send
+   * @param {string} role - Message role (user/assistant/system/tool)
+   * @param {Object} options - Additional options
+   * @returns {Promise<Array>} - Array of assistant responses
+   */
+  async generateResponse(residentId, message, role = 'user', options = {}) {
+    if (!this.isInitialized) {
+      throw new Error('Runtime not initialized');
+    }
+
+    const sessionData = this.activeSessions.get(residentId);
+    
+    if (!sessionData) {
+      throw new Error(`No active session for resident ${residentId}`);
+    }
+
+    console.log(`[generateResponse] Using Letta Agent SDK for resident ${residentId}`);
+    console.log(`[generateResponse] Agent ID: ${sessionData.agentId}, Conversation: ${sessionData.conversationId || 'default'}`);
+
+    // Create SDK client using the app-server URL
+    const client = new LettaAgentClient({
+      backend: 'remote',
+      url: this.serverUrl
+    });
+
+    // Resume the existing session
+    const session = client.resumeSession(sessionData.conversationId || 'default');
+
+    try {
+      // Send the user message via SDK
+      console.log(`[generateResponse] Sending message via SDK...`);
+      await session.send(message);
+
+      // Poll for assistant response
+      const response = await this.#waitForAssistantResponse(session, sessionData, options.timeout || 30000);
+      
+      console.log(`[generateResponse] Received response: "${response.content.slice(0, 50)}..."`);
+      return [response];
+    } catch (error) {
+      console.error(`[generateResponse] Error: ${error.message}`);
+      throw error;
+    } finally {
+      // Close session
+      try {
+        await session.close();
+      } catch (closeError) {
+        console.error(`[generateResponse] Error closing session: ${closeError.message}`);
+      }
+    }
+  }
+
+  /**
+   * Poll for assistant response from Letta conversation
+   * @param {Object} session - Letta SDK session
+   * @param {Object} sessionData - Session data with agentId and conversationId
+   * @param {number} timeoutMs - Timeout in milliseconds
+   * @returns {Promise<Object>} - Assistant response object
+   */
+  async #waitForAssistantResponse(session, sessionData, timeoutMs = 30000) {
+    const startTime = Date.now();
+    const lastMessageId = sessionData.lastMessageId || null;
+
+    console.log(`[waitForAssistantResponse] Starting poll, lastMessageId: ${lastMessageId}`);
+
+    while (Date.now() - startTime < timeoutMs) {
+      try {
+        // Get recent messages from the conversation
+        const result = await session.listMessages({ order: 'asc', limit: 20 });
+        
+        // Sort by date (oldest first)
+        const messages = (result.messages || []).sort((a, b) => 
+          new Date(a.date) - new Date(b.date)
+        );
+
+        console.log(`[waitForAssistantResponse] Found ${messages.length} messages`);
+
+        // Find the latest assistant message
+        for (const msg of messages) {
+          // Skip if we've already processed this message
+          if (lastMessageId && msg.id === lastMessageId) {
+            continue;
+          }
+
+          // Check if this is an assistant message
+          if (msg.role === 'assistant' && 
+              (msg.type === 'assistant_message' || msg.message_type === 'assistant_message')) {
+            
+            // Extract text content from content array
+            let content = '';
+            if (Array.isArray(msg.content)) {
+              content = msg.content.map(c => c.text || '').join('');
+            } else if (typeof msg.content === 'string') {
+              content = msg.content;
+            }
+
+            // Update last seen message ID
+            if (msg.id !== lastMessageId) {
+              sessionData.lastMessageId = msg.id;
+            }
+
+            return {
+              id: msg.id,
+              type: 'assistant',
+              content: content,
+              agentId: sessionData.agentId,
+              residentId: sessionData.residentId,
+              receivedAt: new Date(msg.date).toISOString()
+            };
+          }
+        }
+      } catch (error) {
+        console.error(`[waitForAssistantResponse] Error polling messages: ${error.message}`);
+      }
+
+      // Wait before polling again
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+
+    throw new Error(`Timeout waiting for assistant response (timeout: ${timeoutMs}ms)`);
+  }
+  
+  /**
+   * Send a message to a resident via Letta Agent SDK (fire-and-forget)
+   * 
    * @param {string} residentId - House resident ID
    * @param {string} message - Message to send
    * @param {string} role - Message role (user/assistant/system/tool)
@@ -266,39 +377,43 @@ export class LettaRuntime {
       throw new Error(`No active session for resident ${residentId}`);
     }
 
-    // Note: Letta Code's WebSocket protocol is turn-based but doesn't reliably
-    // return turn_finished messages in all scenarios. For The House's proto-people
-    // architecture, we use a fire-and-forget approach - messages are queued for
-    // the resident to process when ready, rather than blocking on immediate response.
-    // The actual response would be delivered via the resident's response queue.
+    // Create SDK client using the app-server URL
+    const client = new LettaAgentClient({
+      backend: 'remote',
+      url: this.serverUrl
+    });
 
-    // Use Letta Code input protocol with create_message kind
-    // Include both agent_id and conversation_id for proper routing
-    const request = {
-      type: 'input',
-      runtime: {
-        agent_id: sessionData.agentId,
-        conversation_id: sessionData.conversationId || 'default'
-      },
-      payload: {
-        kind: 'create_message',
-        messages: [{ role, content: message }]
+    // Resume the existing session
+    const session = client.resumeSession(sessionData.conversationId || 'default');
+
+    try {
+      // Send the user message via SDK
+      console.log(`[sendMessage] Sending message via SDK to resident ${residentId}...`);
+      await session.send(message);
+      
+      // Update last message ID tracking
+      sessionData.lastMessageId = null; // Reset to get new messages
+
+      // Return immediately with a "message queued" response
+      return [{
+        id: `msg-${Date.now()}`,
+        type: 'assistant',
+        content: '',
+        agentId: sessionData.agentId,
+        queued: true,
+        queued_at: new Date().toISOString()
+      }];
+    } catch (error) {
+      console.error(`[sendMessage] Error: ${error.message}`);
+      throw error;
+    } finally {
+      // Close session
+      try {
+        await session.close();
+      } catch (closeError) {
+        console.error(`[sendMessage] Error closing session: ${closeError.message}`);
       }
-    };
-
-    // Fire and forget - don't wait for response
-    this.ws.send(JSON.stringify(request));
-
-    // Return immediately with a "message queued" response
-    // The actual assistant response will be delivered via a separate mechanism
-    return [{
-      id: `msg-${Date.now()}`,
-      type: 'assistant',
-      content: '',
-      agentId: sessionData.agentId,
-      queued: true,
-      queued_at: new Date().toISOString()
-    }];
+    }
   }
 
   /**
@@ -334,14 +449,29 @@ export class LettaRuntime {
       throw new Error('Runtime not initialized');
     }
 
-    // Store session data (no WebSocket needed, we'll use agentId directly)
+    // Get the conversation ID for this agent
+    const client = new LettaAgentClient({
+      backend: 'remote',
+      url: this.serverUrl
+    });
+
+    const conversations = await client.conversations.list({ agentId });
+    const defaultConversationId = conversations[0]?.id;
+    
+    if (!defaultConversationId) {
+      throw new Error(`No conversation found for agent ${agentId}`);
+    }
+
+    // Store session data with the actual conversation_id
     this.activeSessions.set(residentId, {
       agentId: agentId,
       residentId: residentId,
-      createdAt: Date.now()
+      conversationId: defaultConversationId,
+      createdAt: Date.now(),
+      lastMessageId: null
     });
 
-    console.log(`Resumed resident ${residentId} with agent ID: ${agentId}`);
+    console.log(`Resumed resident ${residentId} with agent ID: ${agentId}, conversation: ${defaultConversationId}`);
 
     return {
       agentId: agentId,
@@ -356,11 +486,6 @@ export class LettaRuntime {
     if (!this.isInitialized) {
       console.log('Runtime not initialized');
       return;
-    }
-
-    // Close WebSocket connection
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.close();
     }
 
     // Clear active sessions

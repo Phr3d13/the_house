@@ -1067,7 +1067,125 @@ export class HouseAPI {
   }
 
   /**
-   * Send a message to a resident
+   * Generate a response to a message (waits for assistant response)
+   * POST /api/v1/residents/{resident_id}/generate
+   * @param {string} resident_id - Resident ID
+   * @param {Object} body - Message data
+   * @param {string} body.message - Message content
+   * @param {number} [body.timeout=30000] - Timeout in milliseconds
+   * @returns {Object} Response data with assistant message
+   */
+  async generateMessage(resident_id, body = {}, options = {}) {
+    const resident = this.storage.getResident(resident_id);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const message = body.message;
+    if (!message) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Message content is required',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Get or create conversation for this resident
+    let conversation = null;
+    if (options.conversation_id) {
+      conversation = this.storage.getConversation(options.conversation_id);
+    } else {
+      const conversations = this.storage.listConversations(resident_id);
+      if (conversations.length > 0) {
+        conversation = conversations[0];
+      }
+    }
+
+    // Create conversation if none exists
+    if (!conversation) {
+      conversation = this.storage.createConversation({
+        resident_id,
+        summary: `Conversation started on ${new Date().toISOString()}`,
+      });
+    }
+
+    // Store the user's message in conversation_messages
+    const userMessage = this.storage.createConversationMessage({
+      conversation_id: conversation.id,
+      role: 'user',
+      content: message,
+      metadata: {
+        source: 'api',
+        timestamp: new Date().toISOString(),
+      },
+    });
+
+    // Use runtime.generateResponse to wait for assistant response
+    const server = this.storage.getServerInstance();
+    
+    if (!server || !server.runtime) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not attached',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    try {
+      // Get timeout from options (set by server) or fall back to body or default
+      const timeout = options.timeout || (body && body.timeout) || 30000;
+      
+      // Wait for the assistant response
+      const responses = await server.runtime.generateResponse(
+        resident_id, 
+        message, 
+        'user', 
+        { timeout }
+      );
+
+      // Store the assistant's response
+      let assistantMessage = null;
+      if (responses && responses.length > 0 && responses[0].content) {
+        assistantMessage = this.storage.createConversationMessage({
+          conversation_id: conversation.id,
+          role: 'assistant',
+          content: responses[0].content,
+          metadata: {
+            source: 'runtime',
+            agent_id: responses[0].agentId,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          user_message: userMessage,
+          assistant_message: assistantMessage,
+          responses: responses,
+          conversation_id: conversation.id,
+          resident_id: resident_id,
+          timestamp: new Date().toISOString()
+        },
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error(`Error generating response for resident ${resident_id}:`, error);
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error.message || 'Failed to generate response',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  /**
+   * Send a message to a resident (fire-and-forget)
    * POST /api/v1/residents/{resident_id}/message
    * @param {string} resident_id - Resident ID
    * @param {Object} body - Message data

@@ -96,9 +96,15 @@ export class HouseServer {
         try {
           console.log(`Resuming resident ${resident.id} with agent ${resident.runtime_info.agentId}`);
           
-          // The resident will be resumed in the runtime's createResident method
-          // when attachRuntime is called or when sendMessage is invoked
-          // We just ensure runtime_info is present and valid
+          // Create active session for the resumed resident
+          const conversationId = resident.runtime_info.conversationId || `house-${resident.id}-${Date.now()}`;
+          this.runtime.activeSessions.set(resident.id, {
+            agentId: resident.runtime_info.agentId,
+            residentId: resident.id,
+            conversationId: conversationId,
+            createdAt: Date.now()
+          });
+          console.log(`  Created active session for resident ${resident.id}`);
         } catch (error) {
           console.error(`Failed to resume resident ${resident.id}:`, error.message);
         }
@@ -449,6 +455,17 @@ export class HouseServer {
           return { 
             statusCode: 201, 
             body: await this.api.sendMessage(residentId, body, { stream })
+          };
+        }
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/generate') && method === 'POST') {
+        const match = path.match(/^residents\/([^/]+)\/generate$/);
+        if (match) {
+          const residentId = match[1];
+          return { 
+            statusCode: 200, 
+            body: await this.api.generateMessage(residentId, body)
           };
         }
       }
