@@ -394,7 +394,7 @@ export class HouseAPI {
    * @returns {Object} Created conversation
    */
   createConversation(body) {
-    const { resident_id, room_id, summary, id } = body;
+    const { resident_id, room_id, summary, id, message } = body;
 
     // Check if resident exists
     const resident = this.storage.getResident(resident_id);
@@ -415,6 +415,19 @@ export class HouseAPI {
       room_id,
       summary,
     });
+
+    // If a message is provided, create it in the conversation
+    if (message) {
+      this.storage.createConversationMessage({
+        conversation_id: conversationId,
+        role: 'user',
+        content: message,
+        metadata: {
+          source: 'api',
+          timestamp: new Date().toISOString(),
+        },
+      });
+    }
 
     return ApiResponseSchema.parse({
       success: true,
