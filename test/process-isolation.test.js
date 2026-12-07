@@ -124,7 +124,8 @@ async function runProcessIsolationTests() {
   
   // Stop the server
   await server1.stop();
-  await setTimeout(200); // Wait for process to fully terminate
+  // Wait for Letta app-server to fully terminate (up to 10s for SIGTERM → SIGKILL)
+  await setTimeout(10000);
   
   const pidsAfterStop1 = await getLettaAppServerPIDs();
   equal(pidsAfterStop1.includes(runtimePID1), false, 
@@ -180,7 +181,8 @@ async function runProcessIsolationTests() {
           `Server ${i} runtime ID matches process`);
     
     await server.stop();
-    await setTimeout(200);
+    // Wait for Letta app-server to fully terminate (up to 10s for SIGTERM → SIGKILL)
+    await setTimeout(10000);
     
     const currentPIDs = await getLettaAppServerPIDs();
     equal(currentPIDs.includes(pid), false, `Server ${i} process terminated`);

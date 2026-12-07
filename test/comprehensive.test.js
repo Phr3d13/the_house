@@ -154,8 +154,8 @@ async function testOrphanDetection() {
   // Stop the server (this should clean up the runtime ID file)
   await server.stop();
   
-  // Wait for process to terminate
-  await setTimeout(200);
+  // Wait for Letta app-server to fully terminate (up to 10s for SIGTERM → SIGKILL)
+  await setTimeout(10000);
   
   // Verify process terminated
   const pidsAfterStop = await getLettaAppServerPIDs();
@@ -194,7 +194,8 @@ async function testUnrelatedProcessProtection() {
   
   // Stop the server
   await server.stop();
-  await setTimeout(200);
+  // Wait for Letta app-server to fully terminate (up to 10s for SIGTERM → SIGKILL)
+  await setTimeout(10000);
   
   // Verify House process terminated
   const pidsAfterStop = await getLettaAppServerPIDs();
