@@ -16,11 +16,11 @@ export const HouseEntitySchema = z.object({
 // Resident identity - immutable House-owned ID, mutable presentation
 // State is stored as JSON string but accepted as object from API
 export const ResidentSchema = z.object({
-  id: z.string().uuid(),
+  id: z.string().uuid().optional().default(createId),
   name: z.string().min(1).max(255),
   system_prompt: z.string().min(1),
   state: z.any().transform((val) => typeof val === 'string' ? val : JSON.stringify(val)).default('{}'),
-  created_at: z.string().datetime(),
+  created_at: z.string().datetime().optional().default(getCurrentTimestamp),
   updated_at: z.string().datetime().optional(),
 });
 

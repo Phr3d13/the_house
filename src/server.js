@@ -587,6 +587,26 @@ export class HouseServer {
 export const houseServer = new HouseServer();
 
 // Main entry point (ES module)
-if (import.meta.url === `file://${process.argv[1]}`) {
-  await houseServer.start();
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('src/server.js')) {
+  // Parse command line arguments
+  const args = process.argv.slice(2);
+  const options = { port: 8000 }; // Default port
+  
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--port' && args[i + 1]) {
+      options.port = parseInt(args[i + 1], 10);
+      i++;
+    } else if (args[i] === '--data-dir' && args[i + 1]) {
+      options.dataDir = args[i + 1];
+      i++;
+    } else if (args[i] === '--runtime-model' && args[i + 1]) {
+      options.runtime = options.runtime || {};
+      options.runtime.model = args[i + 1];
+      i++;
+    }
+  }
+  
+  // Create server with options and start it
+  const server = new HouseServer(options);
+  await server.start();
 }

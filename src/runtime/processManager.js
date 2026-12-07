@@ -159,33 +159,23 @@ export async function readProcessIdentityFile(pid) {
  */
 export async function getProcessStartTime(pid) {
   try {
-    // Read process start time from /proc/stat
+    // Read process start time from /proc
     const { exec } = await import('child_process');
     
-    const cmd = `cat /proc/${pid}/stat 2>/dev/null | awk '{print $22}'`;
+    // Get process start time using ps command (more reliable)
+    const cmd = `ps -o lstart= -p ${pid} 2>/dev/null`;
     const { stdout } = await new Promise((resolve) => {
       exec(cmd, { encoding: 'utf8' }, (err, out) => resolve({ err, stdout: out || '' }));
     });
     
-    const startTimeTicks = parseInt(stdout.trim(), 10);
-    if (isNaN(startTimeTicks)) return null;
+    const lstartStr = stdout.trim();
+    if (!lstartStr) return null;
     
-    // Get system uptime
-    const uptimeCmd = 'cat /proc/uptime 2>/dev/null | awk \'{print $1}\'';
-    const { stdout: uptimeStr } = await new Promise((resolve) => {
-      exec(uptimeCmd, { encoding: 'utf8' }, (err, out) => resolve({ err, stdout: out || '' }));
-    });
+    // Parse the lstart output (format: "Sun Dec  6 19:39:03 2026")
+    const startDate = new Date(lstartStr);
+    if (isNaN(startDate.getTime())) return null;
     
-    const uptimeSeconds = parseFloat(uptimeStr.trim());
-    if (isNaN(uptimeSeconds)) return null;
-    
-    // Get clock ticks per second
-    const CLK_TCK = 100; // Standard on Linux
-    
-    // Calculate process start time in ms since epoch
-    // start_time is in clock ticks since system boot
-    const startTimeSeconds = uptimeSeconds - (startTimeTicks / CLK_TCK);
-    return Math.floor((startTimeSeconds + 0) * 1000); // Add 0 as boot time assumption
+    return startDate.getTime();
   } catch (err) {
     return null;
   }

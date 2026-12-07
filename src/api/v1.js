@@ -9,9 +9,6 @@ import {
   MemorySchema,
   ApiResponseSchema,
   getCurrentTimestamp,
-  createResident,
-  createRoom,
-  createMemory,
   createId,
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
@@ -49,28 +46,34 @@ export class HouseAPI {
    * @returns {Object} Created resident
    */
   async createResident(body) {
-    // If ID is provided in body, use it; otherwise generate a new one
-    const residentData = {
-      name: body.name,
-      system_prompt: body.system_prompt,
-      state: body.state,
-      created_at: body.created_at || new Date().toISOString(),
-    };
+    try {
+      // Apply schema transformation to ensure state defaults to '{}'
+      const validated = ResidentSchema.parse(body);
+      const residentData = {
+        name: validated.name,
+        system_prompt: validated.system_prompt,
+        state: validated.state,
+        created_at: validated.created_at,
+      };
 
-    // Preserve provided ID if present, otherwise generate one
-    if (body.id) {
-      residentData.id = body.id;
-    } else {
-      residentData.id = createId();
+      // Preserve provided ID if present, otherwise generate one
+      if (validated.id) {
+        residentData.id = validated.id;
+      } else {
+        residentData.id = createId();
+      }
+
+      const created = this.storage.createResident(residentData);
+
+      return ApiResponseSchema.parse({
+        success: true,
+        data: created,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error('[createResident] Error:', error.message);
+      throw error;
     }
-
-    const created = this.storage.createResident(residentData);
-
-    return ApiResponseSchema.parse({
-      success: true,
-      data: created,
-      timestamp: new Date().toISOString(),
-    });
   }
 
   /**
