@@ -584,7 +584,7 @@ export class HouseAPI {
    * @param {Object} body - Message data
    * @returns {Object} Created message
    */
-  addConversationMessage(conversation_id, body) {
+  async addConversationMessage(conversation_id, body) {
     const { role, content, metadata } = body;
 
     // Validate role
@@ -603,6 +603,28 @@ export class HouseAPI {
       content,
       metadata: metadata ? JSON.stringify(metadata) : '{}',
     });
+
+    // If this is a user message and runtime is available, send to agent
+    if (role === 'user' && this.runtime) {
+      try {
+        const conversation = this.storage.getConversation(conversation_id);
+        if (conversation && conversation.resident_id) {
+          const residentId = conversation.resident_id;
+          const sessionData = this.runtime.activeSessions.get(residentId);
+          if (sessionData && sessionData.conversationId) {
+            // Use the runtime's conversation ID
+            console.log(`[API] Sending message to resident ${residentId} via runtime conversation ${sessionData.conversationId}`);
+            await this.runtime.generateResponse(residentId, content);
+          } else {
+            console.log(`[API] No runtime session for resident ${residentId}, storing message only`);
+            // Store message but don't send to runtime
+          }
+        }
+      } catch (runtimeError) {
+        console.error('[API] Failed to send message to runtime:', runtimeError);
+        // Don't fail the request if runtime send fails
+      }
+    }
 
     return ApiResponseSchema.parse({
       success: true,

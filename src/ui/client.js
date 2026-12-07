@@ -1,0 +1,333 @@
+/**
+ * The House Client
+ * Simple web UI for managing and chatting with AI residents
+ */
+
+const API_BASE_URL = "http://localhost:8003/api/v1";
+
+// State
+let residents = [];
+let selectedResidentId = null;
+let conversations = [];
+let activeConversationId = null;
+
+// DOM Elements
+const residentList = document.getElementById("residentList");
+const chatContainer = document.getElementById("chatContainer");
+const messageInput = document.getElementById("messageInput");
+const sendBtn = document.getElementById("sendBtn");
+const addResidentBtn = document.getElementById("addResidentBtn");
+
+// Modal elements
+const addResidentModal = document.getElementById("addResidentModal");
+const closeModalBtn = document.getElementById("closeModalBtn");
+const cancelAddBtn = document.getElementById("cancelAddBtn");
+const saveResidentBtn = document.getElementById("saveResidentBtn");
+const residentNameInput = document.getElementById("residentName");
+const residentPromptInput = document.getElementById("residentSystemPrompt");
+
+/**
+ * Fetch residents from the API
+ */
+async function fetchResidents() {
+    try {
+        const response = await fetch(`${API_BASE_URL}/residents`);
+        if (!response.ok) throw new Error(`Failed to fetch residents: ${response.status}`);
+        residents = await response.json();
+        renderResidentList();
+    } catch (error) {
+        console.error("Error fetching residents:", error);
+        showSystemMessage(`Error loading residents: ${error.message}`);
+    }
+}
+
+/**
+ * Render the resident list in the sidebar
+ */
+function renderResidentList() {
+    residentList.innerHTML = "";
+
+    if (residents.length === 0) {
+        residentList.innerHTML = '<div style="padding: 16px; color: #888;">No residents yet. Click "+ Add Resident" to create one.</div>';
+        return;
+    }
+
+    residents.forEach(resident => {
+        const residentItem = document.createElement("div");
+        residentItem.className = "resident-item";
+        if (resident.id === selectedResidentId) {
+            residentItem.classList.add("active");
+        }
+        residentItem.innerHTML = `
+            <div class="resident-name">${escapeHtml(resident.name)}</div>
+            <div class="resident-status">${resident.status}</div>
+        `;
+        residentItem.addEventListener("click", () => selectResident(resident.id));
+        residentList.appendChild(residentItem);
+    });
+}
+
+/**
+ * Select a resident and load their conversations
+ */
+async function selectResident(residentId) {
+    selectedResidentId = residentId;
+    renderResidentList();
+    await loadConversations(residentId);
+}
+
+/**
+ * Load conversations for a resident
+ */
+async function loadConversations(residentId) {
+    try {
+        const response = await fetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
+        if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
+        conversations = await response.json();
+        loadConversationHistory(conversations[0]?.id || null);
+    } catch (error) {
+        console.error("Error loading conversations:", error);
+        showSystemMessage(`Error loading conversations: ${error.message}`);
+    }
+}
+
+/**
+ * Load message history for a conversation
+ */
+async function loadConversationHistory(conversationId) {
+    activeConversationId = conversationId;
+    chatContainer.innerHTML = "";
+
+    if (!conversationId) {
+        showSystemMessage("Select a resident to start chatting");
+        return;
+    }
+
+    try {
+        const response = await fetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
+        if (!response.ok) throw new Error(`Failed to fetch messages: ${response.status}`);
+        const messages = await response.json();
+
+        messages.forEach(message => {
+            renderMessage(message);
+        });
+
+        scrollToBottom();
+    } catch (error) {
+        console.error("Error loading messages:", error);
+        showSystemMessage(`Error loading messages: ${error.message}`);
+    }
+}
+
+/**
+ * Render a message in the chat container
+ */
+function renderMessage(message) {
+    const messageDiv = document.createElement("div");
+    messageDiv.className = `message ${message.role}`;
+
+    const contentDiv = document.createElement("div");
+    contentDiv.className = "message-content";
+    contentDiv.textContent = message.content;
+
+    messageDiv.appendChild(contentDiv);
+    chatContainer.appendChild(messageDiv);
+    scrollToBottom();
+}
+
+/**
+ * Show a system message in the chat
+ */
+function showSystemMessage(text) {
+    const messageDiv = document.createElement("div");
+    messageDiv.className = "message system";
+    messageDiv.textContent = text;
+    chatContainer.appendChild(messageDiv);
+    scrollToBottom();
+}
+
+/**
+ * Send a message to the selected resident
+ */
+async function sendMessage() {
+    const text = messageInput.value.trim();
+    if (!text || !selectedResidentId) return;
+
+    // Optimistically render user message
+    const userMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: text,
+        resident_id: selectedResidentId,
+        conversation_id: activeConversationId,
+        created_at: new Date().toISOString()
+    };
+    renderMessage(userMessage);
+
+    // Clear input
+    messageInput.value = "";
+    messageInput.style.height = "auto";
+    sendBtn.disabled = true;
+
+    try {
+        // Create conversation if needed
+        if (!activeConversationId) {
+            const convResponse = await fetch(`${API_BASE_URL}/residents/${selectedResidentId}/conversations`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title: text.substring(0, 50) })
+            });
+            if (!convResponse.ok) throw new Error(`Failed to create conversation: ${convResponse.status}`);
+            const conversation = await convResponse.json();
+            activeConversationId = conversation.id;
+        }
+
+        // Send message
+        const response = await fetch(`${API_BASE_URL}/conversations/${activeConversationId}/messages`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: "user", content: text })
+        });
+
+        if (!response.ok) {
+            const errorData = await response.json();
+            throw new Error(errorData.detail || `Failed to send message: ${response.status}`);
+        }
+
+        const message = await response.json();
+        renderMessage(message);
+
+        // Update conversation title if this is the first message
+        if (conversations.length === 0) {
+            await loadConversations(selectedResidentId);
+        }
+
+    } catch (error) {
+        console.error("Error sending message:", error);
+        showSystemMessage(`Error: ${error.message}`);
+        // Remove the optimistic user message on error
+        chatContainer.lastElementChild.remove();
+    } finally {
+        sendBtn.disabled = false;
+        messageInput.focus();
+    }
+}
+
+/**
+ * Create a new resident
+ */
+async function createResident() {
+    const name = residentNameInput.value.trim();
+    const systemPrompt = residentPromptInput.value.trim();
+
+    if (!name) {
+        alert("Please enter a name for the resident");
+        return;
+    }
+
+    saveResidentBtn.disabled = true;
+
+    try {
+        const response = await fetch(`${API_BASE_URL}/residents`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, system_prompt: systemPrompt || undefined })
+        });
+
+        if (!response.ok) {
+            const errorData = await response.json();
+            throw new Error(errorData.detail || `Failed to create resident: ${response.status}`);
+        }
+
+        const resident = await response.json();
+        residents.push(resident);
+        renderResidentList();
+        selectResident(resident.id);
+        closeModal();
+
+    } catch (error) {
+        console.error("Error creating resident:", error);
+        alert(`Error creating resident: ${error.message}`);
+    } finally {
+        saveResidentBtn.disabled = false;
+    }
+}
+
+/**
+ * Escape HTML to prevent XSS
+ */
+function escapeHtml(text) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+/**
+ * Scroll chat to the bottom
+ */
+function scrollToBottom() {
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+}
+
+/**
+ * Open the add resident modal
+ */
+function openAddResidentModal() {
+    residentNameInput.value = "";
+    residentPromptInput.value = "";
+    addResidentModal.classList.remove("hidden");
+    residentNameInput.focus();
+}
+
+/**
+ * Close the add resident modal
+ */
+function closeModal() {
+    addResidentModal.classList.add("hidden");
+}
+
+/**
+ * Initialize the UI
+ */
+async function init() {
+    await fetchResidents();
+
+    // Load conversation history for the first resident if available
+    if (residents.length > 0) {
+        await selectResident(residents[0].id);
+    }
+
+    // Auto-resize textarea
+    messageInput.addEventListener("input", function() {
+        this.style.height = "auto";
+        this.style.height = Math.min(this.scrollHeight, 200) + "px";
+    });
+
+    // Event listeners
+    sendBtn.addEventListener("click", sendMessage);
+    messageInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendMessage();
+        }
+    });
+
+    addResidentBtn.addEventListener("click", openAddResidentModal);
+    closeModalBtn.addEventListener("click", closeModal);
+    cancelAddBtn.addEventListener("click", closeModal);
+    saveResidentBtn.addEventListener("click", createResident);
+
+    // Close modal on outside click
+    addResidentModal.addEventListener("click", (e) => {
+        if (e.target === addResidentModal) {
+            closeModal();
+        }
+    });
+}
+
+// Initialize when DOM is ready
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+} else {
+    init();
+}

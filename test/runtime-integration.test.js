@@ -49,7 +49,6 @@ try {
 // Test 2: Create resident with runtime
 console.log('Test 2: Create resident with runtime integration');
 const resident = {
-  id: `test-resident-${uuidv4().slice(0, 8)}`,
   name: 'Test Resident',
   system_prompt: 'You are a helpful test assistant.',
   state: { goals: ['test'], preferences: { verbose: true } },

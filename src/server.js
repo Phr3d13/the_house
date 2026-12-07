@@ -160,10 +160,16 @@ export class HouseServer {
         const response = await this.#routeRequest(method, pathname, query, body);
 
         // Send response
-        res.writeHead(response.statusCode || 200, {
-          'Content-Type': 'application/json',
-        });
-        res.end(JSON.stringify(response.body));
+        const headers = {
+          'Content-Type': response.headers?.['Content-Type'] || 'application/json',
+          ...response.headers
+        };
+        res.writeHead(response.statusCode || 200, headers);
+        if (response.headers?.['Content-Type']?.includes('text/html')) {
+          res.end(response.body);
+        } else {
+          res.end(JSON.stringify(response.body));
+        }
       } catch (error) {
         console.error('Request error:', error);
         res.writeHead(500, {
@@ -335,6 +341,24 @@ export class HouseServer {
       };
     }
 
+    // Static file serving for UI
+    if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+      try {
+        const html = await readFile(resolve(this.dataDir, '..', 'index.html'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          body: html
+        };
+      } catch (error) {
+        console.error('Failed to serve index.html:', error);
+        return {
+          statusCode: 500,
+          body: { error: 'Failed to load UI' }
+        };
+      }
+    }
+
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
@@ -447,17 +471,6 @@ export class HouseServer {
       if (path.startsWith('residents/') && path.endsWith('/crash-recovery/cleared') && method === 'POST') {
         const id = path.substring(10, path.length - 24); // Extract ID, excluding '/crash-recovery/cleared'
         return { statusCode: 200, body: this.api.clearCrashRecovery(id) };
-      }
-
-      // Runtime attachment endpoints
-      if (path.startsWith('residents/') && path.endsWith('/runtime-attach') && method === 'POST') {
-        const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-attach'
-        return { statusCode: 200, body: await this.api.attachRuntime(id, body) };
-      }
-
-      if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {
-        const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-detach'
-        return { statusCode: 200, body: await this.api.detachRuntime(id) };
       }
 
       if (path.startsWith('residents/') && path.endsWith('/message') && method === 'POST') {

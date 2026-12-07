@@ -254,14 +254,16 @@ export class LettaRuntime {
     }
 
     console.log(`[generateResponse] Using Letta Agent SDK for resident ${residentId}`);
-    console.log(`[generateResponse] Agent ID: ${sessionData.agentId}, Conversation: ${sessionData.conversationId || 'default'}`);
+    console.log(`[generateResponse] Session data: ${JSON.stringify(sessionData)}`);
 
     if (!this.client) {
       throw new Error('Client not initialized');
     }
 
-    // Resume the existing session using the shared client (no ownSession wrapping)
-    const session = this.client.resumeSession(sessionData.conversationId || 'default');
+    // Resume the existing session using the conversation ID (more reliable than agent ID for the SDK)
+    const conversationId = sessionData.conversationId || `house-${residentId}-${Date.now()}`;
+    const session = this.client.resumeSession(conversationId);
+    console.log(`[generateResponse] Session resumed with conversation: ${conversationId}`);
 
     try {
       // Send the user message via SDK
@@ -303,6 +305,7 @@ export class LettaRuntime {
 
       try {
         // Get recent messages from the conversation
+        console.log(`[waitForAssistantResponse] Listing messages for session: ${sessionData.agentId}`);
         const result = await session.listMessages({ order: 'asc', limit: 20 });
         
         // Sort by date (oldest first)
@@ -380,8 +383,8 @@ export class LettaRuntime {
       throw new Error('Client not initialized');
     }
 
-    // Resume the existing session using the shared client (no ownSession wrapping)
-    const session = this.client.resumeSession(sessionData.conversationId || 'default');
+    // Resume the existing session using the agent ID (more reliable than conversation ID)
+    const session = this.client.resumeSession(sessionData.agentId);
 
     try {
       // Send the user message via SDK
