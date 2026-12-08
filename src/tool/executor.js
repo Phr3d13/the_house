@@ -4,6 +4,7 @@
  */
 
 import { ToolResultSchema } from './schemas.js';
+import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 
 /**
  * Built-in tools that are always available
@@ -242,8 +243,19 @@ export class ToolExecutor {
    * @param {string} residentId - House-owned resident ID bound to this tool set
    * @returns {Array<Object>} Letta Agent SDK client tools
    */
-  async executeResidentCapability(residentId, capability, args = {}) {
-    if (!this.storage?.getResident(residentId)) throw new Error('Resident not found');
+  async executeResidentCapability(residentId, capability, args = {}, principal = null) {
+    const resident = this.storage?.getResident(residentId);
+    if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+    if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
+      throw new Error('A trusted principal bound to this House resident is required');
+    }
+    const readOnlyCapabilities = new Set(['house_list_goals', 'house_list_tasks', 'house_list_checkpoints']);
+    const authorization = authorize(
+      principal,
+      readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
+      { residentId: resident.id }
+    );
+    if (!authorization.allowed) throw new Error('Resident is not authorized for this capability');
     const recordActivity = (activityType, status, summary, details = {}) => {
       this.storage.addAgencyActivity({
         resident_id: residentId,
@@ -335,6 +347,10 @@ export class ToolExecutor {
    */
   getSDKTools(residentId, options = {}) {
     if (!residentId) throw new Error('A House resident ID is required');
+    const resident = this.storage?.getResident(residentId);
+    if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+    // Bind the SDK tool set to the canonical House resident resolved from storage.
+    const residentPrincipal = createResidentPrincipal(resident.id);
 
     const tools = [
       {
@@ -434,7 +450,7 @@ export class ToolExecutor {
             return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
           }
           if (mutatingCapabilities.has(name)) mutationCount += 1;
-          const result = await this.executeResidentCapability(residentId, name, args);
+          const result = await this.executeResidentCapability(residentId, name, args, residentPrincipal);
           return JSON.stringify(result);
         },
       });
