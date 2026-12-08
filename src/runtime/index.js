@@ -269,6 +269,14 @@ export class LettaRuntime {
     console.log(`[generateResponse] Session resumed with conversation: ${conversationId}`);
 
     try {
+      // Establish a baseline before sending so polling cannot mistake an older
+      // assistant message in this conversation for the reply to this request.
+      const beforeSend = await session.listMessages({ order: 'asc', limit: 100 });
+      const priorMessages = (beforeSend.messages || []).sort((a, b) =>
+        new Date(a.date) - new Date(b.date)
+      );
+      sessionData.lastMessageId = priorMessages.at(-1)?.id || null;
+
       // Send the user message via SDK
       console.log(`[generateResponse] Sending message via SDK...`);
       await session.send(message);
@@ -309,22 +317,24 @@ export class LettaRuntime {
       try {
         // Get recent messages from the conversation
         console.log(`[waitForAssistantResponse] Listing messages for session: ${sessionData.agentId}`);
-        const result = await session.listMessages({ order: 'asc', limit: 20 });
-        
-        // Sort by date (oldest first)
-        const messages = (result.messages || []).sort((a, b) => 
+        const result = await session.listMessages({ order: 'asc', limit: 100 });
+
+        // Sort by date (oldest first), then only inspect messages after this
+        // request's baseline. This prevents stale replies from being returned.
+        const messages = (result.messages || []).sort((a, b) =>
           new Date(a.date) - new Date(b.date)
         );
+        const baselineIndex = lastMessageId
+          ? messages.findIndex(msg => msg.id === lastMessageId)
+          : -1;
+        const newMessages = lastMessageId
+          ? (baselineIndex >= 0 ? messages.slice(baselineIndex + 1) : [])
+          : messages;
 
-        console.log(`[waitForAssistantResponse] Found ${messages.length} messages`);
+        console.log(`[waitForAssistantResponse] Found ${messages.length} messages; ${newMessages.length} after request baseline`);
 
-        // Find the latest assistant message
-        for (const msg of messages) {
-          // Skip if we've already processed this message
-          if (lastMessageId && msg.id === lastMessageId) {
-            continue;
-          }
-
+        // Find the first assistant message produced after this request began.
+        for (const msg of newMessages) {
           // Check if this is an assistant message
           if (msg.role === 'assistant' && 
               (msg.type === 'assistant_message' || msg.message_type === 'assistant_message')) {
