@@ -220,6 +220,18 @@ export class HouseServer {
         }
 
         if (requestPath === '/api/auth/logout' && req.method === 'POST') {
+          // Logout changes browser authentication state too. Reject a
+          // cross-origin request before it can revoke the owner's session.
+          const logoutOriginAllowed = isAllowedRequestOrigin(
+            req.headers.origin,
+            req.headers.host,
+            Boolean(req.socket.encrypted || this.secureCookies)
+          );
+          if (!logoutOriginAllowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+            return;
+          }
           const token = this.#ownerSessionFromRequest(req);
           if (token) this.ownerSessions.revoke(token);
           res.writeHead(200, {
