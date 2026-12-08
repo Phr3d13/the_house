@@ -101,3 +101,12 @@ The origin check now covers browser login, logout, and cookie-authenticated stat
 - GitHub Actions is unavailable because the repository owner's GitHub account is blocked from using Actions by a billing restriction. Do not interpret missing workflow results as either a pass or a code failure.
 - Tests have been added for the security policy, owner credential/session primitives, origin validation, resident capability scoping, and runtime turn behavior. They have not been executed in this development environment.
 - Static review is not a substitute for running the suite. The owner must run the isolated local test suite before this security milestone is considered verified.
+
+
+## Resident lifecycle and runtime recovery
+
+Deactivation is a House-owned lifecycle transition, not deletion of resident identity. Once deactivated, a resident cannot start new message turns or agency cycles, cannot obtain House capability tools, and is skipped during startup recovery. The runtime adapter aborts an in-flight SDK turn, removes its active session mapping, and rejects queued turns after re-checking canonical House status. The resident's House memories, conversations, goals, tasks, relationships, and runtime agent association remain available for owner-controlled reactivation or archival.
+
+Permanent deletion first marks the resident inactive, asks the runtime adapter to stop active work and detach the session, and only then removes the House record. Runtime cleanup must never be treated as deleting the external Letta agent unless a separately reviewed deletion operation explicitly does so.
+
+When an active resident needs a runtime session and no in-memory mapping exists, House first attempts to resume the agent recorded in House-owned `runtime_info`. It creates a new runtime agent only when no prior House-owned agent association exists. Provisioning is serialized per resident to prevent concurrent requests from creating duplicate runtime agents, and canonical status is re-checked after asynchronous startup to close deactivation races.
