@@ -457,7 +457,9 @@ export class HouseServer {
         if (match) {
           const residentId = match[1];
           if (method === 'GET') {
-            return { statusCode: 200, body: this.api.getResponses(residentId) };
+            return { statusCode: 200, body: this.api.getResponses(residentId, {
+              conversation_id: query.conversation_id
+            }) };
           }
         }
       }
