@@ -46,7 +46,8 @@ export class HouseServer {
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
-    
+    this.signalHandlers = null;
+
     // Runtime integration (Letta)
     this.runtime = null;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
@@ -352,30 +353,26 @@ export class HouseServer {
       this.server.on('listening', resolve);
     });
 
-    // Handle graceful shutdown - DEBUG: Log when signals received
-    process.on('SIGTERM', async (signal) => {
-      console.log(`[House server] Received SIGTERM at ${new Date().toISOString()}`);
-      console.log(`[House server] Signal: ${signal}, PID: ${process.pid}, PPID: ${process.ppid}`);
-      try {
-        await this.stop();
-      } catch (e) {
-        console.error('[House server] Error during stop:', e);
-      }
-      console.log('[House server] Calling process.exit(0)');
-      process.exit(0);
-    });
-
-    process.on('SIGINT', async (signal) => {
-      console.log(`[House server] Received SIGINT at ${new Date().toISOString()}`);
-      console.log(`[House server] Signal: ${signal}, PID: ${process.pid}, PPID: ${process.ppid}`);
-      try {
-        await this.stop();
-      } catch (e) {
-        console.error('[House server] Error during stop:', e);
-      }
-      console.log('[House server] Calling process.exit(0)');
-      process.exit(0);
-    });
+    // Keep signal handling scoped to this server instance. Never call
+    // process.exit() from a reusable server: tests, embedded hosts, and other
+    // House instances must retain control of the process lifecycle.
+    if (!this.signalHandlers) {
+      const handleSignal = async (signal) => {
+        console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
+        try {
+          await this.stop();
+        } catch (error) {
+          console.error(`[House server] Error during ${signal} shutdown:`, error);
+          process.exitCode = 1;
+        }
+      };
+      this.signalHandlers = {
+        SIGTERM: () => { void handleSignal('SIGTERM'); },
+        SIGINT: () => { void handleSignal('SIGINT'); },
+      };
+      process.on('SIGTERM', this.signalHandlers.SIGTERM);
+      process.on('SIGINT', this.signalHandlers.SIGINT);
+    }
   }
 
   /**
@@ -389,6 +386,12 @@ export class HouseServer {
    * 5. Mark shutdown complete
    */
   async stop() {
+    if (this.signalHandlers) {
+      process.off('SIGTERM', this.signalHandlers.SIGTERM);
+      process.off('SIGINT', this.signalHandlers.SIGINT);
+      this.signalHandlers = null;
+    }
+
     // Prevent concurrent shutdown attempts - use atomic compare-and-swap
     if (this.shuttingDown) {
       console.log('Shutdown already in progress');
