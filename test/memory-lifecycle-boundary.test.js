@@ -25,7 +25,7 @@ test('memory writes validate House memory schema and resident ownership', async 
   assert.equal(storage.getMemoryForResident(memoryId, residentA.id).content, 'A private fact');
   assert.equal(storage.getMemoryForResident(memoryId, '00000000-0000-4000-8000-00000000000b'), null);
   assert.equal(api.getMemory(memoryId, '00000000-0000-4000-8000-00000000000b').success, false);
-  assert.equal(api.deleteMemory(memoryId, 'resident-b').success, false);
+  assert.equal(api.deleteMemory(memoryId, '00000000-0000-4000-8000-00000000000b').success, false);
   assert.equal(storage.getMemory(memoryId).content, 'A private fact');
   assert.equal(api.deleteMemory(memoryId, residentA.id).success, true);
   assert.equal(storage.getMemory(memoryId), null);
