@@ -5,6 +5,7 @@
 
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
+import { isResidentCapability } from '../security/resident-capabilities.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -298,6 +299,7 @@ export class ToolExecutor {
     if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
       throw new Error('A trusted principal bound to this House resident is required');
     }
+    if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
     const readOnlyCapabilities = new Set(['house_list_goals', 'house_list_tasks', 'house_list_checkpoints']);
     const authorization = authorize(
       principal,
@@ -317,6 +319,8 @@ export class ToolExecutor {
 
     recordActivity('tool_invocation', 'started', `Resident invoked ${capability}`);
     try {
+      if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
+      if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       let data;
       if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
@@ -430,6 +434,7 @@ export class ToolExecutor {
         parameters: builtinTools.datetime.parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
+          if (typeof this.storage?.isResidentCapabilityEnabled !== 'function' || !this.storage.isResidentCapabilityEnabled(residentId, 'house_datetime')) throw new Error('Resident capability has been revoked: house_datetime');
           const result = await this.executeTool('builtin-datetime', args, residentId);
           return JSON.stringify(result);
         },
@@ -441,6 +446,7 @@ export class ToolExecutor {
         parameters: builtinTools.systemInfo.parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
+          if (typeof this.storage?.isResidentCapabilityEnabled !== 'function' || !this.storage.isResidentCapabilityEnabled(residentId, 'house_system_info')) throw new Error('Resident capability has been revoked: house_system_info');
           const result = await this.executeTool('builtin-systemInfo', args, residentId);
           return JSON.stringify(result);
         },
