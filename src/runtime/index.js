@@ -543,8 +543,8 @@ export class LettaRuntime {
    * Stop the runtime and clean up resources
    */
   async stop() {
-    if (!this.isInitialized) {
-      console.log('Runtime not initialized');
+    if (!this.isInitialized && !this.serverProcessInfo && !this.client) {
+      console.log('Runtime has no resources to stop');
       return;
     }
 
@@ -561,6 +561,9 @@ export class LettaRuntime {
       console.warn('[House runtime] One or more resident turns did not confirm abort before shutdown timeout');
     }
     this.activeTurnSessions.clear();
+    this.activeTurnRequestIds.clear();
+    this.cancelledTurns.clear();
+    this.turnQueues.clear();
 
     // Clear active mappings (they'll be restored from House-owned runtime_info).
     this.activeSessions.clear();
