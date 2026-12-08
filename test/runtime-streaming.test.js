@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LettaRuntime } from '../src/runtime/index.js';
+
+function createRuntimeWithSession(sessionFactory) {
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  runtime.activeSessions.set('resident-house-1', {
+    residentId: 'resident-house-1',
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
+  });
+  runtime.client = {
+    resumeSession(conversationId) {
+      assert.equal(conversationId, 'conv-test');
+      return sessionFactory();
+    },
+  };
+  return runtime;
+}
+
+test('resident turn collects streamed assistant text and closes its SDK session', async () => {
+  let sentMessage;
+  let sentOptions;
+  let closed = false;
+
+  const runtime = createRuntimeWithSession(() => ({
+    async send(message, options) {
+      sentMessage = message;
+      sentOptions = options;
+    },
+    async *stream() {
+      yield { type: 'reasoning', content: 'thinking' };
+      yield { type: 'assistant', content: 'Hello ' , uuid: 'runtime-msg-1' };
+      yield { type: 'assistant', content: 'from Jarvis.', uuid: 'runtime-msg-2' };
+      yield { type: 'result', success: true, result: 'Hello from Jarvis.', durationMs: 12 };
+    },
+    close() { closed = true; },
+  }));
+
+  const reply = await runtime.generateResponse(
+    'resident-house-1',
+    'Hello Jarvis',
+    'user',
+    { requestId: 'house-message-1' },
+  );
+
+  assert.equal(sentMessage, 'Hello Jarvis');
+  assert.deepEqual(sentOptions, { otid: 'house-message-1' });
+  assert.equal(reply.content, 'Hello from Jarvis.');
+  assert.deepEqual(reply.runtimeMessageIds, ['runtime-msg-1', 'runtime-msg-2']);
+  assert.equal(reply.residentId, 'resident-house-1');
+  assert.equal(closed, true);
+});
+
+test('resident turn surfaces unsuccessful runtime terminal results', async () => {
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield { type: 'result', success: false, error: 'llm_api_error', errorDetail: 'Ollama returned an error', durationMs: 8 };
+    },
+    close() { closed = true; },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Test'),
+    /Ollama returned an error/,
+  );
+  assert.equal(closed, true);
+});
