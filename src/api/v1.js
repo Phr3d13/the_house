@@ -113,7 +113,7 @@ export class HouseAPI {
           // Failed provisioning leaves no usable session to stop.
         }
       }
-      if (this.runtime?.activeSessions?.has(residentId)) {
+      if (this.runtime?.activeSessions?.has(residentId) || this.runtime?.activeTurnSessions?.has(residentId)) {
         await this.runtime.deleteResident(residentId);
       }
     })();
