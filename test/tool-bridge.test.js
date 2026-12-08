@@ -249,3 +249,25 @@ test('built-in tool lookup accepts the declared kebab-case tool IDs', () => {
   assert.equal(executor.getTool('builtin-system-info'), executor.getTool('systemInfo'));
   assert.equal(executor.getTool('builtin-log'), executor.getTool('log'));
 });
+
+
+test('resident-bound built-in tool calls reject deactivated residents', async () => {
+  let status = 'active';
+  let activityWrites = 0;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id, status }),
+      addAgencyActivity: () => { activityWrites += 1; },
+    },
+  });
+
+  const active = await executor.executeTool('builtin-datetime', {}, 'resident-alpha');
+  assert.equal(active.success, true);
+  assert.equal(activityWrites, 2);
+
+  status = 'deactivated';
+  const denied = await executor.executeTool('builtin-datetime', {}, 'resident-alpha');
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /Resident is not active/);
+  assert.equal(activityWrites, 2, 'denied invocation must not write activity records');
+});
