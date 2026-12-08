@@ -56,7 +56,11 @@ export class HouseAPI {
 
       let runtimeResult;
       if (latestResident.runtime_info?.agentId && typeof runtime.resumeResident === 'function') {
-        runtimeResult = await runtime.resumeResident(residentId, latestResident.runtime_info.agentId);
+        runtimeResult = await runtime.resumeResident(
+          residentId,
+          latestResident.runtime_info.agentId,
+          latestResident.runtime_info.conversationId || null
+        );
       } else {
         runtimeResult = await runtime.createResident(latestResident);
       }
