@@ -294,7 +294,12 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
   if (identityData.houseIdentity !== houseIdentity) {
     return { owned: false, reason: `House identity mismatch (expected ${houseIdentity}, got ${identityData.houseIdentity})` };
   }
-  
+
+  const actualStartTime = await getProcessStartTime(pid);
+  if (actualStartTime && identityData.startTime && Math.abs(actualStartTime - identityData.startTime) > 1000) {
+    return { owned: false, reason: 'PID reuse detected - process start time mismatch' };
+  }
+
   // CRITICAL: If runtime ID differs from current runtime ID, this is from another House session
   // Do NOT terminate processes from other House sessions (same House identity, different runtime ID)
   // 
