@@ -17,6 +17,7 @@ function createApi(runtime) {
         : null;
     },
     getConversationMessage(id) { return messages.find(message => message.id === id) || null; },
+    getConversationTurnByIdempotencyKey(residentId, key) { return [...turns.values()].find(turn => turn.resident_id === residentId && turn.idempotency_key === key) || null; },
     createConversationTurn(input) {
       const existing = [...turns.values()].find(turn => turn.resident_id === input.resident_id && turn.idempotency_key === input.idempotency_key);
       if (existing) {
@@ -155,6 +156,7 @@ test('legacy generate endpoint rejects another resident conversation before writ
   const writes = [];
   const storage = {
     getResident: (id) => id === 'house-resident-1' ? { id, name: 'Jarvis' } : null,
+    getConversationTurnByIdempotencyKey: () => null,
     getConversation: (id) => id === 'private-conversation-b'
       ? { id, resident_id: 'house-resident-2' }
       : null,
