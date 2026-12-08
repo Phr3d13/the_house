@@ -330,7 +330,7 @@ export class LettaRuntime {
       // before dispatching. Never abort such a run automatically: it may not
       // belong to this House request.
       if (typeof session.getDeviceStatus === 'function') {
-        const deviceStatus = await session.getDeviceStatus({ timeoutMs: 5000 });
+        const deviceStatus = await session.getDeviceStatus({ timeoutMs: 10000 });
         if (deviceStatus?.isProcessing === true) {
           const rawStatus = deviceStatus.raw && typeof deviceStatus.raw === 'object'
             ? deviceStatus.raw
