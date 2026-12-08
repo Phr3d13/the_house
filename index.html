@@ -325,6 +325,8 @@
         <aside class="sidebar">
             <div class="sidebar-header">
                 <h1>The House</h1>
+                <button class="btn btn-secondary" id="houseSettingsBtn" style="width:100%;margin-top:12px">House Settings</button>
+                <button class="btn btn-secondary" id="editResidentBtn" style="width:100%;margin-top:8px" disabled>Edit Selected Resident</button>
             </div>
             <div class="resident-list" id="residentList">
                 <!-- Residents will be rendered here -->
@@ -392,6 +394,8 @@
         </div>
     </div>
 
+    <div class="modal hidden" id="houseSettingsModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">House Settings</h2><button class="close-btn" id="closeSettingsBtn">&times;</button></div><div class="form-group"><label class="form-label" for="defaultModel">Default model for new residents</label><select class="form-input" id="defaultModel"><option value="ollama/qwen3:0.6b">ollama/qwen3:0.6b</option></select><small style="color:#888">Changing this does not alter existing residents.</small></div><div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>
+    <div class="modal hidden" id="editResidentModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">Resident Configuration</h2><button class="close-btn" id="closeEditResidentBtn">&times;</button></div><div class="form-group"><label class="form-label" for="editResidentName">Name</label><input class="form-input" id="editResidentName" maxlength="100"></div><div class="form-group"><label class="form-label" for="editResidentPrompt">Personality / system prompt</label><textarea class="form-input textarea" id="editResidentPrompt"></textarea></div><div class="form-group"><label class="form-label" for="editResidentModel">Assigned model</label><select class="form-input" id="editResidentModel"></select></div><div class="form-actions"><button class="btn btn-secondary" id="cancelEditResidentBtn">Cancel</button><button class="btn btn-primary" id="saveEditResidentBtn">Save Resident</button></div></div></div>
     <script type="module" src="/src/ui/client.js"></script>
 </body>
 </html>

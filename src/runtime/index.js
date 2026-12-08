@@ -192,7 +192,7 @@ export class LettaRuntime {
     const agentId = await this.client.createAgent({
       name: resident.name,
       system: systemPrompt,
-      model: this.model
+      model: resident.state?.configuration?.model || this.model
     });
 
     // Get the default conversation ID for this agent
@@ -435,6 +435,22 @@ export class LettaRuntime {
     }
     // NOTE: We don't close the session here to keep the WebSocket connection alive
     // The session will be closed during runtime shutdown if needed
+  }
+
+  async updateResidentConfiguration(residentId, agentId, configuration = {}) {
+    if (!this.client) throw new Error('Runtime client not initialized');
+    const update = {};
+    if (configuration.name !== undefined) update.name = configuration.name;
+    if (configuration.system_prompt !== undefined) update.system = configuration.system_prompt;
+    if (configuration.model !== undefined) update.model = configuration.model;
+    if (configuration.model_settings !== undefined) update.modelSettings = configuration.model_settings;
+    if (configuration.context_window_limit !== undefined) update.contextWindowLimit = configuration.context_window_limit;
+    if (Object.keys(update).length) await this.client.agents.update(agentId, update);
+    return { residentId, agentId, applied: Object.keys(update) };
+  }
+  async listAvailableModels() {
+    if (!this.client) throw new Error('Runtime client not initialized');
+    return await this.client.models.list();
   }
 
   /**

@@ -75,6 +75,7 @@ export class DatabaseStorage {
       )
     `);
 
+    this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
     // Run migrations
     await this.#runMigrations();
 
@@ -204,6 +205,21 @@ export class DatabaseStorage {
   #insertInitialData() {
     this.db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)')
       .run({ ':version': SCHEMA_VERSION });
+  }
+
+  // ==================== House Configuration ====================
+  getHouseSettings() {
+    const rows = this.db.prepare('SELECT key, value FROM house_settings').all();
+    const settings = {};
+    for (const row of rows) { try { settings[row.key] = JSON.parse(row.value); } catch {} }
+    return { default_model: settings.default_model || 'ollama/qwen3:0.6b' };
+  }
+  updateHouseSettings(updates = {}) {
+    for (const key of ['default_model']) if (updates[key] !== undefined)
+      this.db.prepare(`INSERT INTO house_settings (key, value, updated_at) VALUES (:key, :value, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`)
+      .run({ ':key': key, ':value': JSON.stringify(updates[key]) });
+    return this.getHouseSettings();
   }
 
   // ==================== Resident CRUD Operations ====================

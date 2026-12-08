@@ -24,6 +24,17 @@ export class HouseAPI {
     this.runtime = options.runtime || null;
   }
 
+  getHouseSettings() { return { success: true, data: this.storage.getHouseSettings(), timestamp: new Date().toISOString() }; }
+  updateHouseSettings(body = {}) {
+    if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
+      return { success: false, error: 'default_model must be a non-empty model handle', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.updateHouseSettings(body), timestamp: new Date().toISOString() };
+  }
+  async listAvailableModels() {
+    try { return { success: true, data: await this.runtime.listAvailableModels(), timestamp: new Date().toISOString() }; }
+    catch (error) { return { success: false, error: error.message, timestamp: new Date().toISOString() }; }
+  }
+
   // ==================== Health Check ====================
 
   /**
@@ -52,7 +63,7 @@ export class HouseAPI {
       const residentData = {
         name: validated.name,
         system_prompt: validated.system_prompt,
-        state: validated.state,
+        state: { ...(validated.state || {}), configuration: { ...(validated.state?.configuration || {}), ...(body.configuration || {}) } },
         created_at: validated.created_at,
       };
 
@@ -147,7 +158,7 @@ export class HouseAPI {
    * @param {Object} body - Updates to apply
    * @returns {Object} Updated resident or error
    */
-  updateResident(id, body) {
+  async updateResident(id, body) {
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
@@ -165,6 +176,21 @@ export class HouseAPI {
     if (body.status !== undefined) updates.status = body.status;
     if (body.status_reason !== undefined) updates.status_reason = body.status_reason;
 
+    const config = body.configuration || {};
+    const priorConfig = existing.state?.configuration || {};
+    const nextConfig = { ...priorConfig };
+    for (const key of ['model', 'model_settings', 'context_window_limit']) if (config[key] !== undefined) nextConfig[key] = config[key];
+    if (Object.keys(config).length) {
+      if (config.model !== undefined && (typeof config.model !== 'string' || !config.model.trim())) throw new Error('configuration.model must be a non-empty model handle');
+      updates.state = { ...(existing.state || {}), configuration: nextConfig };
+    }
+    if (existing.runtime_info?.agentId && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
+      await this.runtime.updateResidentConfiguration(id, existing.runtime_info.agentId, {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.system_prompt !== undefined ? { system_prompt: body.system_prompt } : {}),
+        ...nextConfig
+      });
+    }
     const updated = this.storage.updateResident(id, updates);
 
     return ApiResponseSchema.parse({

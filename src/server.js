@@ -63,6 +63,7 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
+    this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
     console.log(`House Core server initialized with data directory: ${this.dataDir}`);
     
     // Set server instance reference for runtime access
@@ -395,6 +396,12 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      if (path === 'settings') {
+        if (method === 'GET') return { statusCode: 200, body: this.api.getHouseSettings() };
+        if (method === 'PATCH') return { statusCode: 200, body: this.api.updateHouseSettings(body) };
+      }
+      if (path === 'models' && method === 'GET') return { statusCode: 200, body: await this.api.listAvailableModels() };
+
       // Residents
       if (path === 'residents') {
         if (method === 'POST') {
@@ -490,7 +497,7 @@ export class HouseServer {
           return { statusCode: 200, body: this.api.getResident(id) };
         }
         if (method === 'PATCH') {
-          return { statusCode: 200, body: this.api.updateResident(id, body) };
+          return { statusCode: 200, body: await this.api.updateResident(id, body) };
         }
         if (method === 'DELETE') {
           return { statusCode: 200, body: this.api.deleteResident(id) };

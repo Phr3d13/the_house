@@ -18,6 +18,64 @@ const messageInput = document.getElementById("messageInput");
 const sendBtn = document.getElementById("sendBtn");
 const addResidentBtn = document.getElementById("addResidentBtn");
 
+// Administration controls
+const settingsModal = document.getElementById("houseSettingsModal");
+const editModal = document.getElementById("editResidentModal");
+const houseSettingsBtn = document.getElementById("houseSettingsBtn");
+const editResidentBtn = document.getElementById("editResidentBtn");
+const defaultModelSelect = document.getElementById("defaultModel");
+const editNameInput = document.getElementById("editResidentName");
+const editPromptInput = document.getElementById("editResidentPrompt");
+const editModelSelect = document.getElementById("editResidentModel");
+let availableModels = [];
+
+async function loadModels() {
+    try {
+        const response = await fetch(`${API_BASE_URL}/models`);
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Model discovery failed");
+        const data = result.data || {};
+        availableModels = data.availableHandles || data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
+        if (!availableModels.length) throw new Error("No model handles returned");
+    } catch (error) {
+        console.warn("Model discovery unavailable:", error.message);
+        availableModels = ["ollama/qwen3:0.6b"];
+    }
+    for (const select of [defaultModelSelect, editModelSelect]) {
+        const selected = select.value; select.replaceChildren();
+        for (const model of availableModels) { const option = document.createElement("option"); option.value = model; option.textContent = model; select.appendChild(option); }
+        if (selected && availableModels.includes(selected)) select.value = selected;
+    }
+}
+
+async function openSettings() {
+    await loadModels();
+    const response = await fetch(`${API_BASE_URL}/settings`); const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not load settings");
+    const model = result.data.default_model || "ollama/qwen3:0.6b";
+    if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
+    defaultModelSelect.value = model; settingsModal.classList.remove("hidden");
+}
+async function openResidentEditor() {
+    const resident = residents.find(item => item.id === selectedResidentId); if (!resident) return;
+    await loadModels(); editNameInput.value = resident.name || ""; editPromptInput.value = resident.system_prompt || "";
+    const model = resident.state?.configuration?.model || "ollama/qwen3:0.6b";
+    if (![...editModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; editModelSelect.appendChild(o); }
+    editModelSelect.value = model; editModal.classList.remove("hidden");
+}
+async function saveSettings() {
+    const response = await fetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
+    const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
+    settingsModal.classList.add("hidden"); showSystemMessage("House settings saved. Existing residents keep their assigned models.");
+}
+async function saveResidentConfiguration() {
+    const resident=residents.find(item=>item.id===selectedResidentId); if(!resident) return;
+    const response=await fetch(`${API_BASE_URL}/residents/${resident.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:editNameInput.value.trim(),system_prompt:editPromptInput.value,configuration:{model:editModelSelect.value}})});
+    const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not update resident");
+    Object.assign(resident,result.data); renderResidentList(); editModal.classList.add("hidden");
+    showSystemMessage("Resident configuration saved and applied to the existing runtime agent.");
+}
+
 // Modal elements
 const addResidentModal = document.getElementById("addResidentModal");
 const closeModalBtn = document.getElementById("closeModalBtn");
@@ -74,6 +132,7 @@ function renderResidentList() {
  */
 async function selectResident(residentId) {
     selectedResidentId = residentId;
+    editResidentBtn.disabled = false;
     renderResidentList();
     await loadConversations(residentId);
 }
@@ -309,6 +368,14 @@ function closeModal() {
  */
 async function init() {
     await fetchResidents();
+    houseSettingsBtn.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    editResidentBtn.addEventListener('click', () => openResidentEditor().catch(e => alert(e.message)));
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+    document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+    document.getElementById('saveSettingsBtn').addEventListener('click', () => saveSettings().catch(e => alert(e.message)));
+    document.getElementById('closeEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
+    document.getElementById('cancelEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
+    document.getElementById('saveEditResidentBtn').addEventListener('click', () => saveResidentConfiguration().catch(e => alert(e.message)));
 
     // Load conversation history for the first resident if available
     if (residents.length > 0) {
