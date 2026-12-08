@@ -9,7 +9,7 @@
  * - Process groups disabled (unreliable on all platforms)
  */
 
-import { spawn } from 'child_process';
+import { spawn, execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -159,15 +159,16 @@ export async function readProcessIdentityFile(pid) {
  */
 export async function getProcessStartTime(pid) {
   try {
-    // Read process start time from /proc
-    const { exec } = await import('child_process');
-    
-    // Get process start time using ps command (more reliable)
-    const cmd = `ps -o lstart= -p ${pid} 2>/dev/null`;
+    const numericPid = Number(pid);
+    if (!Number.isSafeInteger(numericPid) || numericPid <= 0) return null;
+    // Use an argument vector, never a shell-interpolated PID.
     const { stdout } = await new Promise((resolve) => {
-      exec(cmd, { encoding: 'utf8' }, (err, out) => resolve({ err, stdout: out || '' }));
+      execFile('ps', ['-o', 'lstart=', '-p', String(numericPid)], {
+        encoding: 'utf8',
+        timeout: 2000,
+      }, (err, out) => resolve({ err, stdout: out || '' }));
     });
-    
+
     const lstartStr = stdout.trim();
     if (!lstartStr) return null;
     
@@ -306,26 +307,16 @@ export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
   }
 
   try {
-    // Get process command line
-    const { exec } = await import('child_process');
-    
-    // Try ps first (most reliable on Linux)
-    const psOutput = await new Promise((resolve, reject) => {
-      const cmd = `ps -p ${pid} -o args= --no-headers 2>/dev/null`;
-      const child = exec(cmd, { encoding: 'utf8' }, (err, stdout) => {
-        if (err) {
-          resolve('');
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-      
-      setTimeout(() => {
-        if (child && child.killed === false) {
-          child.kill('SIGTERM');
-          resolve('');
-        }
-      }, 2000);
+    const numericPid = Number(pid);
+    if (!Number.isSafeInteger(numericPid) || numericPid <= 0) return false;
+
+    // Use execFile with a fixed executable and argument vector; PID input
+    // must never become shell syntax.
+    const psOutput = await new Promise((resolve) => {
+      execFile('ps', ['-p', String(numericPid), '-o', 'args=', '--no-headers'], {
+        encoding: 'utf8',
+        timeout: 2000,
+      }, (err, stdout) => resolve(err ? '' : (stdout || '').trim()));
     });
 
     if (!psOutput) {
