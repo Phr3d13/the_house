@@ -104,3 +104,27 @@ test('resident capability executions are recorded in House activity history', as
   assert.equal(events.filter(event => event.activity_type === 'tool_invocation').length, 3);
   assert.equal(events.filter(event => event.activity_type === 'tool_result' && event.status === 'succeeded').length, 3);
 });
+
+test('agency-cycle tools enforce one safe planning mutation and cannot close work', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-cycle-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-cycle', name: 'Cycle Resident', system_prompt: 'Test', state: {} });
+  const executor = new ToolExecutor({ storage });
+  const tools = executor.getSDKTools('resident-cycle', { maxMutations: 1, agencyCycle: true });
+  const createTask = tools.find(tool => tool.name === 'house_create_task');
+  const updateTask = tools.find(tool => tool.name === 'house_update_task');
+  const first = JSON.parse(await createTask.execute('one', { title: 'One bounded action' }));
+  assert.equal(first.success, true);
+  const second = JSON.parse(await createTask.execute('two', { title: 'Second action' }));
+  assert.equal(second.success, false);
+  const closeAttempt = JSON.parse(await updateTask.execute('three', {
+    task_id: first.data.id, status: 'completed',
+  }));
+  assert.equal(closeAttempt.success, false);
+  assert.equal(storage.getTask(first.data.id).status, 'pending');
+});
