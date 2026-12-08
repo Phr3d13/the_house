@@ -115,3 +115,6 @@ When an active resident needs a runtime session and no in-memory mapping exists,
 ## Shared conversation membership revocation
 
 The House conversation creator may revoke an invited member while the conversation remains active. Revocation removes only that resident's membership row: it immediately removes access to conversation metadata and history through membership-checked House APIs and prevents further posts. Existing messages remain in the shared transcript as historical contributions, attributed to their original sender. The creator cannot remove themselves; they may archive the conversation instead. Non-creators cannot revoke membership. The revocation is recorded in the creator's House agency activity audit.
+
+
+Resident status changes are performed through dedicated lifecycle operations, not generic resident PATCH fields. Generic profile updates cannot reactivate a paused resident or bypass deactivation cleanup. The owner may explicitly reactivate a deactivated resident; this restores the same House identity and leaves runtime recovery lazy, resuming the existing runtime association on the next turn.
