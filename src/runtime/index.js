@@ -495,7 +495,10 @@ export class LettaRuntime {
     // Deactivation must stop any in-flight turn as well as prevent queued
     // turns from starting. The House record and runtime agent remain intact.
     if (activeTurn && !(await abortSessionWithin(activeTurn))) {
-      console.warn(`[House runtime] Could not confirm abort for resident ${residentId} turn within 5000ms`);
+      // Do not report a successful stop or discard the runtime mapping while
+      // the SDK may still be executing. House lifecycle callers must be able
+      // to retry cleanup and must not reactivate this resident prematurely.
+      throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
     }
 
     if (sessionData) {
