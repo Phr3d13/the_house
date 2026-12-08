@@ -202,8 +202,8 @@ test('resident turn captures active run IDs from loop status before stream failu
 test('resident turn verifies the app-server abort response before treating cancellation as confirmed', async () => {
   let abortCommand;
   const runtime = createRuntimeWithSession(() => ({
-    agentId: 'agent-local-1',
-    conversationId: 'conversation-local-1',
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
     async send() {},
     async sendCommand(command, options) {
       abortCommand = { command, options };
@@ -232,8 +232,8 @@ test('resident turn verifies the app-server abort response before treating cance
     command: {
       type: 'abort_message',
       runtime: {
-        agent_id: 'agent-local-1',
-        conversation_id: 'conversation-local-1',
+        agent_id: 'agent-local-test',
+        conversation_id: 'conv-test',
       },
     },
     options: {
