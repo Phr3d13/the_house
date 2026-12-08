@@ -474,6 +474,34 @@ export class HouseServer {
         }
       }
 
+      // House-owned resident relationships and membership-scoped shared conversations
+      {
+        let match = path.match(/^residents\/([^/]+)\/relationships$/);
+        if (match) {
+          if (method === 'GET') return { statusCode: 200, body: this.api.listRelationships(match[1]) };
+          if (method === 'POST') return { statusCode: 201, body: this.api.createRelationship(match[1], body) };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations$/);
+        if (match) {
+          if (method === 'GET') return { statusCode: 200, body: this.api.listSharedConversations(match[1]) };
+          if (method === 'POST') return { statusCode: 201, body: this.api.createSharedConversation(match[1], body) };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.getSharedConversation(match[1], match[2]) };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)\/messages$/);
+        if (match) {
+          if (method === 'GET') {
+            return { statusCode: 200, body: this.api.listSharedMessages(match[1], match[2], {
+              limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 500),
+              offset: Math.max(parseInt(query.offset) || 0, 0),
+            }) };
+          }
+          if (method === 'POST') return { statusCode: 201, body: this.api.addSharedMessage(match[1], match[2], body) };
+        }
+      }
+
       // Explicit owner-triggered resident agency cycle (never scheduled automatically)
       {
         const match = path.match(/^residents\/([^/]+)\/agency\/cycle$/);
