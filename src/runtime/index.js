@@ -38,6 +38,7 @@ export class LettaRuntime {
   constructor(options = {}) {
     this.model = options.model || 'ollama/qwen3:0.6b';
     this.storage = options.storage || null;
+    this.toolExecutor = options.toolExecutor || null;
     this.client = null;
     this.serverProcessInfo = null; // { process, url, pid, runtimeId, startTime }
     this.serverUrl = null;
@@ -146,7 +147,7 @@ export class LettaRuntime {
 
     const agentId = await this.client.createAgent({
       name: options.name,
-      system: options.system,
+      systemPrompt: options.system,
       model: options.model || this.model
     });
 
@@ -192,7 +193,7 @@ export class LettaRuntime {
 
     const agentId = await this.client.createAgent({
       name: resident.name,
-      system: systemPrompt,
+      systemPrompt,
       model: resident.state?.configuration?.model || this.model
     });
 
@@ -269,7 +270,8 @@ export class LettaRuntime {
         throw new Error(`No runtime conversation is mapped for resident ${residentId}`);
       }
 
-      session = this.client.resumeSession(conversationId);
+      const tools = this.toolExecutor?.getSDKTools(residentId) || [];
+      session = this.client.resumeSession(conversationId, { tools });
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
 
       // send() dispatches the turn. stream() is the authoritative response
