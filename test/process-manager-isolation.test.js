@@ -79,7 +79,7 @@ test('starting a runtime refuses to spawn beside an existing verified House-owne
   assert.ok(startTime);
   await createProcessIdentityFile(
     child.pid,
-    'prior-runtime-session',
+    `prior-runtime-${houseIdentity.slice(0, 8)}`,
     houseIdentity,
     startTime,
     dataDir,
@@ -128,7 +128,7 @@ test('Letta process discovery finds both supported server command forms', async 
     assert.ok(startTime);
     await createProcessIdentityFile(
       child.pid,
-      `discovery-runtime-${index}`,
+      `discovery-${houseIdentity.slice(0, 8)}-runtime-${index}`,
       houseIdentity,
       startTime,
       dataDir,
