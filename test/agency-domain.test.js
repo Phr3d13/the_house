@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
+import { ToolExecutor } from '../src/tool/executor.js';
 
 test('House goals, tasks, projects and activity persist with resident ownership', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-agency-'));
@@ -61,4 +62,25 @@ test('House goals, tasks, projects and activity persist with resident ownership'
   assert.equal(reopened.getTask(taskResponse.data.id).status, 'in_progress');
   assert.equal(reopened.getProject(project.id).title, 'Personal workspace');
   await reopened.close();
+});
+
+
+test('resident capability executions are recorded in House activity history', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-tools-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-tool', name: 'Tool Resident', system_prompt: 'Test', state: {} });
+  const executor = new ToolExecutor({ storage });
+  const [dateTool] = executor.getSDKTools('resident-tool');
+  const output = JSON.parse(await dateTool.execute('call-1', {}, undefined, undefined, {
+    agentId: 'runtime-agent', conversationId: 'runtime-conversation',
+  }));
+  assert.equal(output.success, true);
+  const events = storage.listAgencyActivity('resident-tool');
+  assert.deepEqual(events.map(event => event.activity_type).sort(), ['tool_invocation', 'tool_result']);
+  assert.ok(events.some(event => event.status === 'succeeded'));
 });
