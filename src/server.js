@@ -19,8 +19,6 @@ import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { parseRequestTarget } from './http/request-url.js';
-import toolsRouter from './api/tools.js';
-import actionsRouter from './api/actions.js';
 
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
