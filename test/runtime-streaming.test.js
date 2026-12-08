@@ -5,6 +5,7 @@ import { LettaRuntime } from '../src/runtime/index.js';
 function createRuntimeWithSession(sessionFactory) {
   const runtime = new LettaRuntime();
   runtime.isInitialized = true;
+  runtime.storage = { getResident: (id) => ({ id, status: 'active' }) };
   runtime.activeSessions.set('resident-house-1', {
     residentId: 'resident-house-1',
     agentId: 'agent-local-test',
@@ -123,4 +124,35 @@ test('timeout remains the reported error when SDK abort rejects the pending send
   assert.equal(aborted, true);
   assert.equal(closed, true);
   assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
+
+
+test('deleting a resident aborts its active turn and clears the runtime mapping', async () => {
+  let rejectSend;
+  let abortCalls = 0;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    send() {
+      return new Promise((resolve, reject) => { rejectSend = reject; });
+    },
+    async *stream() {},
+    async abort() {
+      abortCalls += 1;
+      rejectSend?.(new Error('SDK session aborted by resident deactivation'));
+    },
+    close() { closed = true; },
+  }));
+
+  const turn = runtime.generateResponse('resident-house-1', 'A turn that must stop');
+  for (let attempt = 0; attempt < 20 && !runtime.activeTurnSessions.has('resident-house-1'); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  assert.equal(runtime.activeTurnSessions.has('resident-house-1'), true);
+
+  await runtime.deleteResident('resident-house-1');
+  await assert.rejects(turn, /SDK session aborted by resident deactivation/);
+  assert.equal(abortCalls, 1);
+  assert.equal(closed, true);
+  assert.equal(runtime.activeSessions.has('resident-house-1'), false);
+  assert.equal(runtime.activeTurnSessions.has('resident-house-1'), false);
 });
