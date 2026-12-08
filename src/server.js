@@ -822,7 +822,7 @@ export class HouseServer {
           const residentId = match[1];
           return {
             statusCode: 201,
-            body: await this.api.sendResidentMessage(residentId, body)
+            body: await this.api.sendResidentMessage(residentId, body, { idempotency_key: req.headers['idempotency-key'] })
           };
         }
       }
@@ -833,7 +833,7 @@ export class HouseServer {
           const residentId = match[1];
           return { 
             statusCode: 200, 
-            body: await this.api.generateMessage(residentId, body)
+            body: await this.api.generateMessage(residentId, body, { idempotency_key: req.headers['idempotency-key'] })
           };
         }
       }
@@ -843,7 +843,7 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
-          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body) };
+          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body, { idempotency_key: req.headers['idempotency-key'] }) };
         }
       }
 
