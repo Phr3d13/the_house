@@ -17,6 +17,7 @@ import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
+import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
@@ -237,6 +238,19 @@ export class HouseServer {
             res.end(JSON.stringify({ success: false, error: statusCode === 503 ? directAuthentication.error : 'Authentication required' }));
             return;
           }
+
+          // Authentication establishes a House-owned principal. At this stage
+          // the public HTTP surface is owner-only; resident principals are
+          // reserved for trusted internal orchestration and are never minted
+          // from request parameters or headers.
+          const principal = createOwnerPrincipal();
+          const decision = authorize(principal, 'house:admin');
+          if (!decision.allowed) {
+            res.writeHead(decision.statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Forbidden' }));
+            return;
+          }
+          req.housePrincipal = principal;
         }
 
         // Parse request
