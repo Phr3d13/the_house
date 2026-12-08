@@ -24,6 +24,7 @@ export class HouseAPI {
     this.runtime = options.runtime || null;
     this.runtimeProvisioning = new Map();
     this.agencyCyclesInFlight = new Set();
+    this.activeAgencyCycleKeys = new Map();
   }
 
   async #ensureResidentRuntime(resident, runtime) {
@@ -584,6 +585,7 @@ export class HouseAPI {
     }
 
     this.agencyCyclesInFlight.add(residentId);
+    this.activeAgencyCycleKeys.set(residentId, idempotencyKey);
     try {
       const conversations = this.storage.listConversations(residentId);
       const conversation = conversations[0] || this.storage.createConversation({
@@ -636,7 +638,39 @@ export class HouseAPI {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
     } finally {
       this.agencyCyclesInFlight.delete(residentId);
+      if (this.activeAgencyCycleKeys.get(residentId) === idempotencyKey) {
+        this.activeAgencyCycleKeys.delete(residentId);
+      }
     }
+  }
+
+  async cancelAgencyCycle(residentId) {
+    if (!this.agencyCyclesInFlight.has(residentId)) {
+      return { success: false, code: 'NO_AGENCY_CYCLE', error: 'No agency cycle is currently running for this resident' };
+    }
+    const idempotencyKey = this.activeAgencyCycleKeys.get(residentId);
+    const turn = idempotencyKey
+      ? this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey)
+      : null;
+    if (!turn || turn.status !== 'running') {
+      return { success: false, code: 'AGENCY_CYCLE_NOT_CANCELLABLE', error: 'The agency cycle has not entered an active runtime turn yet' };
+    }
+    if (typeof this.runtime?.cancelResidentTurn !== 'function') {
+      return { success: false, code: 'RUNTIME_CANCELLATION_UNAVAILABLE', error: 'The runtime adapter does not support turn cancellation' };
+    }
+    const result = await this.runtime.cancelResidentTurn(residentId, turn.id);
+    if (!result?.cancelled) {
+      return {
+        success: false,
+        code: 'AGENCY_CYCLE_NOT_CANCELLED',
+        error: result?.reason || 'The active runtime turn could not be cancelled',
+      };
+    }
+    return {
+      success: true,
+      data: { turn_id: turn.id, status: 'cancellation_requested' },
+      timestamp: new Date().toISOString(),
+    };
   }
 
   listAgencyActivity(residentId, query = {}) {
