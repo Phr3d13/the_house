@@ -255,3 +255,26 @@ test('schedule action routes resolve the schedule ID before the operation suffix
   assert.deepEqual(await response.json(), { success: true, schedule_id: schedule.id });
   assert.equal(triggeredId, schedule.id);
 });
+
+
+test('crash recovery clear route preserves the complete resident ID', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const residentId = 'crash-recovery-route-resident';
+  server.storage.createResident({
+    id: residentId,
+    name: 'Crash Recovery Route',
+    system_prompt: 'Test',
+    state: {},
+  });
+  server.storage.setCrashRecovery(residentId, true);
+
+  const response = await fetch(
+    `${baseUrl}/api/v1/residents/${residentId}/crash-recovery/cleared`,
+    { method: 'POST', headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.id, residentId);
+  assert.equal(result.data.crash_recovery, 0);
+});
