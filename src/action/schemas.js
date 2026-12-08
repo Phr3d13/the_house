@@ -111,8 +111,7 @@ export const ActionPayloadSchemas = {
    */
   'call-tool': z.object({
     toolId: z.string(),
-    arguments: z.record(z.any()).optional(),
-    residentId: z.string().optional()
+    arguments: z.record(z.any()).optional()
   }),
   
   /**
