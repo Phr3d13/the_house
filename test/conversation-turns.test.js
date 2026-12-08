@@ -4,6 +4,7 @@ import { HouseAPI } from '../src/api/v1.js';
 
 function createApi(runtime) {
   const messages = [];
+  const turns = new Map();
   const storage = {
     getConversation(id) {
       return id === 'house-conversation-1'
@@ -14,6 +15,37 @@ function createApi(runtime) {
       return id === 'house-resident-1'
         ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
         : null;
+    },
+    getConversationMessage(id) { return messages.find(message => message.id === id) || null; },
+    createConversationTurn(input) {
+      const existing = [...turns.values()].find(turn => turn.resident_id === input.resident_id && turn.idempotency_key === input.idempotency_key);
+      if (existing) {
+        const original = this.getConversationMessage(existing.user_message_id);
+        if (existing.conversation_id !== input.conversation_id || original.content !== input.user_message.content) throw new Error('Idempotency key was already used for a different conversation turn');
+        return { created: false, turn: existing, user_message: original };
+      }
+      const user_message = this.createConversationMessage({ ...input.user_message, conversation_id: input.conversation_id, role: 'user' });
+      const turn = { id: user_message.id, resident_id: input.resident_id, conversation_id: input.conversation_id, user_message_id: user_message.id, idempotency_key: input.idempotency_key, status: 'pending', assistant_message_id: null, error: null };
+      turns.set(turn.id, turn);
+      return { created: true, turn, user_message };
+    },
+    startConversationTurn(id) {
+      const turn = turns.get(id);
+      if (!turn || turn.status !== 'pending') return { started: false, turn };
+      turn.status = 'running';
+      return { started: true, turn };
+    },
+    completeConversationTurn(id, input) {
+      const turn = turns.get(id);
+      if (!turn || turn.status !== 'running') throw new Error('Only a running conversation turn can be completed');
+      const assistant_message = this.createConversationMessage({ ...input, conversation_id: turn.conversation_id, role: 'assistant' });
+      turn.status = 'completed'; turn.assistant_message_id = assistant_message.id;
+      return { turn, assistant_message };
+    },
+    failConversationTurn(id, error) {
+      const turn = turns.get(id);
+      if (turn && ['pending','running'].includes(turn.status)) { turn.status = 'failed'; turn.error = String(error); }
+      return turn;
     },
     createConversationMessage(message) {
       const saved = {
@@ -87,38 +119,30 @@ test('House API keeps the canonical user message when runtime generation fails',
   assert.equal(messages[0].role, 'user');
 });
 
-test('legacy generate endpoint persists the normalized runtime assistant response', async () => {
-  const messages = [];
-  const runtime = {
+test('repeated idempotency key returns the original turn without calling runtime twice', async () => {
+  let runtimeCalls = 0;
+  const { api, messages } = createApi({
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() {
-      return {
-        content: 'The normalized response is persisted.',
-        agentId: 'agent-local-test',
-        conversationId: 'conv-runtime-1',
-        runtimeMessageIds: ['runtime-message-legacy'],
-      };
-    },
-  };
-  const storage = {
-    getResident: (id) => id === 'house-resident-1'
-      ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
-      : null,
-    getConversation: (id) => id === 'house-conversation-1'
-      ? { id, resident_id: 'house-resident-1' }
-      : null,
-    getServerInstance: () => ({ runtime }),
-    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
-    createConversationMessage(message) {
-      const saved = { ...message, id: `message-${messages.length + 1}` };
-      messages.push(saved);
-      return saved;
-    },
-  };
-  const api = new HouseAPI(storage, { runtime });
-
+    async generateResponse() { runtimeCalls++; return { content: 'One response only', agentId: 'agent-local-test', conversationId: 'conv-runtime-1' }; },
+  });
+  const request = { idempotency_key: 'client-request-42', role: 'user', content: 'Please do this once.' };
+  const first = await api.addConversationMessage('house-conversation-1', request);
+  const retry = await api.addConversationMessage('house-conversation-1', request);
+  assert.equal(first.data.status, 'completed');
+  assert.equal(retry.data.status, 'completed');
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.user_message.id, first.data.user_message.id);
+  assert.equal(retry.data.assistant_message.id, first.data.assistant_message.id);
+  assert.equal(runtimeCalls, 1);
+  assert.equal(messages.length, 2);
+});
+test('legacy generate endpoint persists the normalized runtime assistant response', async () => {
+  const { api, messages } = createApi({
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() { return { content: 'The normalized response is persisted.', agentId: 'agent-local-test', conversationId: 'conv-runtime-1', runtimeMessageIds: ['runtime-message-legacy'] }; },
+  });
+  api.storage.listConversations = () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }];
   const result = await api.generateMessage('house-resident-1', { message: 'Please respond.' });
-
   assert.equal(result.success, true);
   assert.equal(result.data.assistant_message.content, 'The normalized response is persisted.');
   assert.equal(result.data.assistant_message.role, 'assistant');
