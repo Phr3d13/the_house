@@ -183,3 +183,22 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
   const activity = storage.listAgencyActivity('resident-owner-cycle');
   assert.ok(activity.some(entry => entry.summary === 'Owner-triggered agency planning cycle completed'));
 });
+
+
+test('deactivated residents cannot start an agency cycle', async () => {
+  let runtimeCalls = 0;
+  const api = new HouseAPI({
+    getResident: (id) => ({ id, status: 'deactivated' }),
+  }, {
+    runtime: {
+      isInitialized: true,
+      async createResident() { runtimeCalls += 1; },
+      async generateResponse() { runtimeCalls += 1; },
+    },
+  });
+
+  const result = await api.runAgencyCycle('resident-deactivated');
+  assert.equal(result.success, false);
+  assert.equal(result.error, 'Resident is not active');
+  assert.equal(runtimeCalls, 0);
+});
