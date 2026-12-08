@@ -12,6 +12,7 @@ import {
   createId,
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
+import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 
 export class HouseAPI {
   /**
@@ -436,6 +437,33 @@ export class HouseAPI {
       success: true,
       timestamp: new Date().toISOString(),
     });
+  }
+
+  listResidentCapabilities(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const overrides = new Map(this.storage.listResidentCapabilityControls(residentId).map(item => [item.capability, item]));
+    return {
+      success: true,
+      data: RESIDENT_CAPABILITIES.map(capability => ({
+        capability,
+        enabled: this.storage.isResidentCapabilityEnabled(residentId, capability),
+        updated_at: overrides.get(capability)?.updated_at || null,
+      })),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  setResidentCapability(residentId, capability, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (!isResidentCapability(capability)) return { success: false, error: 'Unknown resident capability', timestamp: new Date().toISOString() };
+    if (typeof body.enabled !== 'boolean') return { success: false, error: 'enabled must be a boolean', timestamp: new Date().toISOString() };
+    const data = this.storage.setResidentCapabilityEnabled(residentId, capability, body.enabled);
+    this.storage.addAgencyActivity({
+      resident_id: residentId, activity_type: 'decision',
+      summary: `Owner ${body.enabled ? 'enabled' : 'revoked'} resident capability: ${capability}`,
+      details: { capability, enabled: body.enabled, actor: 'house-owner' },
+    });
+    return { success: true, data, timestamp: new Date().toISOString() };
   }
 
   // ==================== House Agency API ====================
