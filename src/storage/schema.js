@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.3.0';
+export const SCHEMA_VERSION = '1.4.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -314,6 +314,39 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_projects;
       DROP TABLE IF EXISTS house_tasks;
       DROP TABLE IF EXISTS house_goals;
+    `,
+  },
+
+  {
+    version: '1.4.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS conversation_turns (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','completed','failed','interrupted')),
+        error TEXT,
+        assistant_message_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(resident_id, idempotency_key),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (assistant_message_id) REFERENCES conversation_messages(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_turns_resident_status
+        ON conversation_turns(resident_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_turns_conversation
+        ON conversation_turns(conversation_id, created_at);
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turns;
     `,
   },
 ];
