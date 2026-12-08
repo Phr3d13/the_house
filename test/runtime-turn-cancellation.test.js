@@ -68,3 +68,22 @@ test('runtime cancellation fails closed when the SDK session has no abort operat
   assert.match(result.reason, /abort did not settle/i);
   assert.equal(runtime.cancelledTurns.has('resident-no-abort'), false);
 });
+
+
+test('resident deactivation refuses to discard its runtime mapping when turn abort is unconfirmed', async () => {
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  const sessionData = { agentId: 'agent-active', conversationId: 'conversation-active' };
+  runtime.activeSessions.set('resident-active-turn', sessionData);
+  runtime.activeTurnSessions.set('resident-active-turn', {
+    async send() {},
+    async close() {},
+  });
+
+  await assert.rejects(
+    runtime.deleteResident('resident-active-turn'),
+    /Could not confirm runtime turn cancellation/,
+  );
+  assert.equal(runtime.activeSessions.get('resident-active-turn'), sessionData);
+  assert.equal(runtime.activeTurnSessions.has('resident-active-turn'), true);
+});
