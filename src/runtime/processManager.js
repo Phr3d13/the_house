@@ -788,11 +788,18 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
  * Get all Letta app-server PIDs
  * @returns {Promise<number[]>} - Array of PIDs
  */
-export async function getLettaAppServerPIDs() {
+export async function getLettaAppServerPIDs(dataDir = './data') {
   try {
     const output = await findLettaProcessPids();
-
-    return output.trim().split('\n').filter(Boolean).map(Number).filter(p => !isNaN(p));
+    const candidates = output.trim().split('\n').filter(Boolean).map(Number)
+      .filter(pid => Number.isSafeInteger(pid) && pid > 0);
+    const houseIdentity = await getHouseIdentity(dataDir);
+    const owned = [];
+    for (const pid of candidates) {
+      const verification = await verifyProcessOwnership(pid, null, houseIdentity, dataDir);
+      if (verification.owned) owned.push(pid);
+    }
+    return owned;
   } catch {
     return [];
   }
