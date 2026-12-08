@@ -838,6 +838,150 @@ export class DatabaseStorage {
     return true;
   }
 
+  // ==================== Durable Conversation Turns ====================
+
+  getConversationTurn(id) {
+    return this.db.prepare(
+      'SELECT * FROM conversation_turns WHERE id = :id'
+    ).get({ ':id': id }) || null;
+  }
+
+  getConversationTurnByIdempotencyKey(residentId, key) {
+    return this.db.prepare(
+      'SELECT * FROM conversation_turns WHERE resident_id = :resident_id AND idempotency_key = :key'
+    ).get({ ':resident_id': residentId, ':key': key }) || null;
+  }
+
+  /**
+   * Persist the user message and its turn record in one SQLite transaction.
+   * Repeated idempotency keys return the original turn and never create a
+   * second user message. Reusing a key for different content is rejected.
+   */
+  createConversationTurn({ resident_id, conversation_id, idempotency_key, user_message }) {
+    if (!resident_id || !conversation_id || !idempotency_key || !user_message?.id) {
+      throw new TypeError('A resident, conversation, idempotency key, and user message ID are required');
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getConversationTurnByIdempotencyKey(resident_id, idempotency_key);
+      if (existing) {
+        const originalMessage = this.getConversationMessage(existing.user_message_id);
+        if (
+          existing.conversation_id !== conversation_id ||
+          !originalMessage ||
+          originalMessage.content !== user_message.content
+        ) {
+          throw new Error('Idempotency key was already used for a different conversation turn');
+        }
+        this.db.exec('COMMIT');
+        return { created: false, turn: existing, user_message: originalMessage };
+      }
+
+      this.db.prepare(`
+        INSERT INTO conversation_messages
+          (id, conversation_id, role, content, metadata, created_at)
+        VALUES (:id, :conversation_id, 'user', :content, :metadata, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': user_message.id,
+        ':conversation_id': conversation_id,
+        ':content': user_message.content,
+        ':metadata': user_message.metadata
+          ? (typeof user_message.metadata === 'string' ? user_message.metadata : JSON.stringify(user_message.metadata))
+          : null,
+      });
+
+      this.db.prepare(`
+        INSERT INTO conversation_turns
+          (id, resident_id, conversation_id, user_message_id, idempotency_key, status)
+        VALUES (:id, :resident_id, :conversation_id, :user_message_id, :idempotency_key, 'pending')
+      `).run({
+        ':id': user_message.id,
+        ':resident_id': resident_id,
+        ':conversation_id': conversation_id,
+        ':user_message_id': user_message.id,
+        ':idempotency_key': idempotency_key,
+      });
+
+      this.db.exec('COMMIT');
+      return {
+        created: true,
+        turn: this.getConversationTurn(user_message.id),
+        user_message: this.getConversationMessage(user_message.id),
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  startConversationTurn(id) {
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'running', started_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP, error = NULL
+      WHERE id = :id AND status = 'pending'
+    `).run({ ':id': id });
+    return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };
+  }
+
+  completeConversationTurn(id, assistant_message) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turn = this.getConversationTurn(id);
+      if (!turn || turn.status !== 'running') {
+        throw new Error('Only a running conversation turn can be completed');
+      }
+      this.db.prepare(`
+        INSERT INTO conversation_messages
+          (id, conversation_id, role, content, metadata, created_at)
+        VALUES (:id, :conversation_id, 'assistant', :content, :metadata, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': assistant_message.id,
+        ':conversation_id': turn.conversation_id,
+        ':content': assistant_message.content,
+        ':metadata': assistant_message.metadata
+          ? (typeof assistant_message.metadata === 'string' ? assistant_message.metadata : JSON.stringify(assistant_message.metadata))
+          : null,
+      });
+      this.db.prepare(`
+        UPDATE conversation_turns
+        SET status = 'completed', assistant_message_id = :assistant_message_id,
+            error = NULL, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND status = 'running'
+      `).run({ ':assistant_message_id': assistant_message.id, ':id': id });
+      this.db.exec('COMMIT');
+      return {
+        turn: this.getConversationTurn(id),
+        assistant_message: this.getConversationMessage(assistant_message.id),
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  failConversationTurn(id, error) {
+    this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'failed', error = :error,
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status IN ('pending','running')
+    `).run({ ':id': id, ':error': String(error || 'Resident runtime failed') });
+    return this.getConversationTurn(id);
+  }
+
+  recoverInterruptedConversationTurns() {
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'interrupted',
+          error = COALESCE(error, 'Server restarted before the turn reached a terminal state'),
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE status IN ('pending','running')
+    `).run();
+    return Number(result.changes);
+  }
+
   // ==================== House Agency Domain ====================
 
   createGoal(input) {
