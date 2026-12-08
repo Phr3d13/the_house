@@ -340,6 +340,10 @@ export class HouseAPI {
       const task = this.storage.getTask(body.task_id);
       if (!task || task.resident_id !== residentId) return { success: false, error: 'Task not found for this resident', timestamp: new Date().toISOString() };
     }
+    if (body.conversation_id) {
+      const conversation = this.storage.getConversation(body.conversation_id);
+      if (!conversation || conversation.resident_id !== residentId) return { success: false, error: 'Conversation not found for this resident', timestamp: new Date().toISOString() };
+    }
     const checkpoint = this.storage.createWorkCheckpoint({
       ...body, resident_id: residentId, intent: body.intent.trim(),
     });
@@ -362,6 +366,7 @@ export class HouseAPI {
     for (const [field, getter, label] of [
       ['goal_id', id => this.storage.getGoal(id), 'Goal'],
       ['task_id', id => this.storage.getTask(id), 'Task'],
+      ['conversation_id', id => this.storage.getConversation(id), 'Conversation'],
     ]) {
       if (body[field]) {
         const record = getter(body[field]);
