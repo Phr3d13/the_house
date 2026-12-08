@@ -441,8 +441,9 @@ export async function getProcessRuntimeId(pid, dataDir = './data') {
  * @returns {Promise<Object>} - Process and connection info
  */
 export async function startLettaAppServer(options = {}) {
-  const runtimeId = options.runtimeId || getHouseRuntimeId();
-  const houseIdentity = options.houseIdentity || await getHouseIdentity();
+  const dataDir = resolveHouseDataDir(options.dataDir || './data');
+  const houseIdentity = options.houseIdentity || await getHouseIdentity(dataDir);
+  const runtimeId = options.runtimeId || getHouseRuntimeId(houseIdentity);
   
   // Find the letta.js script path
   const lettaPath = path.resolve(__dirname, '../../../letta-code/letta.js');
@@ -481,8 +482,8 @@ export async function startLettaAppServer(options = {}) {
   // - Process start time (PID reuse protection)
   // - House identity prefix (quick lookup filter)
   const startTime = Date.now();
-  await ensureRuntimeDataDir();
-  await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime);
+  await ensureRuntimeDataDir(dataDir);
+  await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime, dataDir);
 
   let serverUrl = null;
   let serverOutput = '';
@@ -540,7 +541,9 @@ export async function startLettaAppServer(options = {}) {
           url: serverUrl,
           pid: serverProcess.pid,
           runtimeId: runtimeId,
-          startTime: Date.now()
+          startTime: Date.now(),
+          dataDir,
+          houseIdentity,
         });
       } else {
         setTimeout(checkStartup, 100);
@@ -566,11 +569,18 @@ export async function stopLettaAppServer(processInfo) {
 
   const pid = processInfo.pid;
   const processToStop = processInfo.process;
+  const dataDir = processInfo.dataDir || './data';
 
   console.log(`Stopping Letta app-server process (PID: ${pid})...`);
 
   // Verify process ownership before termination
-  const isOwned = await verifyLettaProcess(pid, processInfo.runtimeId);
+  const ownership = await verifyProcessOwnership(
+    pid,
+    processInfo.runtimeId,
+    processInfo.houseIdentity || null,
+    dataDir,
+  );
+  const isOwned = ownership.owned;
   
   if (!isOwned) {
     console.warn(`Process ${pid} is not a verified Letta app-server, skipping termination`);
@@ -614,7 +624,7 @@ export async function stopLettaAppServer(processInfo) {
  * @param {string} currentRuntimeId - Current House session runtime ID (optional)
  * @returns {Promise<Object>} - Results of cleanup operation
  */
-export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown') {
+export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown', dataDir = './data') {
   // Create a unique ID for this call to distinguish in logs
   const callId = `cleanup-${caller}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   console.log(`[${callId}] cleanupOrphanedProcesses called with currentRuntimeId: ${currentRuntimeId}`);
@@ -628,7 +638,7 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
   // First get the stable House identity to confirm we're the House instance
   let houseIdentity = null;
   try {
-    houseIdentity = await getHouseIdentity();
+    houseIdentity = await getHouseIdentity(dataDir);
   } catch (error) {
     console.warn('Could not load House identity:', error.message);
     return results; // Can't safely operate without identity
@@ -653,7 +663,7 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
       // Use a more permissive verification for cleanupOrphanedProcesses
       // House owns ALL Letta processes it has ever spawned, not just current session
       // But DO NOT terminate processes with different runtime IDs (they're from another parallel House instance)
-      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId);
+      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId, dataDir);
       
       console.log(`[${callId}] Verification for PID ${pid}: owned=${verification.owned}, reason=${verification.reason}`);
       if (verification.data) {
@@ -673,8 +683,8 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
       
       try {
         // Final verification before termination - process must still be a Letta app-server
-        const finalVerify = await verifyLettaProcess(pid);
-        if (!finalVerify) {
+        const finalVerify = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId, dataDir);
+        if (!finalVerify.owned) {
           console.log(`Process ${pid} is no longer a Letta app-server, skipping`);
           results.skipped++;
           continue;
@@ -697,7 +707,7 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
         
         // Remove identity file after successful termination
         try {
-          const identityFile = getProcessIdentityFilePath(pid);
+          const identityFile = getProcessIdentityFilePath(pid, dataDir);
           await fs.unlink(identityFile);
           console.log(`[${callId}] Removed identity file for terminated process ${pid}`);
         } catch {
