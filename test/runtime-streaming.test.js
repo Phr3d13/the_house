@@ -141,6 +141,56 @@ test('resident turn collects streamed assistant text and closes its SDK session'
   assert.equal(closed, true);
 });
 
+test('resident turn aborts its correlated Letta run when the stream fails before a terminal result', async () => {
+  let abortCalls = 0;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async abort() {
+      abortCalls += 1;
+    },
+    async *stream() {
+      yield { type: 'reasoning', content: 'working', runId: 'local-run-owned-by-turn' };
+      throw new Error('stream transport dropped');
+    },
+    close() {
+      closed = true;
+    },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Continue the task'),
+    /stream transport dropped/,
+  );
+  assert.equal(abortCalls, 1, 'the correlated run should be cancelled before the queue is released');
+  assert.equal(closed, true);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
+
+test('resident turn does not abort an unrelated run reported by a busy-conflict error', async () => {
+  let abortCalls = 0;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async abort() {
+      abortCalls += 1;
+    },
+    async *stream() {
+      yield {
+        type: 'error',
+        message: 'Conversation conv-test already has an active run (local-run-1)',
+        runId: 'local-run-1',
+      };
+    },
+    close() {},
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Do not cancel the blocker'),
+    /already has an active run/,
+  );
+  assert.equal(abortCalls, 0, 'a busy blocker may belong to an earlier or external turn');
+});
+
 test('resident turn surfaces unsuccessful runtime terminal results', async () => {
   let closed = false;
   const runtime = createRuntimeWithSession(() => ({
