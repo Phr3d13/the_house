@@ -392,6 +392,23 @@ export class HouseServer {
       }
     }
 
+    // Serve the browser client module. Without this route the HTML loads,
+    // but its module request receives a JSON 404, so none of the UI controls
+    // are initialized and the resident list is never fetched.
+    if (method === 'GET' && pathname === '/src/ui/client.js') {
+      try {
+        const clientScript = await readFile(resolve(this.dataDir, '..', 'src/ui/client.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+          body: clientScript
+        };
+      } catch (error) {
+        console.error('Failed to serve UI client module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI client' } };
+      }
+    }
+
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
