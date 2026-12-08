@@ -303,6 +303,10 @@ export class LettaRuntime {
     let timeoutHandle = null;
     let timedOut = false;
     let timeoutMs = 0;
+    const turnStartedAt = Date.now();
+    const turnId = options.requestId || 'untracked';
+    let sendCompletedAt = null;
+    let firstAssistantAt = null;
     try {
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
@@ -318,7 +322,7 @@ export class LettaRuntime {
       session = this.client.resumeSession(conversationId, { tools });
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
-      console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
+      console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}`);
 
       // A caller may impose a bounded turn duration (agency cycles do). Abort
       // the SDK session on expiry so the per-resident queue is not held forever.
@@ -337,6 +341,8 @@ export class LettaRuntime {
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
       await session.send(message, options.requestId ? { otid: options.requestId } : undefined);
+      sendCompletedAt = Date.now();
+      console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - turnStartedAt}ms; awaiting streamed response`);
 
       let content = '';
       let terminalResult = null;
@@ -350,6 +356,10 @@ export class LettaRuntime {
         }
 
         if (event.type === 'assistant' && typeof event.content === 'string') {
+          if (!firstAssistantAt && event.content.length > 0) {
+            firstAssistantAt = Date.now();
+            console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms`);
+          }
           content += event.content;
           if (event.uuid) runtimeMessageIds.push(event.uuid);
         } else if (event.type === 'error') {
@@ -382,6 +392,7 @@ export class LettaRuntime {
         throw new Error('Turn cancelled by owner');
       }
 
+      console.log(`[House runtime] Turn ${turnId} completed in ${Date.now() - turnStartedAt}ms`);
       return {
         type: 'assistant',
         content,
@@ -405,7 +416,7 @@ export class LettaRuntime {
         console.error(`[House runtime] Turn failed for resident ${residentId}:`, timeoutError);
         throw timeoutError;
       }
-      console.error(`[House runtime] Turn failed for resident ${residentId}:`, error);
+      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}):`, error);
       throw error;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
