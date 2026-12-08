@@ -74,7 +74,11 @@ The feature branch now includes `src/security/owner-api-key.js`, which validates
 - If no sufficiently long owner key is configured, API requests fail closed with HTTP 503.
 - `/health` and static UI assets remain available for diagnostics and loading.
 - No default credential is generated, embedded, or committed.
-- The browser UI has not yet been migrated to a safe session flow. Do not put the owner key into browser JavaScript or treat the current UI as authenticated.
-- Resident principals are currently a policy foundation for trusted internal orchestration; there is not yet a public mechanism for minting resident credentials.
+- The browser UI now prompts for the owner key only after an API 401, exchanges it through `POST /api/auth/login`, and relies on the HttpOnly session cookie for subsequent requests. It does not persist the key in local storage or embed it in client assets.
+- Sessions are random opaque tokens, held in memory, expire after eight hours, and are invalidated when the server restarts. Logout revokes the current token through `POST /api/auth/logout`.
+- Session lifecycle is isolated in `src/security/owner-session-store.js` and has unit coverage.
+- The server now binds to `127.0.0.1` by default. Remote binding requires explicit `HOUSE_HOST` configuration.
+- The HTTP boundary currently treats all API callers as the owner. House resident principals and the centralized authorization policy are not yet wired into per-route authorization; residents do not yet authenticate independently over HTTP.
+- The owner key may still be supplied directly by trusted API clients using `X-API-Key` or Bearer authentication. Never place that credential in browser JavaScript.
 
-The owner API key is a transitional local operator credential, not the final browser authentication/session design. Remote deployment should not be considered ready based on this slice alone.
+This is a first local operator-authentication boundary, not a completed multi-principal authorization system. Remote deployment should not be considered ready until route-level authorization, CSRF/origin behavior, and integration tests have been verified.
