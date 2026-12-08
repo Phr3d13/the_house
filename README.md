@@ -278,16 +278,21 @@ The default command runs the isolated Node test suite using temporary databases,
 
 ### Owner authentication
 
-All House data and action endpoints under `/api/` require an authenticated House owner. The `/api/auth/login`, `/api/auth/logout`, and `/api/auth/session` routes are the limited session-lifecycle exceptions. Configure a unique secret of at least 32 characters before starting the server:
+All House data and action endpoints under `/api/` require an authenticated House owner. The `/api/auth/login`, `/api/auth/logout`, and `/api/auth/session` routes are the limited session-lifecycle exceptions. Configure a unique secret of at least 32 characters. The server automatically loads the optional private environment file `~/.config/the-house/server.env` at startup, before creating its server instance. For example, create it once:
 
 ```bash
-export HOUSE_OWNER_API_KEY="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')"
-npm start
+mkdir -p ~/.config/the-house
+chmod 700 ~/.config/the-house
+umask 077
+printf 'HOUSE_OWNER_API_KEY=%s\\n' "$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')" > ~/.config/the-house/server.env
+chmod 600 ~/.config/the-house/server.env
 ```
+
+After that, ordinary `npm start` loads the saved key automatically. You do not need to `source` the file or export the variable manually. An explicitly supplied, non-empty process environment variable takes precedence over the file. To use a different file, set `HOUSE_CONFIG_FILE` to its path before starting the server.
 
 The browser UI prompts for this key when it first receives an authentication challenge. The key is exchanged for an eight-hour, HttpOnly, SameSite=Strict session cookie; it is not written to local storage or embedded in browser code. API clients may instead send the key in an `X-API-Key` header or an `Authorization: Bearer` header.
 
-If no valid key is configured, protected API calls fail closed with HTTP 503. There is deliberately no built-in/default credential. Restarting the server invalidates browser sessions.
+If neither the process environment nor the optional config file supplies a valid key, protected API calls fail closed with HTTP 503. There is deliberately no built-in/default credential. Restarting the server invalidates browser sessions.
 
 The server binds to loopback (`127.0.0.1`) by default. To expose it on another interface, explicitly set `HOUSE_HOST` (for example, `0.0.0.0`) and provide appropriate network-level protection and HTTPS. Do not expose an HTTP owner key over an untrusted network.
 
