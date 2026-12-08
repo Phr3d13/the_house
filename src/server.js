@@ -281,6 +281,11 @@ export class HouseServer {
           res.end(JSON.stringify(response.body));
         }
       } catch (error) {
+        if (error.statusCode >= 400 && error.statusCode < 500) {
+          res.writeHead(error.statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: error.publicMessage || 'Invalid request' }));
+          return;
+        }
         console.error('Request error:', error);
         res.writeHead(500, {
           'Content-Type': 'application/json',
@@ -434,22 +439,42 @@ export class HouseServer {
    * Read request body
    */
   async #readRequestBody(req) {
+    const maxBodyBytes = 1024 * 1024;
     return new Promise((resolve, reject) => {
       let body = '';
+      let receivedBytes = 0;
+      let settled = false;
 
       req.on('data', (chunk) => {
-        body += chunk;
+        if (settled) return;
+        receivedBytes += chunk.length;
+        if (receivedBytes > maxBodyBytes) {
+          settled = true;
+          const error = new Error('Request body exceeds the 1 MiB limit');
+          error.statusCode = 413;
+          error.publicMessage = error.message;
+          reject(error);
+          req.resume();
+          return;
+        }
+        body += chunk.toString('utf8');
       });
 
       req.on('end', () => {
+        if (settled) return;
         try {
           resolve(body ? JSON.parse(body) : null);
-        } catch (error) {
+        } catch {
+          const error = new Error('Request body must contain valid JSON');
+          error.statusCode = 400;
+          error.publicMessage = error.message;
           reject(error);
         }
       });
 
-      req.on('error', reject);
+      req.on('error', (error) => {
+        if (!settled) reject(error);
+      });
     });
   }
 
