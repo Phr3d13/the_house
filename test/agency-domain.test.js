@@ -521,3 +521,59 @@ test('agency cycle timeout is bounded and validated before runtime work', async 
   assert.match(result.error, /between 1000 and 120000/);
   assert.equal(runtimeCalls, 0);
 });
+
+
+test('owner cancellation aborts only the active agency turn and leaves a failed durable record', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-agency-cancel-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-agency-cancel', name: 'Agency Cancel', system_prompt: 'Test', state: {} });
+
+  let releaseRuntime;
+  let runtimeStarted;
+  const started = new Promise(resolve => { runtimeStarted = resolve; });
+  const blocked = new Promise(resolve => { releaseRuntime = resolve; });
+  let activeRequestId = null;
+  let cancellationRequested = false;
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'runtime-agency-cancel',
+    async createResident() {
+      return { agentId: 'agent-agency-cancel', runtimeId: 'runtime-agency-cancel', conversationId: 'runtime-conversation' };
+    },
+    async generateResponse(residentId, message, role, options) {
+      activeRequestId = options.requestId;
+      runtimeStarted();
+      await blocked;
+      if (cancellationRequested) throw new Error('Turn cancelled by owner');
+      return { content: 'Unexpected completion', runtimeMessageIds: [] };
+    },
+    async cancelResidentTurn(residentId, requestId) {
+      assert.equal(requestId, activeRequestId);
+      cancellationRequested = true;
+      releaseRuntime();
+      return { cancelled: true, requestId };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const cycle = api.runAgencyCycle('resident-agency-cancel', {}, {
+    idempotency_key: 'agency-cancel-001',
+  });
+
+  await started;
+  const cancelled = await api.cancelAgencyCycle('resident-agency-cancel');
+  assert.equal(cancelled.success, true);
+  assert.equal(cancelled.data.status, 'cancellation_requested');
+
+  const result = await cycle;
+  assert.equal(result.data.status, 'failed');
+  const turn = storage.getConversationTurnByIdempotencyKey('resident-agency-cancel', 'agency-cancel-001');
+  assert.equal(turn.status, 'failed');
+  assert.match(turn.error, /cancelled by owner/i);
+  assert.equal(api.agencyCyclesInFlight.has('resident-agency-cancel'), false);
+});
