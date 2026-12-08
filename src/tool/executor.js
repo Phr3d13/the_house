@@ -148,10 +148,13 @@ export class ToolExecutor {
    */
   getTool(toolId) {
     // Check builtin tools first
-    if (builtinTools[toolId] || builtinTools[toolId.replace('builtin-', '')]) {
-      const builtinName = toolId.replace('builtin-', '');
-      return builtinTools[builtinName];
-    }
+    const builtinByDeclaredName = Object.values(builtinTools).find(
+      (candidate) => candidate.name === toolId
+    );
+    if (builtinByDeclaredName) return builtinByDeclaredName;
+
+    const builtinKey = toolId.startsWith('builtin-') ? toolId.slice('builtin-'.length) : toolId;
+    if (builtinTools[builtinKey]) return builtinTools[builtinKey];
 
     // House-created tool records are currently proposals/metadata only.
     // Never report an argument echo as successful execution or imply that
