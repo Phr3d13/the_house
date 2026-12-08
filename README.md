@@ -302,6 +302,8 @@ The server binds to loopback (`127.0.0.1`) by default. To expose it on another i
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
 - `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
 
+Browser-session mutations reject a supplied cross-origin `Origin`. JSON request bodies are limited to 1 MiB; malformed JSON receives HTTP 400 and oversized bodies receive HTTP 413.
+
 ## Project Status
 
 **Milestone 1: Resident Identity & Persistence** ✅
