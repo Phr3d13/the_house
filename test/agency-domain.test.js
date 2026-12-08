@@ -134,6 +134,23 @@ test('agency-cycle tools enforce one safe planning mutation and cannot close wor
   }));
   assert.equal(closeAttempt.success, false);
   assert.equal(storage.getTask(first.data.id).status, 'pending');
+
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-cycle',
+    intent: 'Keep this checkpoint open until the work is actually done',
+  });
+  const checkpointTools = new ToolExecutor({ storage }).getSDKTools('resident-cycle', {
+    maxMutations: 5,
+    agencyCycle: true,
+  });
+  const updateCheckpoint = checkpointTools.find(tool => tool.name === 'house_update_checkpoint');
+  const closeCheckpoint = JSON.parse(await updateCheckpoint.execute('four', {
+    checkpoint_id: checkpoint.id,
+    status: 'completed',
+  }));
+  assert.equal(closeCheckpoint.success, false);
+  assert.match(closeCheckpoint.error, /cannot close or abandon/i);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'active');
 });
 
 test('owner-triggered agency cycle is persisted and receives a one-mutation budget', async (t) => {
