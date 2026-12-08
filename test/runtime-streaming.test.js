@@ -98,3 +98,29 @@ test('bounded resident turn aborts its session and releases the resident queue o
   assert.equal(closed, true);
   assert.equal(runtime.turnQueues.has('resident-house-1'), false);
 });
+
+
+test('timeout remains the reported error when SDK abort rejects the pending send', async () => {
+  let rejectSend;
+  let aborted = false;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    send() {
+      return new Promise((resolve, reject) => { rejectSend = reject; });
+    },
+    async *stream() {},
+    async abort() {
+      aborted = true;
+      rejectSend?.(new Error('SDK session cancelled'));
+    },
+    close() { closed = true; },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'This send will be aborted', 'user', { timeout: 1 }),
+    /exceeded its 1000ms timeout/,
+  );
+  assert.equal(aborted, true);
+  assert.equal(closed, true);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
