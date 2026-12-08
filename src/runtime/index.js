@@ -324,6 +324,31 @@ export class LettaRuntime {
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
       console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}`);
 
+      // A resumed conversation may still be processing work that this House
+      // turn did not start (for example, a prior disconnected session or an
+      // external Letta client). Check the server's authoritative device state
+      // before dispatching. Never abort such a run automatically: it may not
+      // belong to this House request.
+      if (typeof session.getDeviceStatus === 'function') {
+        const deviceStatus = await session.getDeviceStatus({ timeoutMs: 5000 });
+        if (deviceStatus?.isProcessing === true) {
+          const rawStatus = deviceStatus.raw && typeof deviceStatus.raw === 'object'
+            ? deviceStatus.raw
+            : {};
+          const activeRunIds = Array.isArray(rawStatus.active_run_ids)
+            ? rawStatus.active_run_ids.filter(id => typeof id === 'string')
+            : Array.isArray(rawStatus.activeRunIds)
+              ? rawStatus.activeRunIds.filter(id => typeof id === 'string')
+              : [];
+          const runDetail = activeRunIds.length
+            ? ` (active run: ${activeRunIds.join(', ')})`
+            : '';
+          throw new Error(
+            `Letta conversation ${conversationId} is already processing${runDetail}; House did not dispatch turn ${turnId}. The existing run must finish or be explicitly cancelled before retrying.`
+          );
+        }
+      }
+
       // A caller may impose a bounded turn duration (agency cycles do). Abort
       // the SDK session on expiry so the per-resident queue is not held forever.
       timeoutMs = Number.isFinite(options.timeout)
