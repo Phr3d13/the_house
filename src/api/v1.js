@@ -23,6 +23,7 @@ export class HouseAPI {
     this.storage = storage;
     this.runtime = options.runtime || null;
     this.runtimeProvisioning = new Map();
+    this.runtimeStopping = new Map();
     this.agencyCyclesInFlight = new Set();
     this.activeAgencyCycleKeys = new Map();
   }
@@ -92,19 +93,36 @@ export class HouseAPI {
   }
 
   async #stopResidentRuntime(residentId) {
-    // A start/resume may already be in flight when the owner deactivates or
-    // deletes the resident. Wait for that operation to observe the inactive
-    // House record and clean up its late-created runtime mapping.
-    const pending = this.runtimeProvisioning.get(residentId);
-    if (pending) {
-      try {
-        await pending;
-      } catch {
-        // Failed provisioning leaves no usable session to stop.
+    // Coalesce concurrent deactivate/delete requests so the runtime receives
+    // at most one stop for this resident at a time. Activation waits for this
+    // promise before making the House record active again.
+    const existingStop = this.runtimeStopping.get(residentId);
+    if (existingStop) return existingStop;
+
+    const stopping = (async () => {
+      // A start/resume may already be in flight when the owner deactivates or
+      // deletes the resident. Wait for that operation to observe the inactive
+      // House record and clean up its late-created runtime mapping.
+      const pending = this.runtimeProvisioning.get(residentId);
+      if (pending) {
+        try {
+          await pending;
+        } catch {
+          // Failed provisioning leaves no usable session to stop.
+        }
       }
-    }
-    if (this.runtime?.activeSessions?.has(residentId)) {
-      await this.runtime.deleteResident(residentId);
+      if (this.runtime?.activeSessions?.has(residentId)) {
+        await this.runtime.deleteResident(residentId);
+      }
+    })();
+
+    this.runtimeStopping.set(residentId, stopping);
+    try {
+      await stopping;
+    } finally {
+      if (this.runtimeStopping.get(residentId) === stopping) {
+        this.runtimeStopping.delete(residentId);
+      }
     }
   }
 
@@ -311,7 +329,22 @@ export class HouseAPI {
    * Reactivate a deactivated resident without creating a new identity.
    * Its existing runtime association is resumed lazily on the next turn.
    */
-  activateResident(id) {
+  async activateResident(id) {
+    // Do not reactivate while a previous deactivation is still stopping the
+    // runtime. Otherwise the stop could finish after activation and leave an
+    // active House resident with no runtime session.
+    const stopping = this.runtimeStopping.get(id);
+    if (stopping) {
+      try {
+        await stopping;
+      } catch (error) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: `Resident runtime could not be stopped safely: ${error.message}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
