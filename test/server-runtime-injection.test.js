@@ -10,9 +10,15 @@ test('HouseServer initializes through an injected runtime adapter without spawni
   let factoryCalls = 0;
   let initializeCalls = 0;
   const adapter = {
+    contractVersion: 1,
+    isInitialized: false,
     runtimeId: 'mock-house-runtime',
     activeSessions: new Map(),
-    async initialize() { initializeCalls += 1; },
+    async initialize() { initializeCalls += 1; this.isInitialized = true; },
+    async createResident() { return { agentId: 'mock-agent', conversationId: 'mock-conversation' }; },
+    async resumeResident() { return { agentId: 'mock-agent', conversationId: 'mock-conversation' }; },
+    async generateResponse() { return { content: 'mock response', runtimeMessageIds: [] }; },
+    async deleteResident() {},
     async stop() {},
   };
   const server = new HouseServer({
@@ -47,7 +53,7 @@ test('HouseServer rejects an invalid injected runtime adapter', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-invalid-runtime-'));
   const server = new HouseServer({
     dataDir,
-    runtimeFactory: () => ({ runtimeId: 'not-an-adapter' }),
+    runtimeFactory: () => ({ contractVersion: 1, runtimeId: 'not-an-adapter' }),
   });
   t.after(async () => {
     if (server.storage.db) await server.storage.close();
