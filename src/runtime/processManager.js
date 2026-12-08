@@ -454,7 +454,24 @@ export async function startLettaAppServer(options = {}) {
   const dataDir = resolveHouseDataDir(options.dataDir || './data');
   const houseIdentity = options.houseIdentity || await getHouseIdentity(dataDir);
   const runtimeId = options.runtimeId || getHouseRuntimeId(houseIdentity);
-  
+
+  // A House database lease prevents two live House servers from owning the
+  // same installation, but a crashed House process can leave its Letta child
+  // alive. Starting another local backend against the same House identity
+  // risks overlapping runtime state. Discover verified same-House servers
+  // and fail closed; only the runtime that retained a ChildProcess handle may
+  // terminate its child automatically.
+  const existingPids = await getLettaAppServerPIDs(dataDir);
+  if (existingPids.length > 0) {
+    const existing = await Promise.all(existingPids.map(async pid => {
+      const identity = await readProcessIdentityFile(pid, dataDir);
+      return `PID ${pid}${identity?.runtimeId ? ` (runtime ${identity.runtimeId})` : ''}`;
+    }));
+    throw new Error(
+      `Refusing to start another Letta app-server for this House installation. Existing verified House-owned process(es): ${existing.join(', ')}. Stop the prior House-owned app-server cleanly before retrying; no process was terminated automatically.`
+    );
+  }
+
   // Find the letta.js script path
   const lettaPath = path.resolve(__dirname, '../../../letta-code/letta.js');
   
