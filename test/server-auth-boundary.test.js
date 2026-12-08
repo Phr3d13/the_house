@@ -232,3 +232,26 @@ test('conversation routes forward the Idempotency-Key header into the durable tu
   assert.equal(retry.data.turn.id, first.data.turn.id);
   assert.equal(server.storage.listConversationMessages(conversation.id).length, 1);
 });
+
+
+test('schedule action routes resolve the schedule ID before the operation suffix', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const schedule = { id: 'schedule-route-test', name: 'Route test', action: { type: 'custom', payload: {} } };
+  server.scheduleRegistry.getSchedule = (id) => id === schedule.id ? schedule : null;
+  let triggeredId = null;
+  server.actionScheduler.triggerSchedule = async (value) => {
+    triggeredId = value.id;
+    return { success: true, schedule_id: value.id };
+  };
+
+  const response = await fetch(
+    `${baseUrl}/api/actions/schedules/${schedule.id}/trigger`,
+    {
+      method: 'PATCH',
+      headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+    },
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { success: true, schedule_id: schedule.id });
+  assert.equal(triggeredId, schedule.id);
+});
