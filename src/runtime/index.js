@@ -84,6 +84,12 @@ export class LettaRuntime {
       return;
     }
 
+    // A successfully stopped runtime can be initialized again by its owning
+    // HouseServer. Clear shutdown latches before creating the next session;
+    // otherwise every subsequent resident turn would be rejected as shutdown.
+    this.shutdownReady = false;
+    this.shutdownInProgress = false;
+
     // Get the stable House identity for orphan recovery
     this.houseIdentity = await getHouseIdentity(this.dataDir);
     console.log(`House identity: ${this.houseIdentity}`);
