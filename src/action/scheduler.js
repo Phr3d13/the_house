@@ -125,7 +125,7 @@ export class ActionScheduler {
     const result = await this.#executeAction(schedule.action, schedule.residentId);
 
     // Update schedule stats
-    await scheduleRegistry.incrementTriggerCount(schedule.id);
+    await this.scheduleRegistry.incrementTriggerCount(schedule.id);
 
     return result;
   }
@@ -277,57 +277,15 @@ export class ActionScheduler {
    * @param {Object} payload - Custom action payload
    * @returns {Object} Result
    */
-  async #executeCustom(payload) {
-    try {
-      // Validate payload
-      validateActionPayload('custom', payload);
-
-      const { code } = payload;
-
-      // Create a sandboxed execution context
-      // Note: This is a simplified implementation - in production,
-      // you'd want to use a proper sandbox (like Node.js vm module)
-      const result = await this.#executeInSandbox(code);
-
-      return {
-        success: true,
-        data: result,
-        executedAt: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message,
-        executedAt: new Date().toISOString()
-      };
-    }
-  }
-
-  /**
-   * Execute code in a sandboxed context
-   * @param {string} code - JavaScript code to execute
-   * @returns {any} Result of code execution
-   */
-  async #executeInSandbox(code) {
-    // Create a function from the code
-    // This is still not fully sandboxed - use with caution
-    const asyncFunction = new Function('context', `
-      "use strict";
-      ${code}
-    `);
-
-    const context = {
-      console,
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
-      Date,
-      Promise,
-      // Add other safe globals as needed
+  async #executeCustom() {
+    // Resident- or owner-supplied JavaScript is not a security boundary.
+    // Keep the legacy action type recognizable, but refuse execution until a
+    // separately designed, capability-scoped sandbox exists.
+    return {
+      success: false,
+      error: 'Custom JavaScript actions are disabled: no secure execution sandbox is available.',
+      executedAt: new Date().toISOString()
     };
-
-    return await asyncFunction(context);
   }
 
   /**
@@ -336,7 +294,7 @@ export class ActionScheduler {
    * @returns {Object} Created schedule
    */
   async createSchedule(scheduleData) {
-    return scheduleRegistry.createSchedule(scheduleData);
+    return this.scheduleRegistry.createSchedule(scheduleData);
   }
 
   /**
@@ -346,7 +304,7 @@ export class ActionScheduler {
    * @returns {Object|null} Updated schedule or null if not found
    */
   async updateSchedule(scheduleId, updates) {
-    return scheduleRegistry.updateSchedule(scheduleId, updates);
+    return this.scheduleRegistry.updateSchedule(scheduleId, updates);
   }
 
   /**
@@ -355,7 +313,7 @@ export class ActionScheduler {
    * @returns {boolean} True if schedule was deleted
    */
   async deleteSchedule(scheduleId) {
-    return scheduleRegistry.deleteSchedule(scheduleId);
+    return this.scheduleRegistry.deleteSchedule(scheduleId);
   }
 
   /**
@@ -363,7 +321,7 @@ export class ActionScheduler {
    * @returns {Array} Array of schedules
    */
   getAllSchedules() {
-    return scheduleRegistry.getAllSchedules();
+    return this.scheduleRegistry.getAllSchedules();
   }
 
   /**
@@ -372,7 +330,7 @@ export class ActionScheduler {
    * @returns {Array} Array of resident's schedules
    */
   getSchedulesForResident(residentId) {
-    return scheduleRegistry.getSchedulesForResident(residentId);
+    return this.scheduleRegistry.getSchedulesForResident(residentId);
   }
 
   /**
@@ -381,7 +339,7 @@ export class ActionScheduler {
    */
   getStats() {
     return {
-      ...scheduleRegistry.getStats(),
+      ...this.scheduleRegistry.getStats(),
       isRunning: this.isRunning,
       checkIntervalMs: this.checkIntervalMs
     };
