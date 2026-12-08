@@ -490,6 +490,9 @@ export class HouseServer {
         if (match && method === 'GET') {
           return { statusCode: 200, body: this.api.getSharedConversation(match[1], match[2]) };
         }
+        if (match && method === 'PATCH' && body?.status === 'archived') {
+          return { statusCode: 200, body: this.api.archiveSharedConversation(match[1], match[2]) };
+        }
         match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)\/messages$/);
         if (match) {
           if (method === 'GET') {
