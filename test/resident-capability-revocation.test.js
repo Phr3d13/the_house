@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+
+test('owner capability revocation persists and disables already-issued resident tools', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-capability-revocation-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage?.db) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const residentId = '00000000-0000-4000-8000-00000000000e';
+  storage.createResident({ id: residentId, name: 'Capability Resident', system_prompt: 'Test', state: {} });
+  const api = new HouseAPI(storage);
+  const executor = new ToolExecutor({ storage });
+  const tools = executor.getSDKTools(residentId);
+  const createGoal = tools.find(tool => tool.name === 'house_create_goal');
+  const dateTool = tools.find(tool => tool.name === 'house_datetime');
+
+  const defaults = api.listResidentCapabilities(residentId);
+  assert.equal(defaults.success, true);
+  assert.equal(defaults.data.length, 10);
+  assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
+
+  const revoked = api.setResidentCapability(residentId, 'house_create_goal', { enabled: false });
+  assert.equal(revoked.success, true);
+  assert.equal(revoked.data.enabled, false);
+  const denied = JSON.parse(await createGoal.execute('revoked-call', { title: 'Must not be created' }));
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /revoked/);
+
+  api.setResidentCapability(residentId, 'house_datetime', { enabled: false });
+  await assert.rejects(dateTool.execute('revoked-date', {}), /revoked/);
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  assert.equal(storage.isResidentCapabilityEnabled(residentId, 'house_create_goal'), false);
+  assert.equal(storage.isResidentCapabilityEnabled(residentId, 'house_datetime'), false);
+
+  const reenabled = new HouseAPI(storage).setResidentCapability(residentId, 'house_create_goal', { enabled: true });
+  assert.equal(reenabled.success, true);
+  assert.equal(reenabled.data.enabled, true);
+  const allowedAgain = JSON.parse(await new ToolExecutor({ storage }).getSDKTools(residentId)
+    .find(tool => tool.name === 'house_create_goal')
+    .execute('reenabled-call', { title: 'Allowed after owner re-enables' }));
+  assert.equal(allowedAgain.success, true);
+});
+
+test('capability controls reject unknown capabilities and non-boolean state', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-capability-validation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const residentId = '00000000-0000-4000-8000-00000000000f';
+  storage.createResident({ id: residentId, name: 'Validation Resident', system_prompt: 'Test', state: {} });
+  const api = new HouseAPI(storage);
+
+  assert.equal(api.setResidentCapability(residentId, 'house_shell', { enabled: true }).success, false);
+  assert.equal(api.setResidentCapability(residentId, 'house_create_goal', { enabled: 'false' }).success, false);
+  assert.equal(storage.isResidentCapabilityEnabled(residentId, 'house_create_goal'), true);
+});
