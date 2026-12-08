@@ -4,6 +4,7 @@
  */
 
 import { toolExecutor } from '../tool/executor.js';
+import { scheduleRegistry } from './registry.js';
 import { validateActionPayload } from './schemas.js';
 
 /**
@@ -18,7 +19,7 @@ export class ActionScheduler {
    */
   constructor(options = {}) {
     this.toolExecutor = options.toolExecutor || toolExecutor;
-    this.scheduleRegistry = options.scheduleRegistry || null;
+    this.scheduleRegistry = options.scheduleRegistry || scheduleRegistry;
     this.runtime = options.runtime || null;
     this.isRunning = false;
     this.checkInterval = null;
