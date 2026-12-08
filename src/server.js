@@ -4,7 +4,6 @@
  */
 
 import { createServer } from 'http';
-import { parse } from 'url';
 import { resolve } from 'path';
 import { readFile } from 'fs/promises';
 import { DatabaseStorage } from './storage/index.js';
@@ -19,6 +18,7 @@ import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isSameHouseOrigin } from './security/request-origin.js';
+import { parseRequestTarget } from './http/request-url.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
@@ -272,10 +272,8 @@ export class HouseServer {
         }
 
         // Parse request
-        const url = parse(req.url, true);
-        const pathname = url.pathname;
+        const { pathname, query } = parseRequestTarget(req.url);
         const method = req.method;
-        const query = url.query;
 
         // Read request body for POST/PATCH
         let body = null;
