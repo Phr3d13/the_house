@@ -65,6 +65,8 @@ export class LettaRuntime {
     this.activeSessions = new Map(); // residentId -> House-owned runtime mapping
     this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
     this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
+    this.activeTurnRequestIds = new Map(); // residentId -> House conversation turn ID
+    this.cancelledTurns = new Map(); // residentId -> owner cancellation request
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
@@ -308,6 +310,7 @@ export class LettaRuntime {
       }) || [];
       session = this.client.resumeSession(conversationId, { tools });
       this.activeTurnSessions.set(residentId, session);
+      this.activeTurnRequestIds.set(residentId, options.requestId || null);
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
 
       // A caller may impose a bounded turn duration (agency cycles do). Abort
@@ -368,6 +371,9 @@ export class LettaRuntime {
         const reason = terminalResult?.stopReason ? ` (stop reason: ${terminalResult.stopReason})` : '';
         throw new Error(`Runtime completed without producing assistant text${reason}`);
       }
+      if (this.cancelledTurns.get(residentId) === options.requestId) {
+        throw new Error('Turn cancelled by owner');
+      }
 
       return {
         type: 'assistant',
@@ -379,6 +385,10 @@ export class LettaRuntime {
         receivedAt: new Date().toISOString(),
       };
     } catch (error) {
+      // Owner cancellation is a House-level outcome, not an SDK-specific error.
+      if (this.cancelledTurns.get(residentId) === options.requestId) {
+        throw new Error('Turn cancelled by owner');
+      }
       // SDK aborts commonly reject the in-flight send/stream operation. If
       // the House deadline triggered that abort, preserve the timeout as the
       // canonical failure instead of leaking an implementation-specific
@@ -402,11 +412,40 @@ export class LettaRuntime {
       if (this.activeTurnSessions.get(residentId) === session) {
         this.activeTurnSessions.delete(residentId);
       }
+      if (this.activeTurnRequestIds.get(residentId) === (options.requestId || null)) {
+        this.activeTurnRequestIds.delete(residentId);
+      }
+      if (this.cancelledTurns.get(residentId) === options.requestId) {
+        this.cancelledTurns.delete(residentId);
+      }
       release();
       if (this.turnQueues.get(residentId) === tail) {
         this.turnQueues.delete(residentId);
       }
     }
+  }
+
+  /**
+   * Abort only the currently active SDK session whose request ID matches the
+   * House-owned conversation turn. This prevents a cancel request for one
+   * turn from aborting a different queued/current turn for the same resident.
+   */
+  async cancelResidentTurn(residentId, requestId) {
+    const session = this.activeTurnSessions.get(residentId);
+    if (!session || !requestId || this.activeTurnRequestIds.get(residentId) !== requestId) {
+      return { cancelled: false, reason: 'Requested turn is not the active runtime session' };
+    }
+
+    this.cancelledTurns.set(residentId, requestId);
+    const aborted = await abortSessionWithin(session, 5000);
+    if (!aborted) {
+      if (this.cancelledTurns.get(residentId) === requestId) this.cancelledTurns.delete(residentId);
+      return { cancelled: false, reason: 'Runtime session abort did not settle within 5000ms' };
+    }
+    if (this.activeTurnRequestIds.get(residentId) !== requestId) {
+      return { cancelled: false, reason: 'Turn finished before cancellation could be confirmed' };
+    }
+    return { cancelled: true, requestId };
   }
 
   /**
