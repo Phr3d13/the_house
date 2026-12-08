@@ -16,9 +16,7 @@ import {
   getHouseRuntimeId, 
   startLettaAppServer, 
   stopLettaAppServer,
-  cleanupOrphanedProcesses,
-  getLettaAppServerPIDs,
-  setHouseDataDir
+  getLettaAppServerPIDs
 } from './processManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -58,6 +56,7 @@ export class LettaRuntime {
    */
   constructor(options = {}) {
     this.model = options.model || 'ollama/qwen3:0.6b';
+    this.dataDir = options.dataDir || './data';
     this.storage = options.storage || null;
     this.toolExecutor = options.toolExecutor || null;
     this.client = null;
@@ -71,10 +70,6 @@ export class LettaRuntime {
     this.runtimeId = null;
     this.shutdownInProgress = false;
     
-    // Set data directory if provided
-    if (options.dataDir) {
-      setHouseDataDir(options.dataDir);
-    }
   }
 
   /**
@@ -87,7 +82,7 @@ export class LettaRuntime {
     }
 
     // Get the stable House identity for orphan recovery
-    this.houseIdentity = await getHouseIdentity();
+    this.houseIdentity = await getHouseIdentity(this.dataDir);
     console.log(`House identity: ${this.houseIdentity}`);
     
     // Generate session runtime ID using the stable identity
@@ -119,7 +114,9 @@ export class LettaRuntime {
       const processInfo = await startLettaAppServer({
         runtimeId: this.runtimeId,
         model: this.model,
-        storage: this.storage
+        storage: this.storage,
+        dataDir: this.dataDir,
+        houseIdentity: this.houseIdentity,
       });
 
       this.serverProcessInfo = processInfo;
