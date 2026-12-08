@@ -23,6 +23,7 @@ export class HouseAPI {
     this.storage = storage;
     this.runtime = options.runtime || null;
     this.runtimeProvisioning = new Map();
+    this.agencyCyclesInFlight = new Set();
   }
 
   async #ensureResidentRuntime(resident, runtime) {
@@ -520,70 +521,100 @@ export class HouseAPI {
     return { success: true, data: checkpoint, timestamp: new Date().toISOString() };
   }
 
-  async runAgencyCycle(residentId, body = {}) {
+  async runAgencyCycle(residentId, body = {}, options = {}) {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (resident.status && resident.status !== 'active') {
       return { success: false, error: 'Resident is not active', timestamp: new Date().toISOString() };
     }
-    if (!this.runtime?.isInitialized) return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
+    if (!this.runtime?.isInitialized) {
+      return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
+    }
 
+    const timeout = body.timeout === undefined ? 60000 : Number(body.timeout);
+    if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000) {
+      return { success: false, error: 'timeout must be an integer between 1000 and 120000 milliseconds', timestamp: new Date().toISOString() };
+    }
+    const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
+    if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
+      return { success: false, error: 'idempotency_key must be a non-empty string of at most 200 characters', timestamp: new Date().toISOString() };
+    }
+
+    const prompt = [
+      'The House owner has explicitly started one bounded planning cycle.',
+      'Review your own House goals and tasks using the House tools available to you.',
+      'Decide whether one useful, concrete next planning step is warranted.',
+      'You may create one goal or task, or update one task. You may also choose to wait.',
+      'Do not use shell, filesystem, network, or external services.',
+      'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
+      'Do not mark tasks completed or cancelled. Do not change another resident\'s records.',
+      'You have a maximum of one successful planning mutation in this cycle.',
+      'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
+    ].join(' ');
+    const metadata = { source: 'house-agency-cycle', owner_triggered: true };
+
+    // A retry with the same key returns the existing durable turn, including
+    // while that turn is still running. It never starts a second model call.
+    const existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey);
+    if (existingTurn) {
+      return this.addConversationMessage(
+        existingTurn.conversation_id,
+        { role: 'user', content: prompt, metadata },
+        { idempotency_key: idempotencyKey },
+      );
+    }
+
+    if (this.agencyCyclesInFlight.has(residentId)) {
+      return {
+        success: false,
+        code: 'AGENCY_CYCLE_IN_PROGRESS',
+        error: 'A planning cycle is already running for this resident',
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    this.agencyCyclesInFlight.add(residentId);
     try {
       await this.#ensureResidentRuntime(resident, this.runtime);
-
       const conversations = this.storage.listConversations(residentId);
       const conversation = conversations[0] || this.storage.createConversation({
         resident_id: residentId,
         summary: 'Resident agency planning session',
       });
-      const prompt = [
-        'The House owner has explicitly started one bounded planning cycle.',
-        'Review your own House goals and tasks using the House tools available to you.',
-        'Decide whether one useful, concrete next planning step is warranted.',
-        'You may create one goal or task, or update one task. You may also choose to wait.',
-        'Do not use shell, filesystem, network, or external services.',
-        'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
-        'Do not mark tasks completed or cancelled. Do not change another resident\'s records.',
-        'You have a maximum of one successful planning mutation in this cycle.',
-        'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
-      ].join(' ');
 
-      const userMessage = this.storage.createConversationMessage({
-        conversation_id: conversation.id,
-        role: 'user',
-        content: prompt,
-        metadata: { source: 'house-agency-cycle', owner_triggered: true },
-      });
-      const response = await this.runtime.generateResponse(residentId, prompt, 'user', {
-        maxToolMutations: 1,
-        agencyCycle: true,
-        timeout: body.timeout || 60000,
-        requestId: userMessage.id,
-      });
-      const assistantMessage = this.storage.createConversationMessage({
-        conversation_id: conversation.id,
-        role: 'assistant',
-        content: response.content,
-        metadata: { source: 'house-agency-cycle', runtime_message_ids: response.runtimeMessageIds || [] },
-      });
+      const result = await this.addConversationMessage(
+        conversation.id,
+        { role: 'user', content: prompt, metadata },
+        {
+          idempotency_key: idempotencyKey,
+          runtime_options: { maxToolMutations: 1, agencyCycle: true, timeout },
+        },
+      );
+      const turn = result.data?.turn;
+      const completed = result.success && result.data?.status === 'completed';
       this.storage.addAgencyActivity({
         resident_id: residentId,
         activity_type: 'decision',
-        status: 'completed',
-        summary: 'Owner-triggered agency planning cycle completed',
-        details: { conversation_id: conversation.id, action_budget: 1 },
+        status: completed ? 'completed' : 'failed',
+        summary: completed
+          ? 'Owner-triggered agency planning cycle completed'
+          : 'Owner-triggered agency planning cycle did not complete',
+        details: {
+          conversation_id: conversation.id,
+          turn_id: turn?.id || null,
+          action_budget: 1,
+          status: result.data?.status || 'failed',
+        },
       });
       return {
-        success: true,
-        data: {
+        ...result,
+        data: result.data ? {
+          ...result.data,
           resident_id: residentId,
           conversation_id: conversation.id,
-          user_message: userMessage,
-          assistant_message: assistantMessage,
           action_budget: 1,
           owner_triggered: true,
-        },
-        timestamp: new Date().toISOString(),
+        } : result.data,
       };
     } catch (error) {
       this.storage.addAgencyActivity({
@@ -594,6 +625,8 @@ export class HouseAPI {
         details: { error: error.message },
       });
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    } finally {
+      this.agencyCyclesInFlight.delete(residentId);
     }
   }
 
@@ -1293,11 +1326,14 @@ export class HouseAPI {
       // Runtime execution is deliberately after the durable pending/running
       // records. House owns the turn ID and passes it as the runtime request ID.
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
+      const runtimeOptions = options.runtime_options && typeof options.runtime_options === 'object'
+        ? options.runtime_options
+        : {};
       const runtimeReply = await this.runtime.generateResponse(
         residentId,
         content,
         'user',
-        { requestId: userMessage.id }
+        { ...runtimeOptions, requestId: userMessage.id }
       );
 
       if (typeof runtimeReply?.content !== 'string' || !runtimeReply.content.trim()) {
