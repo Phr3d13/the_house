@@ -35,12 +35,20 @@ export class DatabaseStorage {
         fs.readFile(`/proc/${pid}/stat`, 'utf8'),
         fs.readFile('/proc/sys/kernel/random/boot_id', 'utf8'),
       ]);
+      let machineId;
+      try {
+        machineId = (await fs.readFile('/etc/machine-id', 'utf8')).trim();
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        machineId = (await fs.readFile('/var/lib/dbus/machine-id', 'utf8')).trim();
+      }
+      if (!machineId) throw new Error('Linux machine identity is unavailable');
       const closeParen = stat.lastIndexOf(')');
       if (closeParen < 0) throw new Error('Unable to parse Linux process identity');
       const fields = stat.slice(closeParen + 1).trim().split(/\s+/);
       const startTicks = fields[19];
       if (!startTicks) throw new Error('Linux process start time is unavailable');
-      return { hostname: hostname(), bootId: bootId.trim(), pid, processStartTicks: startTicks };
+      return { hostname: hostname(), machineId, bootId: bootId.trim(), pid, processStartTicks: startTicks };
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
       throw error;
@@ -62,6 +70,7 @@ export class DatabaseStorage {
           id TEXT PRIMARY KEY NOT NULL DEFAULT 'primary' CHECK(id = 'primary'),
           owner_id TEXT NOT NULL,
           hostname TEXT NOT NULL,
+          machine_id TEXT NOT NULL,
           boot_id TEXT NOT NULL,
           pid INTEGER NOT NULL,
           process_start_ticks TEXT NOT NULL,
@@ -73,9 +82,9 @@ export class DatabaseStorage {
       ).get();
 
       if (current) {
-        if (current.hostname !== this.processIdentity.hostname) {
+        if (current.machine_id !== this.processIdentity.machineId) {
           throw new Error(
-            `House database is owned by host "${current.hostname}" (PID ${current.pid}); refusing takeover because remote process death cannot be verified. SQLite databases must be owned from one host.`
+            `House database is owned by a different machine (host "${current.hostname}", PID ${current.pid}); refusing takeover because remote process death cannot be verified. SQLite databases must be owned from one machine.`
           );
         }
 
@@ -102,11 +111,12 @@ export class DatabaseStorage {
       const now = new Date().toISOString();
       this.db.prepare(`
         INSERT INTO house_instance_lease
-          (id, owner_id, hostname, boot_id, pid, process_start_ticks, acquired_at)
-        VALUES ('primary', :owner_id, :hostname, :boot_id, :pid, :start_ticks, :now)
+          (id, owner_id, hostname, machine_id, boot_id, pid, process_start_ticks, acquired_at)
+        VALUES ('primary', :owner_id, :hostname, :machine_id, :boot_id, :pid, :start_ticks, :now)
       `).run({
         ':owner_id': ownerId,
         ':hostname': this.processIdentity.hostname,
+        ':machine_id': this.processIdentity.machineId,
         ':boot_id': this.processIdentity.bootId,
         ':pid': process.pid,
         ':start_ticks': this.processIdentity.processStartTicks,
