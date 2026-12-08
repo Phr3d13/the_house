@@ -321,7 +321,7 @@ export class LettaRuntime {
       if (timeoutMs > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
-          void session.abort().catch(error => {
+          void Promise.resolve().then(() => session.abort()).catch(error => {
             console.warn('[House runtime] Session timeout abort warning:', error.message);
           });
         }, timeoutMs);
