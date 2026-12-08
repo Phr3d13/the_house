@@ -1887,6 +1887,8 @@ export class HouseAPI {
       role: 'user',
       content: body.message,
       metadata: { source: 'legacy_generate_endpoint' },
+      id: body.id,
+      idempotency_key: body.idempotency_key,
     });
     if (!result.success || !result.data) return result;
 
