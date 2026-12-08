@@ -60,9 +60,10 @@ test('a dead process lease can be reclaimed without allowing the old owner to re
   await first.close();
 });
 
-test('a database recorded as owned by another host fails closed', async (t) => {
+test('a database recorded as owned by another machine fails closed', async (t) => {
   const first = await createStorage(t);
   await first.initialize();
+  const originalMachineId = first.getInstanceLease().machine_id;
   first.getDatabase().prepare(
     "UPDATE house_instance_lease SET machine_id = 'different-machine-identity' WHERE id = 'primary'"
   ).run();
@@ -73,6 +74,6 @@ test('a database recorded as owned by another host fails closed', async (t) => {
 
   first.getDatabase().prepare(
     "UPDATE house_instance_lease SET machine_id = :machine_id WHERE id = 'primary'"
-  ).run({ ':machine_id': first.getInstanceLease().machine_id });
+  ).run({ ':machine_id': originalMachineId });
   await first.close();
 });
