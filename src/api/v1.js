@@ -557,11 +557,21 @@ export class HouseAPI {
     // while that turn is still running. It never starts a second model call.
     const existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey);
     if (existingTurn) {
-      return this.addConversationMessage(
+      const replay = await this.addConversationMessage(
         existingTurn.conversation_id,
         { role: 'user', content: prompt, metadata },
         { idempotency_key: idempotencyKey },
       );
+      return {
+        ...replay,
+        data: replay.data ? {
+          ...replay.data,
+          resident_id: residentId,
+          conversation_id: existingTurn.conversation_id,
+          action_budget: 1,
+          owner_triggered: true,
+        } : replay.data,
+      };
     }
 
     if (this.agencyCyclesInFlight.has(residentId)) {
