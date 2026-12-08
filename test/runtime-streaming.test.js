@@ -52,6 +52,58 @@ test('resident turn refuses to dispatch when Letta reports an already-processing
   assert.equal(runtime.turnQueues.has('resident-house-1'), false);
 });
 
+test('resident resume restores the exact House-persisted Letta conversation', async () => {
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  runtime.runtimeId = 'runtime-resume-test';
+  let listed = false;
+  let retrievedConversationId = null;
+  runtime.client = {
+    conversations: {
+      async retrieve(conversationId) {
+        retrievedConversationId = conversationId;
+        return { id: conversationId, agent_id: 'agent-resume-test' };
+      },
+      async list() {
+        listed = true;
+        return [{ id: 'different-first-conversation' }];
+      },
+    },
+  };
+
+  const resumed = await runtime.resumeResident(
+    'resident-resume-test',
+    'agent-resume-test',
+    'house-owned-conversation',
+  );
+
+  assert.equal(retrievedConversationId, 'house-owned-conversation');
+  assert.equal(listed, false, 'resume must not select an arbitrary first conversation');
+  assert.equal(resumed.conversationId, 'house-owned-conversation');
+  assert.equal(
+    runtime.activeSessions.get('resident-resume-test').conversationId,
+    'house-owned-conversation',
+  );
+});
+
+test('resident resume rejects a persisted conversation belonging to another agent', async () => {
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  runtime.client = {
+    conversations: {
+      async retrieve(conversationId) {
+        return { id: conversationId, agent_id: 'different-agent' };
+      },
+    },
+  };
+
+  await assert.rejects(
+    runtime.resumeResident('resident-resume-test', 'agent-resume-test', 'wrong-conversation'),
+    /belongs to agent different-agent, not agent-resume-test/,
+  );
+  assert.equal(runtime.activeSessions.has('resident-resume-test'), false);
+});
+
 test('resident turn collects streamed assistant text and closes its SDK session', async () => {
   let sentMessage;
   let sentOptions;
