@@ -22,6 +22,20 @@ Those foundations do not yet establish that a resident can safely operate autono
 - A default test command that uses Node's test runner and selected isolated tests.
 - A SQLite database-instance lease acquired before migrations, recovery writes, or server initialization completes.
 
+### Resident data ownership boundary (current pass)
+
+The resident-scoped API methods already compare the requested resident ID with the owner of referenced goals, tasks, checkpoints, and conversations. This pass adds defense in depth at the storage boundary so future internal callers and resident capabilities cannot bypass those checks:
+
+- Durable conversation-turn creation rejects a conversation whose canonical resident does not match the turn's resident, before inserting a message or turn.
+- Task creation and task-goal reassignment require the linked goal to belong to the same resident.
+- Checkpoint creation and reassignment validate every linked goal, task, and conversation against the checkpoint owner.
+- Agency activity creation validates its resident and any linked goal/task ownership.
+- Shared conversation message storage independently verifies active membership before accepting a sender; message listing returns no data to non-members.
+
+Regression tests now exercise cross-resident conversation turns, task/goal links, checkpoint links, and activity links directly against storage, in addition to existing API-level ownership tests. These changes preserve House-owned resident IDs and keep the runtime adapter outside the ownership decision.
+
+This is defense-in-depth within the current single-owner HTTP model, not resident-facing authorization. The HTTP API remains owner-authenticated; no resident-principal HTTP routes are exposed yet. A future resident client/API must authenticate a House resident principal and authorize each resource operation against its canonical resident ID, with shared-space access checked by explicit membership.
+
 ### Known blockers and cautions
 
 **HTTP authorization audit (current pass):** The single active HTTP listener authenticates every path under `/api/` before dispatch. The only deliberate unauthenticated HTTP surfaces are `/health`, the static UI shell/module, `/api/auth/session` (returns only whether the presented session is valid), and `/api/auth/login` / `logout` (which have dedicated credential/origin handling). `OPTIONS` receives an empty 204 response without CORS permission headers. Cookie-authenticated mutations require a same-origin Origin when one is supplied; owner cookies are HttpOnly and SameSite=Strict. Owner API keys must be at least 32 characters and are compared using a fixed-length timing-safe digest. Request bodies are capped at 1 MiB; the HTTP listener applies 120-second request, 30-second header, and 5-second keep-alive timeouts. Responses set Cache-Control: no-store, X-Content-Type-Options: nosniff, Referrer-Policy: no-referrer, and X-Frame-Options: DENY. A route-matrix regression test now exercises representative resident, memory, conversation, agency, tools, and scheduler endpoints without credentials. The browser-session test's resident-creation expectation was corrected to the route's actual 201 response.
