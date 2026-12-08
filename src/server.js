@@ -162,7 +162,8 @@ export class HouseServer {
           // Letta conversation and would make the resident appear attached.
           const resumed = await this.runtime.resumeResident(
             resident.id,
-            resident.runtime_info.agentId
+            resident.runtime_info.agentId,
+            resident.runtime_info.conversationId || null
           );
           // Keep the canonical runtime association synchronized with the
           // actual conversation selected by the adapter.
