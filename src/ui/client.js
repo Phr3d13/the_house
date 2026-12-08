@@ -185,7 +185,7 @@ async function selectResident(residentId) {
     await loadConversations(residentId, revision);
     if (revision === residentSelectionRevision) {
         isLoadingResident = false;
-        sendBtn.disabled = !selectedResidentId;
+        sendBtn.disabled = isSending || !selectedResidentId;
     }
 }
 
