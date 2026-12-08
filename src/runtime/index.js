@@ -609,7 +609,7 @@ export class LettaRuntime {
    * Get all active Letta app-server PIDs (for debugging)
    * @returns {Promise<number[]>} Array of PIDs
    */
-  static async getActivePIDs() {
-    return await getLettaAppServerPIDs();
+  static async getActivePIDs(dataDir = './data') {
+    return await getLettaAppServerPIDs(dataDir);
   }
 }
