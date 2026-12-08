@@ -105,7 +105,7 @@ The first implementation slice is now on `resident-agency-foundation`:
 - Connected reviewed House capabilities to each resident's Letta SDK session: date/time, basic system information, goal/task listing and creation, task updates, and checkpoint listing/creation/updates.
 - Resident capability calls are recorded in House activity history. Tool arguments are not copied into audit records by default.
 - Metadata-only custom tool registrations remain non-executable. No arbitrary code execution has been introduced.
-- Added an explicit owner-triggered planning-cycle endpoint. It is not scheduled automatically, has a one-successful-mutation budget, and cannot mark tasks completed or cancelled.
+- Added an explicit owner-triggered planning-cycle endpoint. It is not scheduled automatically, has a one-mutating-tool-call-attempt budget, and cannot mark tasks completed/cancelled or close/abandon work checkpoints.
 - Added isolated tests and a CI workflow for syntax checks plus the agency/tool/runtime test slice.
 
 These changes are implementation in progress, not yet verified. CI runs have been observed, but the GitHub Actions job terminates before exposing any executed steps or logs (`steps: null`, `logs_url: null`), so neither a code failure nor a passing test result can be established. Local Ollama/Letta behavior remains unverified until the owner runs the eventual smoke test.
