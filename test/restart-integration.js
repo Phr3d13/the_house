@@ -4,7 +4,6 @@
  */
 
 import { HouseServer, houseFetch } from './helpers/server.js';
-import fetch from 'node-fetch';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { rm } from 'fs/promises';
