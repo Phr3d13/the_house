@@ -82,3 +82,15 @@ The feature branch now includes `src/security/owner-api-key.js`, which validates
 - The owner key may still be supplied directly by trusted API clients using `X-API-Key` or Bearer authentication. Never place that credential in browser JavaScript.
 
 This is a first local operator-authentication boundary, not a completed multi-principal authorization system. Remote deployment should not be considered ready until route-level authorization, CSRF/origin behavior, and integration tests have been verified.
+
+
+## Browser-session hardening follow-up
+
+The current owner-session implementation additionally:
+
+- Rejects cross-origin state-changing requests when a browser session cookie is used. The check compares the supplied Origin's host and scheme with the request Host and the configured transport; missing Origin remains available for non-browser clients.
+- Uses `SameSite=Strict` and `HttpOnly` cookies, with `Secure` on direct HTTPS or when `HOUSE_COOKIE_SECURE=true` behind a trusted TLS-terminating proxy.
+- Limits JSON request bodies to 1 MiB and returns HTTP 400 for malformed JSON or 413 for oversized bodies.
+- Keeps the server loopback-bound unless `HOUSE_HOST` is explicitly changed.
+
+The origin check is defense in depth alongside SameSite cookies, not a substitute for route-level authorization. The current external HTTP principal remains owner-only. Resident actor contexts are still an internal orchestration concern and must be introduced only alongside explicit resident authentication/consent rules.
