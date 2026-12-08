@@ -55,3 +55,16 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
   assert.equal(runtime.activeTurnSessions.has('resident-cancel-test'), false);
   assert.equal(runtime.activeTurnRequestIds.has('resident-cancel-test'), false);
 });
+
+
+test('runtime cancellation fails closed when the SDK session has no abort operation', async () => {
+  const runtime = new LettaRuntime();
+  const session = { async send() {}, async close() {} };
+  runtime.activeTurnSessions.set('resident-no-abort', session);
+  runtime.activeTurnRequestIds.set('resident-no-abort', 'house-turn-no-abort');
+
+  const result = await runtime.cancelResidentTurn('resident-no-abort', 'house-turn-no-abort');
+  assert.equal(result.cancelled, false);
+  assert.match(result.reason, /abort did not settle/i);
+  assert.equal(runtime.cancelledTurns.has('resident-no-abort'), false);
+});
