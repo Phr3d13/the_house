@@ -4,7 +4,6 @@
  */
 
 import { createServer } from 'http';
-import { randomBytes } from 'node:crypto';
 import { parse } from 'url';
 import { resolve } from 'path';
 import { readFile } from 'fs/promises';
@@ -17,6 +16,7 @@ import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
+import { OwnerSessionStore } from './security/owner-session-store.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
@@ -33,8 +33,7 @@ export class HouseServer {
     this.port = options.port || 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
-    this.ownerSessions = new Map();
-    this.ownerSessionTtlMs = 8 * 60 * 60 * 1000;
+    this.ownerSessions = new OwnerSessionStore();
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
@@ -195,12 +194,7 @@ export class HouseServer {
             res.end(JSON.stringify({ success: false, error: authentication.error }));
             return;
           }
-          const now = Date.now();
-          for (const [sessionToken, expiresAt] of this.ownerSessions) {
-            if (expiresAt <= now) this.ownerSessions.delete(sessionToken);
-          }
-          const token = randomBytes(32).toString('base64url');
-          this.ownerSessions.set(token, now + this.ownerSessionTtlMs);
+          const token = this.ownerSessions.create();
           res.writeHead(200, {
             'Content-Type': 'application/json',
             'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted ? '; Secure' : ''}; Max-Age=28800`
@@ -211,7 +205,7 @@ export class HouseServer {
 
         if (requestPath === '/api/auth/logout' && req.method === 'POST') {
           const token = this.#ownerSessionFromRequest(req);
-          if (token) this.ownerSessions.delete(token);
+          if (token) this.ownerSessions.revoke(token);
           res.writeHead(200, {
             'Content-Type': 'application/json',
             'Set-Cookie': 'house_owner_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
@@ -222,9 +216,7 @@ export class HouseServer {
 
         if (requestPath === '/api/auth/session' && req.method === 'GET') {
           const token = this.#ownerSessionFromRequest(req);
-          const expiresAt = token ? this.ownerSessions.get(token) : null;
-          const authenticated = Boolean(expiresAt && expiresAt > Date.now());
-          if (token && !authenticated) this.ownerSessions.delete(token);
+          const authenticated = this.ownerSessions.isValid(token);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, data: { authenticated } }));
           return;
@@ -232,9 +224,7 @@ export class HouseServer {
 
         if (requestPath.startsWith('/api/')) {
           const token = this.#ownerSessionFromRequest(req);
-          const expiresAt = token ? this.ownerSessions.get(token) : null;
-          const sessionValid = Boolean(expiresAt && expiresAt > Date.now());
-          if (token && !sessionValid) this.ownerSessions.delete(token);
+          const sessionValid = this.ownerSessions.isValid(token);
           const authorizationHeader = req.headers.authorization;
           const bearerKey = typeof authorizationHeader === 'string' && authorizationHeader.startsWith('Bearer ')
             ? authorizationHeader.slice(7) : null;
