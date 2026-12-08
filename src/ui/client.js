@@ -6,7 +6,6 @@
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
 let ownerLoginInProgress = null;
-let ownerApiKeyForThisPage = null;
 
 async function apiFetch(input, init = {}) {
     const options = { ...init, credentials: "same-origin" };
@@ -27,7 +26,6 @@ async function apiFetch(input, init = {}) {
                 const result = await login.json().catch(() => ({}));
                 throw new Error(result.error || "House owner authentication failed");
             }
-            ownerApiKeyForThisPage = key;
             return true;
         })().finally(() => { ownerLoginInProgress = null; });
     }
@@ -40,7 +38,6 @@ async function apiFetch(input, init = {}) {
     }
     // The key is not persisted in browser storage or sent with ordinary API
     // requests. The server retains it only as an HttpOnly session cookie.
-    ownerApiKeyForThisPage = null;
     return fetch(input, options);
 }
 
