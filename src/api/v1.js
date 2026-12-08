@@ -28,7 +28,9 @@ export class HouseAPI {
   updateHouseSettings(body = {}) {
     if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
       return { success: false, error: 'default_model must be a non-empty model handle', timestamp: new Date().toISOString() };
-    return { success: true, data: this.storage.updateHouseSettings(body), timestamp: new Date().toISOString() };
+    const data = this.storage.updateHouseSettings(body);
+    if (body.default_model !== undefined && this.runtime) this.runtime.model = data.default_model;
+    return { success: true, data, timestamp: new Date().toISOString() };
   }
   async listAvailableModels() {
     try { return { success: true, data: await this.runtime.listAvailableModels(), timestamp: new Date().toISOString() }; }
