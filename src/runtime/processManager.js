@@ -36,12 +36,12 @@ async function findLettaProcessPids() {
   ]);
   const pids = new Set();
   for (const output of matches) {
-    for (const line of output.split('\\n').filter(Boolean)) {
+    for (const line of output.split('\n').filter(Boolean)) {
       const pid = Number(line);
       if (Number.isSafeInteger(pid) && pid > 0) pids.add(pid);
     }
   }
-  return [...pids].join('\\n');
+  return [...pids].join('\n');
 }
 
 const __filename = fileURLToPath(import.meta.url);
