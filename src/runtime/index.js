@@ -498,10 +498,16 @@ export class LettaRuntime {
     this.shutdownReady = true;
     this.shutdownInProgress = true;
 
-    // Wait briefly for any in-progress operations to complete
+    // Give active turns a brief opportunity to finish, then explicitly
+    // abort any remaining SDK sessions before closing the shared client.
     await new Promise(resolve => setTimeout(resolve, 500));
+    const activeTurns = Array.from(this.activeTurnSessions.values());
+    await Promise.allSettled(activeTurns.map(session =>
+      typeof session.abort === 'function' ? session.abort() : Promise.resolve()
+    ));
+    this.activeTurnSessions.clear();
 
-    // Clear active sessions (they'll be resumed on next startup)
+    // Clear active mappings (they'll be restored from House-owned runtime_info).
     this.activeSessions.clear();
 
     // Close the SDK client first to gracefully close the WebSocket connection
