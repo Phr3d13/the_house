@@ -336,6 +336,7 @@ export class ToolExecutor {
     ];
 
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
+    const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
     const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task']);
     const definitions = [
@@ -379,6 +380,9 @@ export class ToolExecutor {
         parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return JSON.stringify({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
           if (mutatingCapabilities.has(name) && mutationCount >= maxMutations) {
             return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
           }
