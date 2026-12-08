@@ -81,6 +81,13 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
+    // Exclusive database ownership is now held, so turns left pending/running
+    // by a process that exited can be safely marked interrupted. A second live
+    // server cannot reach this point against the same database.
+    const recoveredTurns = this.storage.recoverInterruptedConversationTurns();
+    if (recoveredTurns > 0) {
+      console.warn(`[House server] Recovered ${recoveredTurns} interrupted conversation turn(s)`);
+    }
     this.toolExecutor.setStorage(this.storage);
     this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
     console.log(`House Core server initialized with data directory: ${this.dataDir}`);
