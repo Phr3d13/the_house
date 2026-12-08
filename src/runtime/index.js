@@ -270,7 +270,9 @@ export class LettaRuntime {
         throw new Error(`No runtime conversation is mapped for resident ${residentId}`);
       }
 
-      const tools = this.toolExecutor?.getSDKTools(residentId) || [];
+      const tools = this.toolExecutor?.getSDKTools(residentId, {
+        maxMutations: options.maxToolMutations,
+      }) || [];
       session = this.client.resumeSession(conversationId, { tools });
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
 
