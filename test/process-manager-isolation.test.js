@@ -10,6 +10,7 @@ import {
   ensureRuntimeDataDir,
   getHouseIdentity,
   getHouseRuntimeId,
+  getLettaAppServerPIDs,
   getProcessStartTime,
   readProcessIdentityFile,
   startLettaAppServer,
@@ -95,6 +96,69 @@ test('starting a runtime refuses to spawn beside an existing verified House-owne
   assert.equal(child.exitCode, null, 'startup refusal must not terminate the existing process');
   assert.equal(child.signalCode, null);
 });
+
+test('Letta process discovery finds both supported server command forms', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'house-process-discovery-'));
+  const dataDir = join(root, 'house-data');
+  await mkdir(dataDir);
+  const houseIdentity = await getHouseIdentity(dataDir);
+  const fakeLettaPath = join(root, 'fake-letta.js');
+  await writeFile(fakeLettaPath, 'setInterval(() => {}, 1000);');
+
+  const cliShimChild = spawn(process.execPath, [fakeLettaPath, 'letta', 'server'], { stdio: 'ignore' });
+  const entryPointChild = spawn(process.execPath, [fakeLettaPath, 'letta.js', 'server'], { stdio: 'ignore' });
+  const children = [cliShimChild, entryPointChild];
+  await Promise.all(children.map(child => new Promise((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  })));
+
+  t.after(async () => {
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        await new Promise(resolve => child.once('exit', resolve));
+      }
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  for (const [index, child] of children.entries()) {
+    const startTime = await getProcessStartTime(child.pid);
+    assert.ok(startTime);
+    await createProcessIdentityFile(
+      child.pid,
+      `discovery-runtime-${index}`,
+      houseIdentity,
+      startTime,
+      dataDir,
+    );
+  }
+
+  const discovered = await getLettaAppServerPIDs(dataDir);
+  assert.deepEqual(new Set(discovered), new Set(children.map(child => child.pid)));
+});
+
+test('Letta process discovery fails closed when pgrep is unavailable', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'house-process-scan-failure-'));
+  const dataDir = join(root, 'house-data');
+  await mkdir(dataDir);
+  await getHouseIdentity(dataDir);
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = root;
+    await assert.rejects(
+      getLettaAppServerPIDs(dataDir),
+      /Unable to verify existing Letta app-server processes:.*ENOENT/i,
+    );
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
+});
+
 
 test('orphan cleanup refuses to run without an explicit House data directory', async () => {
   const result = await cleanupOrphanedProcesses();
