@@ -119,3 +119,33 @@ test('scheduled HTTP actions cannot make arbitrary network requests', async (t) 
   assert.match(result.error, /capability-scoped network policy/i);
   assert.equal(fetchCalls, 0);
 });
+
+
+test('scheduled tool calls use the schedule resident identity, not a payload override', async () => {
+  let invokedResidentId = null;
+  const scheduler = new ActionScheduler({
+    scheduleRegistry: createRegistry(),
+    toolExecutor: {
+      async executeTool(toolId, args, residentId) {
+        invokedResidentId = residentId;
+        return { success: true, data: 'ok', toolId };
+      },
+    },
+  });
+  const result = await scheduler.triggerSchedule({
+    id: 'schedule-resident-binding',
+    name: 'resident-bound tool call',
+    residentId: 'resident-owner',
+    action: {
+      type: 'call-tool',
+      payload: {
+        toolId: 'builtin-datetime',
+        arguments: {},
+        residentId: 'resident-spoof',
+      },
+    },
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(invokedResidentId, 'resident-owner');
+});
