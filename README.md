@@ -300,6 +300,7 @@ The server binds to loopback (`127.0.0.1`) by default. To expose it on another i
 - `DATA_DIR`: Data directory for database (default: `./data`)
 - `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
+- `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
 
 ## Project Status
 
