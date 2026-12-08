@@ -326,6 +326,7 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
  */
 export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
   try {
+    pid = normalizePid(pid);
     // Verify process exists
     process.kill(pid, 0);
   } catch {
