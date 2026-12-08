@@ -115,7 +115,7 @@ test('agency planning tools enforce the one-mutation budget and cannot complete 
     task_id: 'task-alpha', status: 'completed',
   }));
   assert.equal(completion.success, false);
-  assert.match(completion.error, /cannot mark work completed/);
+  assert.match(completion.error, /action limit/);
 });
 
 test('SDK tool cancellation is honored before House state changes', async () => {
@@ -270,4 +270,33 @@ test('resident-bound built-in tool calls reject deactivated residents', async ()
   assert.equal(denied.success, false);
   assert.match(denied.error, /Resident is not active/);
   assert.equal(activityWrites, 2, 'denied invocation must not write activity records');
+});
+
+
+test('agency planning cycle charges its mutation budget for prohibited closure attempts', async () => {
+  let goalWrites = 0;
+  const storage = {
+    getResident: (id) => ({ id }),
+    addAgencyActivity: () => {},
+    getTask: () => ({ id: 'task-alpha', resident_id: 'resident-alpha', status: 'pending' }),
+    updateTask: () => { throw new Error('prohibited task mutation must not reach storage'); },
+    createGoal: (input) => { goalWrites += 1; return input; },
+  };
+  const executor = new ToolExecutor({ storage });
+  const tools = executor.getSDKTools('resident-alpha', { agencyCycle: true, maxMutations: 1 });
+  const updateTask = tools.find(tool => tool.name === 'house_update_task');
+  const createGoal = tools.find(tool => tool.name === 'house_create_goal');
+
+  const prohibited = JSON.parse(await updateTask.execute('close-attempt', {
+    task_id: 'task-alpha', status: 'completed',
+  }));
+  assert.equal(prohibited.success, false);
+  assert.match(prohibited.error, /cannot mark work completed/i);
+
+  const laterMutation = JSON.parse(await createGoal.execute('goal-attempt', {
+    title: 'Must not be created',
+  }));
+  assert.equal(laterMutation.success, false);
+  assert.match(laterMutation.error, /action limit/i);
+  assert.equal(goalWrites, 0);
 });
