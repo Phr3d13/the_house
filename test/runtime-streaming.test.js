@@ -168,6 +168,36 @@ test('resident turn aborts its correlated Letta run when the stream fails before
   assert.equal(runtime.turnQueues.has('resident-house-1'), false);
 });
 
+
+test('resident turn captures active run IDs from loop status before stream failure', async () => {
+  let abortCalls = 0;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async abort() {
+      abortCalls += 1;
+    },
+    async *stream() {
+      yield {
+        type: 'loop_status',
+        status: 'RUNNING',
+        activeRunIds: ['local-run-from-loop-status'],
+      };
+      throw new Error('stream transport dropped after loop status');
+    },
+    close() {},
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Continue after status event'),
+    /stream transport dropped after loop status/,
+  );
+  assert.equal(
+    abortCalls,
+    1,
+    'House should attempt to cancel the run whose ID arrived in the SDK loop-status event',
+  );
+});
+
 test('resident turn does not abort an unrelated run reported by a busy-conflict error', async () => {
   let abortCalls = 0;
   const runtime = createRuntimeWithSession(() => ({
