@@ -119,3 +119,19 @@ These changes are implementation in progress, not yet verified. CI runs have bee
 - Resident tool capabilities now validate their trusted resident principal, resource ownership, bounded input shapes, and agency-cycle mutation limits before writing.
 - Runtime timeout handling now preserves the House timeout error even when the SDK rejects its in-flight operation after abort.
 - GitHub Actions is unavailable because the repository owner's account is blocked from using Actions by a billing restriction. Tests are present but have not been executed here; static review must not be reported as a passing test run. Local isolated verification remains outstanding.
+
+
+## Follow-up implementation on `resident-autonomy-readiness` (Dec 8, 2026)
+
+The owner-triggered planning cycle has been moved onto the canonical House conversation-turn path. It no longer writes separate transcript messages around a direct runtime call. The cycle now:
+- records the prompt as a durable user turn before runtime execution;
+- uses the House turn ID as the runtime request ID;
+- forwards the bounded agency-cycle runtime options (one mutation, planning-only tool policy, validated 1–120 second timeout);
+- accepts an idempotency key from the HTTP header or request body;
+- returns an existing turn for same-key retries, including while the original turn is running;
+- serializes distinct concurrent cycles per resident and returns HTTP 409 for a competing cycle;
+- records the decision outcome in House agency activity.
+
+Agency-cycle tools cannot mark tasks completed/cancelled or close/abandon work checkpoints. Scheduled direct-runtime message actions, arbitrary HTTP requests, and custom JavaScript actions remain disabled. The database-instance lease now guards startup interrupted-turn recovery, and the HTTP route audit fixed idempotency-header forwarding and several route-match defects.
+
+These changes are committed on `resident-autonomy-readiness`, not merged to `main`. Tests have been added to the default test command but have not been executed in this environment. The local Ollama/Letta smoke test and all test execution remain outstanding.
