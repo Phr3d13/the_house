@@ -3,9 +3,9 @@
  * 
  * Features:
  * - Process ownership verification via UUID-based handshake
- * - Orphan detection on startup (only terminates if owned by House)
- * - Safe termination with SIGTERM → 5s → SIGKILL
- * - No PID reuse risk (verified by ownership handshake)
+ * - Orphan discovery for diagnostics only (never terminates discovered PIDs)
+ * - Stops only the ChildProcess handle created and retained by this runtime
+ * - Re-verifies House identity and process start time before signal escalation
  * - Process groups disabled (unreliable on all platforms)
  */
 
@@ -599,9 +599,21 @@ export async function stopLettaAppServer(processInfo) {
 
   const pid = processInfo.pid;
   const processToStop = processInfo.process;
-  const dataDir = processInfo.dataDir || './data';
+  if (typeof processInfo.dataDir !== 'string' || !processInfo.dataDir.trim()) {
+    throw new Error('Refusing to stop a runtime process without its explicit House data directory');
+  }
+  if (!Number.isSafeInteger(pid) || pid <= 0 || processToStop.pid !== pid) {
+    throw new Error('Refusing to stop a process without a matching retained ChildProcess handle');
+  }
+  if (typeof processInfo.runtimeId !== 'string' || !processInfo.runtimeId ||
+      typeof processInfo.houseIdentity !== 'string' || !processInfo.houseIdentity) {
+    throw new Error('Refusing to stop a process without complete House and runtime identity');
+  }
+  const dataDir = resolveHouseDataDir(processInfo.dataDir);
 
-  console.log(`Stopping Letta app-server process (PID: ${pid})...`);
+  if (processToStop.exitCode !== null || processToStop.signalCode !== null) return;
+
+  console.log(`Stopping retained House-owned Letta app-server process (PID: ${pid})...`);
 
   // Verify process ownership before termination
   const ownership = await verifyProcessOwnership(
@@ -644,9 +656,6 @@ export async function stopLettaAppServer(processInfo) {
       console.log(`Letta app-server process ${pid} exited with code ${code}, signal ${signal}`);
       resolve();
     });
-  }).catch((error) => {
-    console.error(`Error stopping Letta app-server: ${error.message}`);
-    // Continue cleanup even if process didn't exit cleanly
   });
 }
 
@@ -740,7 +749,8 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
  * Get all Letta app-server PIDs
  * @returns {Promise<number[]>} - Array of PIDs
  */
-export async function getLettaAppServerPIDs(dataDir = './data') {
+export async function getLettaAppServerPIDs(dataDir) {
+  if (typeof dataDir !== 'string' || !dataDir.trim()) return [];
   try {
     const output = await findLettaProcessPids();
     const candidates = output.trim().split('\n').filter(Boolean).map(Number)
