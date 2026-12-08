@@ -382,6 +382,14 @@ export class LettaRuntime {
             ? event.event.run_id
             : null;
         if (eventRunId) runtimeRunIds.add(eventRunId);
+        // The SDK also projects App Server update_loop_status messages as
+        // loop_status events. Their activeRunIds are the run correlation
+        // evidence available before a failed stream can deliver result.runIds.
+        if (event?.type === 'loop_status' && Array.isArray(event.activeRunIds)) {
+          for (const runId of event.activeRunIds) {
+            if (typeof runId === 'string') runtimeRunIds.add(runId);
+          }
+        }
         if (event?.type === 'result' && Array.isArray(event.runIds)) {
           for (const runId of event.runIds) {
             if (typeof runId === 'string') runtimeRunIds.add(runId);
