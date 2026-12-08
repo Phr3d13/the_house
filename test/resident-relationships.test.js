@@ -136,3 +136,51 @@ test('only the shared conversation owner can archive it, and archived conversati
   const repeat = api.archiveSharedConversation('resident-a', conversationId);
   assert.equal(repeat.success, false);
 });
+
+
+test('conversation owner can revoke a member without deleting shared history', async (t) => {
+  const { api, storage } = await createFixture(t);
+  const created = api.createSharedConversation('resident-a', {
+    title: 'Private project room',
+    member_resident_ids: ['resident-b'],
+  });
+  assert.equal(created.success, true);
+  const conversationId = created.data.id;
+
+  api.addSharedMessage('resident-a', conversationId, { content: 'Original shared context.' });
+  api.addSharedMessage('resident-b', conversationId, { content: 'Member contribution.' });
+
+  const denied = api.removeSharedConversationMember('resident-b', conversationId, 'resident-a');
+  assert.equal(denied.success, false);
+  assert.equal(storage.isSharedConversationMember(conversationId, 'resident-b'), true);
+
+  const selfRemoval = api.removeSharedConversationMember('resident-a', conversationId, 'resident-a');
+  assert.equal(selfRemoval.success, false);
+  assert.equal(storage.isSharedConversationMember(conversationId, 'resident-a'), true);
+
+  const removed = api.removeSharedConversationMember('resident-a', conversationId, 'resident-b');
+  assert.equal(removed.success, true);
+  assert.deepEqual(
+    removed.data.members.map(member => member.resident_id),
+    ['resident-a'],
+  );
+
+  assert.equal(api.getSharedConversation('resident-b', conversationId).success, false);
+  assert.equal(api.listSharedMessages('resident-b', conversationId).success, false);
+  assert.equal(api.addSharedMessage('resident-b', conversationId, {
+    content: 'A revoked member cannot write.',
+  }).success, false);
+  assert.equal(storage.listSharedMessages(conversationId, 'resident-b'), null);
+
+  // Revocation removes access, not the historical contribution or message.
+  const remainingHistory = api.listSharedMessages('resident-a', conversationId);
+  assert.equal(remainingHistory.success, true);
+  assert.deepEqual(remainingHistory.data.map(message => message.content), [
+    'Original shared context.',
+    'Member contribution.',
+  ]);
+  assert.equal(storage.getSharedMessage(remainingHistory.data[1].id).sender_resident_id, 'resident-b');
+
+  const repeat = api.removeSharedConversationMember('resident-a', conversationId, 'resident-b');
+  assert.equal(repeat.success, false);
+});
