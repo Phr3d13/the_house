@@ -1364,9 +1364,13 @@ export class HouseAPI {
       });
     }
 
+    const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id;
+    const priorTurn = idempotencyKey
+      ? this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey)
+      : null;
     let conversation = body.conversation_id
       ? this.storage.getConversation(body.conversation_id)
-      : null;
+      : (priorTurn ? this.storage.getConversation(priorTurn.conversation_id) : null);
     if (body.conversation_id && !conversation) {
       return ApiResponseSchema.parse({
         success: false,
@@ -1398,7 +1402,7 @@ export class HouseAPI {
       metadata: { source: 'resident_message_api' },
       id: body.id,
       idempotency_key: body.idempotency_key,
-    }, options);
+    }, { ...options, idempotency_key: idempotencyKey });
   }
 
   /**
@@ -1868,9 +1872,13 @@ export class HouseAPI {
     }
 
     const conversationId = options.conversation_id || body.conversation_id;
+    const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id;
+    const priorTurn = idempotencyKey
+      ? this.storage.getConversationTurnByIdempotencyKey(resident_id, idempotencyKey)
+      : null;
     let conversation = conversationId
       ? this.storage.getConversation(conversationId)
-      : this.storage.listConversations(resident_id)[0] || null;
+      : (priorTurn ? this.storage.getConversation(priorTurn.conversation_id) : this.storage.listConversations(resident_id)[0] || null);
     if (conversationId && (!conversation || conversation.resident_id !== resident_id)) {
       return ApiResponseSchema.parse({
         success: false,
