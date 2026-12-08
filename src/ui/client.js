@@ -3,7 +3,7 @@
  * Simple web UI for managing and chatting with AI residents
  */
 
-const API_BASE_URL = "http://localhost:8000/api/v1";
+const API_BASE_URL = `${window.location.origin}/api/v1`;
 
 // State
 let residents = [];
