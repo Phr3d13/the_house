@@ -768,6 +768,13 @@ export class HouseServer {
           return { statusCode: 200, body: this.api.residentShutdownReady(id) };
         }
 
+        // Lifecycle transitions have dedicated endpoints; generic PATCH
+        // cannot change status or bypass runtime cleanup.
+        const activateMatch = path.match(/^residents\/([^/]+)\/activate$/);
+        if (activateMatch && method === 'POST') {
+          return { statusCode: 200, body: this.api.activateResident(activateMatch[1]) };
+        }
+
         // Check for deactivate endpoint first (must be before ID extraction)
         if (path.endsWith('/deactivate') && method === 'POST') {
           const id = path.substring(10, path.length - 11); // Extract ID, excluding '/deactivate'
