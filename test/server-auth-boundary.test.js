@@ -374,6 +374,8 @@ test('every sensitive HTTP API namespace requires owner authentication', async (
     ['GET', '/api/v1/residents/resident-a/memories'],
     ['GET', '/api/v1/residents/resident-a/conversations'],
     ['GET', '/api/v1/residents/resident-a/goals'],
+    ['GET', '/api/v1/residents/resident-a/capabilities'],
+    ['PATCH', '/api/v1/residents/resident-a/capabilities/house_create_goal'],
     ['POST', '/api/v1/residents/resident-a/agency/cycle'],
     ['POST', '/api/v1/residents/resident-a/agency/cycle/cancel'],
     ['GET', '/api/v1/conversations/conversation-a/messages'],
