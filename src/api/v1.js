@@ -729,7 +729,7 @@ export class HouseAPI {
    * @param {string} resident_id - Resident ID
    * @returns {Object} List of responses
    */
-  getResponses(resident_id) {
+  getResponses(resident_id, query = {}) {
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
@@ -747,9 +747,13 @@ export class HouseAPI {
       const responses = residentManager.getResponses(resident_id);
       
       // Also get responses from conversation_messages table
-      const conversation = this.storage.listConversations(resident_id)[0];
-      const conversationResponses = conversation ? 
-        this.storage.listConversationMessages(conversation.id, 'assistant') : [];
+      const conversations = this.storage.listConversations(resident_id);
+      const conversation = query.conversation_id
+        ? conversations.find(item => item.id === query.conversation_id)
+        : conversations[0];
+      const conversationResponses = conversation
+        ? this.storage.listConversationMessages(conversation.id).filter(message => message.role === 'assistant')
+        : [];
       
       return ApiResponseSchema.parse({
         success: true,
@@ -763,9 +767,13 @@ export class HouseAPI {
     }
     
     // Fallback: Get responses from conversation_messages table
-    const conversation = this.storage.listConversations(resident_id)[0];
-    const responses = conversation ? 
-      this.storage.listConversationMessages(conversation.id, 'assistant') : [];
+    const conversations = this.storage.listConversations(resident_id);
+    const conversation = query.conversation_id
+      ? conversations.find(item => item.id === query.conversation_id)
+      : conversations[0];
+    const responses = conversation
+      ? this.storage.listConversationMessages(conversation.id).filter(message => message.role === 'assistant')
+      : [];
     
     return ApiResponseSchema.parse({
       success: true,
