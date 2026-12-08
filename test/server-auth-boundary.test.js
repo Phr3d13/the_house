@@ -420,3 +420,34 @@ test('HTTP listener applies explicit request and header resource bounds', async 
   assert.equal(server.server.keepAliveTimeout, 5000);
   assert.equal(server.server.maxHeadersCount, 100);
 });
+
+
+test('owner can inspect and revoke a resident capability through the HTTP API', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const residentId = '00000000-0000-4000-8000-000000000010';
+  const created = await server.api.createResident({
+    id: residentId,
+    name: 'HTTP Capability Resident',
+    system_prompt: 'Test resident',
+  });
+  assert.equal(created.success, true);
+
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const listed = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities`, { headers });
+  assert.equal(listed.status, 200);
+  const listBody = await listed.json();
+  assert.equal(listBody.success, true);
+  assert.equal(listBody.data.find(item => item.capability === 'house_create_goal').enabled, true);
+
+  const revoked = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities/house_create_goal`, {
+    method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await revoked.json()).data.enabled, false);
+
+  const after = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities`, { headers });
+  const afterBody = await after.json();
+  assert.equal(afterBody.data.find(item => item.capability === 'house_create_goal').enabled, false);
+});
