@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 
 const residentStorage = {
   getResident: (id) => id ? { id } : null,
@@ -138,3 +139,43 @@ test('SDK tool cancellation is honored before House state changes', async () => 
   assert.equal(created, 0);
 });
 
+
+test('resident capability executor rejects missing or mismatched trusted principals', async () => {
+  const storage = {
+    getResident: (id) => ['resident-alpha', 'resident-beta'].includes(id) ? { id } : null,
+    addAgencyActivity: () => {},
+    listGoals: () => [],
+  };
+  const executor = new ToolExecutor({ storage });
+
+  await assert.rejects(
+    executor.executeResidentCapability('resident-alpha', 'house_list_goals', {}),
+    /trusted principal/
+  );
+  await assert.rejects(
+    executor.executeResidentCapability('resident-alpha', 'house_list_goals', {}, createResidentPrincipal('resident-beta')),
+    /trusted principal/
+  );
+  const result = await executor.executeResidentCapability(
+    'resident-alpha', 'house_list_goals', {}, createResidentPrincipal('resident-alpha')
+  );
+  assert.deepEqual(result, { success: true, data: [] });
+});
+
+test('untrusted principal-shaped objects cannot invoke resident capabilities', async () => {
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id }),
+      addAgencyActivity: () => {},
+    },
+  });
+  await assert.rejects(
+    executor.executeResidentCapability(
+      'resident-alpha',
+      'house_create_goal',
+      { title: 'forged' },
+      { kind: 'resident', subjectId: 'resident-alpha' }
+    ),
+    /trusted principal/
+  );
+});
