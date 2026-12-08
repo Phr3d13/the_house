@@ -1847,7 +1847,7 @@ export class HouseAPI {
   }
 
   /**
-   * Send a message to a resident (fire-and-forget)
+   * Compatibility alias for the canonical resident conversation turn.
    * POST /api/v1/residents/{resident_id}/message
    * @param {string} resident_id - Resident ID
    * @param {Object} body - Message data
