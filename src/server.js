@@ -15,6 +15,7 @@ import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
+import { ownerApiAuthentication } from './security/owner-api-key.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
@@ -29,6 +30,7 @@ export class HouseServer {
    */
   constructor(options = {}) {
     this.port = options.port || 8000;
+    this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
@@ -175,6 +177,23 @@ export class HouseServer {
           res.writeHead(204);
           res.end();
           return;
+        }
+
+        // Every API surface (including tools and actions) is protected by the
+        // same House-owned owner credential. Health and static UI assets remain
+        // readable so operators can diagnose and load the local application.
+        const requestPath = new URL(req.url, 'http://localhost').pathname;
+        if (requestPath.startsWith('/api/')) {
+          const authorizationHeader = req.headers.authorization;
+          const bearerKey = typeof authorizationHeader === 'string' && authorizationHeader.startsWith('Bearer ')
+            ? authorizationHeader.slice(7) : null;
+          const suppliedKey = req.headers['x-api-key'] || bearerKey;
+          const authentication = ownerApiAuthentication(this.ownerApiKey, suppliedKey);
+          if (!authentication.authenticated) {
+            res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: authentication.error }));
+            return;
+          }
         }
 
         // Parse request
