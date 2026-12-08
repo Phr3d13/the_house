@@ -21,6 +21,37 @@ function createRuntimeWithSession(sessionFactory) {
   return runtime;
 }
 
+test('resident turn refuses to dispatch when Letta reports an already-processing conversation', async () => {
+  let sendCalls = 0;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    async getDeviceStatus() {
+      return {
+        isOnline: true,
+        isProcessing: true,
+        raw: { active_run_ids: ['local-run-1'] },
+      };
+    },
+    async send() {
+      sendCalls += 1;
+    },
+    async *stream() {},
+    close() {
+      closed = true;
+    },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Do not overlap this turn'),
+    /already processing.*local-run-1.*House did not dispatch turn/i,
+  );
+  assert.equal(sendCalls, 0, 'House must not dispatch while Letta reports an active run');
+  assert.equal(closed, true, 'the short-lived SDK session must still be closed');
+  assert.equal(runtime.activeTurnSessions.has('resident-house-1'), false);
+  assert.equal(runtime.activeTurnRequestIds.has('resident-house-1'), false);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
+
 test('resident turn collects streamed assistant text and closes its SDK session', async () => {
   let sentMessage;
   let sentOptions;
