@@ -425,15 +425,6 @@ export async function getProcessRuntimeId(pid, dataDir = './data') {
       console.warn(`Could not read /proc/${pid}/environ: ${err.message}`);
     }
     
-    // Last resort: try temp file (legacy)
-    try {
-      const envFile = `/tmp/letta-runtime-id-${pid}`;
-      const content = await fs.readFile(envFile, 'utf8');
-      return content.trim();
-    } catch (err) {
-      console.warn(`Could not read temp runtime ID file for PID ${pid}: ${err.message}`);
-    }
-    
     return null;
   } catch (error) {
     console.error(`Error getting runtime ID for PID ${pid}: ${error.message}`);
