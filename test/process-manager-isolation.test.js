@@ -10,6 +10,7 @@ import {
   getHouseIdentity,
   getHouseRuntimeId,
   readProcessIdentityFile,
+  stopLettaAppServer,
 } from '../src/runtime/processManager.js';
 
 test('process identity and runtime paths remain isolated per House data directory', async (t) => {
@@ -54,4 +55,41 @@ test('orphan cleanup refuses to run without an explicit House data directory', a
   assert.equal(result.detected, 0);
   assert.equal(result.terminated, 0);
   assert.match(result.errors[0].error, /explicit House data directory/i);
+});
+
+
+test('runtime process stop fails closed without explicit matching ownership metadata', async () => {
+  let signals = 0;
+  const child = {
+    pid: 424242,
+    exitCode: null,
+    signalCode: null,
+    kill() { signals += 1; },
+  };
+
+  await assert.rejects(
+    stopLettaAppServer({ process: child, pid: child.pid, runtimeId: 'runtime-a', houseIdentity: 'house-a' }),
+    /explicit House data directory/i,
+  );
+  await assert.rejects(
+    stopLettaAppServer({
+      process: child,
+      pid: child.pid + 1,
+      runtimeId: 'runtime-a',
+      houseIdentity: 'house-a',
+      dataDir: '/tmp/house-a',
+    }),
+    /matching retained ChildProcess handle/i,
+  );
+  await assert.rejects(
+    stopLettaAppServer({
+      process: child,
+      pid: child.pid,
+      runtimeId: 'runtime-a',
+      dataDir: '/tmp/house-a',
+    }),
+    /complete House and runtime identity/i,
+  );
+
+  assert.equal(signals, 0, 'invalid process metadata must never send a signal');
 });
