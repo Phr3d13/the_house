@@ -73,3 +73,28 @@ test('resident turn surfaces unsuccessful runtime terminal results', async () =>
   );
   assert.equal(closed, true);
 });
+
+test('bounded resident turn aborts its session and releases the resident queue on timeout', async () => {
+  let releaseSend;
+  let aborted = false;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    send() {
+      return new Promise(resolve => { releaseSend = resolve; });
+    },
+    async *stream() {},
+    async abort() {
+      aborted = true;
+      releaseSend?.();
+    },
+    close() { closed = true; },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'This should time out', 'user', { timeout: 1 }),
+    /exceeded its 1000ms timeout/,
+  );
+  assert.equal(aborted, true);
+  assert.equal(closed, true);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
