@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  cleanupOrphanedProcesses,
   createProcessIdentityFile,
   ensureRuntimeDataDir,
   getHouseIdentity,
@@ -42,4 +43,12 @@ test('process identity and runtime paths remain isolated per House data director
   assert.equal(recordB.houseIdentity, identityB);
   assert.equal(recordB.runtimeId, 'runtime-b');
   assert.equal(await readProcessIdentityFile(process.pid, join(root, 'missing-house')), null);
+});
+
+
+test('orphan cleanup refuses to run without an explicit House data directory', async () => {
+  const result = await cleanupOrphanedProcesses();
+  assert.equal(result.detected, 0);
+  assert.equal(result.terminated, 0);
+  assert.match(result.errors[0].error, /explicit House data directory/i);
 });
