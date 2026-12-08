@@ -166,3 +166,27 @@ test('reactivation fails closed when the prior runtime stop fails', async () => 
   assert.equal(reactivated.success, true);
   assert.equal(storage.resident.status, 'active');
 });
+
+
+test('resident deactivation invokes cleanup when only an active runtime turn is registered', async () => {
+  const residentId = '00000000-0000-4000-8000-000000000011';
+  const resident = { id: residentId, status: 'active' };
+  const storage = {
+    getResident: id => id === residentId ? resident : null,
+    deactivateResident() { resident.status = 'deactivated'; return resident; },
+  };
+  let cleanupCalls = 0;
+  const runtime = {
+    activeSessions: new Map(),
+    activeTurnSessions: new Map([[residentId, { turnId: 'active-turn' }]]),
+    async deleteResident(id) {
+      cleanupCalls++;
+      this.activeTurnSessions.delete(id);
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.deactivateResident(residentId);
+  assert.equal(result.success, true);
+  assert.equal(cleanupCalls, 1);
+  assert.equal(runtime.activeTurnSessions.has(residentId), false);
+});
