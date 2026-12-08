@@ -11,8 +11,9 @@ function createRuntimeWithSession(sessionFactory) {
     conversationId: 'conv-test',
   });
   runtime.client = {
-    resumeSession(conversationId) {
+    resumeSession(conversationId, options) {
       assert.equal(conversationId, 'conv-test');
+      runtime.lastSessionOptions = options;
       return sessionFactory();
     },
   };
@@ -38,6 +39,8 @@ test('resident turn collects streamed assistant text and closes its SDK session'
     close() { closed = true; },
   }));
 
+  runtime.toolExecutor = { getSDKTools: (residentId) => [{ name: `tool-for-${residentId}` }] };
+
   const reply = await runtime.generateResponse(
     'resident-house-1',
     'Hello Jarvis',
@@ -46,6 +49,7 @@ test('resident turn collects streamed assistant text and closes its SDK session'
   );
 
   assert.equal(sentMessage, 'Hello Jarvis');
+  assert.deepEqual(runtime.lastSessionOptions, { tools: [{ name: 'tool-for-resident-house-1' }] });
   assert.deepEqual(sentOptions, { otid: 'house-message-1' });
   assert.equal(reply.content, 'Hello from Jarvis.');
   assert.deepEqual(reply.runtimeMessageIds, ['runtime-msg-1', 'runtime-msg-2']);
