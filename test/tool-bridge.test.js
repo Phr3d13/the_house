@@ -179,3 +179,40 @@ test('untrusted principal-shaped objects cannot invoke resident capabilities', a
     /trusted principal/
   );
 });
+
+
+test('resident capabilities validate model-supplied values before storage writes', async () => {
+  let writes = 0;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id }),
+      addAgencyActivity: () => {},
+      createGoal: (input) => { writes += 1; return input; },
+      createTask: (input) => { writes += 1; return input; },
+      createWorkCheckpoint: (input) => { writes += 1; return input; },
+    },
+  });
+  const tools = executor.getSDKTools('resident-alpha');
+  const createGoal = tools.find(tool => tool.name === 'house_create_goal');
+  const createTask = tools.find(tool => tool.name === 'house_create_task');
+  const createCheckpoint = tools.find(tool => tool.name === 'house_create_checkpoint');
+
+  const badPriority = JSON.parse(await createGoal.execute('bad-priority', {
+    title: 'Invalid priority', priority: 99,
+  }));
+  assert.equal(badPriority.success, false);
+  assert.match(badPriority.error, /Priority must be an integer/);
+
+  const badTask = JSON.parse(await createTask.execute('bad-task', {
+    title: 'Invalid task', priority: 'urgent',
+  }));
+  assert.equal(badTask.success, false);
+  assert.match(badTask.error, /Priority must be an integer/);
+
+  const badCheckpoint = JSON.parse(await createCheckpoint.execute('bad-checkpoint', {
+    intent: 'Invalid checkpoint', completed_steps: 'not-an-array',
+  }));
+  assert.equal(badCheckpoint.success, false);
+  assert.match(badCheckpoint.error, /completed_steps must be an array/);
+  assert.equal(writes, 0);
+});
