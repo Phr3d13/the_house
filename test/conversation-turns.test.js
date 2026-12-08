@@ -123,3 +123,26 @@ test('legacy generate endpoint persists the normalized runtime assistant respons
   assert.equal(messages[0].role, 'user');
   assert.equal(messages[1].role, 'assistant');
 });
+
+test('legacy generate endpoint rejects another resident conversation before writing', async () => {
+  const writes = [];
+  const storage = {
+    getResident: (id) => id === 'house-resident-1' ? { id, name: 'Jarvis' } : null,
+    getConversation: (id) => id === 'private-conversation-b'
+      ? { id, resident_id: 'house-resident-2' }
+      : null,
+    createConversation: () => { throw new Error('Should not create a replacement conversation'); },
+    createConversationMessage: (message) => { writes.push(message); return message; },
+  };
+  const api = new HouseAPI(storage);
+
+  const result = await api.generateMessage(
+    'house-resident-1',
+    { message: 'This must not be stored elsewhere.' },
+    { conversation_id: 'private-conversation-b' },
+  );
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /Conversation not found for this resident/);
+  assert.equal(writes.length, 0);
+});
