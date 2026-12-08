@@ -294,3 +294,49 @@ test('tool and schedule stats routes are matched before generic ID routes', asyn
   assert.equal(scheduleStats.status, 200);
   assert.deepEqual(await scheduleStats.json(), { route: 'schedule-stats' });
 });
+
+
+test('owner-triggered agency route forwards idempotency keys into canonical turns', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const residentId = 'http-agency-cycle-resident';
+  server.storage.createResident({
+    id: residentId, name: 'HTTP Agency Cycle', system_prompt: 'Test', state: {},
+  });
+  let runtimeCalls = 0;
+  server.api.runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'http-agency-runtime',
+    async createResident() {
+      return {
+        agentId: 'http-agency-agent',
+        runtimeId: 'http-agency-runtime',
+        conversationId: 'http-agency-runtime-conversation',
+      };
+    },
+    async generateResponse() {
+      runtimeCalls += 1;
+      return { content: 'I reviewed my work and chose to wait.', runtimeMessageIds: [] };
+    },
+  };
+
+  const endpoint = `${baseUrl}/api/v1/residents/${residentId}/agency/cycle`;
+  const headers = {
+    'X-API-Key': TEST_OWNER_API_KEY,
+    'Content-Type': 'application/json',
+    'Idempotency-Key': 'http-agency-cycle-001',
+  };
+  const firstResponse = await fetch(endpoint, { method: 'POST', headers, body: '{}' });
+  assert.equal(firstResponse.status, 200);
+  const first = await firstResponse.json();
+  assert.equal(first.success, true);
+  assert.equal(first.data.turn.idempotency_key, 'http-agency-cycle-001');
+
+  const retryResponse = await fetch(endpoint, { method: 'POST', headers, body: '{}' });
+  assert.equal(retryResponse.status, 200);
+  const retry = await retryResponse.json();
+  assert.equal(retry.success, true);
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.owner_triggered, true);
+  assert.equal(runtimeCalls, 1);
+});
