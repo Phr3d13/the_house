@@ -474,16 +474,21 @@ export async function startLettaAppServer(options = {}) {
     stdio: ['pipe', 'pipe', 'pipe'],
     env
   });
+  let spawnError = null;
+  serverProcess.once('error', (error) => { spawnError = error; });
 
-  // CRITICAL: Use House-controlled directory instead of /tmp for security
-  // Create identity file with strong ownership evidence:
-  // - Runtime ID (session-specific)
-  // - House identity (installation-specific)
-  // - Process start time (PID reuse protection)
-  // - House identity prefix (quick lookup filter)
+  // CRITICAL: Use this House instance's data directory, never a module-global
+  // path or /tmp. Attach the spawn error listener before awaiting filesystem IO.
   const startTime = Date.now();
-  await ensureRuntimeDataDir(dataDir);
-  await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime, dataDir);
+  try {
+    await ensureRuntimeDataDir(dataDir);
+    await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime, dataDir);
+    if (spawnError) throw spawnError;
+  } catch (error) {
+    try { serverProcess.kill('SIGTERM'); } catch {}
+    try { await fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)); } catch {}
+    throw new Error(`Unable to establish House process identity: ${error.message}`, { cause: error });
+  }
 
   let serverUrl = null;
   let serverOutput = '';
@@ -507,7 +512,9 @@ export async function startLettaAppServer(options = {}) {
     });
 
     serverProcess.on('error', (error) => {
+      clearTimeout(timeout);
       console.log(`[House runtime] Letta app-server error: ${error.message}`);
+      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
       reject(new Error(`Failed to start app-server: ${error.message}`));
     });
 
@@ -520,15 +527,19 @@ export async function startLettaAppServer(options = {}) {
     });
 
     serverProcess.on('exit', (code, signal) => {
+      clearTimeout(timeout);
       console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) exited: code=${code}, signal=${signal}`);
-      if (code !== 0 || signal) {
+      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
+      if (code !== 0 || signal || !serverUrl) {
         reject(new Error(`App-server exited unexpectedly: code ${code}, signal ${signal}. Stderr: ${stderrOutput.join('')}`));
       }
     });
 
     // Wait for startup completion with timeout
     const timeout = setTimeout(() => {
-      reject(new Error('App-server startup timed out'));
+      try { serverProcess.kill('SIGTERM'); } catch {}
+      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
+      reject(new Error('App-server startup timed out; spawned process was asked to stop'));
     }, 30000);
 
     const checkStartup = () => {
