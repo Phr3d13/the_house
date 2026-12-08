@@ -36,7 +36,7 @@ test('HouseServer initializes through an injected runtime adapter without spawni
   assert.equal(initializeCalls, 1);
   assert.equal(server.runtime, adapter);
   assert.equal(server.api.runtime, adapter);
-  assert.equal(server.residentManager.runtime, adapter);
+  assert.equal(server.residentManager, undefined);
 
   await server.initialize();
   assert.equal(factoryCalls, 1);
