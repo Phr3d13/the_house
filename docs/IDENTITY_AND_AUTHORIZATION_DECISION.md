@@ -1,0 +1,66 @@
+# House Identity and Authorization Decision
+
+Status: Accepted as the design direction for the resident-agency foundation
+Date: 2026-12-08
+
+## Context
+
+The current HTTP server routes requests directly to House API methods. The server advertises an `X-API-Key` CORS header, but the request path does not validate that header or construct an authenticated principal. Resident IDs in URL paths and request bodies are therefore selectors, not proof of caller identity.
+
+The risk is broader than shared conversations: resident CRUD, settings, goals, tasks, projects, checkpoints, agency cycles, tools, actions, and conversation endpoints are all reachable through the same unauthenticated HTTP boundary. Adding checks only to newly introduced routes would leave the trust model inconsistent.
+
+## Decision
+
+House will own authentication and authorization. No external identity provider is required for the initial local-first deployment.
+
+The server will distinguish three principal classes:
+
+1. **Owner principal** — a human administrator authenticated by a House-managed credential. This principal may administer the House and perform explicitly owner-only actions.
+2. **Resident principal** — an internal, server-issued actor context bound to one canonical House resident ID. A resident principal is created only by trusted House runtime orchestration after resolving a resident from House storage. It is never created from a path parameter, JSON field, query parameter, or caller-supplied header.
+3. **Unauthenticated principal** — requests that have not established either identity. These receive no access to protected House APIs.
+
+The authenticated principal is passed as request context to authorization policy. Route parameters continue to identify target resources, but never establish the actor.
+
+## Authorization rules
+
+- Owner authority and resident identity are separate. A resident cannot become the owner by claiming an owner ID.
+- A resident may act only within its own resident-scoped permissions and explicitly granted shared-resource memberships.
+- Shared conversation membership answers whether a resident is a member of a resource; it does not authenticate the HTTP caller.
+- Only the authenticated owner may perform owner administration, including owner-controlled archival and approval operations.
+- Resident-to-resident operations must carry a trusted resident actor context and validate membership/relationship policy before reading or writing.
+- Internal runtime/tool calls use a server-created resident principal. Tool arguments cannot override the actor or widen resource scope.
+- Denials should be explicit (401 for missing/invalid authentication, 403 for authenticated but unauthorized) and must not disclose private resource existence unnecessarily.
+
+## Credential handling
+
+- The initial owner credential is generated or configured locally and stored as a secret, never committed to the repository or stored in ordinary House settings.
+- Compare credentials using a timing-safe comparison. Do not log credentials, authorization headers, or derived secrets.
+- Do not place credentials in URLs.
+- Browser clients must not receive a permanent owner secret embedded in JavaScript. A browser session mechanism must protect against CSRF and use secure cookie settings when served over HTTPS.
+- CORS is not an authentication mechanism. Wildcard CORS must not be treated as a security boundary.
+- Bind local-only deployments to loopback by default. Remote access requires explicit configuration and documented transport protection.
+
+## Implementation sequence
+
+1. Introduce a House-owned principal model and centralized authorization policy, with unit tests that do not open sockets or touch live runtime services.
+2. Add local owner authentication and session lifecycle, including credential initialization/rotation and safe failure behavior.
+3. Bind authenticated request context at the HTTP boundary and apply a route policy matrix to every protected route, not just agency routes.
+4. Add internal-only resident actor context for runtime/tool execution. Do not expose an endpoint that lets clients mint resident principals.
+5. Migrate the browser client to the owner session flow without embedding credentials in client assets.
+6. Add integration tests using temporary databases, isolated data directories, random ports, and mocked runtime adapters. Cover unauthenticated access, forged resident IDs, owner-only actions, cross-resident access, member/non-member access, expired/invalid sessions, and internal resident calls.
+7. Only after the route matrix and tests are complete should network exposure beyond loopback be considered.
+
+## Compatibility and safety
+
+- Preserve existing resident IDs, conversations, runtime mappings, and data. Authentication is additive; it must not rewrite resident identity.
+- Keep authentication and authorization contracts House-owned and independent of Letta.
+- Keep the existing default model unchanged.
+- Do not silently enable insecure compatibility mode. If a migration requires a temporary development bypass, it must be explicit, loopback-only, disabled by default, and impossible to activate accidentally in production.
+- Do not claim the service is secure for untrusted networks until all protected routes are covered and the tests pass.
+
+## Explicit non-goals
+
+- No public signup, cloud identity provider, phone-number verification, or subscription dependency.
+- No resident-controlled owner credentials.
+- No arbitrary client assertion of resident identity.
+- No broad rewrite of the server framework as part of the first authentication slice.
