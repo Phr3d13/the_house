@@ -24,6 +24,27 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+async function abortSessionWithin(session, timeoutMs = 5000) {
+  if (typeof session?.abort !== 'function') return true;
+  let timer;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => session.abort()),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`SDK abort did not settle within ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+    return true;
+  } catch (error) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Letta Runtime Integration
  * Manages Letta agent lifecycle for House residents with safe process management
@@ -430,23 +451,8 @@ export class LettaRuntime {
 
     // Deactivation must stop any in-flight turn as well as prevent queued
     // turns from starting. The House record and runtime agent remain intact.
-    if (activeTurn) {
-      let abortTimer;
-      try {
-        await Promise.race([
-          Promise.resolve().then(() => activeTurn.abort()),
-          new Promise((_, reject) => {
-            abortTimer = setTimeout(
-              () => reject(new Error('SDK abort did not settle within 5000ms')),
-              5000,
-            );
-          }),
-        ]);
-      } catch (error) {
-        console.warn(`[House runtime] Could not confirm abort for resident ${residentId} turn:`, error.message);
-      } finally {
-        clearTimeout(abortTimer);
-      }
+    if (activeTurn && !(await abortSessionWithin(activeTurn))) {
+      console.warn(`[House runtime] Could not confirm abort for resident ${residentId} turn within 5000ms`);
     }
 
     if (sessionData) {
@@ -513,9 +519,10 @@ export class LettaRuntime {
     // abort any remaining SDK sessions before closing the shared client.
     await new Promise(resolve => setTimeout(resolve, 500));
     const activeTurns = Array.from(this.activeTurnSessions.values());
-    await Promise.allSettled(activeTurns.map(async session => {
-      if (typeof session.abort === 'function') await session.abort();
-    }));
+    const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
+    if (abortResults.some(result => !result)) {
+      console.warn('[House runtime] One or more resident turns did not confirm abort before shutdown timeout');
+    }
     this.activeTurnSessions.clear();
 
     // Clear active mappings (they'll be restored from House-owned runtime_info).
