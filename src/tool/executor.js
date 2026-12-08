@@ -6,6 +6,32 @@
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 
+const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
+const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
+
+function optionalText(args, field, maxLength = 10000) {
+  const value = args[field];
+  if (value !== undefined && (typeof value !== 'string' || value.length > maxLength)) {
+    throw new Error(`${field} must be a string no longer than ${maxLength} characters`);
+  }
+}
+
+function validatePriority(args) {
+  if (args.priority !== undefined &&
+      (!Number.isInteger(args.priority) || args.priority < 1 || args.priority > 5)) {
+    throw new Error('Priority must be an integer from 1 to 5');
+  }
+}
+
+function validateStringArray(args, field) {
+  const value = args[field];
+  if (value !== undefined &&
+      (!Array.isArray(value) || value.length > 100 ||
+       value.some(item => typeof item !== 'string' || item.length > 2000))) {
+    throw new Error(`${field} must be an array of at most 100 strings (2000 characters each)`);
+  }
+}
+
 /**
  * Built-in tools that are always available
  */
@@ -272,7 +298,10 @@ export class ToolExecutor {
       if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
       } else if (capability === 'house_create_goal') {
-        if (typeof args.title !== 'string' || !args.title.trim()) throw new Error('Goal title is required');
+        if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 500) throw new Error('Goal title is required and must be at most 500 characters');
+        optionalText(args, 'description');
+        optionalText(args, 'rationale');
+        validatePriority(args);
         data = this.storage.createGoal({
           resident_id: residentId, title: args.title.trim(),
           description: args.description || '', rationale: args.rationale || null,
@@ -283,7 +312,11 @@ export class ToolExecutor {
           status: args.status, goal_id: args.goal_id, limit: 50,
         });
       } else if (capability === 'house_create_task') {
-        if (typeof args.title !== 'string' || !args.title.trim()) throw new Error('Task title is required');
+        if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 500) throw new Error('Task title is required and must be at most 500 characters');
+        optionalText(args, 'description');
+        optionalText(args, 'next_action', 2000);
+        validatePriority(args);
+        if (args.goal_id !== undefined && typeof args.goal_id !== 'string') throw new Error('Goal ID must be a string');
         if (args.goal_id) {
           const goal = this.storage.getGoal(args.goal_id);
           if (!goal || goal.resident_id !== residentId) throw new Error('Goal not found for this resident');
@@ -299,6 +332,10 @@ export class ToolExecutor {
         const existing = this.storage.getTask(args.task_id);
         if (!existing || existing.resident_id !== residentId) throw new Error('Task not found for this resident');
         const updates = {};
+        if (args.status !== undefined && !TASK_STATUSES.has(args.status)) throw new Error('Task status is invalid');
+        optionalText(args, 'next_action', 2000);
+        optionalText(args, 'description');
+        validatePriority(args);
         for (const key of ['status', 'next_action', 'priority', 'description']) {
           if (args[key] !== undefined) updates[key] = args[key];
         }
@@ -306,7 +343,12 @@ export class ToolExecutor {
       } else if (capability === 'house_list_checkpoints') {
         data = this.storage.listWorkCheckpoints(residentId, { status: args.status, limit: 50 });
       } else if (capability === 'house_create_checkpoint') {
-        if (typeof args.intent !== 'string' || !args.intent.trim()) throw new Error('Checkpoint intent is required');
+        if (typeof args.intent !== 'string' || !args.intent.trim() || args.intent.length > 2000) throw new Error('Checkpoint intent is required and must be at most 2000 characters');
+        optionalText(args, 'next_action', 2000);
+        for (const field of ['goal_id', 'task_id', 'conversation_id']) {
+          if (args[field] !== undefined && typeof args[field] !== 'string') throw new Error(`${field} must be a string`);
+        }
+        for (const field of ['completed_steps', 'findings', 'unresolved_questions']) validateStringArray(args, field);
         for (const [field, getter, label] of [
           ['goal_id', id => this.storage.getGoal(id), 'Goal'],
           ['task_id', id => this.storage.getTask(id), 'Task'],
@@ -325,6 +367,12 @@ export class ToolExecutor {
         const existing = this.storage.getWorkCheckpoint(args.checkpoint_id);
         if (!existing || existing.resident_id !== residentId) throw new Error('Checkpoint not found for this resident');
         const updates = {};
+        if (args.intent !== undefined && (typeof args.intent !== 'string' || !args.intent.trim() || args.intent.length > 2000)) {
+          throw new Error('Checkpoint intent must be a non-empty string no longer than 2000 characters');
+        }
+        optionalText(args, 'next_action', 2000);
+        for (const field of ['completed_steps', 'findings', 'unresolved_questions']) validateStringArray(args, field);
+        if (args.status !== undefined && !CHECKPOINT_STATUSES.has(args.status)) throw new Error('Checkpoint status is invalid');
         for (const key of ['intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status']) {
           if (args[key] !== undefined) updates[key] = args[key];
         }
