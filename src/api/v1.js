@@ -294,14 +294,6 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     }
-    const priorStopFailure = this.runtimeStopFailures.get(id);
-    if (priorStopFailure) {
-      return ApiResponseSchema.parse({
-        success: false,
-        error: `Resident runtime has not been stopped safely: ${priorStopFailure.message}`,
-        timestamp: new Date().toISOString(),
-      });
-    }
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
@@ -360,6 +352,14 @@ export class HouseAPI {
           timestamp: new Date().toISOString(),
         });
       }
+    }
+    const priorStopFailure = this.runtimeStopFailures.get(id);
+    if (priorStopFailure) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: `Resident runtime has not been stopped safely: ${priorStopFailure.message}`,
+        timestamp: new Date().toISOString(),
+      });
     }
     const existing = this.storage.getResident(id);
     if (!existing) {
