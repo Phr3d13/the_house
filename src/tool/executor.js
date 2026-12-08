@@ -243,10 +243,6 @@ export class ToolExecutor {
         parameters: definition.parameters,
         execute: async (toolCallId, args = {}, signal, onUpdate, context = {}) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
-          if (context?.agentId && context.agentId !== this.#agentIdForResident?.(residentId)) {
-            // The House conversation binding below is authoritative; SDK agent
-            // IDs are not House resident IDs and are not used for authorization.
-          }
           const result = await this.executeTool(`builtin-${key}`, args, residentId);
           return JSON.stringify({
             success: result.success,
