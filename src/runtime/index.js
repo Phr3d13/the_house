@@ -44,6 +44,7 @@ export class LettaRuntime {
     this.serverUrl = null;
     this.activeSessions = new Map(); // residentId -> House-owned runtime mapping
     this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
+    this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
@@ -261,6 +262,16 @@ export class LettaRuntime {
     this.turnQueues.set(residentId, tail);
     await previous;
 
+    // A resident may have been deactivated while this turn waited in the
+    // per-resident queue. Re-check the canonical House state before dispatch.
+    const currentSessionData = this.activeSessions.get(residentId);
+    const resident = this.storage?.getResident(residentId);
+    if (currentSessionData !== sessionData || (resident?.status && resident.status !== 'active')) {
+      release();
+      if (this.turnQueues.get(residentId) === tail) this.turnQueues.delete(residentId);
+      throw new Error('Resident is not active');
+    }
+
     let session;
     let timeoutHandle = null;
     let timedOut = false;
@@ -278,6 +289,7 @@ export class LettaRuntime {
         agencyCycle: options.agencyCycle === true,
       }) || [];
       session = this.client.resumeSession(conversationId, { tools });
+      this.activeTurnSessions.set(residentId, session);
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
 
       // A caller may impose a bounded turn duration (agency cycles do). Abort
@@ -369,6 +381,9 @@ export class LettaRuntime {
       } catch (closeError) {
         console.warn('[House runtime] Session close warning:', closeError.message);
       }
+      if (this.activeTurnSessions.get(residentId) === session) {
+        this.activeTurnSessions.delete(residentId);
+      }
       release();
       if (this.turnQueues.get(residentId) === tail) {
         this.turnQueues.delete(residentId);
@@ -411,16 +426,21 @@ export class LettaRuntime {
     }
 
     const sessionData = this.activeSessions.get(residentId);
-    
-    if (sessionData) {
-      // Note: Agent deletion via WebSocket is not directly supported
-      // We'll just remove the session mapping - actual deletion requires
-      // REST API or manual agent management via Letta CLI
-      
-      // Clean up session mapping
-      this.activeSessions.delete(residentId);
+    const activeTurn = this.activeTurnSessions.get(residentId);
 
-      console.log(`Deleted resident ${residentId} (session removed)`);
+    // Deactivation must stop any in-flight turn as well as prevent queued
+    // turns from starting. The House record and runtime agent remain intact.
+    if (activeTurn) {
+      try {
+        await activeTurn.abort();
+      } catch (error) {
+        console.warn(`[House runtime] Could not abort resident ${residentId} turn:`, error.message);
+      }
+    }
+
+    if (sessionData) {
+      this.activeSessions.delete(residentId);
+      console.log(`Removed runtime session mapping for resident ${residentId}`);
     }
   }
 
