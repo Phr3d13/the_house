@@ -20,6 +20,7 @@ test('a live House process exclusively owns its database until close', async (t)
   await first.initialize();
   const lease = first.getInstanceLease();
   assert.equal(lease.hostname, hostname());
+  assert.ok(lease.machine_id);
   assert.equal(lease.pid, process.pid);
   assert.ok(lease.owner_id);
 
@@ -63,15 +64,15 @@ test('a database recorded as owned by another host fails closed', async (t) => {
   const first = await createStorage(t);
   await first.initialize();
   first.getDatabase().prepare(
-    "UPDATE house_instance_lease SET hostname = 'another-host' WHERE id = 'primary'"
+    "UPDATE house_instance_lease SET machine_id = 'different-machine-identity' WHERE id = 'primary'"
   ).run();
 
   const second = new DatabaseStorage(first.databasePath);
-  await assert.rejects(second.initialize(), /remote process death cannot be verified/);
+  await assert.rejects(second.initialize(), /different machine/);
   assert.equal(second.db, null);
 
   first.getDatabase().prepare(
-    "UPDATE house_instance_lease SET hostname = :hostname WHERE id = 'primary'"
-  ).run({ ':hostname': hostname() });
+    "UPDATE house_instance_lease SET machine_id = :machine_id WHERE id = 'primary'"
+  ).run({ ':machine_id': first.getInstanceLease().machine_id });
   await first.close();
 });
