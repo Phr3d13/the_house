@@ -71,7 +71,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 - test/database-instance-lease.test.js covers live-process exclusion, dead-process reclaim, owner-token-safe release, different-machine refusal, and startup turn recovery after the prior owner closes.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter, rejects an invalid adapter, and confirms a failed runtime startup stops the partial runtime and releases the database lease.
 - Resident-bound built-in tool invocations now re-check active House resident status at execution time, preventing a previously created tool handle or scheduled call from continuing after deactivation.
-- The new lease, process-isolation, route, action-safety, and agency-cycle tests are included in the default npm test and npm run test:watch commands.
+- The lease, process-isolation, runtime cancellation/lifecycle, adapter contract, route, action-safety, tool-bridge, and agency-cycle tests are included in the default npm test and npm run test:watch commands.
 
 These changes are on the resident-autonomy-readiness branch. They have **not** been merged to main, and the test suite has **not** been executed in the user's local environment or a CI runner as part of this assessment.
 
