@@ -375,8 +375,12 @@ export class LettaRuntime {
       if (timeoutMs > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
-          void Promise.resolve().then(() => session.abort()).catch(error => {
-            console.warn('[House runtime] Session timeout abort warning:', error.message);
+          void abortSessionWithin(session, 5000).then(aborted => {
+            if (!aborted) {
+              console.warn(
+                `[House runtime] Timed-out turn ${turnId} did not receive backend cancellation confirmation`
+              );
+            }
           });
         }, timeoutMs);
       }
