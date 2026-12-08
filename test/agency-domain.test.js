@@ -417,7 +417,8 @@ test('resident lifecycle status can only change through explicit activation oper
     status: 'active',
     status_reason: null,
   });
-  assert.equal(attemptedPatch.success, true);
+  assert.equal(attemptedPatch.success, false);
+  assert.match(attemptedPatch.error, /lifecycle state must be changed through/);
   assert.equal(storage.getResident('resident-lifecycle-state').status, 'deactivated');
 
   const activated = api.activateResident('resident-lifecycle-state');
