@@ -11,3 +11,12 @@ export function isSameHouseOrigin(origin, host, secureTransport = false) {
     return false;
   }
 }
+
+/**
+ * Non-browser clients may omit Origin. When a browser supplies it, require an
+ * exact same-origin match before accepting credential exchange or mutations.
+ */
+export function isAllowedRequestOrigin(origin, host, secureTransport = false) {
+  if (origin === undefined || origin === null || origin === '') return true;
+  return isSameHouseOrigin(origin, host, secureTransport);
+}
