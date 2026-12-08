@@ -24,6 +24,35 @@ export class HouseAPI {
     this.runtime = options.runtime || null;
   }
 
+  async #ensureResidentRuntime(resident, runtime) {
+    if (!runtime) throw new Error('Runtime not attached');
+    if (runtime.activeSessions?.has(resident.id)) {
+      return runtime.activeSessions.get(resident.id);
+    }
+
+    let runtimeResult;
+    if (resident.runtime_info?.agentId && typeof runtime.resumeResident === 'function') {
+      runtimeResult = await runtime.resumeResident(resident.id, resident.runtime_info.agentId);
+    } else {
+      runtimeResult = await runtime.createResident(resident);
+    }
+
+    if (!runtimeResult?.agentId || !runtimeResult?.conversationId) {
+      throw new Error('Runtime did not return a valid resident session mapping');
+    }
+
+    this.storage.updateResident(resident.id, {
+      runtime_info: {
+        ...(resident.runtime_info || {}),
+        agentId: runtimeResult.agentId,
+        runtimeId: runtimeResult.runtimeId || runtime.runtimeId,
+        conversationId: runtimeResult.conversationId,
+        startedAt: new Date().toISOString(),
+      },
+    });
+    return runtimeResult;
+  }
+
   getHouseSettings() { return { success: true, data: this.storage.getHouseSettings(), timestamp: new Date().toISOString() }; }
   updateHouseSettings(body = {}) {
     if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
@@ -412,18 +441,7 @@ export class HouseAPI {
     if (!this.runtime?.isInitialized) return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
 
     try {
-      if (!this.runtime.activeSessions?.has(residentId)) {
-        const runtimeResult = await this.runtime.createResident(resident);
-        this.storage.updateResident(residentId, {
-          runtime_info: {
-            ...(resident.runtime_info || {}),
-            agentId: runtimeResult.agentId,
-            runtimeId: runtimeResult.runtimeId || this.runtime.runtimeId,
-            conversationId: runtimeResult.conversationId,
-            startedAt: new Date().toISOString(),
-          },
-        });
-      }
+      await this.#ensureResidentRuntime(resident, this.runtime);
 
       const conversations = this.storage.listConversations(residentId);
       const conversation = conversations[0] || this.storage.createConversation({
@@ -1101,9 +1119,7 @@ export class HouseAPI {
     try {
       // Re-establish the runtime mapping when needed. Resident identity and
       // conversation history remain House-owned across runtime reconnects.
-      if (!this.runtime.activeSessions?.has(residentId)) {
-        await this.runtime.createResident(resident);
-      }
+      await this.#ensureResidentRuntime(resident, this.runtime);
 
       const runtimeReply = await this.runtime.generateResponse(
         residentId,
@@ -1752,28 +1768,7 @@ export class HouseAPI {
     // have no Letta agent/session yet; without this, the queue only times out.
     const server = this.storage.getServerInstance();
     if (server?.runtime) {
-      const hasActiveSession = server.runtime.activeSessions?.has(resident_id);
-      if (!hasActiveSession) {
-        try {
-          const runtimeResult = await server.runtime.createResident(resident);
-          this.storage.updateResident(resident_id, {
-            runtime_info: {
-              ...(resident.runtime_info || {}),
-              agentId: runtimeResult.agentId,
-              runtimeId: runtimeResult.runtimeId || server.runtime.runtimeId,
-              conversationId: runtimeResult.conversationId,
-              startedAt: new Date().toISOString(),
-            },
-          });
-        } catch (runtimeError) {
-          console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
-          return ApiResponseSchema.parse({
-            success: false,
-            error: `Resident runtime could not be started: ${runtimeError.message}`,
-            timestamp: new Date().toISOString(),
-          });
-        }
-      }
+      await this.#ensureResidentRuntime(resident, server.runtime);
     }
 
     // Store the user's message in conversation_messages
@@ -1926,27 +1921,15 @@ export class HouseAPI {
       });
     }
 
-    const hasActiveSession = server.runtime.activeSessions?.has(resident_id);
-    if (!hasActiveSession) {
-      try {
-        const runtimeResult = await server.runtime.createResident(resident);
-        this.storage.updateResident(resident_id, {
-          runtime_info: {
-            ...(resident.runtime_info || {}),
-            agentId: runtimeResult.agentId,
-            runtimeId: runtimeResult.runtimeId || server.runtime.runtimeId,
-            conversationId: runtimeResult.conversationId,
-            startedAt: new Date().toISOString(),
-          },
-        });
-      } catch (runtimeError) {
-        console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
-        return ApiResponseSchema.parse({
-          success: false,
-          error: `Resident runtime could not be started: ${runtimeError.message}`,
-          timestamp: new Date().toISOString(),
-        });
-      }
+    try {
+      await this.#ensureResidentRuntime(resident, server.runtime);
+    } catch (runtimeError) {
+      console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
+      return ApiResponseSchema.parse({
+        success: false,
+        error: `Resident runtime could not be started: ${runtimeError.message}`,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     // Store the user's message in conversation_messages only after the runtime
