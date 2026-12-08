@@ -35,7 +35,7 @@ export class HouseServer {
    * @param {string} options.runtime.model - Model to use for Letta agents
    */
   constructor(options = {}) {
-    this.port = options.port || 8000;
+    this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
@@ -415,89 +415,77 @@ export class HouseServer {
       this.signalHandlers = null;
     }
 
-    // Prevent concurrent shutdown attempts - use atomic compare-and-swap
     if (this.shuttingDown) {
       console.log('Shutdown already in progress');
       return;
     }
-
-    if (!this.isRunning) {
-      console.log('Server is not running');
+    if (!this.isRunning && !this.isInitialized && !this.storage.db) {
+      console.log('Server has no active resources to stop');
       return;
     }
 
     this.shuttingDown = true;
-
-    try {
-      console.log('=== House Core Shutdown Protocol ===');
-      console.log('Phase 0: Stopping runtime integration...');
-      
-      // Phase 0: Stop runtime integration first
-      if (this.runtime) {
-        await this.runtime.stop();
-        console.log('Phase 0 complete: Runtime integration stopped');
-      }
-      
-      console.log('Phase 0.5: Stopping action scheduler...');
-      
-      // Phase 0.5: Stop action scheduler
-      if (this.actionScheduler) {
-        await this.actionScheduler.stop();
-        console.log('Phase 0.5 complete: Action scheduler stopped');
-      }
-      
-      console.log('Phase 1: Notifying residents...');
-      
-      // Phase 1: Mark all active residents as shutdown-ready
-      // This ensures we can detect which residents were actively working
-      const shutdownMark = this.storage.markAllShutdownReady();
-      console.log(`Phase 1 complete: Marked ${shutdownMark.marked} active resident(s) as shutdown-ready`);
-
-      // Phase 2: Stop accepting new connections
-      console.log('Phase 2: Stopping accepting new connections...');
-      if (this.server) {
-        await new Promise((resolve, reject) => {
-          this.server.close(() => {
-            resolve();
-          });
-        }).catch((error) => {
-          console.log(`Server close: ${error.message}`);
-        });
-      }
-
-      // Phase 3: Wait for active requests to complete (no deadline - safety first)
-      console.log('Phase 3: Waiting for active requests to complete...');
-      while (this.activeRequests > 0) {
-        console.log(`  Active requests: ${this.activeRequests}`);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      console.log('Phase 3 complete: No active requests remaining');
-
-      // Phase 4: Record shutdown state BEFORE closing storage
-      console.log('Phase 4: Recording shutdown state...');
-      this.storage.recordShutdownStep('storage_closed');
-      this.storage.recordShutdownStep('fully_shutdown');
-      console.log('Phase 4 complete: Shutdown state recorded');
-
-      // Phase 5: Sync and close storage (with full fsync)
-      console.log('Phase 5: Syncing and closing storage...');
-      await this.storage.close();
-      console.log('Phase 5 complete: Storage closed with full sync');
-
-    } catch (error) {
-      console.error('Shutdown error:', error);
-      // Even on error, try to close storage
+    const failures = [];
+    const attempt = async (phase, operation) => {
       try {
-        await this.storage.close();
-      } catch (e) {
-        console.error('Storage close error:', e);
+        await operation();
+      } catch (error) {
+        failures.push(new Error(`${phase}: ${error.message}`, { cause: error }));
+        console.error(`[House server] ${phase} failed during shutdown:`, error);
       }
-      throw error;
+    };
+
+    console.log('=== House Core Shutdown Protocol ===');
+
+    // Stop accepting new work before touching the runtime or storage.
+    if (this.server?.listening) {
+      await attempt('HTTP listener shutdown', () => new Promise((resolve, reject) => {
+        this.server.close((error) => error ? reject(error) : resolve());
+      }));
+      if (this.server?.listening) {
+        this.server.closeAllConnections?.();
+      }
+    }
+    this.server = null;
+
+    // Stop future scheduled triggers, then let already accepted HTTP requests
+    // finish while their runtime and database dependencies are still alive.
+    if (this.actionScheduler) {
+      await attempt('Action scheduler shutdown', () => this.actionScheduler.stop());
+    }
+    while (this.activeRequests > 0) {
+      console.log(`[House server] Waiting for ${this.activeRequests} active request(s) to finish...`);
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
 
+    // Only after accepted requests have drained may the runtime be stopped.
+    if (this.runtime && typeof this.runtime.stop === 'function') {
+      await attempt('Runtime shutdown', () => this.runtime.stop());
+    }
+
+    if (this.storage.db) {
+      await attempt('Resident shutdown marking', async () => {
+        const result = this.storage.markAllShutdownReady();
+        console.log(`[House server] Marked ${result.marked} active resident(s) as shutdown-ready`);
+      });
+      await attempt('Shutdown state recording', async () => {
+        this.storage.recordShutdownStep('storage_closed');
+        this.storage.recordShutdownStep('fully_shutdown');
+      });
+      await attempt('Storage close', () => this.storage.close());
+    }
+
+    this.api.runtime = null;
+    this.storage.setServerInstance(null);
+    if (!this.runtimeAdapterProvided) this.runtime = null;
+    this.isInitialized = false;
     this.isRunning = false;
     this.shuttingDown = false;
+
     console.log('=== Shutdown Complete ===');
+    if (failures.length > 0) {
+      throw new AggregateError(failures, 'House server shutdown completed with errors');
+    }
   }
 
   #ownerSessionFromRequest(req) {
