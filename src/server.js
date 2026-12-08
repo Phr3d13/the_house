@@ -124,6 +124,10 @@ export class HouseServer {
     const residents = this.storage.listResidents({ perPage: 1000 });
     
     for (const resident of residents.data || residents) {
+      // Deactivated residents retain their House records but must not have
+      // runtime sessions resumed automatically.
+      if (resident.status && resident.status !== 'active') continue;
+
       // Check if resident has runtime_info with agentId
       if (resident.runtime_info?.agentId) {
         try {
