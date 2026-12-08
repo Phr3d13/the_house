@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,7 +10,9 @@ import {
   ensureRuntimeDataDir,
   getHouseIdentity,
   getHouseRuntimeId,
+  getProcessStartTime,
   readProcessIdentityFile,
+  startLettaAppServer,
   stopLettaAppServer,
 } from '../src/runtime/processManager.js';
 
@@ -49,6 +52,49 @@ test('process identity and runtime paths remain isolated per House data director
   assert.equal(await readProcessIdentityFile(process.pid, join(root, 'missing-house')), null);
 });
 
+
+test('starting a runtime refuses to spawn beside an existing verified House-owned Letta server', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'house-orphan-runtime-'));
+  const dataDir = join(root, 'house-data');
+  await mkdir(dataDir);
+  const houseIdentity = await getHouseIdentity(dataDir);
+  const fakeLettaPath = join(root, 'letta.js');
+  await writeFile(fakeLettaPath, 'setInterval(() => {}, 1000);');
+
+  const child = spawn(process.execPath, [fakeLettaPath, 'server'], { stdio: 'ignore' });
+  await new Promise((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      await new Promise(resolve => child.once('exit', resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const startTime = await getProcessStartTime(child.pid);
+  assert.ok(startTime);
+  await createProcessIdentityFile(
+    child.pid,
+    'prior-runtime-session',
+    houseIdentity,
+    startTime,
+    dataDir,
+  );
+
+  await assert.rejects(
+    startLettaAppServer({
+      dataDir,
+      houseIdentity,
+      runtimeId: 'new-runtime-session',
+    }),
+    new RegExp(`Existing verified House-owned process.*PID ${child.pid}`),
+  );
+  assert.equal(child.exitCode, null, 'startup refusal must not terminate the existing process');
+  assert.equal(child.signalCode, null);
+});
 
 test('orphan cleanup refuses to run without an explicit House data directory', async () => {
   const result = await cleanupOrphanedProcesses();
