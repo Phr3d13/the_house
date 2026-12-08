@@ -502,6 +502,9 @@ export class ToolExecutor {
           if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
             return JSON.stringify({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
           }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return JSON.stringify({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
           if (mutatingCapabilities.has(name) && mutationCount >= maxMutations) {
             return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
           }
