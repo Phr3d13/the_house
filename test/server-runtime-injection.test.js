@@ -134,6 +134,15 @@ test('HouseServer shutdown closes storage and resets lifecycle state', async (t)
   assert.equal(server.server, null);
   assert.equal(server.storage.db, null);
   assert.equal(adapter.isInitialized, false);
+
+  // A stopped server instance can reacquire its own database lease and
+  // initialize the injected adapter again without retaining stale state.
+  await server.start();
+  assert.equal(server.isRunning, true);
+  assert.equal(adapter.isInitialized, true);
+  await server.stop();
+  assert.equal(server.storage.db, null);
+  assert.equal(adapter.isInitialized, false);
 });
 
 test('HouseServer still closes its listener and database when runtime shutdown fails', async (t) => {
