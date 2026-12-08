@@ -282,7 +282,7 @@ export class LettaRuntime {
       await session.send(message);
 
       // Poll for assistant response
-      const response = await this.#waitForAssistantResponse(session, sessionData, options.timeout || 30000);
+      const response = await this.#waitForAssistantResponse(session, sessionData, options.timeout || 120000);
       
       console.log(`[generateResponse] Received response: "${response.content.slice(0, 50)}..."`);
       return [response];
