@@ -10,6 +10,7 @@ import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
+import { isResidentCapability } from '../security/resident-capabilities.js';
 
 // Helper function to create UUIDs
 function createId() {
@@ -1139,6 +1140,39 @@ export class DatabaseStorage {
       WHERE status IN ('pending','running')
     `).run();
     return Number(result.changes);
+  }
+
+  // ==================== Resident Capability Controls ====================
+
+  listResidentCapabilityControls(residentId) {
+    return this.db.prepare(`
+      SELECT capability, enabled, datetime(updated_at) AS updated_at
+      FROM resident_capability_controls WHERE resident_id = :resident_id
+      ORDER BY capability
+    `).all({ ':resident_id': residentId }).map(row => ({ ...row, enabled: row.enabled === 1 }));
+  }
+
+  isResidentCapabilityEnabled(residentId, capability) {
+    if (!isResidentCapability(capability)) return false;
+    const row = this.db.prepare(`
+      SELECT enabled FROM resident_capability_controls
+      WHERE resident_id = :resident_id AND capability = :capability
+    `).get({ ':resident_id': residentId, ':capability': capability });
+    return row ? row.enabled === 1 : true;
+  }
+
+  setResidentCapabilityEnabled(residentId, capability, enabled) {
+    if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (typeof enabled !== 'boolean') throw new Error('Capability enabled must be a boolean');
+    this.db.prepare(`
+      INSERT INTO resident_capability_controls (resident_id, capability, enabled, updated_at)
+      VALUES (:resident_id, :capability, :enabled, CURRENT_TIMESTAMP)
+      ON CONFLICT(resident_id, capability) DO UPDATE SET
+        enabled = excluded.enabled, updated_at = CURRENT_TIMESTAMP
+    `).run({
+      ':resident_id': residentId, ':capability': capability, ':enabled': enabled ? 1 : 0,
+    });
+    return { resident_id: residentId, capability, enabled: this.isResidentCapabilityEnabled(residentId, capability) };
   }
 
   // ==================== House Agency Domain ====================
