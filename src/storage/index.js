@@ -824,6 +824,183 @@ export class DatabaseStorage {
     return true;
   }
 
+  // ==================== House Agency Domain ====================
+
+  createGoal(input) {
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_goals
+        (id, resident_id, title, description, status, priority, rationale, review_at)
+      VALUES (:id, :resident_id, :title, :description, :status, :priority, :rationale, :review_at)
+    `).run({
+      ':id': id,
+      ':resident_id': input.resident_id,
+      ':title': input.title,
+      ':description': input.description || '',
+      ':status': input.status || 'active',
+      ':priority': input.priority ?? 3,
+      ':rationale': input.rationale || null,
+      ':review_at': input.review_at || null,
+    });
+    return this.getGoal(id);
+  }
+
+  getGoal(id) {
+    return this.db.prepare('SELECT * FROM house_goals WHERE id = :id').get({ ':id': id }) || null;
+  }
+
+  listGoals(residentId, options = {}) {
+    const { status, limit = 100, offset = 0 } = options;
+    return this.db.prepare(`
+      SELECT * FROM house_goals
+      WHERE resident_id = :resident_id AND (:status IS NULL OR status = :status)
+      ORDER BY priority ASC, created_at DESC LIMIT :limit OFFSET :offset
+    `).all({ ':resident_id': residentId, ':status': status || null, ':limit': limit, ':offset': offset });
+  }
+
+  updateGoal(id, updates = {}) {
+    const existing = this.getGoal(id);
+    if (!existing) return null;
+    const allowed = ['title', 'description', 'status', 'priority', 'rationale', 'review_at'];
+    const fields = [];
+    const params = { ':id': id };
+    for (const key of allowed) {
+      if (updates[key] !== undefined) {
+        fields.push(`${key} = :${key}`);
+        params[`:${key}`] = updates[key];
+      }
+    }
+    if (fields.length) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      this.db.prepare(`UPDATE house_goals SET ${fields.join(', ')} WHERE id = :id`).run(params);
+    }
+    return this.getGoal(id);
+  }
+
+  createTask(input) {
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_tasks
+        (id, resident_id, goal_id, title, description, status, priority, due_at, next_action, provenance)
+      VALUES (:id, :resident_id, :goal_id, :title, :description, :status, :priority, :due_at, :next_action, :provenance)
+    `).run({
+      ':id': id,
+      ':resident_id': input.resident_id,
+      ':goal_id': input.goal_id || null,
+      ':title': input.title,
+      ':description': input.description || '',
+      ':status': input.status || 'pending',
+      ':priority': input.priority ?? 3,
+      ':due_at': input.due_at || null,
+      ':next_action': input.next_action || null,
+      ':provenance': JSON.stringify(input.provenance || {}),
+    });
+    return this.getTask(id);
+  }
+
+  getTask(id) {
+    const row = this.db.prepare('SELECT * FROM house_tasks WHERE id = :id').get({ ':id': id });
+    return row ? { ...row, provenance: JSON.parse(row.provenance) } : null;
+  }
+
+  listTasks(residentId, options = {}) {
+    const { goal_id, status, limit = 100, offset = 0 } = options;
+    return this.db.prepare(`
+      SELECT * FROM house_tasks
+      WHERE resident_id = :resident_id
+        AND (:goal_id IS NULL OR goal_id = :goal_id)
+        AND (:status IS NULL OR status = :status)
+      ORDER BY priority ASC, created_at DESC LIMIT :limit OFFSET :offset
+    `).all({
+      ':resident_id': residentId, ':goal_id': goal_id || null,
+      ':status': status || null, ':limit': limit, ':offset': offset,
+    }).map(row => ({ ...row, provenance: JSON.parse(row.provenance) }));
+  }
+
+  updateTask(id, updates = {}) {
+    const existing = this.getTask(id);
+    if (!existing) return null;
+    const allowed = ['goal_id', 'title', 'description', 'status', 'priority', 'due_at', 'next_action', 'provenance'];
+    const fields = [];
+    const params = { ':id': id };
+    for (const key of allowed) {
+      if (updates[key] !== undefined) {
+        fields.push(`${key} = :${key}`);
+        params[`:${key}`] = key === 'provenance' ? JSON.stringify(updates[key] || {}) : updates[key];
+      }
+    }
+    if (fields.length) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      this.db.prepare(`UPDATE house_tasks SET ${fields.join(', ')} WHERE id = :id`).run(params);
+    }
+    return this.getTask(id);
+  }
+
+  createProject(input) {
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_projects (id, owner_resident_id, title, description, status, shared_context)
+      VALUES (:id, :owner, :title, :description, :status, :context)
+    `).run({
+      ':id': id, ':owner': input.owner_resident_id, ':title': input.title,
+      ':description': input.description || '', ':status': input.status || 'active',
+      ':context': JSON.stringify(input.shared_context || {}),
+    });
+    this.db.prepare(`
+      INSERT INTO house_project_members (project_id, resident_id, role)
+      VALUES (:project_id, :resident_id, 'owner')
+    `).run({ ':project_id': id, ':resident_id': input.owner_resident_id });
+    return this.getProject(id);
+  }
+
+  getProject(id) {
+    const row = this.db.prepare('SELECT * FROM house_projects WHERE id = :id').get({ ':id': id });
+    if (!row) return null;
+    return {
+      ...row,
+      shared_context: JSON.parse(row.shared_context),
+      members: this.db.prepare('SELECT resident_id, role, joined_at FROM house_project_members WHERE project_id = :id')
+        .all({ ':id': id }),
+    };
+  }
+
+  listProjects(residentId) {
+    return this.db.prepare(`
+      SELECT p.* FROM house_projects p
+      JOIN house_project_members m ON m.project_id = p.id
+      WHERE m.resident_id = :resident_id ORDER BY p.created_at DESC
+    `).all({ ':resident_id': residentId }).map(row => this.getProject(row.id));
+  }
+
+  addAgencyActivity(input) {
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_agency_activity
+        (id, resident_id, goal_id, task_id, activity_type, status, summary, details)
+      VALUES (:id, :resident_id, :goal_id, :task_id, :type, :status, :summary, :details)
+    `).run({
+      ':id': id, ':resident_id': input.resident_id, ':goal_id': input.goal_id || null,
+      ':task_id': input.task_id || null, ':type': input.activity_type,
+      ':status': input.status || 'recorded', ':summary': input.summary,
+      ':details': JSON.stringify(input.details || {}),
+    });
+    return this.getAgencyActivity(id);
+  }
+
+  getAgencyActivity(id) {
+    const row = this.db.prepare('SELECT * FROM house_agency_activity WHERE id = :id').get({ ':id': id });
+    return row ? { ...row, details: JSON.parse(row.details) } : null;
+  }
+
+  listAgencyActivity(residentId, options = {}) {
+    const { limit = 100, offset = 0 } = options;
+    return this.db.prepare(`
+      SELECT * FROM house_agency_activity WHERE resident_id = :resident_id
+      ORDER BY created_at DESC LIMIT :limit OFFSET :offset
+    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset })
+      .map(row => ({ ...row, details: JSON.parse(row.details) }));
+  }
+
   // ==================== Shutdown State Management ====================
 
   /**
