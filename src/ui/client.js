@@ -223,8 +223,7 @@ async function sendMessage() {
     const text = messageInput.value.trim();
     if (!text || !selectedResidentId) return;
 
-    // Optimistically render user message
-    const userMessage = {
+    const optimisticMessage = {
         id: crypto.randomUUID(),
         role: "user",
         content: text,
@@ -232,56 +231,63 @@ async function sendMessage() {
         conversation_id: activeConversationId,
         created_at: new Date().toISOString()
     };
-    renderMessage(userMessage);
+    renderMessage(optimisticMessage);
+    const optimisticElement = chatContainer.lastElementChild;
 
-    // Clear input
     messageInput.value = "";
     messageInput.style.height = "auto";
     sendBtn.disabled = true;
 
     try {
-        // Create conversation if needed
         if (!activeConversationId) {
             const convResponse = await fetch(`${API_BASE_URL}/conversations`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
+                body: JSON.stringify({
                     resident_id: selectedResidentId,
-                    title: text.substring(0, 50) 
+                    title: text.substring(0, 50)
                 })
             });
-            if (!convResponse.ok) throw new Error(`Failed to create conversation: ${convResponse.status}`);
-            const result = await convResponse.json();
-            // API returns {success: true, data: {...}}
-            const conversation = result.data || result;
-            activeConversationId = conversation.id;
+            const convResult = await convResponse.json();
+            if (!convResponse.ok || !convResult.success) {
+                throw new Error(convResult.error || `Failed to create conversation: ${convResponse.status}`);
+            }
+            activeConversationId = convResult.data.id;
         }
 
-        // Send message
         const response = await fetch(`${API_BASE_URL}/conversations/${activeConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ role: "user", content: text })
         });
+        const result = await response.json();
 
-        if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.detail || `Failed to send message: ${response.status}`);
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || `House could not accept the message: ${response.status}`);
         }
 
-        const message = await response.json();
-        renderMessage(message);
+        const turn = result.data || {};
+        // Replace the optimistic row with the House's canonical persisted row.
+        optimisticElement?.remove();
+        if (turn.user_message) renderMessage(turn.user_message);
+        if (turn.assistant_message) renderMessage(turn.assistant_message);
 
-        // Update conversation title if this is the first message
+        if (turn.status === "failed") {
+            showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || "Unknown runtime error"}`);
+        } else if (turn.status === "stored") {
+            showSystemMessage(turn.error || "Your message is saved in The House. The resident runtime is not currently available.");
+        } else if (!turn.assistant_message) {
+            showSystemMessage("Your message is saved. The resident has not returned a reply yet.");
+        }
+
         if (conversations.length === 0) {
             await loadConversations(selectedResidentId);
         }
-
     } catch (error) {
         console.error("Error sending message:", error);
-        showSystemMessage(`Error: ${error.message}`);
-        // Remove the optimistic user message on error
-        chatContainer.lastElementChild.remove();
+        // Keep the optimistic row visible: a network failure can happen after
+        // the server has persisted or executed the turn. Reload before retrying.
+        showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
         sendBtn.disabled = false;
         messageInput.focus();
