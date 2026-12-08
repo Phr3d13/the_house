@@ -244,13 +244,26 @@ export class HouseAPI {
    * @param {string} id - Resident ID
    * @returns {Object} Success or error
    */
-  deleteResident(id) {
-    const deleted = this.storage.deleteResident(id);
-
-    if (!deleted) {
+  async deleteResident(id) {
+    const existing = this.storage.getResident(id);
+    if (!existing) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Mark inactive before awaiting runtime cleanup so no new turn can begin.
+    this.storage.deactivateResident(id, 'Resident deleted by House owner');
+    if (this.runtime?.activeSessions?.has(id)) {
+      await this.runtime.deleteResident(id);
+    }
+    const deleted = this.storage.deleteResident(id);
+    if (!deleted) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident could not be deleted',
         timestamp: new Date().toISOString(),
       });
     }
