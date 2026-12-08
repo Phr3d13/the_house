@@ -109,3 +109,30 @@ test('shared conversation creation rejects unknown members before creating a rec
   assert.equal(api.listSharedConversations('resident-a').data.length, 0);
   assert.equal(api.listSharedConversations('resident-b').data.length, 0);
 });
+
+test('only the shared conversation owner can archive it, and archived conversations reject new messages', async (t) => {
+  const { api, storage } = await createFixture(t);
+  const created = api.createSharedConversation('resident-a', {
+    title: 'Release planning',
+    member_resident_ids: ['resident-b'],
+  });
+  assert.equal(created.success, true);
+  const conversationId = created.data.id;
+
+  const denied = api.archiveSharedConversation('resident-b', conversationId);
+  assert.equal(denied.success, false);
+  assert.equal(storage.getSharedConversation(conversationId).status, 'active');
+
+  const archived = api.archiveSharedConversation('resident-a', conversationId);
+  assert.equal(archived.success, true);
+  assert.equal(archived.data.status, 'archived');
+
+  const post = api.addSharedMessage('resident-b', conversationId, {
+    content: 'This must be rejected after archival.',
+  });
+  assert.equal(post.success, false);
+  assert.equal(storage.listSharedMessages(conversationId, 'resident-b').length, 0);
+
+  const repeat = api.archiveSharedConversation('resident-a', conversationId);
+  assert.equal(repeat.success, false);
+});
