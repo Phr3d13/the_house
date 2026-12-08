@@ -87,7 +87,7 @@ export class HouseAPI {
 
       return ApiResponseSchema.parse({
         success: true,
-        data: created,
+        data: this.storage.getResident(created.id),
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
