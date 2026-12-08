@@ -761,7 +761,7 @@ export class HouseServer {
         // Check for deactivate endpoint first (must be before ID extraction)
         if (path.endsWith('/deactivate') && method === 'POST') {
           const id = path.substring(10, path.length - 11); // Extract ID, excluding '/deactivate'
-          return { statusCode: 200, body: this.api.deactivateResident(id, body) };
+          return { statusCode: 200, body: await this.api.deactivateResident(id, body) };
         }
 
         const id = path.substring(10); // Extract ID (length of 'residents/')
