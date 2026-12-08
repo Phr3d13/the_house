@@ -91,7 +91,7 @@ All records must have House-owned IDs, timestamps, ownership checks, and audit m
 - Added owner-controlled archival for shared conversations. Only the creator can archive; archived conversations remain readable to existing members but reject new messages. This is a lifecycle boundary, not a membership-revocation mechanism.
 - Added regression coverage for owner-only archival, non-owner denial, rejection of post-archive messages, and repeat-archive behavior.
 
-**Important security boundary:** these checks enforce House domain membership, but the current HTTP server does not yet authenticate callers. The resident ID in a route identifies the requested House actor; it is not proof of identity. Do not expose these endpoints to untrusted networks or treat them as authenticated resident identity until a House-owned authentication/authorization layer binds requests to verified principals. This is an explicit remaining security requirement, not a solved problem.
+**Important security boundary:** the HTTP server now requires a House owner credential for every `/api/` route and binds an owner principal at the HTTP boundary. Browser login/logout and cookie-authenticated mutations reject supplied cross-origin requests. The resident ID in a route still identifies a requested House actor; it is not proof of resident identity. The public HTTP API is owner-only for now; resident principals are minted only by trusted internal runtime orchestration, and resident-specific HTTP authentication/authorization remains unimplemented. Do not expose this service to untrusted networks until transport protection, route-level policy, and integration verification are complete.
 
 ## Delivery approach
 Implement in small, reviewable changes on the resident-agency-foundation branch. Do not merge incomplete work to main. Report each gate as implemented, tested, or awaiting local verification; never conflate those states.
@@ -109,3 +109,13 @@ The first implementation slice is now on `resident-agency-foundation`:
 - Added isolated tests and a CI workflow for syntax checks plus the agency/tool/runtime test slice.
 
 These changes are implementation in progress, not yet verified. CI runs have been observed, but the GitHub Actions job terminates before exposing any executed steps or logs (`steps: null`, `logs_url: null`), so neither a code failure nor a passing test result can be established. Local Ollama/Letta behavior remains unverified until the owner runs the eventual smoke test.
+
+
+### Current security implementation and verification
+
+- Added House-owned principal branding and centralized owner/resident/service authorization policy.
+- Added owner API-key enforcement, eight-hour process-local browser sessions, HttpOnly/SameSite cookies, loopback default binding, request-body limits, and origin checks for login, logout, and cookie-authenticated mutations.
+- The current HTTP surface authenticates the owner only. Resident HTTP authentication and route-specific resident principal binding remain future work; resident principals are used only by trusted internal runtime capability orchestration.
+- Resident tool capabilities now validate their trusted resident principal, resource ownership, bounded input shapes, and agency-cycle mutation limits before writing.
+- Runtime timeout handling now preserves the House timeout error even when the SDK rejects its in-flight operation after abort.
+- GitHub Actions is unavailable because the repository owner's account is blocked from using Actions by a billing restriction. Tests are present but have not been executed here; static review must not be reported as a passing test run. Local isolated verification remains outstanding.
