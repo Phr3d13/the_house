@@ -2,8 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolExecutor } from '../src/tool/executor.js';
 
+const residentStorage = {
+  getResident: (id) => id ? { id } : null,
+  addAgencyActivity: () => {},
+};
+
 test('House exposes only reviewed built-in capabilities to resident sessions', () => {
-  const executor = new ToolExecutor();
+  const executor = new ToolExecutor({ storage: residentStorage });
   const tools = executor.getSDKTools('resident-alpha');
 
   assert.deepEqual(tools.map((tool) => tool.name), [
@@ -41,7 +46,7 @@ test('registered metadata-only tools are not exposed as executable SDK tools', (
     getAllTools: () => [{ id: 'tool-example', name: 'example', enabled: true }],
     canResidentUseTool: () => true,
   };
-  const executor = new ToolExecutor({ toolRegistry: registry });
+  const executor = new ToolExecutor({ toolRegistry: registry, storage: residentStorage });
   const names = executor.getSDKTools('resident-alpha').map((tool) => tool.name);
 
   assert.ok(names.includes('house_create_goal'));
