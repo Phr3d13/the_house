@@ -480,7 +480,7 @@ export async function startLettaAppServer(options = {}) {
 
   // CRITICAL: Use this House instance's data directory, never a module-global
   // path or /tmp. Attach the spawn error listener before awaiting filesystem IO.
-  const startTime = Date.now();
+  const startTime = await getProcessStartTime(serverProcess.pid) || Date.now();
   try {
     await ensureRuntimeDataDir(dataDir);
     await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime, dataDir);
