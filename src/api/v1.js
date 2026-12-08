@@ -469,6 +469,7 @@ export class HouseAPI {
   }
 
   setResidentCapability(residentId, capability, body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { success: false, error: 'Capability control payload must be an object', timestamp: new Date().toISOString() };
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (!isResidentCapability(capability)) return { success: false, error: 'Unknown resident capability', timestamp: new Date().toISOString() };
     if (typeof body.enabled !== 'boolean') return { success: false, error: 'enabled must be a boolean', timestamp: new Date().toISOString() };
