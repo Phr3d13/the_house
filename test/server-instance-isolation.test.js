@@ -6,6 +6,13 @@ test('each HouseServer owns isolated tool, schedule, and executor services', () 
   const first = new HouseServer({ dataDir: '/tmp/house-instance-a' });
   const second = new HouseServer({ dataDir: '/tmp/house-instance-b' });
 
+  // Local-first deployments must not listen on every network interface unless
+  // the operator explicitly opts in.
+  assert.equal(first.host, '127.0.0.1');
+  assert.equal(new HouseServer({ host: '0.0.0.0' }).host, '0.0.0.0');
+  assert.equal(new HouseServer({ ownerApiKey: 'test-owner-key-that-is-long-enough-123456' }).ownerApiKey,
+    'test-owner-key-that-is-long-enough-123456');
+
   assert.notEqual(first.toolRegistry, second.toolRegistry);
   assert.notEqual(first.toolExecutor, second.toolExecutor);
   assert.notEqual(first.scheduleRegistry, second.scheduleRegistry);
