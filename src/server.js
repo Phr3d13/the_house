@@ -184,7 +184,7 @@ export class HouseServer {
 
         // Parse request body before auth only for the small, explicit login endpoint.
         let body = null;
-        if ((req.method === 'POST' || req.method === 'PATCH') && isAuthRoute) {
+        if ((req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') && isAuthRoute) {
           body = await this.#readRequestBody(req);
         }
 
@@ -195,8 +195,12 @@ export class HouseServer {
             res.end(JSON.stringify({ success: false, error: authentication.error }));
             return;
           }
+          const now = Date.now();
+          for (const [sessionToken, expiresAt] of this.ownerSessions) {
+            if (expiresAt <= now) this.ownerSessions.delete(sessionToken);
+          }
           const token = randomBytes(32).toString('base64url');
-          this.ownerSessions.set(token, Date.now() + this.ownerSessionTtlMs);
+          this.ownerSessions.set(token, now + this.ownerSessionTtlMs);
           res.writeHead(200, {
             'Content-Type': 'application/json',
             'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted ? '; Secure' : ''}; Max-Age=28800`
@@ -252,7 +256,7 @@ export class HouseServer {
 
         // Read request body for POST/PATCH
         let body = null;
-        if (method === 'POST' || method === 'PATCH') {
+        if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
           body = await this.#readRequestBody(req);
         }
 
@@ -418,7 +422,7 @@ export class HouseServer {
   #ownerSessionFromRequest(req) {
     const cookieHeader = req.headers.cookie || '';
     const match = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('house_owner_session='));
-    return match ? decodeURIComponent(match.slice('house_owner_session='.length)) : null;
+    return match ? match.slice('house_owner_session='.length) : null;
   }
 
   /**
