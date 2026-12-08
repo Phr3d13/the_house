@@ -513,16 +513,20 @@ export class ToolExecutor {
         parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
           if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
             return JSON.stringify({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
           }
           if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
             return JSON.stringify({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
           }
-          if (mutatingCapabilities.has(name) && mutationCount >= maxMutations) {
-            return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
-          }
-          if (mutatingCapabilities.has(name)) mutationCount += 1;
           const result = await this.executeResidentCapability(residentId, name, args, residentPrincipal);
           return JSON.stringify(result);
         },
