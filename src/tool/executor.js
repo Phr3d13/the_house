@@ -113,25 +113,10 @@ export class ToolExecutor {
       return builtinTools[builtinName];
     }
 
-    // Check registered tools
-    if (this.toolRegistry) {
-      const tool = this.toolRegistry.getTool(toolId);
-      if (tool && tool.enabled) {
-        return {
-          ...tool,
-          execute: async (args) => {
-            // For now, registered tools return the args as data
-            // In a full implementation, this would execute custom JS code
-            return {
-              success: true,
-              data: args,
-              executedAt: new Date().toISOString()
-            };
-          }
-        };
-      }
-    }
-
+    // House-created tool records are currently proposals/metadata only.
+    // Never report an argument echo as successful execution or imply that
+    // registering a definition installs executable code. A future reviewed
+    // capability backend must explicitly provide the implementation.
     return null;
   }
 
