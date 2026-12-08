@@ -173,3 +173,25 @@ test('owner HTTP API can revoke a shared conversation member through the canonic
   assert.equal(server.storage.listSharedMessages(conversation.id, 'http-member'), null);
   assert.equal(server.storage.listSharedMessages(conversation.id, 'http-owner')[0].content, 'Historical message remains.');
 });
+
+
+test('resident reactivation is exposed as an explicit authenticated lifecycle route', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({
+    id: 'http-reactivation-resident',
+    name: 'Paused Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  server.storage.deactivateResident('http-reactivation-resident', 'Paused for maintenance');
+
+  const response = await fetch(
+    `${baseUrl}/api/v1/residents/http-reactivation-resident/activate`,
+    { method: 'POST', headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'active');
+  assert.equal(result.data.status_reason, null);
+});
