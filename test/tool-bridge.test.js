@@ -24,7 +24,7 @@ test('resident SDK tool calls execute through the House executor', async () => {
     { agentId: 'runtime-agent-a', conversationId: 'conversation-a' },
   ));
   assert.equal(dateResult.success, true);
-  assert.match(dateResult.data, /^\\d{4}-\\d{2}-\\d{2}T/);
+  assert.match(dateResult.data, /^\d{4}-\d{2}-\d{2}T/);
 
   const infoResult = JSON.parse(await infoTool.execute(
     'call-info', {}, undefined, undefined,
