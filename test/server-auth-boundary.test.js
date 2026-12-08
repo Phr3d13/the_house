@@ -340,3 +340,21 @@ test('owner-triggered agency route forwards idempotency keys into canonical turn
   assert.equal(retry.data.owner_triggered, true);
   assert.equal(runtimeCalls, 1);
 });
+
+
+test('agency cancellation route is owner-authenticated and rejects nonexistent cycles', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const endpoint = `${baseUrl}/api/v1/residents/resident-no-cycle/agency/cycle/cancel`;
+
+  const unauthenticated = await fetch(endpoint, { method: 'POST' });
+  assert.equal(unauthenticated.status, 401);
+
+  const ownerResponse = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerResponse.status, 409);
+  const result = await ownerResponse.json();
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'NO_AGENCY_CYCLE');
+});
