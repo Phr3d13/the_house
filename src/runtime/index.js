@@ -264,6 +264,7 @@ export class LettaRuntime {
     let session;
     let timeoutHandle = null;
     let timedOut = false;
+    let timeoutMs = 0;
     try {
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
@@ -281,7 +282,7 @@ export class LettaRuntime {
 
       // A caller may impose a bounded turn duration (agency cycles do). Abort
       // the SDK session on expiry so the per-resident queue is not held forever.
-      const timeoutMs = Number.isFinite(options.timeout)
+      timeoutMs = Number.isFinite(options.timeout)
         ? Math.min(Math.max(Math.floor(options.timeout), 1000), 300000)
         : 0;
       if (timeoutMs > 0) {
@@ -348,6 +349,15 @@ export class LettaRuntime {
         receivedAt: new Date().toISOString(),
       };
     } catch (error) {
+      // SDK aborts commonly reject the in-flight send/stream operation. If
+      // the House deadline triggered that abort, preserve the timeout as the
+      // canonical failure instead of leaking an implementation-specific
+      // cancellation error to the caller.
+      if (timedOut) {
+        const timeoutError = new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
+        console.error(`[House runtime] Turn failed for resident ${residentId}:`, timeoutError);
+        throw timeoutError;
+      }
       console.error(`[House runtime] Turn failed for resident ${residentId}:`, error);
       throw error;
     } finally {
