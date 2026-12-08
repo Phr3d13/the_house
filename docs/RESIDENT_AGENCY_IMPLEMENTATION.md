@@ -78,3 +78,17 @@ All records must have House-owned IDs, timestamps, ownership checks, and audit m
 
 ## Delivery approach
 Implement in small, reviewable changes on the resident-agency-foundation branch. Do not merge incomplete work to main. Report each gate as implemented, tested, or awaiting local verification; never conflate those states.
+## Implementation progress
+
+The first implementation slice is now on `resident-agency-foundation`:
+
+- Added additive schema migration 1.3.0 for House-owned goals, tasks, projects, project membership, agency activity, and durable work checkpoints.
+- Added storage and House API operations for resident-owned goals/tasks, owner-created projects, activity history, and checkpoints.
+- Enforced resident ownership when goals, tasks, and checkpoints reference one another or a canonical conversation.
+- Connected reviewed House capabilities to each resident's Letta SDK session: date/time, basic system information, goal/task listing and creation, task updates, and checkpoint listing/creation/updates.
+- Resident capability calls are recorded in House activity history. Tool arguments are not copied into audit records by default.
+- Metadata-only custom tool registrations remain non-executable. No arbitrary code execution has been introduced.
+- Added an explicit owner-triggered planning-cycle endpoint. It is not scheduled automatically, has a one-successful-mutation budget, and cannot mark tasks completed or cancelled.
+- Added isolated tests and a CI workflow for syntax checks plus the agency/tool/runtime test slice.
+
+These changes are implementation in progress, not yet verified. The CI workflow has been added, but no run result has been observed yet. Local Ollama/Letta behavior remains unverified until the owner runs the eventual smoke test.
