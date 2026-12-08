@@ -23,8 +23,8 @@ Those foundations do not yet establish that a resident can safely operate autono
 
 ### Known blockers and cautions
 
-1. **Runtime boundary needs stronger proof.** HouseServer.initialize() constructs and initializes LettaRuntime directly when no runtime is already assigned. The constructor does not currently expose an explicit runtime factory/injection contract. Tests should not need to start or connect to a live Letta app-server to exercise House lifecycle behavior.
-2. **Canonical history has a legacy competing path.** src/resident/index.js still contains an in-memory conversation queue/history and writes assistant messages through a server-instance back-reference. The House API/runtime path also has canonical conversation-turn handling. These paths need to be reconciled so there is one authoritative write path and errors cannot be silently swallowed.
+1. **Runtime boundary needs stronger proof.** HouseServer now exposes a runtimeFactory/runtimeAdapter injection seam, but the contract is not yet versioned or comprehensively tested. Tests should use mock adapters and must not connect to a live Letta app-server.
+2. **Legacy resident queue implementation remains in the codebase.** The public generateMessage() and sendMessage() compatibility methods now delegate to the canonical House conversation-turn pipeline; getResponses() reads only canonical conversation_messages. The legacy clearResponses() endpoint is now non-destructive and explicitly refuses to clear durable history. However, src/resident/index.js still contains the old in-memory queue/history implementation and server back-reference. Its remaining callers and safe removal still need a separate audit.
 3. **Scheduler is not an autonomy engine.** It is a predefined action trigger. Recurring schedule due-checking is explicitly simplified and currently returns true for enabled recurring schedules; it is not a cron implementation and must not be used to infer resident intent.
 4. **Action scheduler had dependency leaks.** Although HouseServer injects per-instance registries and executors, several scheduler methods used imported module singletons instead. This undermined instance isolation.
 5. **Custom JavaScript was not sandboxed.** The previous new Function() implementation executed code in the server process and was not a security boundary. The legacy custom action type is now refused rather than evaluated.
@@ -38,6 +38,10 @@ Those foundations do not yet establish that a resident can safely operate autono
 - The legacy custom action no longer evaluates supplied JavaScript. It returns an explicit failure explaining that secure execution is unavailable.
 - test/action-scheduler-isolation.test.js covers injected-registry use and verifies that custom JavaScript payloads are not evaluated.
 - HouseServer now accepts a House-owned runtimeFactory (or an already constructed runtimeAdapter), while retaining LettaRuntime as the default adapter.
+- Legacy generateMessage() and sendMessage() now delegate to the canonical House conversation pipeline rather than maintaining separate persistence/queue behavior.
+- getResponses() now reads assistant replies only from House conversation storage; it no longer merges in-memory ResidentManager responses.
+- clearResponses() no longer deletes assistant messages or clears an in-memory response queue. It returns an explicit refusal because durable conversation history must not be treated as a disposable response buffer.
+- test/conversation-turns.test.js now covers the compatibility aliases, canonical response retrieval, and non-destructive clear behavior.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
 - Both new test files are included in the default npm test and npm run test:watch commands.
 
@@ -75,12 +79,13 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 
 ## Recommended order of work
 
-1. Finish the current runtime/history/auth/test-isolation audit and reconcile stale project status documents.
-2. Reconcile canonical conversation persistence and error handling.
+1. Finish the legacy ResidentManager caller audit; determine whether its queue/history code can be removed or must remain as an explicitly isolated compatibility component.
+2. Add durable turn lifecycle/idempotency and deterministic message ordering; prove restart and interruption behavior.
 3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
-4. Prove restart, interruption, cancellation, and test isolation.
-5. Implement the smallest manual/owner-triggered autonomy cycle using the existing House agency domain, with no background scheduler dependency.
-6. Invite Jarvis to participate in defining and evaluating his first independent exploration, while keeping execution bounded and revocable.
+4. Prove cancellation and test isolation with mock runtime adapters and isolated resources.
+5. Reconcile stale project status documents after the implementation inventory is complete.
+6. Implement the smallest manual/owner-triggered autonomy cycle using the existing House agency domain, with no background scheduler dependency.
+7. Invite Jarvis to participate in defining and evaluating his first independent exploration, while keeping execution bounded and revocable.
 
 ## Non-goals for this phase
 
