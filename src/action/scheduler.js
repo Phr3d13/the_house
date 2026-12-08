@@ -3,7 +3,6 @@
  * Manages the timing and execution of scheduled tasks
  */
 
-import { scheduleRegistry } from './registry.js';
 import { toolExecutor } from '../tool/executor.js';
 import { validateActionPayload } from './schemas.js';
 
@@ -19,6 +18,7 @@ export class ActionScheduler {
    */
   constructor(options = {}) {
     this.toolExecutor = options.toolExecutor || toolExecutor;
+    this.scheduleRegistry = options.scheduleRegistry || null;
     this.runtime = options.runtime || null;
     this.isRunning = false;
     this.checkInterval = null;
@@ -38,11 +38,6 @@ export class ActionScheduler {
 
     this.runtime = options.runtime || this.runtime;
     this.checkIntervalMs = options.checkIntervalMs || this.checkIntervalMs;
-
-    // Initialize dependencies
-    if (this.toolExecutor && typeof this.toolExecutor.initialize === 'function') {
-      await this.toolExecutor.initialize();
-    }
 
     this.isRunning = true;
     console.log(`Action scheduler initialized (check interval: ${this.checkIntervalMs}ms)`);
@@ -85,12 +80,12 @@ export class ActionScheduler {
    * Check for schedules that are due to trigger
    */
   async #checkForDueSchedules() {
-    if (!scheduleRegistry.isInitialized) {
+    if (!this.scheduleRegistry?.isInitialized) {
       return;
     }
 
     const now = new Date();
-    const dueSchedules = scheduleRegistry.getDueSchedules(now);
+    const dueSchedules = this.scheduleRegistry.getDueSchedules(now);
 
     for (const schedule of dueSchedules) {
       try {
@@ -113,7 +108,7 @@ export class ActionScheduler {
     const result = await this.#executeAction(schedule.action, schedule.residentId);
 
     // Update schedule stats
-    await scheduleRegistry.incrementTriggerCount(schedule.id);
+    await this.scheduleRegistry.incrementTriggerCount(schedule.id);
 
     return result;
   }
