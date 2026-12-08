@@ -391,3 +391,37 @@ test('deactivation waits for an in-flight runtime start and cleans up its late s
   assert.equal(deleteCalls, 1);
   assert.equal(storage.getResident('resident-start-race').runtime_info?.agentId, undefined);
 });
+
+
+test('resident lifecycle status can only change through explicit activation operations', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-lifecycle-state-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'resident-lifecycle-state', name: 'Lifecycle State',
+    system_prompt: 'Test', state: {},
+  });
+  const api = new HouseAPI(storage);
+
+  const paused = api.deactivateResident('resident-lifecycle-state', { reason: 'Owner pause' });
+  assert.equal(paused.success, true);
+  assert.equal(paused.data.status, 'deactivated');
+  assert.equal(paused.data.status_reason, 'Owner pause');
+
+  const attemptedPatch = await api.updateResident('resident-lifecycle-state', {
+    status: 'active',
+    status_reason: null,
+  });
+  assert.equal(attemptedPatch.success, true);
+  assert.equal(storage.getResident('resident-lifecycle-state').status, 'deactivated');
+
+  const activated = api.activateResident('resident-lifecycle-state');
+  assert.equal(activated.success, true);
+  assert.equal(activated.data.status, 'active');
+  assert.equal(activated.data.status_reason, null);
+});
