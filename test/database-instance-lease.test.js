@@ -77,3 +77,42 @@ test('a database recorded as owned by another machine fails closed', async (t) =
   ).run({ ':machine_id': originalMachineId });
   await first.close();
 });
+
+
+test('startup recovers unfinished turns only after acquiring the database lease', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'house-turn-recovery-'));
+  const databasePath = join(dir, 'house.db');
+  const first = new DatabaseStorage(databasePath);
+  const second = new DatabaseStorage(databasePath);
+  t.after(async () => {
+    if (first.db) await first.close();
+    if (second.db) await second.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await first.initialize();
+  first.createResident({ id: 'lease-recovery-resident', name: 'Recovery Test', system_prompt: 'Test', state: {} });
+  first.createConversation({ id: 'lease-recovery-conversation', resident_id: 'lease-recovery-resident' });
+  const pending = first.createConversationTurn({
+    resident_id: 'lease-recovery-resident',
+    conversation_id: 'lease-recovery-conversation',
+    idempotency_key: 'lease-recovery-pending',
+    user_message: { id: 'lease-recovery-pending-message', content: 'Pending before shutdown' },
+  });
+  const running = first.createConversationTurn({
+    resident_id: 'lease-recovery-resident',
+    conversation_id: 'lease-recovery-conversation',
+    idempotency_key: 'lease-recovery-running',
+    user_message: { id: 'lease-recovery-running-message', content: 'Running before shutdown' },
+  });
+  first.startConversationTurn(running.turn.id);
+
+  await assert.rejects(second.initialize(), /already owned by live process/);
+  assert.equal(first.getConversationTurn(pending.turn.id).status, 'pending');
+  assert.equal(first.getConversationTurn(running.turn.id).status, 'running');
+
+  await first.close();
+  await second.initialize();
+  assert.equal(second.getConversationTurn(pending.turn.id).status, 'interrupted');
+  assert.equal(second.getConversationTurn(running.turn.id).status, 'interrupted');
+});
