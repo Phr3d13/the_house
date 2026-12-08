@@ -11,8 +11,8 @@ test('memory writes validate House memory schema and resident ownership', async 
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
   t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
-  const residentA = storage.createResident({ id: 'resident-a', name: 'A', system_prompt: 'A', state: {} });
-  storage.createResident({ id: 'resident-b', name: 'B', system_prompt: 'B', state: {} });
+  const residentA = storage.createResident({ id: '00000000-0000-4000-8000-00000000000a', name: 'A', system_prompt: 'A', state: {} });
+  storage.createResident({ id: '00000000-0000-4000-8000-00000000000b', name: 'B', system_prompt: 'B', state: {} });
   const api = new HouseAPI(storage);
 
   assert.equal((await api.createMemory({ resident_id: residentA.id, type: 'secret', content: 'nope' })).success, false);
@@ -23,8 +23,8 @@ test('memory writes validate House memory schema and resident ownership', async 
   assert.equal(created.success, true);
   const memoryId = created.data.id;
   assert.equal(storage.getMemoryForResident(memoryId, residentA.id).content, 'A private fact');
-  assert.equal(storage.getMemoryForResident(memoryId, 'resident-b'), null);
-  assert.equal(api.getMemory(memoryId, 'resident-b').success, false);
+  assert.equal(storage.getMemoryForResident(memoryId, '00000000-0000-4000-8000-00000000000b'), null);
+  assert.equal(api.getMemory(memoryId, '00000000-0000-4000-8000-00000000000b').success, false);
   assert.equal(api.deleteMemory(memoryId, 'resident-b').success, false);
   assert.equal(storage.getMemory(memoryId).content, 'A private fact');
   assert.equal(api.deleteMemory(memoryId, residentA.id).success, true);
