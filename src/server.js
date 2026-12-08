@@ -32,6 +32,7 @@ export class HouseServer {
   constructor(options = {}) {
     this.port = options.port || 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
+    this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.ownerSessions = new OwnerSessionStore();
     this.dataDir = options.dataDir || './data';
@@ -197,7 +198,7 @@ export class HouseServer {
           const token = this.ownerSessions.create();
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted ? '; Secure' : ''}; Max-Age=28800`
+            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=28800`
           });
           res.end(JSON.stringify({ success: true, data: { authenticated: true } }));
           return;
