@@ -26,8 +26,22 @@ async function findLettaProcessPids() {
     });
   });
 
-  const specific = await run('letta.js server');
-  return specific || run('letta server');
+  // House has historically launched Letta through both the repository
+  // entry point ("letta.js server") and the installed CLI shim ("letta server").
+  // Scan both forms every time: returning after the first match can hide a
+  // second House-owned server and allow a duplicate backend to be spawned.
+  const matches = await Promise.all([
+    run('letta\\.js server'),
+    run('letta server'),
+  ]);
+  const pids = new Set();
+  for (const output of matches) {
+    for (const line of output.split('\\n').filter(Boolean)) {
+      const pid = Number(line);
+      if (Number.isSafeInteger(pid) && pid > 0) pids.add(pid);
+    }
+  }
+  return [...pids].join('\\n');
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -779,7 +793,10 @@ export async function getLettaAppServerPIDs(dataDir) {
       if (verification.owned) owned.push(pid);
     }
     return owned;
-  } catch {
-    return [];
+  } catch (error) {
+    // Startup must fail closed when process discovery is unavailable. Treating
+    // a failed scan as "no existing server" could launch a second backend
+    // against the same House/Letta state.
+    throw new Error(`Unable to verify existing Letta app-server processes: ${error.message}`, { cause: error });
   }
 }
