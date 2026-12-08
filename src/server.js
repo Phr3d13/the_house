@@ -210,7 +210,7 @@ export class HouseServer {
           if (token) this.ownerSessions.revoke(token);
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Set-Cookie': 'house_owner_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
+            'Set-Cookie': `house_owner_session=; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=0`
           });
           res.end(JSON.stringify({ success: true }));
           return;
@@ -227,6 +227,29 @@ export class HouseServer {
         if (requestPath.startsWith('/api/')) {
           const token = this.#ownerSessionFromRequest(req);
           const sessionValid = this.ownerSessions.isValid(token);
+
+          // Cookie-authenticated state changes must originate from this
+          // House origin. SameSite=Strict is the primary CSRF defense; this
+          // origin check is an additional boundary when browsers send Origin.
+          if (sessionValid && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+            const origin = req.headers.origin;
+            if (origin) {
+              let sameOrigin = false;
+              try {
+                const parsedOrigin = new URL(origin);
+                const expectedProtocol = req.socket.encrypted || this.secureCookies ? 'https:' : 'http:';
+                sameOrigin = parsedOrigin.host === req.headers.host && parsedOrigin.protocol === expectedProtocol;
+              } catch {
+                sameOrigin = false;
+              }
+              if (!sameOrigin) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+                return;
+              }
+            }
+          }
+
           const authorizationHeader = req.headers.authorization;
           const bearerKey = typeof authorizationHeader === 'string' && authorizationHeader.startsWith('Bearer ')
             ? authorizationHeader.slice(7) : null;
