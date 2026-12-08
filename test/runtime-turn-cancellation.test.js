@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LettaRuntime } from '../src/runtime/index.js';
+
+test('runtime cancellation is scoped to the active House turn ID', async () => {
+  let streamStarted;
+  const streamIsStarted = new Promise(resolve => { streamStarted = resolve; });
+  let releaseStream;
+  const streamGate = new Promise(resolve => { releaseStream = resolve; });
+  let abortCalls = 0;
+  const session = {
+    async send() {},
+    async abort() { abortCalls += 1; },
+    async close() {},
+    async *stream() {
+      streamStarted();
+      await streamGate;
+      yield { type: 'error', message: 'SDK session aborted' };
+    },
+  };
+
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-cancel-test', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-cancel-test', {
+    agentId: 'agent-cancel-test',
+    conversationId: 'runtime-conversation-cancel-test',
+  });
+
+  const turn = runtime.generateResponse(
+    'resident-cancel-test',
+    'Please review my current work.',
+    'user',
+    { requestId: 'house-turn-cancel-001' },
+  ).then(
+    () => ({ error: null }),
+    error => ({ error }),
+  );
+
+  await streamIsStarted;
+  const wrongTurn = await runtime.cancelResidentTurn('resident-cancel-test', 'different-turn');
+  assert.equal(wrongTurn.cancelled, false);
+  assert.equal(abortCalls, 0);
+
+  const cancellation = await runtime.cancelResidentTurn('resident-cancel-test', 'house-turn-cancel-001');
+  assert.equal(cancellation.cancelled, true);
+  assert.equal(abortCalls, 1);
+
+  releaseStream();
+  const outcome = await turn;
+  assert.ok(outcome.error);
+  assert.match(outcome.error.message, /cancelled by owner/i);
+  assert.equal(runtime.activeTurnSessions.has('resident-cancel-test'), false);
+  assert.equal(runtime.activeTurnRequestIds.has('resident-cancel-test'), false);
+});
