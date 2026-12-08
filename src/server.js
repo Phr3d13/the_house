@@ -190,7 +190,8 @@ export class HouseServer {
           ...response.headers
         };
         res.writeHead(response.statusCode || 200, headers);
-        if (response.headers?.['Content-Type']?.includes('text/html')) {
+        const contentType = response.headers?.['Content-Type'] || 'application/json';
+        if (contentType.includes('text/html') || contentType.includes('javascript')) {
           res.end(response.body);
         } else {
           res.end(JSON.stringify(response.body));
