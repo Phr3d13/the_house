@@ -321,7 +321,7 @@ export class HouseServer {
         }
 
         // Route request
-        const response = await this.#routeRequest(method, pathname, query, body);
+        const response = await this.#routeRequest(method, pathname, query, body, req.headers);
 
         // Send response
         const headers = {
@@ -538,7 +538,7 @@ export class HouseServer {
   /**
    * Route request to appropriate handler
    */
-  async #routeRequest(method, pathname, query, body) {
+  async #routeRequest(method, pathname, query, body, headers = {}) {
     // Health check
     if (pathname === '/health' && method === 'GET') {
       return {
@@ -829,7 +829,7 @@ export class HouseServer {
           const residentId = match[1];
           return {
             statusCode: 201,
-            body: await this.api.sendResidentMessage(residentId, body, { idempotency_key: req.headers['idempotency-key'] })
+            body: await this.api.sendResidentMessage(residentId, body, { idempotency_key: headers['idempotency-key'] })
           };
         }
       }
@@ -840,7 +840,7 @@ export class HouseServer {
           const residentId = match[1];
           return { 
             statusCode: 200, 
-            body: await this.api.generateMessage(residentId, body, { idempotency_key: req.headers['idempotency-key'] })
+            body: await this.api.generateMessage(residentId, body, { idempotency_key: headers['idempotency-key'] })
           };
         }
       }
@@ -850,7 +850,7 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
-          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body, { idempotency_key: req.headers['idempotency-key'] }) };
+          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body, { idempotency_key: headers['idempotency-key'] }) };
         }
       }
 
