@@ -577,3 +577,66 @@ test('owner cancellation aborts only the active agency turn and leaves a failed 
   assert.match(turn.error, /cancelled by owner/i);
   assert.equal(api.agencyCyclesInFlight.has('resident-agency-cancel'), false);
 });
+
+
+test('storage rejects cross-resident goal, task, checkpoint, conversation, and activity links', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-ownership-boundary-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'owner-a', name: 'A', system_prompt: 'A', state: {} });
+  storage.createResident({ id: 'owner-b', name: 'B', system_prompt: 'B', state: {} });
+  const goalA = storage.createGoal({ resident_id: 'owner-a', title: 'A goal' });
+  const taskA = storage.createTask({ resident_id: 'owner-a', goal_id: goalA.id, title: 'A task' });
+  const conversationA = storage.createConversation({ resident_id: 'owner-a', summary: 'A conversation' });
+  const checkpointA = storage.createWorkCheckpoint({
+    resident_id: 'owner-a', goal_id: goalA.id, task_id: taskA.id,
+    conversation_id: conversationA.id, intent: 'A checkpoint',
+  });
+
+  assert.throws(
+    () => storage.createConversationTurn({
+      resident_id: 'owner-b',
+      conversation_id: conversationA.id,
+      idempotency_key: 'cross-resident-turn',
+      user_message: { id: 'cross-resident-message', content: 'Must not cross' },
+    }),
+    /does not belong to the specified resident/i,
+  );
+  assert.equal(storage.listConversationMessages(conversationA.id).length, 0);
+
+  assert.throws(
+    () => storage.createTask({ resident_id: 'owner-b', goal_id: goalA.id, title: 'B task' }),
+    /same resident/i,
+  );
+  const taskB = storage.createTask({ resident_id: 'owner-b', title: 'B task' });
+  assert.throws(
+    () => storage.updateTask(taskB.id, { goal_id: goalA.id }),
+    /same resident/i,
+  );
+  assert.throws(
+    () => storage.createWorkCheckpoint({
+      resident_id: 'owner-b', goal_id: goalA.id, intent: 'Cross-linked checkpoint',
+    }),
+    /same resident/i,
+  );
+  const checkpointB = storage.createWorkCheckpoint({ resident_id: 'owner-b', intent: 'B checkpoint' });
+  assert.throws(
+    () => storage.updateWorkCheckpoint(checkpointB.id, { conversation_id: conversationA.id }),
+    /same resident/i,
+  );
+  assert.throws(
+    () => storage.addAgencyActivity({
+      resident_id: 'owner-b', goal_id: goalA.id,
+      activity_type: 'decision', summary: 'Cross-resident activity',
+    }),
+    /same resident/i,
+  );
+
+  assert.equal(storage.getWorkCheckpoint(checkpointA.id).resident_id, 'owner-a');
+  assert.equal(storage.getTask(taskA.id).resident_id, 'owner-a');
+});
