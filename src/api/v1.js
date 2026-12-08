@@ -1483,6 +1483,7 @@ export class HouseAPI {
             agent_id: runtimeReply.agentId,
             conversation_id: runtimeReply.conversationId,
             message_ids: runtimeReply.runtimeMessageIds || [],
+            run_ids: runtimeReply.runtimeRunIds || [],
           },
           created_at: new Date().toISOString(),
         },
