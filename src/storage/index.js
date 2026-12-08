@@ -814,7 +814,7 @@ export class DatabaseStorage {
     return this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
        FROM conversation_messages WHERE conversation_id = :conversation_id
-       ORDER BY created_at ASC LIMIT :limit OFFSET :offset`
+       ORDER BY created_at ASC, rowid ASC LIMIT :limit OFFSET :offset`
     ).all({
       ':conversation_id': conversation_id,
       ':limit': limit,
