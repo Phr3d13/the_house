@@ -1001,6 +1001,69 @@ export class DatabaseStorage {
       .map(row => ({ ...row, details: JSON.parse(row.details) }));
   }
 
+  createWorkCheckpoint(input) {
+    const id = input.id || createId();
+    const encodeList = value => JSON.stringify(Array.isArray(value) ? value : []);
+    this.db.prepare(`
+      INSERT INTO house_work_checkpoints
+        (id, resident_id, goal_id, task_id, conversation_id, intent,
+         completed_steps, findings, unresolved_questions, next_action, status)
+      VALUES (:id, :resident_id, :goal_id, :task_id, :conversation_id, :intent,
+              :completed_steps, :findings, :unresolved_questions, :next_action, :status)
+    `).run({
+      ':id': id, ':resident_id': input.resident_id, ':goal_id': input.goal_id || null,
+      ':task_id': input.task_id || null, ':conversation_id': input.conversation_id || null,
+      ':intent': input.intent, ':completed_steps': encodeList(input.completed_steps),
+      ':findings': encodeList(input.findings), ':unresolved_questions': encodeList(input.unresolved_questions),
+      ':next_action': input.next_action || null, ':status': input.status || 'active',
+    });
+    return this.getWorkCheckpoint(id);
+  }
+
+  getWorkCheckpoint(id) {
+    const row = this.db.prepare('SELECT * FROM house_work_checkpoints WHERE id = :id').get({ ':id': id });
+    if (!row) return null;
+    return {
+      ...row,
+      completed_steps: JSON.parse(row.completed_steps),
+      findings: JSON.parse(row.findings),
+      unresolved_questions: JSON.parse(row.unresolved_questions),
+    };
+  }
+
+  listWorkCheckpoints(residentId, options = {}) {
+    const { status, limit = 100, offset = 0 } = options;
+    return this.db.prepare(`
+      SELECT id FROM house_work_checkpoints
+      WHERE resident_id = :resident_id AND (:status IS NULL OR status = :status)
+      ORDER BY updated_at DESC LIMIT :limit OFFSET :offset
+    `).all({
+      ':resident_id': residentId, ':status': status || null, ':limit': limit, ':offset': offset,
+    }).map(row => this.getWorkCheckpoint(row.id));
+  }
+
+  updateWorkCheckpoint(id, updates = {}) {
+    const existing = this.getWorkCheckpoint(id);
+    if (!existing) return null;
+    const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
+      'findings', 'unresolved_questions', 'next_action', 'status'];
+    const fields = [];
+    const params = { ':id': id };
+    for (const key of allowed) {
+      if (updates[key] !== undefined) {
+        fields.push(`${key} = :${key}`);
+        params[`:${key}`] = ['completed_steps', 'findings', 'unresolved_questions'].includes(key)
+          ? JSON.stringify(Array.isArray(updates[key]) ? updates[key] : [])
+          : updates[key];
+      }
+    }
+    if (fields.length) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      this.db.prepare(`UPDATE house_work_checkpoints SET ${fields.join(', ')} WHERE id = :id`).run(params);
+    }
+    return this.getWorkCheckpoint(id);
+  }
+
   // ==================== Shutdown State Management ====================
 
   /**
