@@ -739,6 +739,7 @@ export class HouseAPI {
       });
     }
 
+    const server = this.storage.getServerInstance();
     const residentManager = server?.residentManager;
     
     // If resident manager is available, use it to get responses
@@ -1223,7 +1224,7 @@ export class HouseAPI {
     });
 
     // Use runtime.generateResponse to wait for assistant response
-    const server = this.storage.getServerInstance();
+    // Reuse the server instance obtained before provisioning.
     
     if (!server || !server.runtime) {
       return ApiResponseSchema.parse({
@@ -1338,7 +1339,43 @@ export class HouseAPI {
       });
     }
 
-    // Store the user's message in conversation_messages
+    // Provision the runtime before accepting work. This is the fire-and-forget
+    // endpoint used by the client; provisioning only in generateMessage() leaves
+    // this normal conversation path with no active runtime session.
+    const server = this.storage.getServerInstance();
+    if (!server?.runtime) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Runtime not attached to this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const hasActiveSession = server.runtime.activeSessions?.has(resident_id);
+    if (!hasActiveSession) {
+      try {
+        const runtimeResult = await server.runtime.createResident(resident);
+        this.storage.updateResident(resident_id, {
+          runtime_info: {
+            ...(resident.runtime_info || {}),
+            agentId: runtimeResult.agentId,
+            runtimeId: runtimeResult.runtimeId || server.runtime.runtimeId,
+            conversationId: runtimeResult.conversationId,
+            startedAt: new Date().toISOString(),
+          },
+        });
+      } catch (runtimeError) {
+        console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
+        return ApiResponseSchema.parse({
+          success: false,
+          error: `Resident runtime could not be started: ${runtimeError.message}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
+    // Store the user's message in conversation_messages only after the runtime
+    // is ready, so a provisioning failure does not leave an unprocessable message.
     const userMessage = this.storage.createConversationMessage({
       conversation_id: conversation.id,
       role: 'user',
@@ -1353,7 +1390,6 @@ export class HouseAPI {
     const isStreaming = body.stream === true;
 
     // Use resident manager to queue the message for processing
-    const server = this.storage.getServerInstance();
     const residentManager = server?.residentManager;
     
     // If resident manager is available, use it to queue the message
