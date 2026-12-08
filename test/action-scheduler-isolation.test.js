@@ -75,3 +75,47 @@ test('custom JavaScript actions are refused without evaluating their payload', a
   assert.match(result.error, /disabled.*secure execution sandbox/i);
   assert.equal(globalThis.__houseCustomActionExecuted, undefined);
 });
+
+
+test('scheduled send-message actions cannot bypass canonical House conversation turns', async () => {
+  let runtimeCalls = 0;
+  const scheduler = new ActionScheduler({
+    scheduleRegistry: createRegistry(),
+    runtime: { async sendMessage() { runtimeCalls += 1; return { content: 'must not run' }; } },
+  });
+  const result = await scheduler.triggerSchedule({
+    id: 'schedule-direct-runtime',
+    name: 'direct runtime send',
+    residentId: 'resident-a',
+    action: { type: 'send-message', payload: { message: 'hello', role: 'user' } },
+  });
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /canonical House conversation pipeline/i);
+  assert.equal(runtimeCalls, 0);
+});
+
+test('scheduled HTTP actions cannot make arbitrary network requests', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error('fetch must not be called');
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const scheduler = new ActionScheduler({ scheduleRegistry: createRegistry() });
+  const result = await scheduler.triggerSchedule({
+    id: 'schedule-http-ssrf',
+    name: 'unsafe HTTP request',
+    residentId: 'resident-a',
+    action: {
+      type: 'http-request',
+      payload: { url: 'http://127.0.0.1:8080/internal', method: 'GET' },
+    },
+  });
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /capability-scoped network policy/i);
+  assert.equal(fetchCalls, 0);
+});
