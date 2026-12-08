@@ -329,6 +329,57 @@ export class HouseAPI {
     return { success: true, data: this.storage.listProjects(residentId), timestamp: new Date().toISOString() };
   }
 
+  createWorkCheckpoint(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.intent !== 'string' || !body.intent.trim()) return { success: false, error: 'Checkpoint intent is required', timestamp: new Date().toISOString() };
+    if (body.goal_id) {
+      const goal = this.storage.getGoal(body.goal_id);
+      if (!goal || goal.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    }
+    if (body.task_id) {
+      const task = this.storage.getTask(body.task_id);
+      if (!task || task.resident_id !== residentId) return { success: false, error: 'Task not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const checkpoint = this.storage.createWorkCheckpoint({
+      ...body, resident_id: residentId, intent: body.intent.trim(),
+    });
+    this.storage.addAgencyActivity({
+      resident_id: residentId, goal_id: checkpoint.goal_id, task_id: checkpoint.task_id,
+      activity_type: 'checkpoint', summary: 'Work checkpoint saved',
+      details: { checkpoint_id: checkpoint.id, status: checkpoint.status },
+    });
+    return { success: true, data: checkpoint, timestamp: new Date().toISOString() };
+  }
+
+  listWorkCheckpoints(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listWorkCheckpoints(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  updateWorkCheckpoint(residentId, checkpointId, body = {}) {
+    const existing = this.storage.getWorkCheckpoint(checkpointId);
+    if (!existing || existing.resident_id !== residentId) return { success: false, error: 'Checkpoint not found for this resident', timestamp: new Date().toISOString() };
+    for (const [field, getter, label] of [
+      ['goal_id', id => this.storage.getGoal(id), 'Goal'],
+      ['task_id', id => this.storage.getTask(id), 'Task'],
+    ]) {
+      if (body[field]) {
+        const record = getter(body[field]);
+        if (!record || record.resident_id !== residentId) return { success: false, error: `${label} not found for this resident`, timestamp: new Date().toISOString() };
+      }
+    }
+    const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
+      'findings', 'unresolved_questions', 'next_action', 'status'];
+    const updates = Object.fromEntries(allowed.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    const checkpoint = this.storage.updateWorkCheckpoint(checkpointId, updates);
+    this.storage.addAgencyActivity({
+      resident_id: residentId, goal_id: checkpoint.goal_id, task_id: checkpoint.task_id,
+      activity_type: 'checkpoint', summary: 'Work checkpoint updated',
+      details: { checkpoint_id: checkpointId, status: checkpoint.status },
+    });
+    return { success: true, data: checkpoint, timestamp: new Date().toISOString() };
+  }
+
   listAgencyActivity(residentId, query = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     return { success: true, data: this.storage.listAgencyActivity(residentId, query), timestamp: new Date().toISOString() };
