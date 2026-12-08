@@ -711,6 +711,19 @@ export class DatabaseStorage {
   }
 
   /**
+   * Retrieve a memory only when it belongs to the supplied resident.
+   * This is the required storage primitive for resident-scoped callers.
+   */
+  getMemoryForResident(id, residentId) {
+    const row = this.db.prepare(
+      `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
+       FROM memories WHERE id = :id AND resident_id = :resident_id`
+    ).get({ ':id': id, ':resident_id': residentId });
+    if (!row) return null;
+    return { ...row, metadata: JSON.parse(row.metadata) };
+  }
+
+  /**
    * List memories for a resident
    * @param {string} resident_id - Resident ID
    * @param {Object} options - Query options
@@ -758,6 +771,17 @@ export class DatabaseStorage {
 
     this.db.prepare('DELETE FROM memories WHERE id = :id').run({ ':id': id });
     return true;
+  }
+
+  /**
+   * Delete a memory only when it belongs to the supplied resident.
+   * The single conditional DELETE avoids a read/delete ownership race.
+   */
+  deleteMemoryForResident(id, residentId) {
+    const result = this.db.prepare(
+      'DELETE FROM memories WHERE id = :id AND resident_id = :resident_id'
+    ).run({ ':id': id, ':resident_id': residentId });
+    return Number(result.changes) === 1;
   }
 
   // ==================== Conversation Operations ====================
