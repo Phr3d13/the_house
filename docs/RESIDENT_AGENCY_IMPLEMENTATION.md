@@ -87,6 +87,10 @@ All records must have House-owned IDs, timestamps, ownership checks, and audit m
 - Shared messages are stored separately from private resident conversations and private memories. Message activity is audited without copying message content into the audit record.
 - Added isolated tests for relationship visibility, shared message exchange, unknown-member rejection, non-member denial, and private-memory separation.
 
+
+- Added owner-controlled archival for shared conversations. Only the creator can archive; archived conversations remain readable to existing members but reject new messages. This is a lifecycle boundary, not a membership-revocation mechanism.
+- Added regression coverage for owner-only archival, non-owner denial, rejection of post-archive messages, and repeat-archive behavior.
+
 **Important security boundary:** these checks enforce House domain membership, but the current HTTP server does not yet authenticate callers. The resident ID in a route identifies the requested House actor; it is not proof of identity. Do not expose these endpoints to untrusted networks or treat them as authenticated resident identity until a House-owned authentication/authorization layer binds requests to verified principals. This is an explicit remaining security requirement, not a solved problem.
 
 ## Delivery approach
