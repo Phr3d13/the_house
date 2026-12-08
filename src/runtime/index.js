@@ -463,7 +463,7 @@ export class LettaRuntime {
       // releasing the House queue. Do not abort a busy-conflict blocker: it
       // may belong to an earlier or external client turn.
       if (sendCompletedAt !== null && terminalResult === null &&
-          runtimeRunIds.size > 0 && !isBusyConflict) {
+          runtimeRunIds.size > 0 && !isBusyConflict && !this.shutdownInProgress) {
         const aborted = await abortSessionWithin(session, 5000);
         console.warn(
           `[House runtime] Turn ${turnId} failed before terminal completion; observed run(s) ${[...runtimeRunIds].join(', ')}; abort confirmed=${aborted}`
