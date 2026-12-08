@@ -9,6 +9,12 @@ import { isResidentCapability } from '../security/resident-capabilities.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
+const RESIDENT_BUILTIN_CAPABILITIES = new Map([
+  ['builtin-datetime', 'house_datetime'],
+  ['datetime', 'house_datetime'],
+  ['builtin-systemInfo', 'house_system_info'],
+  ['systemInfo', 'house_system_info'],
+]);
 
 function optionalText(args, field, maxLength = 10000) {
   const value = args[field];
@@ -183,6 +189,17 @@ export class ToolExecutor {
         return {
           success: false,
           error: error.message,
+          executedAt: new Date().toISOString(),
+        };
+      }
+      const requiredCapability = RESIDENT_BUILTIN_CAPABILITIES.get(toolId);
+      if (requiredCapability && (
+        typeof this.storage?.isResidentCapabilityEnabled !== 'function' ||
+        !this.storage.isResidentCapabilityEnabled(residentId, requiredCapability)
+      )) {
+        return {
+          success: false,
+          error: `Resident capability is disabled or unavailable: ${requiredCapability}`,
           executedAt: new Date().toISOString(),
         };
       }
