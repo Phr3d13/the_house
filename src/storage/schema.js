@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.5.0';
+export const SCHEMA_VERSION = '1.6.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -368,13 +368,31 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_instance_lease;
     `,
   },
+  {
+    version: '1.6.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS resident_capability_controls (
+        resident_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (resident_id, capability),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_resident_capability_controls_resident
+        ON resident_capability_controls(resident_id);
+    `,
+    down: `
+      DROP TABLE IF EXISTS resident_capability_controls;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.5.0',
+      version: '1.6.0',
     },
   },
 ];
