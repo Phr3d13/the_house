@@ -7,8 +7,8 @@ test('House exposes only reviewed built-in capabilities to resident sessions', (
   const tools = executor.getSDKTools('resident-alpha');
 
   assert.deepEqual(tools.map((tool) => tool.name), [
-    'house_datetime',
-    'house_system_info',
+    'house_datetime', 'house_system_info', 'house_list_goals',
+    'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
@@ -43,6 +43,8 @@ test('registered metadata-only tools are not exposed as executable SDK tools', (
   const executor = new ToolExecutor({ toolRegistry: registry });
   const names = executor.getSDKTools('resident-alpha').map((tool) => tool.name);
 
-  assert.deepEqual(names, ['house_datetime', 'house_system_info']);
+  assert.ok(names.includes('house_create_goal'));
+  assert.ok(names.includes('house_create_task'));
+  assert.equal(names.length, 7);
   assert.equal(executor.getTool('tool-example'), null);
 });
