@@ -549,6 +549,22 @@ export class HouseAPI {
     return { success: true, data: conversation, timestamp: new Date().toISOString() };
   }
 
+  archiveSharedConversation(residentId, conversationId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const conversation = this.storage.getSharedConversation(conversationId);
+    if (!conversation || conversation.created_by_resident_id !== residentId) {
+      return { success: false, error: 'Shared conversation not found for this resident as owner', timestamp: new Date().toISOString() };
+    }
+    const archived = this.storage.archiveSharedConversation(conversationId, residentId);
+    if (!archived) return { success: false, error: 'Shared conversation is not active', timestamp: new Date().toISOString() };
+    this.storage.addAgencyActivity({
+      resident_id: residentId, activity_type: 'decision',
+      summary: 'Shared resident conversation archived',
+      details: { shared_conversation_id: conversationId },
+    });
+    return { success: true, data: archived, timestamp: new Date().toISOString() };
+  }
+
   addSharedMessage(residentId, conversationId, body = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (typeof body.content !== 'string' || !body.content.trim()) return { success: false, error: 'Message content is required', timestamp: new Date().toISOString() };
