@@ -99,7 +99,7 @@ export class Resident {
           
           console.log(`[DEBUG] Saving assistant response: conv_id=${conv_id}, msg_id=${msg_id}`);
           if (conv_id) {
-            this.saveMessageToDB(conv_id, 'assistant', responseToSave.content, msg_id);
+            await this.saveMessageToDB(conv_id, 'assistant', responseToSave.content, msg_id, message.user_message_id);
           }
         } else {
           console.log(`[DEBUG] Skipping save: responseToSave=${JSON.stringify(responseToSave)}`);
@@ -121,7 +121,7 @@ export class Resident {
    * @param {string} content - Message content
    * @param {string} message_id - Message ID (optional, will be generated if not provided)
    */
-  async saveMessageToDB(conversation_id, role, content, message_id) {
+  async saveMessageToDB(conversation_id, role, content, message_id, replyToMessageId = null) {
     try {
       if (!conversation_id) {
         console.warn('[Resident] No conversation_id provided for saveMessageToDB');
@@ -144,7 +144,8 @@ export class Resident {
         content,
         metadata: JSON.stringify({
           source: 'resident_manager',
-          processedAt: getCurrentTimestamp()
+          processedAt: getCurrentTimestamp(),
+          ...(replyToMessageId ? { reply_to_message_id: replyToMessageId } : {})
         })
       });
       
@@ -162,7 +163,7 @@ export class Resident {
   async processMessage(message) {
     // If runtime is available, use it to generate response
     if (this.runtime && typeof this.runtime.generateResponse === 'function') {
-      const responses = await this.runtime.generateResponse(this.id, message);
+      const responses = await this.runtime.generateResponse(this.id, message.content);
       
       // Handle both single response and array of responses
       const responseArray = Array.isArray(responses) ? responses : [responses];
