@@ -261,8 +261,6 @@ export class HouseAPI {
     if (body.name !== undefined) updates.name = body.name;
     if (body.system_prompt !== undefined) updates.system_prompt = body.system_prompt;
     if (body.state !== undefined) updates.state = body.state;
-    if (body.status !== undefined) updates.status = body.status;
-    if (body.status_reason !== undefined) updates.status_reason = body.status_reason;
 
     const config = body.configuration || {};
     const priorConfig = existing.state?.configuration || {};
@@ -281,6 +279,40 @@ export class HouseAPI {
     }
     const updated = this.storage.updateResident(id, updates);
 
+    return ApiResponseSchema.parse({
+      success: true,
+      data: updated,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Reactivate a deactivated resident without creating a new identity.
+   * Its existing runtime association is resumed lazily on the next turn.
+   */
+  activateResident(id) {
+    const existing = this.storage.getResident(id);
+    if (!existing) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (existing.status === 'active') {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: existing,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const updated = this.storage.activateResident(id);
+    this.storage.addAgencyActivity({
+      resident_id: id,
+      activity_type: 'decision',
+      summary: 'Resident reactivated by House owner',
+      details: { previous_status: existing.status || 'active' },
+    });
     return ApiResponseSchema.parse({
       success: true,
       data: updated,
