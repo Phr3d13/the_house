@@ -307,6 +307,8 @@ export class LettaRuntime {
     const turnId = options.requestId || 'untracked';
     let sendCompletedAt = null;
     let firstAssistantAt = null;
+    let terminalResult = null;
+    const runtimeRunIds = new Set();
     try {
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
@@ -370,11 +372,22 @@ export class LettaRuntime {
       console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - turnStartedAt}ms; awaiting streamed response`);
 
       let content = '';
-      let terminalResult = null;
       let streamError = null;
       const runtimeMessageIds = [];
 
       for await (const event of session.stream()) {
+        const eventRunId = typeof event?.runId === 'string'
+          ? event.runId
+          : event?.type === 'stream_event' && typeof event.event?.run_id === 'string'
+            ? event.event.run_id
+            : null;
+        if (eventRunId) runtimeRunIds.add(eventRunId);
+        if (event?.type === 'result' && Array.isArray(event.runIds)) {
+          for (const runId of event.runIds) {
+            if (typeof runId === 'string') runtimeRunIds.add(runId);
+          }
+        }
+
         if (this.shutdownInProgress) {
           await session.abort().catch(() => {});
           throw new Error('House runtime is shutting down');
@@ -425,6 +438,7 @@ export class LettaRuntime {
         agentId: sessionData.agentId,
         conversationId,
         runtimeMessageIds,
+        runtimeRunIds: [...runtimeRunIds],
         receivedAt: new Date().toISOString(),
       };
     } catch (error) {
@@ -441,7 +455,21 @@ export class LettaRuntime {
         console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
         throw timeoutError;
       }
-      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}):`, error);
+
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const isBusyConflict = /already has an active run|busy with another active run|currently being processed|already processing for this conversation/i.test(errorMessage);
+      // If this stream already identified a run belonging to this turn but
+      // then failed before a terminal result, ask Letta to stop that run before
+      // releasing the House queue. Do not abort a busy-conflict blocker: it
+      // may belong to an earlier or external client turn.
+      if (sendCompletedAt !== null && terminalResult === null &&
+          runtimeRunIds.size > 0 && !isBusyConflict) {
+        const aborted = await abortSessionWithin(session, 5000);
+        console.warn(
+          `[House runtime] Turn ${turnId} failed before terminal completion; observed run(s) ${[...runtimeRunIds].join(', ')}; abort confirmed=${aborted}`
+        );
+      }
+      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}; observed runs: ${[...runtimeRunIds].join(', ') || 'none'}):`, error);
       throw error;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
