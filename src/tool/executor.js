@@ -13,6 +13,7 @@ const RESIDENT_BUILTIN_CAPABILITIES = new Map([
   ['builtin-datetime', 'house_datetime'],
   ['datetime', 'house_datetime'],
   ['builtin-systemInfo', 'house_system_info'],
+  ['builtin-system-info', 'house_system_info'],
   ['systemInfo', 'house_system_info'],
 ]);
 
