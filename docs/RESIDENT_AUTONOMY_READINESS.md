@@ -24,7 +24,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 ### Known blockers and cautions
 
 1. **Runtime boundary needs stronger proof.** HouseServer now exposes a runtimeFactory/runtimeAdapter injection seam, but the contract is not yet versioned or comprehensively tested. Tests should use mock adapters and must not connect to a live Letta app-server.
-2. **Legacy resident queue implementation remains in the codebase.** The public generateMessage() and sendMessage() compatibility methods now delegate to the canonical House conversation-turn pipeline; getResponses() reads only canonical conversation_messages. The legacy clearResponses() endpoint is now non-destructive and explicitly refuses to clear durable history. However, src/resident/index.js still contains the old in-memory queue/history implementation and server back-reference. Its remaining callers and safe removal still need a separate audit.
+2. **Legacy resident queue implementation has been removed after a repository-wide caller audit.** The public generateMessage() and sendMessage() compatibility methods delegate to the canonical House conversation-turn pipeline; getResponses() reads only canonical conversation_messages. The legacy clearResponses() method is non-destructive and explicitly refuses to clear durable history. `src/resident/index.js` had no imports or runtime callers in `src/`, no package export, and no README/public documentation reference; its only remaining consumer was an obsolete standalone smoke script. Both were removed. The live server and supported API paths now have one House-owned conversation pipeline.
 3. **Scheduler is not an autonomy engine.** It is a predefined action trigger. Recurring schedule due-checking is explicitly simplified and currently returns true for enabled recurring schedules; it is not a cron implementation and must not be used to infer resident intent.
 4. **Action scheduler had dependency leaks.** Although HouseServer injects per-instance registries and executors, several scheduler methods used imported module singletons instead. This undermined instance isolation.
 5. **Custom JavaScript was not sandboxed.** The previous new Function() implementation executed code in the server process and was not a security boundary. The legacy custom action type is now refused rather than evaluated.
@@ -42,6 +42,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 - getResponses() now reads assistant replies only from House conversation storage; it no longer merges in-memory ResidentManager responses.
 - clearResponses() no longer deletes assistant messages or clears an in-memory response queue. It returns an explicit refusal because durable conversation history must not be treated as a disposable response buffer.
 - HouseServer no longer constructs, initializes, or attaches the legacy ResidentManager; the live server therefore has no in-memory message queue/history competing with canonical persistence.
+- Repository-wide source/test import and call audit found no production callers of `src/resident/index.js`; the only caller was `test/resident-manager.test.js`, a standalone smoke script excluded from the maintained Node test suite. Neither file was a package export or documented public API, so both were removed rather than preserving an unsafe parallel resident implementation.
 - test/server-runtime-injection.test.js asserts that the legacy ResidentManager is not attached to HouseServer.
 - test/conversation-turns.test.js now covers the compatibility aliases, canonical response retrieval, and non-destructive clear behavior.
 - Conversation message retrieval now orders by `created_at` and SQLite `rowid`, providing deterministic insertion order when multiple messages share the same second-level timestamp.
@@ -87,7 +88,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 
 ## Recommended order of work
 
-1. Complete a repository-wide import/call audit of the now-detached `src/resident/index.js` module and decide whether to remove it or retain a clearly deprecated compatibility export.
+1. Legacy resident-engine audit is complete: the detached in-memory Resident/ResidentManager module and its obsolete smoke script are removed. Continue watching for downstream imports if external consumers emerge; no in-repository compatibility surface was found.
 2. Finish durable turn lifecycle/idempotency by adding safe startup recovery under a proven single-server database lease, then prove restart and interruption behavior. The turn ledger, idempotency enforcement, and explicit recovery operation are now implemented; deterministic same-second message ordering is handled by a rowid tie-breaker.
 3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
 4. Prove cancellation and test isolation with mock runtime adapters and isolated resources.
