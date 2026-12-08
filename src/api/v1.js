@@ -247,6 +247,13 @@ export class HouseAPI {
    * @returns {Object} Updated resident or error
    */
   async updateResident(id, body) {
+    if (body.status !== undefined || body.status_reason !== undefined) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident lifecycle state must be changed through the activate or deactivate operation',
+        timestamp: new Date().toISOString(),
+      });
+    }
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
