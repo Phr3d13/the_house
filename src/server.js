@@ -17,7 +17,7 @@ import { ActionScheduler } from './action/scheduler.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
-import { isSameHouseOrigin } from './security/request-origin.js';
+import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { parseRequestTarget } from './http/request-url.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
@@ -191,6 +191,19 @@ export class HouseServer {
         }
 
         if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          // Prevent login-CSRF: an attacker-controlled site must not be able
+          // to make a browser exchange credentials into an attacker-chosen
+          // House session. Origin-less non-browser API clients remain valid.
+          const loginOriginAllowed = isAllowedRequestOrigin(
+            req.headers.origin,
+            req.headers.host,
+            Boolean(req.socket.encrypted || this.secureCookies)
+          );
+          if (!loginOriginAllowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+            return;
+          }
           const authentication = ownerApiAuthentication(this.ownerApiKey, body?.api_key);
           if (!authentication.authenticated) {
             res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
@@ -236,7 +249,7 @@ export class HouseServer {
             const origin = req.headers.origin;
             if (origin) {
               const expectedSecureTransport = Boolean(req.socket.encrypted || this.secureCookies);
-              const sameOrigin = isSameHouseOrigin(origin, req.headers.host, expectedSecureTransport);
+              const sameOrigin = isAllowedRequestOrigin(origin, req.headers.host, expectedSecureTransport);
               if (!sameOrigin) {
                 res.writeHead(403, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
