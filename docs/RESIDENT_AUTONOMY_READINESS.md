@@ -42,6 +42,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 - getResponses() now reads assistant replies only from House conversation storage; it no longer merges in-memory ResidentManager responses.
 - clearResponses() no longer deletes assistant messages or clears an in-memory response queue. It returns an explicit refusal because durable conversation history must not be treated as a disposable response buffer.
 - test/conversation-turns.test.js now covers the compatibility aliases, canonical response retrieval, and non-destructive clear behavior.
+- Conversation message retrieval now orders by `created_at` and SQLite `rowid`, providing deterministic insertion order when multiple messages share the same second-level timestamp.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
 - Both new test files are included in the default npm test and npm run test:watch commands.
 
@@ -80,7 +81,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 ## Recommended order of work
 
 1. Finish the legacy ResidentManager caller audit; determine whether its queue/history code can be removed or must remain as an explicitly isolated compatibility component.
-2. Add durable turn lifecycle/idempotency and deterministic message ordering; prove restart and interruption behavior.
+2. Add durable turn lifecycle/idempotency; prove restart and interruption behavior. Deterministic same-second message ordering is now handled by a rowid tie-breaker.
 3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
 4. Prove cancellation and test isolation with mock runtime adapters and isolated resources.
 5. Reconcile stale project status documents after the implementation inventory is complete.
