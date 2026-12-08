@@ -426,3 +426,78 @@ test('resident lifecycle status can only change through explicit activation oper
   assert.equal(activated.data.status, 'active');
   assert.equal(activated.data.status_reason, null);
 });
+
+
+test('agency cycles are idempotent and serialize concurrent work per resident', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-agency-cycle-lock-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-cycle-lock', name: 'Cycle Lock', system_prompt: 'Test', state: {} });
+
+  let releaseRuntime;
+  let runtimeStarted;
+  const started = new Promise(resolve => { runtimeStarted = resolve; });
+  const blocked = new Promise(resolve => { releaseRuntime = resolve; });
+  let runtimeCalls = 0;
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'runtime-cycle-lock',
+    async createResident() {
+      return { agentId: 'agent-cycle-lock', runtimeId: 'runtime-cycle-lock', conversationId: 'runtime-conversation' };
+    },
+    async generateResponse() {
+      runtimeCalls += 1;
+      runtimeStarted();
+      await blocked;
+      return { content: 'I chose to wait after reviewing my work.', runtimeMessageIds: [] };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+
+  const firstPromise = api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-001' });
+  await started;
+
+  const retry = await api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-001' });
+  assert.equal(retry.success, true);
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.status, 'running');
+
+  const competing = await api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-002' });
+  assert.equal(competing.success, false);
+  assert.equal(competing.code, 'AGENCY_CYCLE_IN_PROGRESS');
+  assert.equal(runtimeCalls, 1);
+
+  releaseRuntime();
+  const first = await firstPromise;
+  assert.equal(first.success, true);
+  assert.equal(first.data.status, 'completed');
+  assert.equal(runtimeCalls, 1);
+
+  const replay = await api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-001' });
+  assert.equal(replay.success, true);
+  assert.equal(replay.data.duplicate, true);
+  assert.equal(replay.data.status, 'completed');
+  assert.equal(runtimeCalls, 1);
+});
+
+test('agency cycle timeout is bounded and validated before runtime work', async () => {
+  let runtimeCalls = 0;
+  const api = new HouseAPI({
+    getResident: () => ({ id: 'resident-timeout', status: 'active' }),
+  }, {
+    runtime: {
+      isInitialized: true,
+      async createResident() { runtimeCalls += 1; },
+      async generateResponse() { runtimeCalls += 1; },
+    },
+  });
+  const result = await api.runAgencyCycle('resident-timeout', { timeout: 999999 });
+  assert.equal(result.success, false);
+  assert.match(result.error, /between 1000 and 120000/);
+  assert.equal(runtimeCalls, 0);
+});
