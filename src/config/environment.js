@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /**
  * Load House's optional private environment file before server instances are
@@ -40,9 +40,10 @@ export function loadHouseEnvironment(options = {}) {
 
     const [, name] = match;
     let value = match[2].trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    const quote = value[0];
+    if ((quote === '"' && value.endsWith('"')) || (quote === "'" && value.endsWith("'"))) {
       value = value.slice(1, -1);
-      if (value.startsWith('"')) value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+      if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
     } else {
       value = value.replace(/\s+#.*$/, '').trim();
     }
