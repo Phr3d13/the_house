@@ -1,0 +1,59 @@
+import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+/**
+ * Load House's optional private environment file before server instances are
+ * constructed. Explicit process environment values take precedence.
+ *
+ * Default: ~/.config/the-house/server.env
+ * Override: HOUSE_CONFIG_FILE=/absolute/path/to/server.env
+ */
+export function loadHouseEnvironment(options = {}) {
+  const env = options.env ?? process.env;
+  const configPath = resolve(
+    options.configPath ?? env.HOUSE_CONFIG_FILE ?? join(homedir(), '.config', 'the-house', 'server.env'),
+  );
+
+  let contents;
+  try {
+    contents = readFileSync(configPath, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { loaded: false, configPath, reason: 'not-found' };
+    throw new Error(`Unable to read House environment file at ${configPath}: ${error.message}`, { cause: error });
+  }
+
+  const fileStat = statSync(configPath);
+  if ((fileStat.mode & 0o077) !== 0) {
+    console.warn(`[House config] Warning: ${configPath} is accessible by group or others; use chmod 600 to protect secrets.`);
+  }
+
+  let loaded = 0;
+  for (const [index, rawLine] of contents.split(/\r?\n/).entries()) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+
+    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match) {
+      throw new Error(`Invalid House environment entry at ${configPath}:${index + 1}`);
+    }
+
+    const [, name] = match;
+    let value = match[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+      if (value.startsWith('"')) value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+    } else {
+      value = value.replace(/\s+#.*$/, '').trim();
+    }
+
+    // A non-empty process environment value is an explicit deployment
+    // override; never silently replace it with a file value.
+    if (env[name] === undefined || env[name] === '') {
+      env[name] = value;
+      loaded++;
+    }
+  }
+
+  return { loaded: true, configPath, loadedVariables: loaded };
+}
