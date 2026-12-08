@@ -1287,6 +1287,13 @@ export class HouseAPI {
     let conversation = null;
     if (options.conversation_id) {
       conversation = this.storage.getConversation(options.conversation_id);
+      if (!conversation || conversation.resident_id !== resident_id) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Conversation not found for this resident',
+          timestamp: new Date().toISOString(),
+        });
+      }
     } else {
       // Find most recent conversation for this resident
       const conversations = this.storage.listConversations(resident_id);
