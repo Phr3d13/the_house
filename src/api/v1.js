@@ -65,7 +65,11 @@ export class HouseAPI {
       const residentData = {
         name: validated.name,
         system_prompt: validated.system_prompt,
-        state: { ...(validated.state || {}), configuration: { ...(validated.state?.configuration || {}), ...(body.configuration || {}) } },
+        state: { ...(validated.state || {}), configuration: {
+          model: body.configuration?.model || validated.state?.configuration?.model || this.runtime?.model || 'ollama/qwen3:0.6b',
+          ...(validated.state?.configuration || {}),
+          ...(body.configuration || {})
+        } },
         created_at: validated.created_at,
       };
 
