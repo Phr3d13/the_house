@@ -13,7 +13,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 ### What is present
 
 - House-owned resident identity and persistent storage.
-- House-owned conversation/message records.
+- House-owned conversation/message records and a durable conversation-turn ledger (pending, running, completed, failed, interrupted).
 - A Letta adapter that maps House residents to runtime agent sessions.
 - Runtime resume logic using House-stored runtime mappings.
 - House-owned agency-domain APIs and persistence (goals, tasks, projects, checkpoints, activity/decision records, and agency-cycle support).
@@ -45,6 +45,11 @@ Those foundations do not yet establish that a resident can safely operate autono
 - test/server-runtime-injection.test.js asserts that the legacy ResidentManager is not attached to HouseServer.
 - test/conversation-turns.test.js now covers the compatibility aliases, canonical response retrieval, and non-destructive clear behavior.
 - Conversation message retrieval now orders by `created_at` and SQLite `rowid`, providing deterministic insertion order when multiple messages share the same second-level timestamp.
+- Schema migration 1.4.0 adds `conversation_turns`, keyed to the canonical user message, with unique per-resident idempotency keys and explicit pending/running/completed/failed/interrupted states.
+- User-message insertion and turn creation are one SQLite transaction. Duplicate idempotency keys return the original turn without invoking the runtime again; reusing a key for a different conversation or message body is rejected.
+- Runtime completion writes the assistant message and marks the turn completed in one SQLite transaction. Runtime failures are recorded as failed while preserving the user message.
+- HTTP `Idempotency-Key` headers are forwarded by the conversation and resident-message routes; compatibility methods also accept `idempotency_key` in the body. Callers should reuse the same key for retries.
+- `recoverInterruptedConversationTurns()` can mark pending/running turns as interrupted after a confirmed process restart. It is deliberately not called automatically yet: startup must first gain reliable database-instance ownership/locking so a second live server cannot mark another server's active turns interrupted.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
 - Both new test files are included in the default npm test and npm run test:watch commands.
 
@@ -57,7 +62,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 - A House resident can receive and answer a message through the House-owned API.
 - User and assistant messages are durably stored exactly once in canonical House conversation history.
 - Runtime mappings recover without duplicate runtime agents.
-- Interrupted turns have explicit outcomes and recoverable checkpoints.
+- Interrupted turns have explicit outcomes and a recovery operation; automatic startup recovery remains blocked on safe database-instance ownership.
 - Server restart does not erase identity, history, goals, or active work state.
 
 ### Gate 2 — Safe operation
@@ -83,7 +88,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 ## Recommended order of work
 
 1. Complete a repository-wide import/call audit of the now-detached `src/resident/index.js` module and decide whether to remove it or retain a clearly deprecated compatibility export.
-2. Add durable turn lifecycle/idempotency; prove restart and interruption behavior. Deterministic same-second message ordering is now handled by a rowid tie-breaker.
+2. Finish durable turn lifecycle/idempotency by adding safe startup recovery under a proven single-server database lease, then prove restart and interruption behavior. The turn ledger, idempotency enforcement, and explicit recovery operation are now implemented; deterministic same-second message ordering is handled by a rowid tie-breaker.
 3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
 4. Prove cancellation and test isolation with mock runtime adapters and isolated resources.
 5. Reconcile stale project status documents after the implementation inventory is complete.
