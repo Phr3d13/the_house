@@ -89,6 +89,23 @@ export class HouseAPI {
     }
   }
 
+  async #stopResidentRuntime(residentId) {
+    // A start/resume may already be in flight when the owner deactivates or
+    // deletes the resident. Wait for that operation to observe the inactive
+    // House record and clean up its late-created runtime mapping.
+    const pending = this.runtimeProvisioning.get(residentId);
+    if (pending) {
+      try {
+        await pending;
+      } catch {
+        // Failed provisioning leaves no usable session to stop.
+      }
+    }
+    if (this.runtime?.activeSessions?.has(residentId)) {
+      await this.runtime.deleteResident(residentId);
+    }
+  }
+
   getHouseSettings() { return { success: true, data: this.storage.getHouseSettings(), timestamp: new Date().toISOString() }; }
   updateHouseSettings(body = {}) {
     if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
@@ -292,9 +309,7 @@ export class HouseAPI {
     // Stop accepting new turns immediately at the API boundary, then remove
     // the in-memory runtime mapping. House identity and history remain intact.
     const updated = this.storage.deactivateResident(id, reason);
-    if (this.runtime?.activeSessions?.has(id)) {
-      await this.runtime.deleteResident(id);
-    }
+    await this.#stopResidentRuntime(id);
 
     return ApiResponseSchema.parse({
       success: true,
@@ -321,9 +336,7 @@ export class HouseAPI {
 
     // Mark inactive before awaiting runtime cleanup so no new turn can begin.
     this.storage.deactivateResident(id, 'Resident deleted by House owner');
-    if (this.runtime?.activeSessions?.has(id)) {
-      await this.runtime.deleteResident(id);
-    }
+    await this.#stopResidentRuntime(id);
     const deleted = this.storage.deleteResident(id);
     if (!deleted) {
       return ApiResponseSchema.parse({
