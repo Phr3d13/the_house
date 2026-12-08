@@ -121,8 +121,16 @@ export async function ensureRuntimeDataDir(dataDir = './data') {
  * @param {number} pid - Process ID
  * @returns {string} Path to identity file
  */
+function normalizePid(pid) {
+  const numericPid = Number(pid);
+  if (!Number.isSafeInteger(numericPid) || numericPid <= 0) {
+    throw new TypeError('Process ID must be a positive safe integer');
+  }
+  return numericPid;
+}
+
 function getProcessIdentityFilePath(pid, dataDir = './data') {
-  return path.join(getRuntimeDataDir(dataDir), `letta-pid-${pid}`);
+  return path.join(getRuntimeDataDir(dataDir), `letta-pid-${normalizePid(pid)}`);
 }
 
 /**
@@ -208,6 +216,7 @@ export async function getProcessStartTime(pid) {
  * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
  */
 export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expectedHouseIdentity = null, dataDir = './data') {
+  try { pid = normalizePid(pid); } catch { return { owned: false, reason: 'Invalid process ID' }; }
   // First check process exists
   try {
     process.kill(pid, 0);
@@ -261,6 +270,7 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
  * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
  */
 export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId = null, dataDir = './data') {
+  try { pid = normalizePid(pid); } catch { return { owned: false, reason: 'Invalid process ID' }; }
   // First check process exists
   try {
     process.kill(pid, 0);
@@ -404,6 +414,7 @@ export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
  */
 export async function getProcessRuntimeId(pid, dataDir = './data') {
   try {
+    pid = normalizePid(pid);
     // Read from House-controlled directory first (most reliable)
     try {
       const identityData = await readProcessIdentityFile(pid, dataDir);
