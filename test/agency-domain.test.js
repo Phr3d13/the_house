@@ -202,3 +202,64 @@ test('deactivated residents cannot start an agency cycle', async () => {
   assert.equal(result.error, 'Resident is not active');
   assert.equal(runtimeCalls, 0);
 });
+
+
+test('deactivation removes runtime mapping and blocks all new resident turns', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-deactivation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'resident-deactivate-flow', name: 'Lifecycle Resident',
+    system_prompt: 'Test', state: {},
+  });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-deactivate-flow', summary: 'Existing history',
+  });
+  const activeSessions = new Map([['resident-deactivate-flow', { agentId: 'agent-1' }]]);
+  let runtimeCalls = 0;
+  const runtime = {
+    activeSessions,
+    async deleteResident(id) {
+      runtimeCalls += 1;
+      activeSessions.delete(id);
+    },
+    async createResident() {
+      runtimeCalls += 1;
+      throw new Error('Deactivated resident must not be provisioned');
+    },
+    async generateResponse() {
+      runtimeCalls += 1;
+      throw new Error('Deactivated resident must not receive a turn');
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+
+  const deactivated = await api.deactivateResident('resident-deactivate-flow', {
+    reason: 'Paused by owner',
+  });
+  assert.equal(deactivated.success, true);
+  assert.equal(storage.getResident('resident-deactivate-flow').status, 'deactivated');
+  assert.equal(activeSessions.has('resident-deactivate-flow'), false);
+  assert.equal(runtimeCalls, 1);
+
+  const send = await api.sendMessage('resident-deactivate-flow', { message: 'Hello' });
+  assert.equal(send.success, false);
+  assert.equal(send.error, 'Resident is not active');
+
+  const generate = await api.generateMessage('resident-deactivate-flow', { message: 'Hello' });
+  assert.equal(generate.success, false);
+  assert.equal(generate.error, 'Resident is not active');
+
+  const stored = await api.addConversationMessage(conversation.id, {
+    role: 'user', content: 'Do not append to an inactive resident conversation',
+  });
+  assert.equal(stored.success, false);
+  assert.equal(stored.error, 'Resident is not active');
+  assert.equal(storage.listConversationMessages(conversation.id).length, 0);
+  assert.equal(runtimeCalls, 1);
+});
