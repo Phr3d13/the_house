@@ -336,15 +336,28 @@ export class LettaRuntime {
         // Find the first assistant message produced after this request began.
         for (const msg of newMessages) {
           // Check if this is an assistant message
-          if (msg.role === 'assistant' && 
-              (msg.type === 'assistant_message' || msg.message_type === 'assistant_message')) {
+          // Letta's persisted message records identify assistant output with
+          // message_type="assistant_message". Unlike SDK stream events, these
+          // records are not guaranteed to include role="assistant".
+          const isAssistantMessage =
+            msg.message_type === 'assistant_message' ||
+            msg.type === 'assistant_message' ||
+            (msg.role === 'assistant' && msg.type === 'assistant');
+
+          if (isAssistantMessage) {
             
             // Extract text content from content array
             let content = '';
             if (Array.isArray(msg.content)) {
-              content = msg.content.map(c => c.text || '').join('');
+              content = msg.content.map(part => part?.text || '').join('');
             } else if (typeof msg.content === 'string') {
               content = msg.content;
+            }
+
+            // Ignore non-text/empty assistant records (for example, tool-only
+            // or metadata events); continue until actual user-facing text exists.
+            if (!content.trim()) {
+              continue;
             }
 
             // Update last seen message ID
