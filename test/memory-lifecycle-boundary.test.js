@@ -137,9 +137,13 @@ test('reactivation fails closed when the prior runtime stop fails', async () => 
     activateResident() { this.resident.status = 'active'; return { ...this.resident }; },
     addAgencyActivity() {},
   };
+  let failStop = true;
   const runtime = {
     activeSessions: new Map([[residentId, { agentId: 'agent' }]]),
-    async deleteResident() { throw new Error('runtime shutdown failed'); },
+    async deleteResident(id) {
+      if (failStop) throw new Error('runtime shutdown failed');
+      this.activeSessions.delete(id);
+    },
   };
   const api = new HouseAPI(storage, { runtime });
   const deactivating = api.deactivateResident(residentId);
@@ -151,4 +155,14 @@ test('reactivation fails closed when the prior runtime stop fails', async () => 
   assert.match(activationResult.error, /could not be stopped safely/);
   assert.equal(storage.resident.status, 'deactivated');
   assert.equal(runtime.activeSessions.has(residentId), true);
+
+  // A later activation must remain blocked after the rejected stop promise
+  // has left the in-flight map. A successful explicit retry clears the fault.
+  failStop = false;
+  const retriedStop = await api.deactivateResident(residentId);
+  assert.equal(retriedStop.success, true);
+  assert.equal(runtime.activeSessions.has(residentId), false);
+  const reactivated = await api.activateResident(residentId);
+  assert.equal(reactivated.success, true);
+  assert.equal(storage.resident.status, 'active');
 });
