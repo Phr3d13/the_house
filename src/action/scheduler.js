@@ -166,46 +166,17 @@ export class ActionScheduler {
    * @param {string} residentId - Resident ID
    * @returns {Object} Result
    */
-  async #executeSendMessage(payload, residentId = null) {
-    if (!this.runtime) {
-      return {
-        success: false,
-        error: 'Runtime not available for sending messages'
-      };
-    }
-
-    try {
-      // Validate payload
-      validateActionPayload('send-message', payload);
-
-      // Send message to the resident
-      const result = await this.runtime.sendMessage(
-        residentId,
-        payload.message,
-        payload.role,
-        { conversationId: payload.conversationId }
-      );
-
-      return {
-        success: true,
-        data: result,
-        executedAt: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message,
-        executedAt: new Date().toISOString()
-      };
-    }
+  async #executeSendMessage() {
+    // Direct runtime sends bypass House's durable conversation-turn ledger.
+    // Re-enable only through a House-owned message dispatcher that records
+    // idempotency, lifecycle, and canonical conversation history.
+    return {
+      success: false,
+      error: 'Scheduled send-message actions are disabled until they use the canonical House conversation pipeline',
+      executedAt: new Date().toISOString(),
+    };
   }
 
-  /**
-   * Execute call-tool action
-   * @param {Object} payload - Tool call payload
-   * @param {string} residentId - Resident ID
-   * @returns {Object} Result
-   */
   async #executeCallTool(payload, residentId = null) {
     try {
       // Validate payload
@@ -238,45 +209,17 @@ export class ActionScheduler {
    * @param {Object} payload - HTTP request payload
    * @returns {Object} Result
    */
-  async #executeHttpRequest(payload) {
-    try {
-      // Validate payload
-      validateActionPayload('http-request', payload);
-
-      const { url, method = 'GET', headers = {}, body } = payload;
-
-      const response = await fetch(url, {
-        method,
-        headers,
-        body: body ? JSON.stringify(body) : undefined
-      });
-
-      const data = await response.json();
-
-      return {
-        success: response.ok,
-        data: {
-          status: response.status,
-          statusText: response.statusText,
-          headers: Object.fromEntries(response.headers.entries()),
-          body: data
-        },
-        executedAt: new Date().toISOString()
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message,
-        executedAt: new Date().toISOString()
-      };
-    }
+  async #executeHttpRequest() {
+    // Arbitrary fetch() permits SSRF and access to local/private network
+    // services. Re-enable only behind an explicit resident-scoped network
+    // capability with destination validation and redirect/DNS protections.
+    return {
+      success: false,
+      error: 'HTTP request actions are disabled until a capability-scoped network policy is implemented',
+      executedAt: new Date().toISOString(),
+    };
   }
 
-  /**
-   * Execute custom JavaScript code
-   * @param {Object} payload - Custom action payload
-   * @returns {Object} Result
-   */
   async #executeCustom() {
     // Resident- or owner-supplied JavaScript is not a security boundary.
     // Keep the legacy action type recognizable, but refuse execution until a
