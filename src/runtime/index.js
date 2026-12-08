@@ -431,10 +431,21 @@ export class LettaRuntime {
     // Deactivation must stop any in-flight turn as well as prevent queued
     // turns from starting. The House record and runtime agent remain intact.
     if (activeTurn) {
+      let abortTimer;
       try {
-        await activeTurn.abort();
+        await Promise.race([
+          Promise.resolve().then(() => activeTurn.abort()),
+          new Promise((_, reject) => {
+            abortTimer = setTimeout(
+              () => reject(new Error('SDK abort did not settle within 5000ms')),
+              5000,
+            );
+          }),
+        ]);
       } catch (error) {
-        console.warn(`[House runtime] Could not abort resident ${residentId} turn:`, error.message);
+        console.warn(`[House runtime] Could not confirm abort for resident ${residentId} turn:`, error.message);
+      } finally {
+        clearTimeout(abortTimer);
       }
     }
 
