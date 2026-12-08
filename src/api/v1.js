@@ -65,6 +65,26 @@ export class HouseAPI {
 
       const created = this.storage.createResident(residentData);
 
+      // If runtime is available, attach it to the new resident
+      if (this.runtime) {
+        try {
+          const result = await this.runtime.createResident(created);
+          
+          // Update resident with runtime info
+          this.storage.updateResident(created.id, {
+            runtime_info: {
+              agentId: result.agentId,
+              runtimeId: result.runtimeId || this.runtime.runtimeId,
+              conversationId: result.conversationId,
+              startedAt: new Date().toISOString(),
+            },
+          });
+        } catch (runtimeError) {
+          console.error('[createResident] Failed to attach runtime:', runtimeError.message);
+          // Don't fail the resident creation if runtime attach fails
+        }
+      }
+
       return ApiResponseSchema.parse({
         success: true,
         data: created,
