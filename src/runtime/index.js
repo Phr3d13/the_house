@@ -548,7 +548,7 @@ export class LettaRuntime {
    * @param {string} residentId - House resident ID
    * @param {string} agentId - Existing agent ID to resume
    */
-  async resumeResident(residentId, agentId) {
+  async resumeResident(residentId, agentId, houseConversationId = null) {
     if (!this.isInitialized) {
       throw new Error('Runtime not initialized');
     }
@@ -557,30 +557,44 @@ export class LettaRuntime {
       throw new Error('Client not initialized');
     }
 
-    // Get the conversation ID for this agent using shared client
-    const conversations = await this.client.conversations.list({ agentId });
-    const defaultConversationId = conversations[0]?.id;
-    
-    if (!defaultConversationId) {
+    // House persists the exact runtime conversation association. Restore that
+    // conversation instead of selecting conversations[0], whose ordering can
+    // change or point at a different Letta conversation after restart.
+    let conversationId = null;
+    if (typeof houseConversationId === 'string' && houseConversationId.trim()) {
+      const conversation = await this.client.conversations.retrieve(houseConversationId);
+      if (conversation.agent_id && conversation.agent_id !== agentId) {
+        throw new Error(
+          `Persisted House conversation ${houseConversationId} belongs to agent ${conversation.agent_id}, not ${agentId}`
+        );
+      }
+      conversationId = conversation.id || houseConversationId;
+    } else {
+      // Backward compatibility for older House records without a persisted
+      // conversation ID. The selected ID is written back by the House caller.
+      const conversations = await this.client.conversations.list({ agentId });
+      conversationId = conversations[0]?.id || null;
+    }
+
+    if (!conversationId) {
       throw new Error(`No conversation found for agent ${agentId}`);
     }
 
-    // Store session data with the actual conversation_id
     this.activeSessions.set(residentId, {
-      agentId: agentId,
-      residentId: residentId,
-      conversationId: defaultConversationId,
+      agentId,
+      residentId,
+      conversationId,
       createdAt: Date.now(),
-      lastMessageId: null
+      lastMessageId: null,
     });
 
-    console.log(`Resumed resident ${residentId} with agent ID: ${agentId}, conversation: ${defaultConversationId}`);
+    console.log(`Resumed resident ${residentId} with agent ID: ${agentId}, conversation: ${conversationId}`);
 
     return {
-      agentId: agentId,
-      residentId: residentId,
+      agentId,
+      residentId,
       runtimeId: this.runtimeId,
-      conversationId: defaultConversationId
+      conversationId,
     };
   }
 
