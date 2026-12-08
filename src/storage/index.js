@@ -7,7 +7,8 @@ import sqlite from 'node:sqlite';
 import path from 'path';
 import fs from 'fs/promises';
 import { hostname } from 'node:os';
-import { randomUUID, v7 as uuidv7 } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 
 // Helper function to create UUIDs
