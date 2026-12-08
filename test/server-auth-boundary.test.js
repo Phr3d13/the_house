@@ -405,3 +405,12 @@ test('health and authentication-status endpoints expose only their intended publ
   assert.equal(session.status, 200);
   assert.deepEqual((await session.json()).data, { authenticated: false });
 });
+
+
+test('HTTP listener applies explicit request and header resource bounds', async (t) => {
+  const { server } = await startIsolatedServer(t);
+  assert.equal(server.server.requestTimeout, 120000);
+  assert.equal(server.server.headersTimeout, 30000);
+  assert.equal(server.server.keepAliveTimeout, 5000);
+  assert.equal(server.server.maxHeadersCount, 100);
+});
