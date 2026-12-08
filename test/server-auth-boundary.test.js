@@ -276,5 +276,5 @@ test('crash recovery clear route preserves the complete resident ID', async (t) 
   const result = await response.json();
   assert.equal(result.success, true);
   assert.equal(result.data.id, residentId);
-  assert.equal(result.data.crash_recovery, 0);
+  assert.equal(server.storage.getCrashRecoveryList().length, 0);
 });
