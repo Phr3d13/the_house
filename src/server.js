@@ -678,7 +678,8 @@ export class HouseServer {
       {
         const match = path.match(/^residents\/([^/]+)\/agency\/cycle$/);
         if (match && method === 'POST') {
-          return { statusCode: 200, body: await this.api.runAgencyCycle(match[1], body || {}) };
+          const result = await this.api.runAgencyCycle(match[1], body || {}, { idempotency_key: headers['idempotency-key'] });
+          return { statusCode: result.code === 'AGENCY_CYCLE_IN_PROGRESS' ? 409 : 200, body: result };
         }
       }
 
