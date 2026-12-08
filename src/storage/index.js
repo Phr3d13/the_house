@@ -1148,6 +1148,16 @@ export class DatabaseStorage {
     `).get({ ':conversation_id': conversationId, ':resident_id': residentId }));
   }
 
+  archiveSharedConversation(conversationId, ownerResidentId) {
+    const result = this.db.prepare(`
+      UPDATE house_shared_conversations
+      SET status = 'archived', updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND created_by_resident_id = :owner
+        AND status = 'active'
+    `).run({ ':id': conversationId, ':owner': ownerResidentId });
+    return result.changes ? this.getSharedConversation(conversationId) : null;
+  }
+
   listSharedConversations(residentId) {
     return this.db.prepare(`
       SELECT c.id FROM house_shared_conversations c
@@ -1159,6 +1169,12 @@ export class DatabaseStorage {
   addSharedMessage(input) {
     if (!this.isSharedConversationMember(input.conversation_id, input.sender_resident_id)) {
       throw new Error('Sender is not a member of this shared conversation');
+    }
+    const conversation = this.db.prepare(
+      'SELECT status FROM house_shared_conversations WHERE id = :id'
+    ).get({ ':id': input.conversation_id });
+    if (!conversation || conversation.status !== 'active') {
+      throw new Error('Shared conversation is not active');
     }
     const id = input.id || createId();
     this.db.prepare(`
