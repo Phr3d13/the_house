@@ -41,6 +41,8 @@ Those foundations do not yet establish that a resident can safely operate autono
 - Legacy generateMessage() and sendMessage() now delegate to the canonical House conversation pipeline rather than maintaining separate persistence/queue behavior.
 - getResponses() now reads assistant replies only from House conversation storage; it no longer merges in-memory ResidentManager responses.
 - clearResponses() no longer deletes assistant messages or clears an in-memory response queue. It returns an explicit refusal because durable conversation history must not be treated as a disposable response buffer.
+- HouseServer no longer constructs, initializes, or attaches the legacy ResidentManager; the live server therefore has no in-memory message queue/history competing with canonical persistence.
+- test/server-runtime-injection.test.js asserts that the legacy ResidentManager is not attached to HouseServer.
 - test/conversation-turns.test.js now covers the compatibility aliases, canonical response retrieval, and non-destructive clear behavior.
 - Conversation message retrieval now orders by `created_at` and SQLite `rowid`, providing deterministic insertion order when multiple messages share the same second-level timestamp.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
@@ -80,7 +82,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 
 ## Recommended order of work
 
-1. Finish the legacy ResidentManager caller audit; determine whether its queue/history code can be removed or must remain as an explicitly isolated compatibility component.
+1. Complete a repository-wide import/call audit of the now-detached `src/resident/index.js` module and decide whether to remove it or retain a clearly deprecated compatibility export.
 2. Add durable turn lifecycle/idempotency; prove restart and interruption behavior. Deterministic same-second message ordering is now handled by a rowid tie-breaker.
 3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
 4. Prove cancellation and test isolation with mock runtime adapters and isolated resources.
