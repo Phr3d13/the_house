@@ -59,6 +59,7 @@ function getIdentityFilePath(dataDir = './data') {
  */
 export async function getHouseIdentity(dataDir = './data') {
   const identityFile = getIdentityFilePath(dataDir);
+  await fs.mkdir(path.dirname(identityFile), { recursive: true, mode: 0o700 });
 
   try {
     const existingId = (await fs.readFile(identityFile, 'utf8')).trim();
