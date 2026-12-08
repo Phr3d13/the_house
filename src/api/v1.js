@@ -640,52 +640,183 @@ export class HouseAPI {
    * @param {Object} body - Message data
    * @returns {Object} Created message
    */
-  async addConversationMessage(conversation_id, body) {
+  async addConversationMessage(conversation_id, body = {}) {
     const { role, content, metadata } = body;
+    const timestamp = new Date().toISOString();
 
-    // Validate role
     if (!['user', 'assistant', 'system', 'tool'].includes(role)) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Invalid role. Must be one of: user, assistant, system, tool',
+        timestamp,
+      });
+    }
+    if (typeof content !== 'string' || !content.trim()) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Message content must be a non-empty string',
+        timestamp,
+      });
+    }
+
+    const conversation = this.storage.getConversation(conversation_id);
+    if (!conversation) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found',
+        timestamp,
+      });
+    }
+
+    // House persistence is canonical and happens before runtime execution.
+    // A runtime outage must never erase a message the user already sent.
+    const userMessage = this.storage.createConversationMessage({
+      id: body.id || createId(),
+      conversation_id,
+      role,
+      content,
+      metadata: JSON.stringify({
+        ...(metadata && typeof metadata === 'object' ? metadata : {}),
+        source: metadata?.source || 'house_api',
+        created_at: timestamp,
+      }),
+    });
+
+    if (role !== 'user') {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: { message: userMessage, status: 'stored' },
         timestamp: new Date().toISOString(),
       });
     }
 
-    const created = this.storage.createConversationMessage({
-      id: body.id,
-      conversation_id,
-      role,
-      content,
-      metadata: metadata ? JSON.stringify(metadata) : '{}',
-    });
-
-    // If this is a user message and runtime is available, send to agent
-    if (role === 'user' && this.runtime) {
-      try {
-        const conversation = this.storage.getConversation(conversation_id);
-        if (conversation && conversation.resident_id) {
-          const residentId = conversation.resident_id;
-          const sessionData = this.runtime.activeSessions.get(residentId);
-          if (sessionData && sessionData.conversationId) {
-            // Use the runtime's conversation ID
-            console.log(`[API] Sending message to resident ${residentId} via runtime conversation ${sessionData.conversationId}`);
-            await this.runtime.generateResponse(residentId, content);
-          } else {
-            console.log(`[API] No runtime session for resident ${residentId}, storing message only`);
-            // Store message but don't send to runtime
-          }
-        }
-      } catch (runtimeError) {
-        console.error('[API] Failed to send message to runtime:', runtimeError);
-        // Don't fail the request if runtime send fails
-      }
+    const residentId = conversation.resident_id;
+    const resident = this.storage.getResident(residentId);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          user_message: userMessage,
+          assistant_message: null,
+          status: 'failed',
+          error: 'The conversation resident no longer exists',
+        },
+        timestamp: new Date().toISOString(),
+      });
     }
 
-    return ApiResponseSchema.parse({
-      success: true,
-      data: created,
-      timestamp: new Date().toISOString(),
+    if (!this.runtime) {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          user_message: userMessage,
+          assistant_message: null,
+          status: 'stored',
+          error: 'Message saved by The House; no runtime is currently attached to generate a reply',
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    try {
+      // Re-establish the runtime mapping when needed. Resident identity and
+      // conversation history remain House-owned across runtime reconnects.
+      if (!this.runtime.activeSessions?.has(residentId)) {
+        await this.runtime.createResident(resident);
+      }
+
+      const runtimeReply = await this.runtime.generateResponse(
+        residentId,
+        content,
+        'user',
+        { requestId: userMessage.id }
+      );
+
+      const assistantMessage = this.storage.createConversationMessage({
+        id: createId(),
+        conversation_id,
+        role: 'assistant',
+        content: runtimeReply.content,
+        metadata: JSON.stringify({
+          source: 'house_runtime',
+          reply_to_message_id: userMessage.id,
+          runtime: {
+            adapter: 'letta',
+            agent_id: runtimeReply.agentId,
+            conversation_id: runtimeReply.conversationId,
+            message_ids: runtimeReply.runtimeMessageIds || [],
+          },
+          created_at: new Date().toISOString(),
+        }),
+      });
+
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          user_message: userMessage,
+          assistant_message: assistantMessage,
+          status: 'completed',
+        },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (runtimeError) {
+      // Preserve the user message and expose the failed turn honestly. The
+      // House transcript is authoritative; Letta's transcript is diagnostic.
+      console.error('[House conversation] Resident turn failed:', runtimeError);
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          user_message: userMessage,
+          assistant_message: null,
+          status: 'failed',
+          error: runtimeError.message || 'Resident runtime failed',
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  /**
+   * Resident-oriented convenience endpoint. It resolves or creates a House
+   * conversation, then uses the exact same canonical message pipeline as the
+   * conversation endpoint. No separate in-memory queue or transcript exists.
+   */
+  async sendResidentMessage(residentId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    let conversation = body.conversation_id
+      ? this.storage.getConversation(body.conversation_id)
+      : null;
+    if (conversation && conversation.resident_id !== residentId) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation does not belong to this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (!conversation) {
+      conversation = this.storage.listConversations(residentId)[0] || null;
+    }
+    if (!conversation) {
+      conversation = this.storage.createConversation({
+        id: createId(),
+        resident_id: residentId,
+        summary: typeof body.message === 'string' ? body.message.slice(0, 80) : 'Conversation',
+      });
+    }
+
+    return this.addConversationMessage(conversation.id, {
+      role: 'user',
+      content: body.message,
+      metadata: { source: 'resident_message_api' },
     });
   }
 
