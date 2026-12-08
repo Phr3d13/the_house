@@ -732,51 +732,14 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
         continue;
       }
 
-      // We own this process - terminate it
-      console.log(`Orphaned House-owned process detected (PID: ${pid}), terminating...`);
-      
-      try {
-        // Final verification before termination - process must still be a Letta app-server
-        const finalVerify = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId, dataDir);
-        if (!finalVerify.owned) {
-          console.log(`Process ${pid} is no longer a Letta app-server, skipping`);
-          results.skipped++;
-          continue;
-        }
+      // A different runtime ID does not prove a process is orphaned: another
+      // HouseServer/runtime may be live under the same House data directory.
+      // Only the runtime instance holding the ChildProcess handle may stop it.
+      console.warn(
+        `Verified House-owned Letta process ${pid} belongs to another runtime session; reporting only, not terminating it`
+      );
+      results.skipped++;
 
-        process.kill(pid, 'SIGTERM');
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        
-        // Check if still running
-        try {
-          process.kill(pid, 0);
-          const stillOwned = await verifyProcessOwnershipForCleanup(
-            pid, houseIdentity, currentRuntimeId, dataDir
-          );
-          if (stillOwned.owned) {
-            console.log(`Process ${pid} still owned and running, sending SIGKILL...`);
-            process.kill(pid, 'SIGKILL');
-            await new Promise(resolve => setTimeout(resolve, 500));
-          } else {
-            console.warn(`Refusing SIGKILL for PID ${pid}: ${stillOwned.reason}`);
-          }
-        } catch {
-          // Process terminated
-        }
-        
-        results.terminated++;
-        
-        // Remove identity file after successful termination
-        try {
-          const identityFile = getProcessIdentityFilePath(pid, dataDir);
-          await fs.unlink(identityFile);
-          console.log(`[${callId}] Removed identity file for terminated process ${pid}`);
-        } catch {
-          // Ignore cleanup errors (file may already be gone)
-        }
-      } catch (error) {
-        results.errors.push({ pid, error: error.message });
-      }
     }
   } catch (error) {
     results.errors.push({ pid: null, error: error.message });
