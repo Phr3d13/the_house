@@ -816,9 +816,11 @@ export class HouseServer {
         return { statusCode: 200, body: this.api.getCrashRecoveryList() };
       }
 
-      if (path.startsWith('residents/') && path.endsWith('/crash-recovery/cleared') && method === 'POST') {
-        const id = path.substring(10, path.length - 24); // Extract ID, excluding '/crash-recovery/cleared'
-        return { statusCode: 200, body: this.api.clearCrashRecovery(id) };
+      if (method === 'POST') {
+        const match = path.match(/^residents\/([^/]+)\/crash-recovery\/cleared$/);
+        if (match) {
+          return { statusCode: 200, body: this.api.clearCrashRecovery(match[1]) };
+        }
       }
 
       if (path.startsWith('residents/') && path.endsWith('/message') && method === 'POST') {
