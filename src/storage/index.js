@@ -1148,6 +1148,27 @@ export class DatabaseStorage {
     `).get({ ':conversation_id': conversationId, ':resident_id': residentId }));
   }
 
+  removeSharedConversationMember(conversationId, ownerResidentId, memberResidentId) {
+    if (ownerResidentId === memberResidentId) return false;
+    const conversation = this.db.prepare(`
+      SELECT created_by_resident_id, status FROM house_shared_conversations
+      WHERE id = :id
+    `).get({ ':id': conversationId });
+    if (!conversation || conversation.created_by_resident_id !== ownerResidentId || conversation.status !== 'active') {
+      return false;
+    }
+    const result = this.db.prepare(`
+      DELETE FROM house_shared_conversation_members
+      WHERE conversation_id = :conversation_id
+        AND resident_id = :member_resident_id
+        AND role = 'member'
+    `).run({
+      ':conversation_id': conversationId,
+      ':member_resident_id': memberResidentId,
+    });
+    return result.changes > 0;
+  }
+
   archiveSharedConversation(conversationId, ownerResidentId) {
     const result = this.db.prepare(`
       UPDATE house_shared_conversations
