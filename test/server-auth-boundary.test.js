@@ -89,6 +89,18 @@ test('browser owner sessions reject cross-origin login, mutations, and logout', 
   });
   assert.equal(forgedMutation.status, 403);
 
+  const allowedMutation = await fetch(`${baseUrl}/api/v1/residents`, {
+    method: 'POST',
+    headers: {
+      ...cookieHeader,
+      'Content-Type': 'application/json',
+      Origin: baseUrl,
+    },
+    body: JSON.stringify({ name: 'Allowed owner-created resident' }),
+  });
+  assert.equal(allowedMutation.status, 200);
+  assert.equal((await allowedMutation.json()).success, true);
+
   const forgedLogout = await fetch(`${baseUrl}/api/auth/logout`, {
     method: 'POST',
     headers: { ...cookieHeader, Origin: attackerOrigin },
