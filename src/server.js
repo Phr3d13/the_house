@@ -402,14 +402,14 @@ export class HouseServer {
   }
 
   /**
-   * Stop the server - super-resilient shutdown protocol
-   * 
-   * Shutdown phases:
-   * 1. Notify residents shutdown is incoming
-   * 2. Mark all residents as shutdown-ready (force if needed)
-   * 3. Wait for active requests to complete
-   * 4. Close storage with sync
-   * 5. Mark shutdown complete
+   * Stop the server and release owned resources.
+   *
+   * Shutdown order:
+   * 1. Stop accepting new HTTP requests.
+   * 2. Stop scheduled triggers and drain accepted requests.
+   * 3. Stop the runtime after its in-flight callers have drained.
+   * 4. Persist shutdown state and close the database lease.
+   * Cleanup continues after individual phase failures.
    */
   async stop() {
     if (this.signalHandlers) {
