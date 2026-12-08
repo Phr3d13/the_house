@@ -170,11 +170,13 @@ export class LettaRuntime {
       const existingAgentId = resident.runtime_info.agentId;
       
       // Resume the existing agent
-      await this.resumeResident(resident.id, existingAgentId);
+      const resumed = await this.resumeResident(resident.id, existingAgentId);
 
       return {
         agentId: existingAgentId,
-        residentId: resident.id
+        residentId: resident.id,
+        runtimeId: this.runtimeId,
+        conversationId: resumed.conversationId
       };
     }
 
@@ -217,6 +219,7 @@ export class LettaRuntime {
       runtime_info: {
         agentId: agentId,
         runtimeId: this.runtimeId,
+        conversationId: defaultConversationId,
         startedAt: new Date().toISOString()
       }
     });
@@ -469,7 +472,9 @@ export class LettaRuntime {
 
     return {
       agentId: agentId,
-      residentId: residentId
+      residentId: residentId,
+      runtimeId: this.runtimeId,
+      conversationId: defaultConversationId
     };
   }
 
