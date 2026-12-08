@@ -674,6 +674,15 @@ export class HouseServer {
         }
       }
 
+      // Owner-only cancellation for the active resident planning cycle.
+      {
+        const match = path.match(/^residents\/([^/]+)\/agency\/cycle\/cancel$/);
+        if (match && method === 'POST') {
+          const result = await this.api.cancelAgencyCycle(match[1]);
+          return { statusCode: result.success ? 200 : 409, body: result };
+        }
+      }
+
       // Explicit owner-triggered resident agency cycle (never scheduled automatically)
       {
         const match = path.match(/^residents\/([^/]+)\/agency\/cycle$/);
