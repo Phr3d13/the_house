@@ -307,7 +307,7 @@ export class ToolExecutor {
    * Build House-owned capabilities for one resident's Letta SDK session.
    * Tool closures are bound to a House resident ID, never a Letta agent ID.
    */
-  getSDKTools(residentId) {
+  getSDKTools(residentId, options = {}) {
     if (!residentId) throw new Error('A House resident ID is required');
 
     const tools = [
@@ -335,6 +335,9 @@ export class ToolExecutor {
       },
     ];
 
+    const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
+    let mutationCount = 0;
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task']);
     const definitions = [
       ['house_list_goals', 'List this resident\'s House goals.', {
         type: 'object', properties: { status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] } },
@@ -376,6 +379,10 @@ export class ToolExecutor {
         parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
+          if (mutatingCapabilities.has(name) && mutationCount >= maxMutations) {
+            return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+          }
+          if (mutatingCapabilities.has(name)) mutationCount += 1;
           const result = await this.executeResidentCapability(residentId, name, args);
           return JSON.stringify(result);
         },
