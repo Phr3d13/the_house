@@ -75,12 +75,20 @@ test('resident capability executions are recorded in House activity history', as
   });
   storage.createResident({ id: 'resident-tool', name: 'Tool Resident', system_prompt: 'Test', state: {} });
   const executor = new ToolExecutor({ storage });
-  const [dateTool] = executor.getSDKTools('resident-tool');
+  const tools = executor.getSDKTools('resident-tool');
+  const dateTool = tools.find(tool => tool.name === 'house_datetime');
+  const createGoal = tools.find(tool => tool.name === 'house_create_goal');
+  const createTask = tools.find(tool => tool.name === 'house_create_task');
   const output = JSON.parse(await dateTool.execute('call-1', {}, undefined, undefined, {
     agentId: 'runtime-agent', conversationId: 'runtime-conversation',
   }));
   assert.equal(output.success, true);
+  const goal = JSON.parse(await createGoal.execute('call-2', { title: 'Resident-authored goal' }));
+  assert.equal(goal.success, true);
+  const task = JSON.parse(await createTask.execute('call-3', { title: 'Resident-authored task', goal_id: goal.data.id }));
+  assert.equal(task.success, true);
+  assert.equal(task.data.resident_id, 'resident-tool');
   const events = storage.listAgencyActivity('resident-tool');
-  assert.deepEqual(events.map(event => event.activity_type).sort(), ['tool_invocation', 'tool_result']);
-  assert.ok(events.some(event => event.status === 'succeeded'));
+  assert.equal(events.filter(event => event.activity_type === 'tool_invocation').length, 3);
+  assert.equal(events.filter(event => event.activity_type === 'tool_result' && event.status === 'succeeded').length, 3);
 });
