@@ -22,7 +22,7 @@ test('House exposes only reviewed built-in capabilities to resident sessions', (
 });
 
 test('resident SDK tool calls execute through the House executor', async () => {
-  const executor = new ToolExecutor();
+  const executor = new ToolExecutor({ storage: residentStorage });
   const [dateTool, infoTool] = executor.getSDKTools('resident-alpha');
 
   const dateResult = JSON.parse(await dateTool.execute(
