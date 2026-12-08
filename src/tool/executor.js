@@ -89,6 +89,7 @@ export class ToolExecutor {
    */
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
+    this.storage = options.storage || null;
     this.executedTools = new Map(); // Track execution history
   }
 
@@ -96,9 +97,14 @@ export class ToolExecutor {
    * Initialize the executor
    * @param {Object} toolRegistry - Tool registry instance
    */
-  async initialize(toolRegistry) {
+  async initialize(toolRegistry, storage = null) {
     this.toolRegistry = toolRegistry;
+    if (storage) this.storage = storage;
     console.log('Tool executor initialized');
+  }
+
+  setStorage(storage) {
+    this.storage = storage || null;
   }
 
   /**
@@ -152,6 +158,18 @@ export class ToolExecutor {
       }
     }
 
+    // Record the invocation before execution. Arguments are intentionally not
+    // copied into the activity log by default to avoid persisting secrets.
+    if (residentId && this.storage?.getResident(residentId)) {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'tool_invocation',
+        status: 'started',
+        summary: `Resident invoked ${toolId}`,
+        details: { tool_id: toolId },
+      });
+    }
+
     // Execute the tool
     let result;
     try {
@@ -177,6 +195,16 @@ export class ToolExecutor {
       ToolResultSchema.parse(result);
     } catch (error) {
       console.error(`Tool execution result validation failed: ${error.message}`);
+    }
+
+    if (residentId && this.storage?.getResident(residentId)) {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'tool_result',
+        status: result.success ? 'succeeded' : 'failed',
+        summary: `Tool ${toolId} ${result.success ? 'completed' : 'failed'}`,
+        details: { tool_id: toolId, duration_ms: result.durationMs, error: result.success ? undefined : result.error },
+      });
     }
 
     // Track execution
