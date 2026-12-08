@@ -10,6 +10,7 @@ import { loadHouseEnvironment } from './config/environment.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
+import { assertRuntimeAdapter } from './runtime/contract.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -102,10 +103,9 @@ export class HouseServer {
         toolExecutor: this.toolExecutor,
       });
     }
-    if (!this.runtime || typeof this.runtime.initialize !== 'function') {
-      throw new TypeError('House runtime adapter must implement initialize()');
-    }
+    assertRuntimeAdapter(this.runtime);
     await this.runtime.initialize();
+    assertRuntimeAdapter(this.runtime, { initialized: true });
     
     // Pass runtime to API for attach/detach operations
     this.api.runtime = this.runtime;
