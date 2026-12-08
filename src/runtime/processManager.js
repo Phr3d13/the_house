@@ -59,24 +59,33 @@ function getIdentityFilePath(dataDir = './data') {
  */
 export async function getHouseIdentity(dataDir = './data') {
   const identityFile = getIdentityFilePath(dataDir);
-  
-  try {
-    // Try to read existing identity
-    const content = await fs.readFile(identityFile, 'utf8');
-    const existingId = content.trim();
-    if (existingId && existingId.length > 0) {
-      return existingId;
-    }
-  } catch (err) {
-    // File doesn't exist or is empty, we'll create it
-  }
-  
-  // Generate new identity
-  const newId = `house-${randomUUID()}`;
-  await fs.writeFile(identityFile, newId, { mode: 0o600 });
-  return newId;
-}
 
+  try {
+    const existingId = (await fs.readFile(identityFile, 'utf8')).trim();
+    if (existingId) return existingId;
+    throw new Error(`House identity file is empty: ${identityFile}`);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  // Exclusive creation prevents two runtimes sharing a data directory from
+  // racing and overwriting one another's stable House identity.
+  const newId = `house-${randomUUID()}`;
+  try {
+    const handle = await fs.open(identityFile, 'wx', 0o600);
+    try {
+      await handle.writeFile(newId, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    return newId;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const winnerId = (await fs.readFile(identityFile, 'utf8')).trim();
+    if (!winnerId) throw new Error(`House identity file is empty: ${identityFile}`);
+    return winnerId;
+  }
+}
 /**
  * Get or generate the House runtime ID (per-session)
  * This changes on each startup to distinguish between sessions
