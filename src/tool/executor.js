@@ -157,7 +157,7 @@ export class ToolExecutor {
     }
 
     // Check permissions if resident ID provided
-    if (residentId && this.toolRegistry) {
+    if (residentId && this.toolRegistry && !toolId.startsWith('builtin-')) {
       if (!this.toolRegistry.canResidentUseTool(toolId, residentId)) {
         return {
           success: false,
@@ -217,6 +217,46 @@ export class ToolExecutor {
     }
 
     return results;
+  }
+
+
+  /**
+   * Build Letta SDK client tools for one House resident.
+   * Only reviewed, built-in capabilities are exposed. User-created tool
+   * definitions remain unavailable until House has a real approval and
+   * execution lifecycle; registering metadata must never imply code execution.
+   *
+   * @param {string} residentId - House-owned resident ID bound to this tool set
+   * @returns {Array<Object>} Letta Agent SDK client tools
+   */
+  getSDKTools(residentId) {
+    if (!residentId) throw new Error('A House resident ID is required');
+
+    const safeBuiltins = ['datetime', 'systemInfo'];
+    return safeBuiltins.map((key) => {
+      const definition = builtinTools[key];
+      const name = key === 'systemInfo' ? 'house_system_info' : 'house_datetime';
+      return {
+        name,
+        label: definition.name,
+        description: definition.description,
+        parameters: definition.parameters,
+        execute: async (toolCallId, args = {}, signal, onUpdate, context = {}) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          if (context?.agentId && context.agentId !== this.#agentIdForResident?.(residentId)) {
+            // The House conversation binding below is authoritative; SDK agent
+            // IDs are not House resident IDs and are not used for authorization.
+          }
+          const result = await this.executeTool(`builtin-${key}`, args, residentId);
+          return JSON.stringify({
+            success: result.success,
+            data: result.data,
+            error: result.error,
+            executedAt: result.executedAt,
+          });
+        },
+      };
+    });
   }
 
   /**
