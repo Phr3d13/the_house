@@ -794,6 +794,13 @@ export class HouseAPI {
     let conversation = body.conversation_id
       ? this.storage.getConversation(body.conversation_id)
       : null;
+    if (body.conversation_id && !conversation) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
     if (conversation && conversation.resident_id !== residentId) {
       return ApiResponseSchema.parse({
         success: false,
@@ -802,9 +809,8 @@ export class HouseAPI {
       });
     }
 
-    if (!conversation) {
-      conversation = this.storage.listConversations(residentId)[0] || null;
-    }
+    // A caller that omits a conversation ID starts a new House conversation;
+    // never silently append to an arbitrary existing thread.
     if (!conversation) {
       conversation = this.storage.createConversation({
         id: createId(),
