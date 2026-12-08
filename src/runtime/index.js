@@ -272,6 +272,7 @@ export class LettaRuntime {
 
       const tools = this.toolExecutor?.getSDKTools(residentId, {
         maxMutations: options.maxToolMutations,
+        agencyCycle: options.agencyCycle === true,
       }) || [];
       session = this.client.resumeSession(conversationId, { tools });
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
