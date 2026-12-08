@@ -14,3 +14,23 @@ test('rejects foreign, malformed, and missing origins', () => {
   assert.equal(isSameHouseOrigin(undefined, 'house.example', true), false);
   assert.equal(isSameHouseOrigin('https://house.example', '', true), false);
 });
+
+import { isAllowedRequestOrigin } from '../src/security/request-origin.js';
+
+test('allows non-browser clients that omit Origin', () => {
+  assert.equal(isAllowedRequestOrigin(undefined, 'localhost:8000'), true);
+});
+
+test('allows exact same-origin browser requests', () => {
+  assert.equal(isAllowedRequestOrigin('http://localhost:8000', 'localhost:8000'), true);
+});
+
+test('rejects cross-origin and malformed browser requests', () => {
+  assert.equal(isAllowedRequestOrigin('https://attacker.example', 'localhost:8000'), false);
+  assert.equal(isAllowedRequestOrigin('not a URL', 'localhost:8000'), false);
+});
+
+test('requires HTTPS origin when secure transport is configured', () => {
+  assert.equal(isAllowedRequestOrigin('http://localhost:8000', 'localhost:8000', true), false);
+  assert.equal(isAllowedRequestOrigin('https://localhost:8000', 'localhost:8000', true), true);
+});
