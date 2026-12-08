@@ -65,7 +65,7 @@ export class DatabaseStorage {
           boot_id TEXT NOT NULL,
           pid INTEGER NOT NULL,
           process_start_ticks TEXT NOT NULL,
-          acquired_at TEXT NOT NULL,
+          acquired_at TEXT NOT NULL
         )
       `);
       const current = this.db.prepare(
