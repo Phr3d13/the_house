@@ -27,7 +27,10 @@ test('process identity and runtime paths remain isolated per House data director
 
   assert.equal(identityA1, identityA2);
   assert.notEqual(identityA1, identityB);
-  assert.match(getHouseRuntimeId(identityA1), new RegExp(identityA1.slice(0, 8)));
+  const runtimeIdA1 = getHouseRuntimeId(identityA1);
+  const runtimeIdA2 = getHouseRuntimeId(identityA1);
+  assert.notEqual(runtimeIdA1, runtimeIdA2);
+  assert.match(runtimeIdA1, new RegExp(identityA1.slice(0, 8)));
 
   const runtimeDirA = await ensureRuntimeDataDir(dataDirA);
   const runtimeDirB = await ensureRuntimeDataDir(dataDirB);
