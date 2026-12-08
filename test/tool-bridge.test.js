@@ -67,7 +67,7 @@ test('resident capabilities enforce House ownership across resident boundaries',
   ]);
   const storage = {
     getResident: (id) => ['resident-alpha', 'resident-beta'].includes(id) ? { id } : null,
-isResidentCapabilityEnabled: () => true,
+    isResidentCapabilityEnabled: () => true,
     getGoal: (id) => goals.get(id) || null,
     getTask: (id) => tasks.get(id) || null,
     addAgencyActivity: () => {},
@@ -96,7 +96,7 @@ test('agency planning tools enforce the one-mutation budget and cannot complete 
   let created = 0;
   const storage = {
     getResident: (id) => id === 'resident-alpha' ? { id } : null,
-isResidentCapabilityEnabled: () => true,
+    isResidentCapabilityEnabled: () => true,
     addAgencyActivity: () => {},
     createGoal: (input) => ({ id: 'goal-created', ...input }),
   };
@@ -126,7 +126,7 @@ test('SDK tool cancellation is honored before House state changes', async () => 
   const executor = new ToolExecutor({
     storage: {
       getResident: (id) => ({ id }),
-isResidentCapabilityEnabled: () => true,
+      isResidentCapabilityEnabled: () => true,
       addAgencyActivity: () => {},
       createGoal: (input) => { created += 1; return input; },
     },
@@ -147,7 +147,7 @@ isResidentCapabilityEnabled: () => true,
 test('resident capability executor rejects missing or mismatched trusted principals', async () => {
   const storage = {
     getResident: (id) => ['resident-alpha', 'resident-beta'].includes(id) ? { id } : null,
-isResidentCapabilityEnabled: () => true,
+    isResidentCapabilityEnabled: () => true,
     addAgencyActivity: () => {},
     listGoals: () => [],
   };
@@ -171,7 +171,7 @@ test('untrusted principal-shaped objects cannot invoke resident capabilities', a
   const executor = new ToolExecutor({
     storage: {
       getResident: (id) => ({ id }),
-isResidentCapabilityEnabled: () => true,
+      isResidentCapabilityEnabled: () => true,
       addAgencyActivity: () => {},
     },
   });
@@ -192,7 +192,7 @@ test('resident capabilities validate model-supplied values before storage writes
   const executor = new ToolExecutor({
     storage: {
       getResident: (id) => ({ id }),
-isResidentCapabilityEnabled: () => true,
+      isResidentCapabilityEnabled: () => true,
       addAgencyActivity: () => {},
       createGoal: (input) => { writes += 1; return input; },
       createTask: (input) => { writes += 1; return input; },
@@ -230,7 +230,7 @@ test('deactivated residents cannot obtain or continue using House capability too
   const executor = new ToolExecutor({
     storage: {
       getResident: (id) => ({ id, status }),
-isResidentCapabilityEnabled: () => true,
+      isResidentCapabilityEnabled: () => true,
       addAgencyActivity: () => {},
       createGoal: (input) => input,
     },
@@ -265,7 +265,7 @@ test('resident-bound built-in tool calls reject deactivated residents', async ()
   const executor = new ToolExecutor({
     storage: {
       getResident: (id) => ({ id, status }),
-isResidentCapabilityEnabled: () => true,
+      isResidentCapabilityEnabled: () => true,
       addAgencyActivity: () => { activityWrites += 1; },
     },
   });
@@ -286,7 +286,7 @@ test('agency planning cycle charges its mutation budget for prohibited closure a
   let goalWrites = 0;
   const storage = {
     getResident: (id) => ({ id }),
-isResidentCapabilityEnabled: () => true,
+    isResidentCapabilityEnabled: () => true,
     addAgencyActivity: () => {},
     getTask: () => ({ id: 'task-alpha', resident_id: 'resident-alpha', status: 'pending' }),
     updateTask: () => { throw new Error('prohibited task mutation must not reach storage'); },
