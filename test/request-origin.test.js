@@ -21,8 +21,9 @@ test('allows non-browser clients that omit Origin', () => {
   assert.equal(isAllowedRequestOrigin(undefined, 'localhost:8000'), true);
 });
 
-test('allows exact same-origin browser requests', () => {
+test('allows exact same-origin browser requests regardless of host casing', () => {
   assert.equal(isAllowedRequestOrigin('http://localhost:8000', 'localhost:8000'), true);
+  assert.equal(isAllowedRequestOrigin('http://localhost:8000', 'LOCALHOST:8000'), true);
 });
 
 test('rejects cross-origin and malformed browser requests', () => {
