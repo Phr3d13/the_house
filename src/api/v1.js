@@ -1423,57 +1423,32 @@ export class HouseAPI {
       });
     }
 
-    const server = this.storage.getServerInstance();
-    const residentManager = server?.residentManager;
-    
-    // If resident manager is available, use it to get responses
-    if (residentManager) {
-      const responses = residentManager.getResponses(resident_id);
-      
-      // Also get responses from conversation_messages table
-      const conversations = this.storage.listConversations(resident_id);
-      const conversation = query.conversation_id
-        ? conversations.find(item => item.id === query.conversation_id)
-        : conversations[0];
-      const conversationResponses = conversation
-        ? this.storage.listConversationMessages(conversation.id).filter(message => message.role === 'assistant')
-        : [];
-      
-      return ApiResponseSchema.parse({
-        success: true,
-        data: {
-          responses,
-          conversation_responses: conversationResponses,
-          timestamp: new Date().toISOString()
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-    
-    // Fallback: Get responses from conversation_messages table
     const conversations = this.storage.listConversations(resident_id);
     const conversation = query.conversation_id
       ? conversations.find(item => item.id === query.conversation_id)
       : conversations[0];
+    if (query.conversation_id && !conversation) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found for this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
     const responses = conversation
       ? this.storage.listConversationMessages(conversation.id).filter(message => message.role === 'assistant')
       : [];
-    
+
     return ApiResponseSchema.parse({
       success: true,
-      data: {
-        responses,
-        timestamp: new Date().toISOString()
-      },
-      timestamp: new Date().toISOString()
+      data: { responses, timestamp: new Date().toISOString() },
+      timestamp: new Date().toISOString(),
     });
   }
 
   /**
-   * Clear responses for a resident
-   * POST /api/v1/residents/{resident_id}/responses/clear
-   * @param {string} resident_id - Resident ID
-   * @returns {Object} Success or error
+   * Legacy compatibility endpoint. Conversation history is durable House
+   * data, not a disposable response queue; this endpoint intentionally does
+   * not delete or clear any persisted messages.
    */
   clearResponses(resident_id) {
     const resident = this.storage.getResident(resident_id);
@@ -1485,35 +1460,10 @@ export class HouseAPI {
       });
     }
 
-    const server = this.storage.getServerInstance();
-    const residentManager = server?.residentManager;
-    
-    // If resident manager is available, clear responses there
-    if (residentManager) {
-      residentManager.clearResponses(resident_id);
-    }
-    
-    // Also clear conversation messages
-    const conversation = this.storage.listConversations(resident_id)[0];
-    if (conversation) {
-      // Get all messages in the conversation
-      const messages = this.storage.listConversationMessages(conversation.id);
-      
-      // Delete assistant messages
-      for (const msg of messages) {
-        if (msg.role === 'assistant') {
-          this.storage.deleteConversationMessage(msg.id);
-        }
-      }
-    }
-    
     return ApiResponseSchema.parse({
-      success: true,
-      data: {
-        message: 'Responses cleared',
-        timestamp: new Date().toISOString()
-      },
-      timestamp: new Date().toISOString()
+      success: false,
+      error: 'Response clearing is disabled because assistant replies are part of durable conversation history.',
+      timestamp: new Date().toISOString(),
     });
   }
 
@@ -1829,6 +1779,10 @@ export class HouseAPI {
    * @param {number} [body.timeout=30000] - Timeout in milliseconds
    * @returns {Object} Response data with assistant message
    */
+  /**
+   * Compatibility endpoint. Resolve the legacy resident-oriented URL to a
+   * House conversation, then delegate to the single canonical turn pipeline.
+   */
   async generateMessage(resident_id, body = {}, options = {}) {
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
@@ -1838,7 +1792,6 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     }
-
     if (resident.status && resident.status !== 'active') {
       return ApiResponseSchema.parse({
         success: false,
@@ -1846,9 +1799,7 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     }
-
-    const message = body.message;
-    if (!message) {
+    if (typeof body.message !== 'string' || !body.message.trim()) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Message content is required',
@@ -1856,112 +1807,43 @@ export class HouseAPI {
       });
     }
 
-    // Get or create conversation for this resident
-    let conversation = null;
-    if (options.conversation_id) {
-      conversation = this.storage.getConversation(options.conversation_id);
-      if (!conversation || conversation.resident_id !== resident_id) {
-        return ApiResponseSchema.parse({
-          success: false,
-          error: 'Conversation not found for this resident',
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } else {
-      const conversations = this.storage.listConversations(resident_id);
-      if (conversations.length > 0) {
-        conversation = conversations[0];
-      }
+    const conversationId = options.conversation_id || body.conversation_id;
+    let conversation = conversationId
+      ? this.storage.getConversation(conversationId)
+      : this.storage.listConversations(resident_id)[0] || null;
+    if (conversationId && (!conversation || conversation.resident_id !== resident_id)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found for this resident',
+        timestamp: new Date().toISOString(),
+      });
     }
-
-    // Create conversation if none exists
     if (!conversation) {
       conversation = this.storage.createConversation({
         resident_id,
-        summary: `Conversation started on ${new Date().toISOString()}`,
+        summary: body.message.slice(0, 80),
       });
     }
 
-    // Ensure this House resident has a live runtime session before queuing
-    // work. Residents created before runtime provisioning was connected may
-    // have no Letta agent/session yet; without this, the queue only times out.
-    const server = this.storage.getServerInstance();
-    if (server?.runtime) {
-      await this.#ensureResidentRuntime(resident, server.runtime);
-    }
-
-    // Store the user's message in conversation_messages
-    const userMessage = this.storage.createConversationMessage({
-      conversation_id: conversation.id,
+    const result = await this.addConversationMessage(conversation.id, {
       role: 'user',
-      content: message,
-      metadata: {
-        source: 'api',
-        timestamp: new Date().toISOString(),
-      },
+      content: body.message,
+      metadata: { source: 'legacy_generate_endpoint' },
     });
+    if (!result.success || !result.data) return result;
 
-    // Use runtime.generateResponse to wait for assistant response
-    // Reuse the server instance obtained before provisioning.
-    
-    if (!server || !server.runtime) {
-      return ApiResponseSchema.parse({
-        success: false,
-        error: 'Runtime not attached',
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    try {
-      // Get timeout from options (set by server) or fall back to body or default
-      const timeout = options.timeout || (body && body.timeout) || 30000;
-      
-      // Wait for the assistant response
-      const responses = await server.runtime.generateResponse(
-        resident_id, 
-        message, 
-        'user', 
-        { timeout }
-      );
-
-      // Runtime.generateResponse returns one normalized assistant message,
-      // not an array. Accept an array as a compatibility shape for older
-      // adapters, but persist the current object contract directly.
-      const assistantResponse = Array.isArray(responses) ? responses[0] : responses;
-      let assistantMessage = null;
-      if (assistantResponse && typeof assistantResponse.content === 'string' && assistantResponse.content.trim()) {
-        assistantMessage = this.storage.createConversationMessage({
-          conversation_id: conversation.id,
-          role: 'assistant',
-          content: assistantResponse.content,
-          metadata: {
-            source: 'runtime',
-            agent_id: assistantResponse.agentId,
-            timestamp: new Date().toISOString(),
-          },
-        });
-      }
-
-      return ApiResponseSchema.parse({
-        success: true,
-        data: {
-          user_message: userMessage,
-          assistant_message: assistantMessage,
-          responses: responses,
-          conversation_id: conversation.id,
-          resident_id: resident_id,
-          timestamp: new Date().toISOString()
-        },
-        timestamp: new Date().toISOString()
-      });
-    } catch (error) {
-      console.error(`Error generating response for resident ${resident_id}:`, error);
-      return ApiResponseSchema.parse({
-        success: false,
-        error: error.message || 'Failed to generate response',
-        timestamp: new Date().toISOString(),
-      });
-    }
+    // Preserve the legacy response envelope while sourcing all persistence
+    // and runtime work from the canonical conversation pipeline.
+    return ApiResponseSchema.parse({
+      success: result.success,
+      data: {
+        ...result.data,
+        responses: result.data.assistant_message ? [result.data.assistant_message] : [],
+        conversation_id: conversation.id,
+        resident_id,
+      },
+      timestamp: new Date().toISOString(),
+    });
   }
 
   /**
