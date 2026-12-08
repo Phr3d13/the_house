@@ -18,6 +18,7 @@ import { ActionScheduler } from './action/scheduler.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
+import { isSameHouseOrigin } from './security/request-origin.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
@@ -234,14 +235,8 @@ export class HouseServer {
           if (sessionValid && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
             const origin = req.headers.origin;
             if (origin) {
-              let sameOrigin = false;
-              try {
-                const parsedOrigin = new URL(origin);
-                const expectedProtocol = req.socket.encrypted || this.secureCookies ? 'https:' : 'http:';
-                sameOrigin = parsedOrigin.host === req.headers.host && parsedOrigin.protocol === expectedProtocol;
-              } catch {
-                sameOrigin = false;
-              }
+              const expectedSecureTransport = Boolean(req.socket.encrypted || this.secureCookies);
+              const sameOrigin = isSameHouseOrigin(origin, req.headers.host, expectedSecureTransport);
               if (!sameOrigin) {
                 res.writeHead(403, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
