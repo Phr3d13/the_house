@@ -176,3 +176,12 @@ Important boundaries still open:
 - The initial-provisioning race regression test is committed but not executed. Runtime behavior under actual Letta SDK/process conditions still requires isolated local verification.
 
 No tests have been executed in this pass. Changes remain on `resident-autonomy-readiness`; no merge to `main` and no live-installation changes were made.
+
+
+## Resident lifecycle stop/reactivation serialization — 2026-12-08
+
+- Concurrent deactivation/deletion requests now share one per-resident runtime-stop promise, preventing duplicate runtime deletion calls for the same in-flight stop.
+- Reactivation is asynchronous and waits for any outstanding stop to finish before changing the canonical House status back to active. If runtime shutdown fails, reactivation fails closed and reports the stop error rather than exposing an active resident whose runtime may still be shutting down.
+- The HTTP activation route awaits the asynchronous lifecycle operation.
+- Added a controlled regression test that holds runtime deletion open, requests reactivation during that interval, and verifies the resident remains deactivated until cleanup completes. It also checks that the runtime stop is invoked only once.
+- This serializes the stop/reactivate boundary, but it is not a general lifecycle transaction system: concurrent create/delete and repeated delete response semantics remain separate review items. Tests have not been executed.
