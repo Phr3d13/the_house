@@ -431,6 +431,42 @@ export class HouseServer {
         }
       }
 
+      // House-owned resident agency records
+      {
+        let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
+        if (match) {
+          const [, residentId, collection] = match;
+          const queryOptions = {
+            status: query.status,
+            goal_id: query.goal_id,
+            limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 500),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          };
+          if (collection === 'goals') {
+            if (method === 'GET') return { statusCode: 200, body: this.api.listGoals(residentId, queryOptions) };
+            if (method === 'POST') return { statusCode: 201, body: this.api.createGoal(residentId, body) };
+          }
+          if (collection === 'tasks') {
+            if (method === 'GET') return { statusCode: 200, body: this.api.listTasks(residentId, queryOptions) };
+            if (method === 'POST') return { statusCode: 201, body: this.api.createTask(residentId, body) };
+          }
+          if (collection === 'projects') {
+            if (method === 'GET') return { statusCode: 200, body: this.api.listProjects(residentId) };
+            if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
+          }
+          if (collection === 'activity' && method === 'GET') {
+            return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions) };
+          }
+        }
+
+        match = path.match(/^residents\/([^/]+)\/(goals|tasks)\/([^/]+)$/);
+        if (match && method === 'PATCH') {
+          const [, residentId, collection, recordId] = match;
+          if (collection === 'goals') return { statusCode: 200, body: this.api.updateGoal(residentId, recordId, body) };
+          if (collection === 'tasks') return { statusCode: 200, body: this.api.updateTask(residentId, recordId, body) };
+        }
+      }
+
       // Room Member operations (must come before generic rooms/ route)
       if (path.startsWith('residents/') && path.endsWith('/join-room') && method === 'POST') {
         const id = path.substring(10, path.length - 10); // Extract ID, excluding '/join-room'
