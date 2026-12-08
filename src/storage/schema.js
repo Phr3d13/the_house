@@ -254,8 +254,60 @@ export const DATABASE_MIGRATIONS = [
       );
       CREATE INDEX IF NOT EXISTS idx_house_checkpoints_resident_status ON house_work_checkpoints(resident_id, status);
 
+      CREATE TABLE IF NOT EXISTS house_relationships (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_a_id TEXT NOT NULL,
+        resident_b_id TEXT NOT NULL,
+        relationship_type TEXT NOT NULL DEFAULT 'acquaintance',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','ended')),
+        context TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(context)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        CHECK(resident_a_id < resident_b_id),
+        UNIQUE(resident_a_id, resident_b_id),
+        FOREIGN KEY (resident_a_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_b_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_relationships_a ON house_relationships(resident_a_id);
+      CREATE INDEX IF NOT EXISTS idx_house_relationships_b ON house_relationships(resident_b_id);
+
+      CREATE TABLE IF NOT EXISTS house_shared_conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        created_by_resident_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_shared_conversation_members (
+        conversation_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (conversation_id, resident_id),
+        FOREIGN KEY (conversation_id) REFERENCES house_shared_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_shared_messages (
+        id TEXT PRIMARY KEY NOT NULL,
+        conversation_id TEXT NOT NULL,
+        sender_resident_id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        metadata TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES house_shared_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (sender_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_shared_messages_conversation ON house_shared_messages(conversation_id, created_at);
+
+
     `,
     down: `
+      DROP TABLE IF EXISTS house_shared_messages;
+      DROP TABLE IF EXISTS house_shared_conversation_members;
+      DROP TABLE IF EXISTS house_shared_conversations;
+      DROP TABLE IF EXISTS house_relationships;
       DROP TABLE IF EXISTS house_work_checkpoints;
       DROP TABLE IF EXISTS house_agency_activity;
       DROP TABLE IF EXISTS house_project_members;
