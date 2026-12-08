@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { HouseServer } from '../src/server.js';
+import { DatabaseStorage } from '../src/storage/index.js';
 
 test('HouseServer initializes through an injected runtime adapter without spawning Letta', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-adapter-'));
@@ -61,4 +62,37 @@ test('HouseServer rejects an invalid injected runtime adapter', async (t) => {
   });
 
   await assert.rejects(server.initialize(), /must implement initialize/);
+  assert.equal(server.storage.db, null, 'failed initialization must close its database connection');
+});
+
+
+test('HouseServer releases the database lease and stops a partially initialized runtime on startup failure', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-start-failure-'));
+  let stopCalls = 0;
+  const adapter = {
+    contractVersion: 1,
+    isInitialized: false,
+    runtimeId: 'mock-failing-runtime',
+    async initialize() { throw new Error('mock runtime startup failure'); },
+    async createResident() {},
+    async resumeResident() {},
+    async generateResponse() {},
+    async deleteResident() {},
+    async stop() { stopCalls += 1; this.isInitialized = false; },
+  };
+  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await assert.rejects(server.initialize(), /mock runtime startup failure/);
+  assert.equal(stopCalls, 1);
+  assert.equal(server.storage.db, null);
+  assert.equal(server.isInitialized, false);
+
+  const successor = new DatabaseStorage(join(dataDir, 'house.db'));
+  await successor.initialize();
+  assert.ok(successor.getInstanceLease());
+  await successor.close();
 });
