@@ -547,6 +547,7 @@ export class LettaRuntime {
    * Resume a resident (agent) - for restart scenarios
    * @param {string} residentId - House resident ID
    * @param {string} agentId - Existing agent ID to resume
+   * @param {string|null} houseConversationId - Persisted House-owned runtime conversation ID
    */
   async resumeResident(residentId, agentId, houseConversationId = null) {
     if (!this.isInitialized) {
