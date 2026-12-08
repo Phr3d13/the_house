@@ -156,7 +156,7 @@ function renderResidentList() {
         }
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
-            <div class="resident-status">${resident.status}</div>
+            <div class="resident-status">${escapeHtml(resident.status || '')}</div>
         `;
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
