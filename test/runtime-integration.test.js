@@ -4,7 +4,7 @@
  */
 
 import { ok, equal, deepEqual } from 'assert';
-import { HouseServer } from './helpers/server.js';
+import { HouseServer, houseFetch } from './helpers/server.js';
 import { rm, mkdir } from 'fs/promises';
 import { resolve, join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -55,7 +55,7 @@ const resident = {
 };
 
 try {
-  const response = await fetch(`http://127.0.0.1:${server.port}/api/v1/residents`, {
+  const response = await houseFetch(`http://127.0.0.1:${server.port}/api/v1/residents`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(resident)
@@ -70,7 +70,7 @@ try {
     
     // Test attachRuntime to create agent via WebSocket
     console.log('\nTest 2b: Attach runtime to resident (WebSocket agent creation)');
-    const attachResponse = await fetch(`http://127.0.0.1:${server.port}/api/v1/residents/${data.data.id}/runtime-attach`, {
+    const attachResponse = await houseFetch(`http://127.0.0.1:${server.port}/api/v1/residents/${data.data.id}/runtime-attach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({})
@@ -98,7 +98,7 @@ console.log('\nTest 3: Send message to resident');
 if (server.runtime?.activeSessions?.size > 0) {
   try {
     const residentId = server.runtime.activeSessions.keys().next().value;
-    const response = await fetch(`http://127.0.0.1:${server.port}/api/v1/residents/${residentId}/message`, {
+    const response = await houseFetch(`http://127.0.0.1:${server.port}/api/v1/residents/${residentId}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: 'Hello, how are you?' })
