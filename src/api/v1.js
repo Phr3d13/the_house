@@ -256,6 +256,84 @@ export class HouseAPI {
     });
   }
 
+  // ==================== House Agency API ====================
+
+  createGoal(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Goal title is required', timestamp: new Date().toISOString() };
+    const goal = this.storage.createGoal({ ...body, resident_id: residentId, title: body.title.trim() });
+    this.storage.addAgencyActivity({
+      resident_id: residentId, goal_id: goal.id, activity_type: 'decision',
+      summary: `Goal created: ${goal.title}`, details: { source: 'house-api' },
+    });
+    return { success: true, data: goal, timestamp: new Date().toISOString() };
+  }
+
+  listGoals(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listGoals(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  updateGoal(residentId, goalId, body = {}) {
+    const existing = this.storage.getGoal(goalId);
+    if (!existing || existing.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    const allowed = ['title', 'description', 'status', 'priority', 'rationale', 'review_at'];
+    const updates = Object.fromEntries(allowed.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    if (updates.title !== undefined && (typeof updates.title !== 'string' || !updates.title.trim())) return { success: false, error: 'Goal title must be a non-empty string', timestamp: new Date().toISOString() };
+    const goal = this.storage.updateGoal(goalId, updates);
+    this.storage.addAgencyActivity({ resident_id: residentId, goal_id: goalId, activity_type: 'decision', summary: `Goal updated: ${goal.title}`, details: { changed_fields: Object.keys(updates) } });
+    return { success: true, data: goal, timestamp: new Date().toISOString() };
+  }
+
+  createTask(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Task title is required', timestamp: new Date().toISOString() };
+    if (body.goal_id) {
+      const goal = this.storage.getGoal(body.goal_id);
+      if (!goal || goal.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const task = this.storage.createTask({ ...body, resident_id: residentId, title: body.title.trim() });
+    this.storage.addAgencyActivity({ resident_id: residentId, goal_id: task.goal_id, task_id: task.id, activity_type: 'decision', summary: `Task created: ${task.title}`, details: { source: 'house-api' } });
+    return { success: true, data: task, timestamp: new Date().toISOString() };
+  }
+
+  listTasks(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listTasks(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  updateTask(residentId, taskId, body = {}) {
+    const existing = this.storage.getTask(taskId);
+    if (!existing || existing.resident_id !== residentId) return { success: false, error: 'Task not found for this resident', timestamp: new Date().toISOString() };
+    if (body.goal_id) {
+      const goal = this.storage.getGoal(body.goal_id);
+      if (!goal || goal.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const allowed = ['goal_id', 'title', 'description', 'status', 'priority', 'due_at', 'next_action', 'provenance'];
+    const updates = Object.fromEntries(allowed.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    if (updates.title !== undefined && (typeof updates.title !== 'string' || !updates.title.trim())) return { success: false, error: 'Task title must be a non-empty string', timestamp: new Date().toISOString() };
+    const task = this.storage.updateTask(taskId, updates);
+    this.storage.addAgencyActivity({ resident_id: residentId, goal_id: task.goal_id, task_id: taskId, activity_type: 'decision', summary: `Task updated: ${task.title}`, details: { changed_fields: Object.keys(updates) } });
+    return { success: true, data: task, timestamp: new Date().toISOString() };
+  }
+
+  createProject(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Project title is required', timestamp: new Date().toISOString() };
+    const project = this.storage.createProject({ ...body, owner_resident_id: residentId, title: body.title.trim() });
+    return { success: true, data: project, timestamp: new Date().toISOString() };
+  }
+
+  listProjects(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listProjects(residentId), timestamp: new Date().toISOString() };
+  }
+
+  listAgencyActivity(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listAgencyActivity(residentId, query), timestamp: new Date().toISOString() };
+  }
+
   // ==================== Room API ====================
 
   /**
