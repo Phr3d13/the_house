@@ -48,6 +48,7 @@ test('registered metadata-only tools are not exposed as executable SDK tools', (
   assert.ok(names.includes('house_create_task'));
   assert.equal(names.length, 10);
   assert.equal(executor.getTool('tool-example'), null);
+  assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
 
 test('resident capabilities enforce House ownership across resident boundaries', async () => {
