@@ -739,7 +739,6 @@ export class HouseAPI {
       });
     }
 
-    const server = this.storage.getServerInstance();
     const residentManager = server?.residentManager;
     
     // If resident manager is available, use it to get responses
@@ -1181,6 +1180,35 @@ export class HouseAPI {
         resident_id,
         summary: `Conversation started on ${new Date().toISOString()}`,
       });
+    }
+
+    // Ensure this House resident has a live runtime session before queuing
+    // work. Residents created before runtime provisioning was connected may
+    // have no Letta agent/session yet; without this, the queue only times out.
+    const server = this.storage.getServerInstance();
+    if (server?.runtime) {
+      const hasActiveSession = server.runtime.activeSessions?.has(resident_id);
+      if (!hasActiveSession) {
+        try {
+          const runtimeResult = await server.runtime.createResident(resident);
+          this.storage.updateResident(resident_id, {
+            runtime_info: {
+              ...(resident.runtime_info || {}),
+              agentId: runtimeResult.agentId,
+              runtimeId: runtimeResult.runtimeId || server.runtime.runtimeId,
+              conversationId: runtimeResult.conversationId,
+              startedAt: new Date().toISOString(),
+            },
+          });
+        } catch (runtimeError) {
+          console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
+          return ApiResponseSchema.parse({
+            success: false,
+            error: `Resident runtime could not be started: ${runtimeError.message}`,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
     }
 
     // Store the user's message in conversation_messages
