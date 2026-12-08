@@ -22,35 +22,71 @@ export class HouseAPI {
   constructor(storage, options = {}) {
     this.storage = storage;
     this.runtime = options.runtime || null;
+    this.runtimeProvisioning = new Map();
   }
 
   async #ensureResidentRuntime(resident, runtime) {
     if (!runtime) throw new Error('Runtime not attached');
-    if (runtime.activeSessions?.has(resident.id)) {
-      return runtime.activeSessions.get(resident.id);
+    const residentId = resident.id;
+    const currentResident = this.storage.getResident(residentId);
+    if (!currentResident || (currentResident.status && currentResident.status !== 'active')) {
+      throw new Error('Resident is not active');
+    }
+    if (runtime.activeSessions?.has(residentId)) {
+      return runtime.activeSessions.get(residentId);
     }
 
-    let runtimeResult;
-    if (resident.runtime_info?.agentId && typeof runtime.resumeResident === 'function') {
-      runtimeResult = await runtime.resumeResident(resident.id, resident.runtime_info.agentId);
-    } else {
-      runtimeResult = await runtime.createResident(resident);
-    }
+    const pending = this.runtimeProvisioning.get(residentId);
+    if (pending) return pending;
 
-    if (!runtimeResult?.agentId || !runtimeResult?.conversationId) {
-      throw new Error('Runtime did not return a valid resident session mapping');
-    }
+    const provisioning = (async () => {
+      // Re-check after joining the per-resident provisioning queue.
+      const latestResident = this.storage.getResident(residentId);
+      if (!latestResident || (latestResident.status && latestResident.status !== 'active')) {
+        throw new Error('Resident is not active');
+      }
+      if (runtime.activeSessions?.has(residentId)) {
+        return runtime.activeSessions.get(residentId);
+      }
 
-    this.storage.updateResident(resident.id, {
-      runtime_info: {
-        ...(resident.runtime_info || {}),
-        agentId: runtimeResult.agentId,
-        runtimeId: runtimeResult.runtimeId || runtime.runtimeId,
-        conversationId: runtimeResult.conversationId,
-        startedAt: new Date().toISOString(),
-      },
-    });
-    return runtimeResult;
+      let runtimeResult;
+      if (latestResident.runtime_info?.agentId && typeof runtime.resumeResident === 'function') {
+        runtimeResult = await runtime.resumeResident(residentId, latestResident.runtime_info.agentId);
+      } else {
+        runtimeResult = await runtime.createResident(latestResident);
+      }
+
+      if (!runtimeResult?.agentId || !runtimeResult?.conversationId) {
+        throw new Error('Runtime did not return a valid resident session mapping');
+      }
+
+      // Deactivation or deletion may race with an asynchronous runtime start.
+      const afterStart = this.storage.getResident(residentId);
+      if (!afterStart || (afterStart.status && afterStart.status !== 'active')) {
+        await runtime.deleteResident(residentId);
+        throw new Error('Resident is not active');
+      }
+
+      this.storage.updateResident(residentId, {
+        runtime_info: {
+          ...(afterStart.runtime_info || {}),
+          agentId: runtimeResult.agentId,
+          runtimeId: runtimeResult.runtimeId || runtime.runtimeId,
+          conversationId: runtimeResult.conversationId,
+          startedAt: new Date().toISOString(),
+        },
+      });
+      return runtimeResult;
+    })();
+
+    this.runtimeProvisioning.set(residentId, provisioning);
+    try {
+      return await provisioning;
+    } finally {
+      if (this.runtimeProvisioning.get(residentId) === provisioning) {
+        this.runtimeProvisioning.delete(residentId);
+      }
+    }
   }
 
   getHouseSettings() { return { success: true, data: this.storage.getHouseSettings(), timestamp: new Date().toISOString() }; }
