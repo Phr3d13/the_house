@@ -413,7 +413,7 @@ export class LettaRuntime {
       // cancellation error to the caller.
       if (timedOut) {
         const timeoutError = new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
-        console.error(`[House runtime] Turn failed for resident ${residentId}:`, timeoutError);
+        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
         throw timeoutError;
       }
       console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}):`, error);
