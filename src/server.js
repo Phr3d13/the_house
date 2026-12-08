@@ -518,7 +518,10 @@ export class HouseServer {
           const stream = body.stream || false;
           return { 
             statusCode: 201, 
-            body: await this.api.sendMessage(residentId, body, { stream })
+            body: await this.api.sendMessage(residentId, body, {
+              stream,
+              conversation_id: body.conversation_id
+            })
           };
         }
       }
