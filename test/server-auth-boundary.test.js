@@ -123,3 +123,21 @@ test('browser owner sessions reject cross-origin login, mutations, and logout', 
   });
   assert.equal((await afterLogout.json()).data.authenticated, false);
 });
+
+
+test('server signal handlers are removed on stop and never terminate the host process', async (t) => {
+  const baselineInt = process.listenerCount('SIGINT');
+  const baselineTerm = process.listenerCount('SIGTERM');
+  const { server } = await startIsolatedServer(t);
+
+  assert.equal(process.listenerCount('SIGINT'), baselineInt + 1);
+  assert.equal(process.listenerCount('SIGTERM'), baselineTerm + 1);
+  assert.equal(typeof server.signalHandlers.SIGINT, 'function');
+  assert.equal(typeof server.signalHandlers.SIGTERM, 'function');
+
+  await server.stop();
+
+  assert.equal(server.signalHandlers, null);
+  assert.equal(process.listenerCount('SIGINT'), baselineInt);
+  assert.equal(process.listenerCount('SIGTERM'), baselineTerm);
+});
