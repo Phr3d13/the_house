@@ -46,6 +46,9 @@ let residents = [];
 let selectedResidentId = null;
 let conversations = [];
 let activeConversationId = null;
+let residentSelectionRevision = 0;
+let isLoadingResident = false;
+let isSending = false;
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
@@ -154,9 +157,12 @@ function renderResidentList() {
         if (resident.id === selectedResidentId) {
             residentItem.classList.add("active");
         }
+        const lifecycleLabel = resident.status === "active"
+            ? "Enabled"
+            : (resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown"));
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
-            <div class="resident-status">${escapeHtml(resident.status || '')}</div>
+            <div class="resident-status" title="House lifecycle state, not live runtime health">Lifecycle: ${escapeHtml(lifecycleLabel)}</div>
         `;
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
@@ -167,38 +173,53 @@ function renderResidentList() {
  * Select a resident and load their conversations
  */
 async function selectResident(residentId) {
+    const revision = ++residentSelectionRevision;
     selectedResidentId = residentId;
-    editResidentBtn.disabled = false;
+    activeConversationId = null;
+    conversations = [];
+    isLoadingResident = true;
+    sendBtn.disabled = true;
+    editResidentBtn.disabled = !residentId;
+    chatContainer.innerHTML = "";
     renderResidentList();
-    await loadConversations(residentId);
+    await loadConversations(residentId, revision);
+    if (revision === residentSelectionRevision) {
+        isLoadingResident = false;
+        sendBtn.disabled = !selectedResidentId;
+    }
 }
 
 /**
- * Load conversations for a resident
+ * Load conversations for a resident. A selection revision prevents slower
+ * responses for a previously selected resident from replacing the current
+ * resident's conversation.
  */
-async function loadConversations(residentId) {
+async function loadConversations(residentId, revision = residentSelectionRevision) {
     try {
         const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
         if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
         const result = await response.json();
-        // API returns {success: true, data: [...]}
+        if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
         conversations = result.data || [];
         if (conversations.length > 0) {
-            loadConversationHistory(conversations[0].id);
+            await loadConversationHistory(conversations[0].id, revision);
         } else {
             activeConversationId = null;
             showSystemMessage("Select a resident to start chatting");
         }
     } catch (error) {
+        if (revision !== residentSelectionRevision) return;
         console.error("Error loading conversations:", error);
         showSystemMessage(`Error loading conversations: ${error.message}`);
     }
 }
 
 /**
- * Load message history for a conversation
+ * Load message history for a conversation, only applying it if the same
+ * resident selection is still current when the request completes.
  */
-async function loadConversationHistory(conversationId) {
+async function loadConversationHistory(conversationId, revision = residentSelectionRevision) {
+    if (revision !== residentSelectionRevision) return;
     activeConversationId = conversationId;
     chatContainer.innerHTML = "";
 
@@ -211,15 +232,12 @@ async function loadConversationHistory(conversationId) {
         const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
         if (!response.ok) throw new Error(`Failed to fetch messages: ${response.status}`);
         const result = await response.json();
-        // API returns {success: true, data: [...]}
+        if (revision !== residentSelectionRevision) return;
         const messages = result.data || [];
-
-        messages.forEach(message => {
-            renderMessage(message);
-        });
-
+        messages.forEach(message => renderMessage(message));
         scrollToBottom();
     } catch (error) {
+        if (revision !== residentSelectionRevision) return;
         console.error("Error loading messages:", error);
         showSystemMessage(`Error loading messages: ${error.message}`);
     }
@@ -257,30 +275,36 @@ function showSystemMessage(text) {
  */
 async function sendMessage() {
     const text = messageInput.value.trim();
-    if (!text || !selectedResidentId) return;
+    if (!text || !selectedResidentId || isLoadingResident || isSending) return;
+
+    // Freeze the recipient and conversation for this turn. Changing residents
+    // while the request is in flight must never retarget or misrender the reply.
+    const targetResidentId = selectedResidentId;
+    const selectionRevision = residentSelectionRevision;
+    let targetConversationId = activeConversationId;
+    isSending = true;
+    sendBtn.disabled = true;
 
     const optimisticMessage = {
         id: crypto.randomUUID(),
         role: "user",
         content: text,
-        resident_id: selectedResidentId,
-        conversation_id: activeConversationId,
+        resident_id: targetResidentId,
+        conversation_id: targetConversationId,
         created_at: new Date().toISOString()
     };
     renderMessage(optimisticMessage);
     const optimisticElement = chatContainer.lastElementChild;
-
     messageInput.value = "";
     messageInput.style.height = "auto";
-    sendBtn.disabled = true;
 
     try {
-        if (!activeConversationId) {
+        if (!targetConversationId) {
             const convResponse = await apiFetch(`${API_BASE_URL}/conversations`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    resident_id: selectedResidentId,
+                    resident_id: targetResidentId,
                     title: text.substring(0, 50)
                 })
             });
@@ -288,26 +312,27 @@ async function sendMessage() {
             if (!convResponse.ok || !convResult.success) {
                 throw new Error(convResult.error || `Failed to create conversation: ${convResponse.status}`);
             }
-            activeConversationId = convResult.data.id;
+            targetConversationId = convResult.data.id;
+            if (selectionRevision === residentSelectionRevision) activeConversationId = targetConversationId;
         }
 
-        const response = await apiFetch(`${API_BASE_URL}/conversations/${activeConversationId}/messages`, {
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ role: "user", content: text })
         });
         const result = await response.json();
-
         if (!response.ok || !result.success) {
             throw new Error(result.error || `House could not accept the message: ${response.status}`);
         }
 
+        // The backend routes by the canonical conversation owner. Only update
+        // this visible pane if the user is still viewing the originating resident.
+        if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
-        // Replace the optimistic row with the House's canonical persisted row.
         optimisticElement?.remove();
         if (turn.user_message) renderMessage(turn.user_message);
         if (turn.assistant_message) renderMessage(turn.assistant_message);
-
         if (turn.status === "failed") {
             showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || "Unknown runtime error"}`);
         } else if (turn.status === "stored") {
@@ -315,17 +340,14 @@ async function sendMessage() {
         } else if (!turn.assistant_message) {
             showSystemMessage("Your message is saved. The resident has not returned a reply yet.");
         }
-
-        if (conversations.length === 0) {
-            await loadConversations(selectedResidentId);
-        }
+        if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
     } catch (error) {
+        if (selectionRevision !== residentSelectionRevision) return;
         console.error("Error sending message:", error);
-        // Keep the optimistic row visible: a network failure can happen after
-        // the server has persisted or executed the turn. Reload before retrying.
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
-        sendBtn.disabled = false;
+        isSending = false;
+        sendBtn.disabled = isLoadingResident || !selectedResidentId;
         messageInput.focus();
     }
 }
@@ -428,6 +450,7 @@ async function init() {
     messageInput.addEventListener("input", function() {
         this.style.height = "auto";
         this.style.height = Math.min(this.scrollHeight, 200) + "px";
+        if (!isSending && !isLoadingResident) sendBtn.disabled = !selectedResidentId;
     });
 
     // Event listeners
