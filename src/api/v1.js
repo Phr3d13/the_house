@@ -388,6 +388,9 @@ export class HouseAPI {
   async runAgencyCycle(residentId, body = {}) {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (resident.status && resident.status !== 'active') {
+      return { success: false, error: 'Resident is not active', timestamp: new Date().toISOString() };
+    }
     if (!this.runtime?.isInitialized) return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
 
     try {
