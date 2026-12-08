@@ -32,6 +32,13 @@ function validateStringArray(args, field) {
   }
 }
 
+function requireActiveResident(storage, residentId) {
+  const resident = storage?.getResident(residentId);
+  if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+  if (resident.status && resident.status !== 'active') throw new Error('Resident is not active');
+  return resident;
+}
+
 /**
  * Built-in tools that are always available
  */
@@ -270,8 +277,7 @@ export class ToolExecutor {
    * @returns {Array<Object>} Letta Agent SDK client tools
    */
   async executeResidentCapability(residentId, capability, args = {}, principal = null) {
-    const resident = this.storage?.getResident(residentId);
-    if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+    const resident = requireActiveResident(this.storage, residentId);
     if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
       throw new Error('A trusted principal bound to this House resident is required');
     }
@@ -395,8 +401,7 @@ export class ToolExecutor {
    */
   getSDKTools(residentId, options = {}) {
     if (!residentId) throw new Error('A House resident ID is required');
-    const resident = this.storage?.getResident(residentId);
-    if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+    const resident = requireActiveResident(this.storage, residentId);
     // Bind the SDK tool set to the canonical House resident resolved from storage.
     const residentPrincipal = createResidentPrincipal(resident.id);
 
