@@ -538,7 +538,8 @@ export async function startLettaAppServer(options = {}) {
     // Wait for startup completion with timeout
     const timeout = setTimeout(() => {
       try { serverProcess.kill('SIGTERM'); } catch {}
-      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
+      // Keep the identity file until an exit event proves the process stopped;
+      // otherwise a surviving child would become impossible to verify safely.
       reject(new Error('App-server startup timed out; spawned process was asked to stop'));
     }, 30000);
 
