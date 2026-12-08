@@ -52,7 +52,8 @@ export class HouseServer {
     this.signalHandlers = null;
 
     // Runtime integration (Letta)
-    this.runtime = options.runtimeAdapter || null;
+    this.runtimeAdapter = options.runtimeAdapter || null;
+    this.runtime = this.runtimeAdapter;
     this.runtimeAdapterProvided = Boolean(options.runtimeAdapter);
     this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
@@ -91,7 +92,7 @@ export class HouseServer {
 
       // Initialize the replaceable runtime integration (only once).
       if (!this.runtime) {
-        this.runtime = this.runtimeFactory({
+        this.runtime = this.runtimeAdapter || this.runtimeFactory({
           model: this.runtimeModel,
           storage: this.storage,
           dataDir: this.dataDir,
@@ -119,14 +120,16 @@ export class HouseServer {
       // the error, so a failed startup cannot strand a live database lease.
       this.api.runtime = null;
       this.storage.setServerInstance(null);
+      let runtimeStopped = !this.runtime;
       if (this.runtime && typeof this.runtime.stop === 'function') {
         try {
           await this.runtime.stop();
+          runtimeStopped = true;
         } catch (stopError) {
           console.error('[House server] Runtime cleanup after initialization failure failed:', stopError);
         }
       }
-      if (!this.runtimeAdapterProvided) this.runtime = null;
+      if (runtimeStopped) this.runtime = null;
       try {
         await this.storage.close();
       } catch (closeError) {
@@ -419,7 +422,7 @@ export class HouseServer {
       console.log('Shutdown already in progress');
       return;
     }
-    if (!this.isRunning && !this.isInitialized && !this.storage.db) {
+    if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
       console.log('Server has no active resources to stop');
       return;
     }
@@ -429,9 +432,11 @@ export class HouseServer {
     const attempt = async (phase, operation) => {
       try {
         await operation();
+        return true;
       } catch (error) {
         failures.push(new Error(`${phase}: ${error.message}`, { cause: error }));
         console.error(`[House server] ${phase} failed during shutdown:`, error);
+        return false;
       }
     };
 
@@ -459,8 +464,9 @@ export class HouseServer {
     }
 
     // Only after accepted requests have drained may the runtime be stopped.
+    let runtimeStopped = !this.runtime;
     if (this.runtime && typeof this.runtime.stop === 'function') {
-      await attempt('Runtime shutdown', () => this.runtime.stop());
+      runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
     }
 
     if (this.storage.db) {
@@ -477,7 +483,7 @@ export class HouseServer {
 
     this.api.runtime = null;
     this.storage.setServerInstance(null);
-    if (!this.runtimeAdapterProvided) this.runtime = null;
+    if (runtimeStopped) this.runtime = null;
     this.isInitialized = false;
     this.isRunning = false;
     this.shuttingDown = false;
