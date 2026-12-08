@@ -25,6 +25,7 @@ export class HouseAPI {
     this.runtime = options.runtime || null;
     this.runtimeProvisioning = new Map();
     this.runtimeStopping = new Map();
+    this.runtimeStopFailures = new Map();
     this.agencyCyclesInFlight = new Set();
     this.activeAgencyCycleKeys = new Map();
   }
@@ -120,6 +121,12 @@ export class HouseAPI {
     this.runtimeStopping.set(residentId, stopping);
     try {
       await stopping;
+      this.runtimeStopFailures.delete(residentId);
+    } catch (error) {
+      // Remember failed cleanup after the in-flight promise is removed. A
+      // later activation must not silently bypass an unresolved runtime.
+      this.runtimeStopFailures.set(residentId, error);
+      throw error;
     } finally {
       if (this.runtimeStopping.get(residentId) === stopping) {
         this.runtimeStopping.delete(residentId);
@@ -284,6 +291,14 @@ export class HouseAPI {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Resident lifecycle state must be changed through the activate or deactivate operation',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const priorStopFailure = this.runtimeStopFailures.get(id);
+    if (priorStopFailure) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: `Resident runtime has not been stopped safely: ${priorStopFailure.message}`,
         timestamp: new Date().toISOString(),
       });
     }
