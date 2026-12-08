@@ -548,7 +548,7 @@ export class HouseAPI {
       'Do not use shell, filesystem, network, or external services.',
       'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
       'Do not mark tasks completed or cancelled. Do not change another resident\'s records.',
-      'You have a maximum of one successful planning mutation in this cycle.',
+      'You have a maximum of one mutating tool-call attempt in this cycle; even a failed attempt consumes that budget.',
       'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
     ].join(' ');
     const metadata = { source: 'house-agency-cycle', owner_triggered: true };
