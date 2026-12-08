@@ -358,3 +358,50 @@ test('agency cancellation route is owner-authenticated and rejects nonexistent c
   assert.equal(result.success, false);
   assert.equal(result.code, 'NO_AGENCY_CYCLE');
 });
+
+
+test('every sensitive HTTP API namespace requires owner authentication', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const protectedRoutes = [
+    ['GET', '/api/v1/settings'],
+    ['PATCH', '/api/v1/settings'],
+    ['GET', '/api/v1/models'],
+    ['GET', '/api/v1/residents'],
+    ['GET', '/api/v1/residents/resident-a/memories'],
+    ['GET', '/api/v1/residents/resident-a/conversations'],
+    ['GET', '/api/v1/residents/resident-a/goals'],
+    ['POST', '/api/v1/residents/resident-a/agency/cycle'],
+    ['POST', '/api/v1/residents/resident-a/agency/cycle/cancel'],
+    ['GET', '/api/v1/conversations/conversation-a/messages'],
+    ['POST', '/api/v1/conversations/conversation-a/messages'],
+    ['GET', '/api/v1/memories/memory-a'],
+    ['DELETE', '/api/v1/memories/memory-a'],
+    ['GET', '/api/tools/tools'],
+    ['POST', '/api/tools/tools'],
+    ['POST', '/api/tools/tools/example/execute'],
+    ['GET', '/api/actions/schedules'],
+    ['POST', '/api/actions/schedules'],
+    ['PATCH', '/api/actions/schedules/example/trigger'],
+  ];
+
+  for (const [method, route] of protectedRoutes) {
+    const response = await fetch(`${baseUrl}${route}`, { method });
+    assert.equal(
+      response.status,
+      401,
+      `${method} ${route} must reject unauthenticated access`,
+    );
+  }
+});
+
+test('health and authentication-status endpoints expose only their intended public status', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+
+  const health = await fetch(`${baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).success, true);
+
+  const session = await fetch(`${baseUrl}/api/auth/session`);
+  assert.equal(session.status, 200);
+  assert.deepEqual((await session.json()).data, { authenticated: false });
+});
