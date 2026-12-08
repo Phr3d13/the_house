@@ -34,27 +34,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /**
- * House Data Directory (set by caller via setHouseDataDir)
+ * Resolve a House-owned data directory per runtime instance. Never store this
+ * in module-global mutable state: tests and embedded House instances may host
+ * multiple independent runtimes in one Node process.
  */
-let HOUSE_DATA_DIR = null;
-
-/**
- * Set the House data directory for persistent identity
- * @param {string} dataDir - Path to House data directory
- */
-export function setHouseDataDir(dataDir) {
-  HOUSE_DATA_DIR = dataDir;
+function resolveHouseDataDir(dataDir = './data') {
+  if (typeof dataDir !== 'string' || !dataDir.trim()) {
+    throw new TypeError('A House data directory is required');
+  }
+  return path.resolve(dataDir);
 }
 
 /**
- * Get the stable House identity file path
- * @returns {string} Path to identity file
+ * Get the stable House identity file path.
  */
-function getIdentityFilePath() {
-  if (!HOUSE_DATA_DIR) {
-    throw new Error('House data directory not set');
-  }
-  return path.join(HOUSE_DATA_DIR, '.house-identity');
+function getIdentityFilePath(dataDir = './data') {
+  return path.join(resolveHouseDataDir(dataDir), '.house-identity');
 }
 
 /**
@@ -62,8 +57,8 @@ function getIdentityFilePath() {
  * This UUID persists across restarts to enable orphan recovery
  * @returns {Promise<string>} UUID string
  */
-export async function getHouseIdentity() {
-  const identityFile = getIdentityFilePath();
+export async function getHouseIdentity(dataDir = './data') {
+  const identityFile = getIdentityFilePath(dataDir);
   
   try {
     // Try to read existing identity
@@ -97,19 +92,16 @@ export function getHouseRuntimeId(houseIdentity = null) {
  * Get the runtime data directory path for this House installation
  * @returns {string} Path to runtime directory
  */
-function getRuntimeDataDir() {
-  if (!HOUSE_DATA_DIR) {
-    throw new Error('House data directory not set');
-  }
-  return path.join(HOUSE_DATA_DIR, 'runtime');
+function getRuntimeDataDir(dataDir = './data') {
+  return path.join(resolveHouseDataDir(dataDir), 'runtime');
 }
 
 /**
  * Ensure the runtime data directory exists with proper permissions
  * @returns {Promise<string>} Path to runtime directory
  */
-export async function ensureRuntimeDataDir() {
-  const runtimeDir = getRuntimeDataDir();
+export async function ensureRuntimeDataDir(dataDir = './data') {
+  const runtimeDir = getRuntimeDataDir(dataDir);
   await fs.mkdir(runtimeDir, { recursive: true, mode: 0o700 });
   return runtimeDir;
 }
@@ -119,8 +111,8 @@ export async function ensureRuntimeDataDir() {
  * @param {number} pid - Process ID
  * @returns {string} Path to identity file
  */
-function getProcessIdentityFilePath(pid) {
-  return path.join(getRuntimeDataDir(), `letta-pid-${pid}`);
+function getProcessIdentityFilePath(pid, dataDir = './data') {
+  return path.join(getRuntimeDataDir(dataDir), `letta-pid-${pid}`);
 }
 
 /**
@@ -132,8 +124,8 @@ function getProcessIdentityFilePath(pid) {
  * @param {number} startTime - Process start time (ms since epoch)
  * @returns {Promise<void>}
  */
-export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, startTime) {
-  const identityFile = getProcessIdentityFilePath(pid);
+export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, startTime, dataDir = './data') {
+  const identityFile = getProcessIdentityFilePath(pid, dataDir);
   const identityData = {
     runtimeId,
     houseIdentity,
@@ -154,8 +146,8 @@ export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, s
  * @param {number} pid - Process ID
  * @returns {Promise<Object|null>} Process identity data or null if not found/invalid
  */
-export async function readProcessIdentityFile(pid) {
-  const identityFile = getProcessIdentityFilePath(pid);
+export async function readProcessIdentityFile(pid, dataDir = './data') {
+  const identityFile = getProcessIdentityFilePath(pid, dataDir);
   
   try {
     const content = await fs.readFile(identityFile, 'utf8');
@@ -205,7 +197,7 @@ export async function getProcessStartTime(pid) {
  * @param {string|null} expectedHouseIdentity - Expected House identity (null for any)
  * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
  */
-export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expectedHouseIdentity = null) {
+export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expectedHouseIdentity = null, dataDir = './data') {
   // First check process exists
   try {
     process.kill(pid, 0);
@@ -220,7 +212,7 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
   }
   
   // Read the identity file
-  const identityData = await readProcessIdentityFile(pid);
+  const identityData = await readProcessIdentityFile(pid, dataDir);
   if (!identityData) {
     return { owned: false, reason: 'No House identity file found' };
   }
@@ -258,7 +250,7 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
  * @param {string|null} currentRuntimeId - Current House session runtime ID (null for any)
  * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
  */
-export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId = null) {
+export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId = null, dataDir = './data') {
   // First check process exists
   try {
     process.kill(pid, 0);
@@ -273,7 +265,7 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
   }
   
   // Read the identity file
-  const identityData = await readProcessIdentityFile(pid);
+  const identityData = await readProcessIdentityFile(pid, dataDir);
   if (!identityData) {
     return { owned: false, reason: 'No House identity file found' };
   }
@@ -400,11 +392,11 @@ export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
  * @param {number} pid - Process ID
  * @returns {Promise<string|null>} Runtime ID or null
  */
-export async function getProcessRuntimeId(pid) {
+export async function getProcessRuntimeId(pid, dataDir = './data') {
   try {
     // Read from House-controlled directory first (most reliable)
     try {
-      const identityData = await readProcessIdentityFile(pid);
+      const identityData = await readProcessIdentityFile(pid, dataDir);
       if (identityData && identityData.runtimeId) {
         return identityData.runtimeId;
       }
