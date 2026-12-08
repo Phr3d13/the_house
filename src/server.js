@@ -6,6 +6,7 @@
 import { createServer } from 'http';
 import { resolve } from 'path';
 import { readFile } from 'fs/promises';
+import { loadHouseEnvironment } from './config/environment.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
@@ -21,6 +22,10 @@ import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { parseRequestTarget } from './http/request-url.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
+
+// Load ~/.config/the-house/server.env before the exported singleton or any
+// subsequently constructed server reads process.env.
+loadHouseEnvironment();
 
 export class HouseServer {
   /**
