@@ -37,7 +37,9 @@ Those foundations do not yet establish that a resident can safely operate autono
 - src/action/scheduler.js now consistently uses the scheduler instance's injected scheduleRegistry for due-trigger accounting and schedule management.
 - The legacy custom action no longer evaluates supplied JavaScript. It returns an explicit failure explaining that secure execution is unavailable.
 - test/action-scheduler-isolation.test.js covers injected-registry use and verifies that custom JavaScript payloads are not evaluated.
-- The new test file is included in the default npm test and npm run test:watch commands.
+- HouseServer now accepts a House-owned runtimeFactory (or an already constructed runtimeAdapter), while retaining LettaRuntime as the default adapter.
+- test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
+- Both new test files are included in the default npm test and npm run test:watch commands.
 
 These changes are on the resident-autonomy-readiness branch. They have **not** been merged to main, and the test suite has **not** been executed in the user's local environment or a CI runner as part of this assessment.
 
@@ -74,12 +76,11 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 ## Recommended order of work
 
 1. Finish the current runtime/history/auth/test-isolation audit and reconcile stale project status documents.
-2. Add an explicit House-owned runtime adapter injection/factory contract so tests can initialize a House server with a mock runtime and never spawn Letta.
-3. Consolidate canonical conversation persistence and error handling.
-4. Audit every HTTP route and capability/action execution path, including network access and owner controls.
-5. Prove restart, interruption, cancellation, and test isolation.
-6. Implement the smallest manual/owner-triggered autonomy cycle using the existing House agency domain, with no background scheduler dependency.
-7. Invite Jarvis to participate in defining and evaluating his first independent exploration, while keeping execution bounded and revocable.
+2. Reconcile canonical conversation persistence and error handling.
+3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
+4. Prove restart, interruption, cancellation, and test isolation.
+5. Implement the smallest manual/owner-triggered autonomy cycle using the existing House agency domain, with no background scheduler dependency.
+6. Invite Jarvis to participate in defining and evaluating his first independent exploration, while keeping execution bounded and revocable.
 
 ## Non-goals for this phase
 
