@@ -33,7 +33,9 @@ async function fetchResidents() {
     try {
         const response = await fetch(`${API_BASE_URL}/residents`);
         if (!response.ok) throw new Error(`Failed to fetch residents: ${response.status}`);
-        residents = await response.json();
+        const result = await response.json();
+        // API returns {success: true, data: {data: [...], pagination: {...}}}
+        residents = result.data?.data || result.data || [];
         renderResidentList();
     } catch (error) {
         console.error("Error fetching residents:", error);
@@ -83,8 +85,15 @@ async function loadConversations(residentId) {
     try {
         const response = await fetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
         if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
-        conversations = await response.json();
-        loadConversationHistory(conversations[0]?.id || null);
+        const result = await response.json();
+        // API returns {success: true, data: [...]}
+        conversations = result.data || [];
+        if (conversations.length > 0) {
+            loadConversationHistory(conversations[0].id);
+        } else {
+            activeConversationId = null;
+            showSystemMessage("Select a resident to start chatting");
+        }
     } catch (error) {
         console.error("Error loading conversations:", error);
         showSystemMessage(`Error loading conversations: ${error.message}`);
@@ -106,7 +115,9 @@ async function loadConversationHistory(conversationId) {
     try {
         const response = await fetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
         if (!response.ok) throw new Error(`Failed to fetch messages: ${response.status}`);
-        const messages = await response.json();
+        const result = await response.json();
+        // API returns {success: true, data: [...]}
+        const messages = result.data || [];
 
         messages.forEach(message => {
             renderMessage(message);
@@ -172,13 +183,18 @@ async function sendMessage() {
     try {
         // Create conversation if needed
         if (!activeConversationId) {
-            const convResponse = await fetch(`${API_BASE_URL}/residents/${selectedResidentId}/conversations`, {
+            const convResponse = await fetch(`${API_BASE_URL}/conversations`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: text.substring(0, 50) })
+                body: JSON.stringify({ 
+                    resident_id: selectedResidentId,
+                    title: text.substring(0, 50) 
+                })
             });
             if (!convResponse.ok) throw new Error(`Failed to create conversation: ${convResponse.status}`);
-            const conversation = await convResponse.json();
+            const result = await convResponse.json();
+            // API returns {success: true, data: {...}}
+            const conversation = result.data || result;
             activeConversationId = conversation.id;
         }
 
@@ -239,7 +255,9 @@ async function createResident() {
             throw new Error(errorData.detail || `Failed to create resident: ${response.status}`);
         }
 
-        const resident = await response.json();
+        const result = await response.json();
+        // API returns {success: true, data: {...}} for residents
+        const resident = result.data || result;
         residents.push(resident);
         renderResidentList();
         selectResident(resident.id);

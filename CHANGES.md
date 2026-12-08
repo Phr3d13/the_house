@@ -1,0 +1,29 @@
+# Changes
+
+## 2026-12-08 - Assistant Response Persistence
+
+### Problem
+When users sent messages to residents, the assistant response was not being saved to the database, making it impossible for the client to retrieve responses via the `/responses` endpoint.
+
+### Root Causes
+1. **Duplicate message IDs**: The API's `createConversationMessage` was already saving the user message, but the resident manager was also trying to save it with the same ID, causing "UNIQUE constraint failed" errors.
+2. **Assistant response not saved**: The assistant response was only stored in memory (`responseQueue`) and not persisted to the database.
+3. **Missing content validation**: The `saveMessageToDB` was being called with undefined/null content in some cases, causing "NOT NULL constraint failed" errors.
+
+### Solution
+1. **Only save assistant responses**: Modified `processQueue` to only save assistant responses to the database (user messages are already saved by the API when `sendMessage` is called).
+2. **Fixed response handling**: Updated `processMessage` to handle responses as an array (from `runtime.generateResponse`) and extract the first element for DB storage.
+3. **Added validation**: Ensured content is validated before saving to DB.
+4. **Debug logging**: Added DEBUG logging to track the save process.
+
+### Files Changed
+- `src/resident/index.js`: 
+  - `processQueue`: Only saves assistant responses, added debug logging
+  - `processMessage`: Handles array responses from runtime
+  - `saveMessageToDB`: Added content validation and debug logging
+- `src/client/index.html`:
+  - `pollForResponse`: Updated to check `conversation_responses` array for assistant messages
+
+### Testing
+- Verified assistant responses are now saved to `conversation_messages` table with role="assistant"
+- Verified client can retrieve responses via `/responses` endpoint

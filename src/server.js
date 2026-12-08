@@ -451,6 +451,17 @@ export class HouseServer {
         }
       }
 
+      // Responses endpoint (must come before general residents/ route)
+      if (path.startsWith('residents/') && path.endsWith('/responses')) {
+        const match = path.match(/^residents\/([^/]+)\/responses$/);
+        if (match) {
+          const residentId = match[1];
+          if (method === 'GET') {
+            return { statusCode: 200, body: this.api.getResponses(residentId) };
+          }
+        }
+      }
+
       if (path.startsWith('residents/')) {
         // Check for shutdown negotiation endpoints first
         if (path.endsWith('/shutdown/ready') && method === 'POST') {

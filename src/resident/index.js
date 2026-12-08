@@ -88,6 +88,23 @@ export class Resident {
         // Add response to response queue for async retrieval
         this.responseQueue.push(response);
         
+        // Only save assistant response to database (user message was already saved by API)
+        // Response is array from runtime.generateResponse, get first element
+        const responseToSave = Array.isArray(response) ? response[0] : response;
+        console.log(`[DEBUG] Response to save:`, responseToSave);
+        if (responseToSave && responseToSave.content) {
+          // Use the message's conversation_id if response doesn't have it
+          const conv_id = responseToSave.conversation_id || message.conversation_id;
+          const msg_id = responseToSave.message_id || (message.user_message_id ? `${message.user_message_id}_assistant` : createId());
+          
+          console.log(`[DEBUG] Saving assistant response: conv_id=${conv_id}, msg_id=${msg_id}`);
+          if (conv_id) {
+            this.saveMessageToDB(conv_id, 'assistant', responseToSave.content, msg_id);
+          }
+        } else {
+          console.log(`[DEBUG] Skipping save: responseToSave=${JSON.stringify(responseToSave)}`);
+        }
+        
         this.status.lastResponseAt = getCurrentTimestamp();
       } catch (error) {
         console.error(`Error processing message for resident ${this.id}:`, error);
@@ -98,14 +115,77 @@ export class Resident {
   }
   
   /**
+   * Save a message to the database
+   * @param {string} conversation_id - Conversation ID
+   * @param {string} role - Message role (user/assistant)
+   * @param {string} content - Message content
+   * @param {string} message_id - Message ID (optional, will be generated if not provided)
+   */
+  async saveMessageToDB(conversation_id, role, content, message_id) {
+    try {
+      if (!conversation_id) {
+        console.warn('[Resident] No conversation_id provided for saveMessageToDB');
+        return;
+      }
+      
+      const server = this.runtime?.storage?.getServerInstance();
+      if (!server?.api) {
+        console.warn('[Resident] No server/api available to save message');
+        return;
+      }
+      
+      // Use the API's internal storage directly
+      const storage = server.api.storage;
+      
+      const saved = storage.createConversationMessage({
+        id: message_id,
+        conversation_id,
+        role,
+        content,
+        metadata: JSON.stringify({
+          source: 'resident_manager',
+          processedAt: getCurrentTimestamp()
+        })
+      });
+      
+      console.log(`[Resident] Saved ${role} message to conversation ${conversation_id}: ${message_id}`);
+    } catch (error) {
+      console.error(`[Resident] Failed to save ${role} message to DB:`, error);
+    }
+  }
+  
+  /**
    * Process a single message
    * @param {Object} message - Message to process
-   * @returns {Promise<Object>} Response
+   * @returns {Promise<Object|Array>} Response or array of responses
    */
   async processMessage(message) {
     // If runtime is available, use it to generate response
     if (this.runtime && typeof this.runtime.generateResponse === 'function') {
-      return await this.runtime.generateResponse(this.id, message);
+      const responses = await this.runtime.generateResponse(this.id, message);
+      
+      // Handle both single response and array of responses
+      const responseArray = Array.isArray(responses) ? responses : [responses];
+      
+      // Ensure first response has conversation_id and message_id for DB storage
+      if (responseArray.length > 0) {
+        const firstResponse = responseArray[0];
+        return {
+          ...firstResponse,
+          conversation_id: message.conversation_id,
+          message_id: message.user_message_id ? `${message.user_message_id}_assistant` : createId()
+        };
+      }
+      
+      return {
+        id: createId(),
+        type: 'assistant',
+        content: `[${this.name} would respond here with actual LLM-generated content]`,
+        residentId: this.id,
+        processedAt: getCurrentTimestamp(),
+        conversation_id: message.conversation_id,
+        message_id: message.user_message_id ? `${message.user_message_id}_assistant` : createId()
+      };
     }
     
     // Otherwise, return a placeholder response
@@ -114,7 +194,9 @@ export class Resident {
       type: 'assistant',
       content: `[${this.name} would respond here with actual LLM-generated content]`,
       residentId: this.id,
-      processedAt: getCurrentTimestamp()
+      processedAt: getCurrentTimestamp(),
+      conversation_id: message.conversation_id,
+      message_id: message.user_message_id ? `${message.user_message_id}_assistant` : createId()
     };
   }
   
