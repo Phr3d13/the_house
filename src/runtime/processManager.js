@@ -495,64 +495,72 @@ export async function startLettaAppServer(options = {}) {
 
   return new Promise((resolve, reject) => {
     const stderrOutput = [];
-    
-    serverProcess.stdout.on('data', (data) => {
-      const output = data.toString();
-      serverOutput += output;
-      
-      // Look for the WebSocket URL
-      const urlMatch = serverOutput.match(/Listening on (ws:\/\/[^\s]+)/);
-      if (urlMatch) {
-        serverUrl = urlMatch[1];
+    let settled = false;
+    let timeout = null;
+
+    const removeIdentityFile = () => {
+      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
+    };
+    const rejectStartup = (error, { kill = false, keepIdentity = false } = {}) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      if (kill) {
+        try { serverProcess.kill('SIGTERM'); } catch {}
       }
+      if (!keepIdentity) removeIdentityFile();
+      reject(error);
+    };
+
+    serverProcess.stdout.on('data', (data) => {
+      serverOutput = (serverOutput + data.toString()).slice(-65536);
+      const urlMatch = serverOutput.match(/Listening on (ws:\/\/[^\s]+)/);
+      if (urlMatch) serverUrl = urlMatch[1];
     });
 
     serverProcess.stderr.on('data', (data) => {
       stderrOutput.push(data.toString());
+      while (stderrOutput.join('').length > 65536) stderrOutput.shift();
     });
 
     serverProcess.on('error', (error) => {
-      clearTimeout(timeout);
       console.log(`[House runtime] Letta app-server error: ${error.message}`);
-      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
-      reject(new Error(`Failed to start app-server: ${error.message}`));
-    });
-
-    // DEBUG: Log all signals received by app-server
-    serverProcess.on('SIGTERM', (signal) => {
-      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) received SIGTERM at ${new Date().toISOString()}`);
-    });
-    serverProcess.on('SIGINT', (signal) => {
-      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) received SIGINT at ${new Date().toISOString()}`);
+      rejectStartup(new Error(`Failed to start app-server: ${error.message}`), { kill: true });
     });
 
     serverProcess.on('exit', (code, signal) => {
-      clearTimeout(timeout);
       console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) exited: code=${code}, signal=${signal}`);
-      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
-      if (code !== 0 || signal || !serverUrl) {
-        reject(new Error(`App-server exited unexpectedly: code ${code}, signal ${signal}. Stderr: ${stderrOutput.join('')}`));
+      removeIdentityFile();
+      if (!settled) {
+        rejectStartup(new Error(
+          `App-server exited before startup completed: code ${code}, signal ${signal}. Stderr: ${stderrOutput.join('')}`
+        ));
       }
     });
 
-    // Wait for startup completion with timeout
-    const timeout = setTimeout(() => {
-      try { serverProcess.kill('SIGTERM'); } catch {}
-      // Keep the identity file until an exit event proves the process stopped;
-      // otherwise a surviving child would become impossible to verify safely.
-      reject(new Error('App-server startup timed out; spawned process was asked to stop'));
+    timeout = setTimeout(() => {
+      rejectStartup(
+        new Error('App-server startup timed out; spawned process was asked to stop'),
+        { kill: true, keepIdentity: true },
+      );
+      const escalation = setTimeout(() => {
+        if (serverProcess.exitCode === null && serverProcess.signalCode === null) {
+          try { serverProcess.kill('SIGKILL'); } catch {}
+        }
+      }, 10000);
+      escalation.unref?.();
     }, 30000);
 
     const checkStartup = () => {
+      if (settled) return;
       if (serverUrl) {
+        settled = true;
         clearTimeout(timeout);
-        
-        // Verify we spawned the process we're connecting to
         resolve({
           process: serverProcess,
           url: serverUrl,
           pid: serverProcess.pid,
-          runtimeId: runtimeId,
+          runtimeId,
           startTime: Date.now(),
           dataDir,
           houseIdentity,
