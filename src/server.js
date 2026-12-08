@@ -10,7 +10,6 @@ import { loadHouseEnvironment } from './config/environment.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
-import { ResidentManager } from './resident/index.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -70,8 +69,6 @@ export class HouseServer {
       scheduleRegistry: this.scheduleRegistry,
     });
     
-    // Resident manager for managing resident identity, state, and message processing
-    this.residentManager = new ResidentManager();
   }
 
   /**
@@ -105,14 +102,8 @@ export class HouseServer {
     }
     await this.runtime.initialize();
     
-    // Initialize resident manager with runtime
-    this.residentManager.setRuntime(this.runtime);
-    
     // Pass runtime to API for attach/detach operations
     this.api.runtime = this.runtime;
-    
-    // Pass resident manager to API
-    this.api.residentManager = this.residentManager;
     
     // Resume residents with existing runtime_info (restart scenario)
     await this.#resumeResidents();
