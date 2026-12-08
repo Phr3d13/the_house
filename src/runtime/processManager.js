@@ -15,6 +15,21 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 
+async function findLettaProcessPids() {
+  const run = (pattern) => new Promise((resolve, reject) => {
+    execFile('pgrep', ['-f', pattern], {
+      encoding: 'utf8',
+      timeout: 5000,
+    }, (error, stdout) => {
+      if (error && error.code !== 1) reject(error);
+      else resolve((stdout || '').trim());
+    });
+  });
+
+  const specific = await run('letta.js server');
+  return specific || run('letta server');
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -628,26 +643,9 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
   }
 
   try {
-    // Find all Letta app-server processes
-    const { exec } = await import('child_process');
-    
-    const pgrepOutput = await new Promise((resolve, reject) => {
-      const cmd = 'pgrep -f "letta.js server" || pgrep -f "letta server"';
-      const child = exec(cmd, { encoding: 'utf8' }, (err, stdout) => {
-        if (err && err.code !== 1) {
-          reject(err);
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-      
-      setTimeout(() => {
-        if (child && child.killed === false) {
-          child.kill('SIGTERM');
-          resolve('');
-        }
-      }, 5000);
-    });
+    // Find candidates without invoking a shell; every PID is still checked
+    // against House-owned process identity before any cleanup action.
+    const pgrepOutput = await findLettaProcessPids();
 
     if (!pgrepOutput) {
       return results; // No Letta processes found
@@ -730,25 +728,7 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
  */
 export async function getLettaAppServerPIDs() {
   try {
-    const { exec } = await import('child_process');
-    
-    const output = await new Promise((resolve, reject) => {
-      const cmd = 'pgrep -f "letta.js server" || pgrep -f "letta server"';
-      const child = exec(cmd, { encoding: 'utf8' }, (err, stdout) => {
-        if (err && err.code !== 1) {
-          reject(err);
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-      
-      setTimeout(() => {
-        if (child && child.killed === false) {
-          child.kill('SIGTERM');
-          resolve('');
-        }
-      }, 5000);
-    });
+    const output = await findLettaProcessPids();
 
     return output.trim().split('\n').filter(Boolean).map(Number).filter(p => !isNaN(p));
   } catch {
