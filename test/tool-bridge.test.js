@@ -241,3 +241,11 @@ test('deactivated residents cannot obtain or continue using House capability too
     /Resident is not active/,
   );
 });
+
+
+test('built-in tool lookup accepts the declared kebab-case tool IDs', () => {
+  const executor = new ToolExecutor();
+  assert.equal(executor.getTool('builtin-datetime'), executor.getTool('datetime'));
+  assert.equal(executor.getTool('builtin-system-info'), executor.getTool('systemInfo'));
+  assert.equal(executor.getTool('builtin-log'), executor.getTool('log'));
+});
