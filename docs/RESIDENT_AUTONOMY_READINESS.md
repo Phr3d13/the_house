@@ -112,7 +112,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 - Resident actor identity is minted only by trusted House orchestration.
 - Private memory and conversations are inaccessible to other residents absent explicit sharing.
 - Tests use temporary databases/data directories, mocked runtime adapters, and isolated ports; they do not touch live Letta Code, Ollama, or unrelated House processes.
-- Resident capabilities are identity-bound, ownership-checked, validated, budgeted where applicable, and logged. Active-turn cancellation is available for the owner-triggered agency cycle; general pause, stop, and capability revocation are not yet implemented.
+- Resident capabilities are identity-bound, ownership-checked, validated, budgeted where applicable, logged, and now owner-revocable through durable per-resident controls. Active-turn cancellation is available for the owner-triggered agency cycle; general resident pause/stop controls remain unimplemented.
 - No arbitrary JavaScript, shell, unrestricted filesystem, or unrestricted network execution is available.
 - The current owner control cancels only the active planning turn; a general resident pause/stop control that blocks future work remains unimplemented.
 
