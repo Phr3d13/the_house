@@ -554,8 +554,10 @@ export class LettaRuntime {
 
     // Give active turns a brief opportunity to finish, then explicitly
     // abort any remaining SDK sessions before closing the shared client.
-    await new Promise(resolve => setTimeout(resolve, 500));
     const activeTurns = Array.from(this.activeTurnSessions.values());
+    if (activeTurns.length > 0) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
     const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
     if (abortResults.some(result => !result)) {
       console.warn('[House runtime] One or more resident turns did not confirm abort before shutdown timeout');
