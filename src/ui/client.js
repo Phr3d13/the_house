@@ -317,6 +317,15 @@ async function sendMessage() {
     messageInput.value = "";
     messageInput.style.height = "auto";
 
+    // UI-only activity indicator. It is never persisted as a conversation message.
+    const thinkingIndicator = document.createElement("div");
+    thinkingIndicator.className = "resident-thinking";
+    thinkingIndicator.setAttribute("role", "status");
+    thinkingIndicator.setAttribute("aria-live", "polite");
+    thinkingIndicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is thinking...</span>';
+    chatContainer.appendChild(thinkingIndicator);
+    scrollToBottom();
+
     try {
         if (!targetConversationId) {
             const convResponse = await apiFetch(`${API_BASE_URL}/conversations`, {
@@ -347,6 +356,7 @@ async function sendMessage() {
 
         // The backend routes by the canonical conversation owner. Only update
         // this visible pane if the user is still viewing the originating resident.
+        thinkingIndicator.remove();
         if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
         optimisticElement?.remove();
@@ -361,10 +371,12 @@ async function sendMessage() {
         }
         if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
     } catch (error) {
+        thinkingIndicator.remove();
         if (selectionRevision !== residentSelectionRevision) return;
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
+        thinkingIndicator.remove();
         isSending = false;
         sendBtn.disabled = isLoadingResident || !selectedResidentId;
         messageInput.focus();
