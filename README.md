@@ -281,7 +281,7 @@ Tests are organized into:
 
 ### Owner authentication
 
-All `/api/` endpoints require an authenticated House owner. Configure a unique secret of at least 32 characters before starting the server:
+All House data and action endpoints under `/api/` require an authenticated House owner. The `/api/auth/login`, `/api/auth/logout`, and `/api/auth/session` routes are the limited session-lifecycle exceptions. Configure a unique secret of at least 32 characters before starting the server:
 
 ```bash
 export HOUSE_OWNER_API_KEY="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')"
