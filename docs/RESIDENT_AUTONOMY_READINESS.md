@@ -62,6 +62,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 - HTTP `Idempotency-Key` headers are forwarded by the conversation and resident-message routes; compatibility methods also accept `idempotency_key` in the body. Callers should reuse the same key for retries.
 - SQLite storage now acquires an exclusive `house_instance_lease` before migrations, initial-data writes, stale-resident recovery, or turn recovery. The lease records a random owner token, hostname, Linux machine ID, boot ID, PID, and `/proc` process start ticks. A second live process is refused; a stale same-machine lease can be reclaimed only after PID/start-time verification; a different machine fails closed. Release is compare-and-delete by owner token.
 - Storage initialization now marks pending/running conversation turns as interrupted only after acquiring that exclusive lease. This closes the earlier race where a second live server could incorrectly recover another server's active turn.
+- The owner-triggered agency cycle now delegates to `addConversationMessage()` instead of writing transcript rows directly. The planning prompt is a durable conversation turn; retries reuse an idempotency key, concurrent cycles are serialized per resident, same-key retries return the existing turn, competing keys receive a conflict, and timeout is bounded to 1–120 seconds. Runtime options enforce the one-mutation agency-cycle budget.
 - test/database-instance-lease.test.js covers live-process exclusion, dead-process reclaim, owner-token-safe release, different-machine refusal, and startup turn recovery after the prior owner closes.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
 - Both new test files are included in the default npm test and npm run test:watch commands.
@@ -75,7 +76,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 - A House resident can receive and answer a message through the House-owned API.
 - User and assistant messages are durably stored exactly once in canonical House conversation history.
 - Runtime mappings recover without duplicate runtime agents.
-- Interrupted turns have explicit outcomes and a recovery operation; automatic startup recovery remains blocked on safe database-instance ownership.
+- Interrupted turns have explicit outcomes and are marked during startup only after exclusive database ownership is acquired.
 - Server restart does not erase identity, history, goals, or active work state.
 
 ### Gate 2 — Safe operation
@@ -105,7 +106,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 3. Continue the HTTP authorization and capability audit, including all route patterns, owner controls, resident-principal minting, and schedule lifecycle semantics. The first pass confirmed that `/api/*` routes are owner-authenticated and removed the unused alternate Express routers; route regressions discovered in idempotency, schedule triggering, and crash-recovery clearing now have regression tests.
 4. Formalize the House-owned runtime adapter contract and prove cancellation/test isolation with mock adapters and isolated resources.
 5. Reconcile stale project status documents after the implementation inventory is complete.
-6. Implement the smallest manual/owner-triggered autonomy cycle using the existing House agency domain, with no background scheduler dependency.
+6. Validate the manual/owner-triggered autonomy cycle end-to-end on the local runtime. Its first implementation now uses canonical durable turns, idempotency, per-resident serialization, bounded timeout, and a one-mutation budget; cancellation and owner-visible pause/revoke controls remain open.
 7. Invite Jarvis to participate in defining and evaluating his first independent exploration, while keeping execution bounded and revocable.
 
 ## Non-goals for this phase
