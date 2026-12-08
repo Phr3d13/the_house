@@ -138,6 +138,43 @@
             word-wrap: break-word;
         }
 
+        .resident-thinking {
+            max-width: 800px;
+            margin: 0 auto 16px;
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: #aeb8c4;
+            font-size: 0.9rem;
+        }
+
+        .thinking-dots {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .thinking-dots span {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #8fa8c4;
+            animation: thinking-pulse 1.2s infinite ease-in-out;
+        }
+
+        .thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+        .thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+        @keyframes thinking-pulse {
+            0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
+            30% { opacity: 1; transform: translateY(-4px); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .thinking-dots span { animation: none; opacity: 0.8; }
+        }
+
         .input-area {
             padding: 20px;
             border-top: 1px solid #333;
