@@ -23,7 +23,7 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  * Required methods:
  * - initialize(): connect/start the implementation and establish runtimeId.
  * - createResident(resident): provision runtime state; return agentId and conversationId.
- * - resumeResident(residentId, agentId): restore an existing runtime mapping.
+ * - resumeResident(residentId, agentId, conversationId?): restore the exact persisted runtime conversation when House supplies one; older records may omit it.
  * - generateResponse(residentId, text, 'user', options): execute one turn and return assistant text.
  * - deleteResident(residentId): remove only this resident's runtime state.
  * - stop(): stop only resources owned by this adapter instance.
