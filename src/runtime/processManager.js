@@ -657,7 +657,7 @@ export async function stopLettaAppServer(processInfo) {
  * @param {string} currentRuntimeId - Current House session runtime ID (optional)
  * @returns {Promise<Object>} - Results of cleanup operation
  */
-export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown', dataDir = './data') {
+export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown', dataDir) {
   // Create a unique ID for this call to distinguish in logs
   const callId = `cleanup-${caller}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   console.log(`[${callId}] cleanupOrphanedProcesses called with currentRuntimeId: ${currentRuntimeId}`);
@@ -667,6 +667,11 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
     skipped: 0,
     errors: []
   };
+
+  if (typeof dataDir !== 'string' || !dataDir.trim()) {
+    results.errors.push({ pid: null, error: 'An explicit House data directory is required for orphan cleanup' });
+    return results;
+  }
 
   // First get the stable House identity to confirm we're the House instance
   let houseIdentity = null;
