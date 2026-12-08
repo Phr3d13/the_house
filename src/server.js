@@ -54,7 +54,8 @@ export class HouseServer {
     this.signalHandlers = null;
 
     // Runtime integration (Letta)
-    this.runtime = null;
+    this.runtime = options.runtimeAdapter || null;
+    this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     
     // Tool and action system integration
@@ -92,12 +93,15 @@ export class HouseServer {
     
     // Initialize runtime integration (only once)
     if (!this.runtime) {
-      this.runtime = new LettaRuntime({ 
-        model: this.runtimeModel, 
+      this.runtime = this.runtimeFactory({
+        model: this.runtimeModel,
         storage: this.storage,
         dataDir: this.dataDir,
-        toolExecutor: this.toolExecutor
+        toolExecutor: this.toolExecutor,
       });
+    }
+    if (!this.runtime || typeof this.runtime.initialize !== 'function') {
+      throw new TypeError('House runtime adapter must implement initialize()');
     }
     await this.runtime.initialize();
     
