@@ -1,11 +1,11 @@
 /**
  * Runtime Integration Layer
- * Manages Letta Agent SDK integration for House residents
- * 
- * Key insight: Letta Code's WebSocket protocol is TUI-only (no assistant messages).
- * We use the Letta Agent SDK to:
- * 1. Send user messages via session.send()
- * 2. Poll for assistant responses via session.listMessages()
+ * Manages the Letta adapter for House residents.
+ *
+ * The House owns canonical resident identity and conversation history.
+ * This adapter executes turns through the Letta Agent SDK's send()/stream()
+ * lifecycle and returns normalized assistant text to the House API. Runtime
+ * transcript records are not treated as House-owned conversation history.
  */
 
 import path from 'path';
