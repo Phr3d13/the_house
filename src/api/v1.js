@@ -624,6 +624,37 @@ export class HouseAPI {
     return { success: true, data: conversation, timestamp: new Date().toISOString() };
   }
 
+  removeSharedConversationMember(residentId, conversationId, memberResidentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof memberResidentId !== 'string' || !memberResidentId) {
+      return { success: false, error: 'member_resident_id is required', timestamp: new Date().toISOString() };
+    }
+    const conversation = this.storage.getSharedConversation(conversationId);
+    if (!conversation || conversation.created_by_resident_id !== residentId) {
+      return { success: false, error: 'Shared conversation not found for this resident as owner', timestamp: new Date().toISOString() };
+    }
+    if (memberResidentId === residentId) {
+      return { success: false, error: 'The conversation owner cannot remove themselves; archive the conversation instead', timestamp: new Date().toISOString() };
+    }
+    const removed = this.storage.removeSharedConversationMember(
+      conversationId, residentId, memberResidentId
+    );
+    if (!removed) {
+      return { success: false, error: 'Member not found or membership cannot be removed', timestamp: new Date().toISOString() };
+    }
+    this.storage.addAgencyActivity({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: 'Shared conversation member access revoked',
+      details: { shared_conversation_id: conversationId, removed_resident_id: memberResidentId },
+    });
+    return {
+      success: true,
+      data: this.storage.getSharedConversation(conversationId),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   archiveSharedConversation(residentId, conversationId) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     const conversation = this.storage.getSharedConversation(conversationId);
