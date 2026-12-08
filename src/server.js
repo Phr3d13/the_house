@@ -11,10 +11,10 @@ import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
 import { ResidentManager } from './resident/index.js';
-import { toolRegistry } from './tool/registry.js';
-import { toolExecutor } from './tool/executor.js';
-import { scheduleRegistry } from './action/registry.js';
-import { actionScheduler } from './action/scheduler.js';
+import { ToolRegistry } from './tool/registry.js';
+import { ToolExecutor } from './tool/executor.js';
+import { ScheduleRegistry } from './action/registry.js';
+import { ActionScheduler } from './action/scheduler.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
