@@ -37,7 +37,7 @@ export class DatabaseStorage {
       ]);
       const closeParen = stat.lastIndexOf(')');
       if (closeParen < 0) throw new Error('Unable to parse Linux process identity');
-      const fields = stat.slice(closeParen + 1).trim().split(/\\s+/);
+      const fields = stat.slice(closeParen + 1).trim().split(/\s+/);
       const startTicks = fields[19];
       if (!startTicks) throw new Error('Linux process start time is unavailable');
       return { hostname: hostname(), bootId: bootId.trim(), pid, processStartTicks: startTicks };
@@ -66,7 +66,6 @@ export class DatabaseStorage {
           pid INTEGER NOT NULL,
           process_start_ticks TEXT NOT NULL,
           acquired_at TEXT NOT NULL,
-          heartbeat_at TEXT NOT NULL
         )
       `);
       const current = this.db.prepare(
@@ -103,8 +102,8 @@ export class DatabaseStorage {
       const now = new Date().toISOString();
       this.db.prepare(`
         INSERT INTO house_instance_lease
-          (id, owner_id, hostname, boot_id, pid, process_start_ticks, acquired_at, heartbeat_at)
-        VALUES ('primary', :owner_id, :hostname, :boot_id, :pid, :start_ticks, :now, :now)
+          (id, owner_id, hostname, boot_id, pid, process_start_ticks, acquired_at)
+        VALUES ('primary', :owner_id, :hostname, :boot_id, :pid, :start_ticks, :now)
       `).run({
         ':owner_id': ownerId,
         ':hostname': this.processIdentity.hostname,
@@ -181,8 +180,8 @@ export class DatabaseStorage {
           applied_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
       `);
-      this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
       await this.#acquireInstanceLease();
+      this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
       await this.#runMigrations();
 
       const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
