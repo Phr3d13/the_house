@@ -104,6 +104,9 @@ test('legacy generate endpoint persists the normalized runtime assistant respons
     getResident: (id) => id === 'house-resident-1'
       ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
       : null,
+    getConversation: (id) => id === 'house-conversation-1'
+      ? { id, resident_id: 'house-resident-1' }
+      : null,
     getServerInstance: () => ({ runtime }),
     listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
     createConversationMessage(message) {
@@ -112,7 +115,7 @@ test('legacy generate endpoint persists the normalized runtime assistant respons
       return saved;
     },
   };
-  const api = new HouseAPI(storage);
+  const api = new HouseAPI(storage, { runtime });
 
   const result = await api.generateMessage('house-resident-1', { message: 'Please respond.' });
 
@@ -145,4 +148,70 @@ test('legacy generate endpoint rejects another resident conversation before writ
   assert.equal(result.success, false);
   assert.match(result.error, /Conversation not found for this resident/);
   assert.equal(writes.length, 0);
+});
+
+
+test('legacy sendMessage alias uses canonical turn persistence and never queues in ResidentManager', async () => {
+  const { api, messages } = createApi({
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() {
+      return { content: 'Canonical reply', agentId: 'agent-local-test', conversationId: 'conv-runtime-1' };
+    },
+  });
+  const result = await api.sendMessage('house-resident-1', {
+    message: 'Use the canonical path',
+    conversation_id: 'house-conversation-1',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'user');
+  assert.equal(messages[1].role, 'assistant');
+});
+
+test('legacy clearResponses endpoint refuses destructive clearing and preserves every message', () => {
+  const messages = [
+    { id: 'user-1', role: 'user', content: 'Keep this' },
+    { id: 'assistant-1', role: 'assistant', content: 'Keep this too' },
+  ];
+  const storage = {
+    getResident: () => ({ id: 'house-resident-1' }),
+    getServerInstance: () => ({
+      residentManager: {
+        clearResponses() { throw new Error('Legacy response queue must not be touched'); },
+      },
+    }),
+    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
+    listConversationMessages: () => messages,
+    deleteConversationMessage() { throw new Error('Durable history must not be deleted'); },
+  };
+  const api = new HouseAPI(storage);
+  const result = api.clearResponses('house-resident-1');
+  assert.equal(result.success, false);
+  assert.match(result.error, /durable conversation history/i);
+  assert.equal(messages.length, 2);
+});
+
+test('getResponses reads only House canonical history and validates requested conversation ownership', () => {
+  const storage = {
+    getResident: (id) => id === 'house-resident-1' ? { id } : null,
+    getServerInstance: () => ({
+      residentManager: {
+        getResponses() { throw new Error('Legacy in-memory responses must not be read'); },
+      },
+    }),
+    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
+    listConversationMessages: () => [
+      { id: 'u1', role: 'user', content: 'Question' },
+      { id: 'a1', role: 'assistant', content: 'Answer' },
+    ],
+  };
+  const api = new HouseAPI(storage);
+  const result = api.getResponses('house-resident-1', { conversation_id: 'house-conversation-1' });
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.responses.map(message => message.id), ['a1']);
+
+  const denied = api.getResponses('house-resident-1', { conversation_id: 'another-resident-thread' });
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /Conversation not found for this resident/);
 });
