@@ -55,6 +55,7 @@ export class LettaRuntime {
    * @param {Object} options.dataDir - House data directory for persistent identity
    */
   constructor(options = {}) {
+    this.contractVersion = 1;
     this.model = options.model || 'ollama/qwen3:0.6b';
     this.dataDir = options.dataDir || './data';
     this.storage = options.storage || null;
