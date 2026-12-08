@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ActionScheduler } from '../src/action/scheduler.js';
+
+function createRegistry() {
+  const calls = [];
+  let due = [];
+  return {
+    calls,
+    isInitialized: true,
+    setDue(schedules) { due = schedules; },
+    getDueSchedules() {
+      const result = due;
+      due = [];
+      return result;
+    },
+    async incrementTriggerCount(id) { calls.push(['incrementTriggerCount', id]); },
+    async createSchedule(value) { calls.push(['createSchedule', value]); return value; },
+    async updateSchedule(id, value) { calls.push(['updateSchedule', id, value]); return { id, ...value }; },
+    async deleteSchedule(id) { calls.push(['deleteSchedule', id]); return true; },
+    getAllSchedules() { calls.push(['getAllSchedules']); return []; },
+    getSchedulesForResident(id) { calls.push(['getSchedulesForResident', id]); return []; },
+    getStats() { calls.push(['getStats']); return { total: 0 }; },
+  };
+}
+
+test('scheduler uses its injected registry for scheduled triggers and management', async (t) => {
+  const registry = createRegistry();
+  registry.setDue([{
+    id: 'schedule-isolated',
+    name: 'isolated',
+    residentId: 'resident-a',
+    action: { type: 'unknown', payload: {} },
+  }]);
+  const scheduler = new ActionScheduler({
+    scheduleRegistry: registry,
+    toolExecutor: { async executeTool() { throw new Error('not used'); } },
+  });
+  t.after(() => scheduler.stop());
+
+  await scheduler.initialize({ checkIntervalMs: 100000 });
+  // The initial due check is asynchronous; wait for its registry write.
+  for (let i = 0; i < 20 && !registry.calls.length; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  await scheduler.stop();
+
+  assert.deepEqual(registry.calls, [['incrementTriggerCount', 'schedule-isolated']]);
+  assert.deepEqual(await scheduler.createSchedule({ name: 'new' }), { name: 'new' });
+  await scheduler.updateSchedule('s-1', { enabled: false });
+  await scheduler.deleteSchedule('s-1');
+  scheduler.getAllSchedules();
+  scheduler.getSchedulesForResident('resident-a');
+  scheduler.getStats();
+  assert.deepEqual(registry.calls.slice(1).map(call => call[0]), [
+    'createSchedule', 'updateSchedule', 'deleteSchedule',
+    'getAllSchedules', 'getSchedulesForResident', 'getStats',
+  ]);
+});
+
+test('custom JavaScript actions are refused without evaluating their payload', async () => {
+  delete globalThis.__houseCustomActionExecuted;
+  const scheduler = new ActionScheduler({ scheduleRegistry: createRegistry() });
+  const result = await scheduler.triggerSchedule({
+    id: 'schedule-custom',
+    name: 'unsafe custom action',
+    residentId: 'resident-a',
+    action: {
+      type: 'custom',
+      payload: { code: 'globalThis.__houseCustomActionExecuted = true;' },
+    },
+  });
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /disabled.*secure execution sandbox/i);
+  assert.equal(globalThis.__houseCustomActionExecuted, undefined);
+});
