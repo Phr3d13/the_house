@@ -135,3 +135,5 @@ The owner-triggered planning cycle has been moved onto the canonical House conve
 Agency-cycle tools cannot mark tasks completed/cancelled or close/abandon work checkpoints. Scheduled direct-runtime message actions, arbitrary HTTP requests, and custom JavaScript actions remain disabled. The database-instance lease now guards startup interrupted-turn recovery, and the HTTP route audit fixed idempotency-header forwarding and several route-match defects.
 
 These changes are committed on `resident-autonomy-readiness`, not merged to `main`. Tests have been added to the default test command but have not been executed in this environment. The local Ollama/Letta smoke test and all test execution remain outstanding.
+
+The owner can now cancel an active planning cycle through an authenticated House route. The runtime checks the exact House turn ID before aborting its SDK session; cancellation is recorded on the durable turn rather than deleting transcript history. This is a stop control for the active planning cycle, not yet a general pause/resume or capability-revocation system.
