@@ -279,10 +279,27 @@ Tests are organized into:
 
 ## Configuration
 
+### Owner authentication
+
+All `/api/` endpoints require an authenticated House owner. Configure a unique secret of at least 32 characters before starting the server:
+
+```bash
+export HOUSE_OWNER_API_KEY="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')"
+npm start
+```
+
+The browser UI prompts for this key when it first receives an authentication challenge. The key is exchanged for an eight-hour, HttpOnly, SameSite=Strict session cookie; it is not written to local storage or embedded in browser code. API clients may instead send the key in an `X-API-Key` header or an `Authorization: Bearer` header.
+
+If no valid key is configured, protected API calls fail closed with HTTP 503. There is deliberately no built-in/default credential. Restarting the server invalidates browser sessions.
+
+The server binds to loopback (`127.0.0.1`) by default. To expose it on another interface, explicitly set `HOUSE_HOST` (for example, `0.0.0.0`) and provide appropriate network-level protection and HTTPS. Do not expose an HTTP owner key over an untrusted network.
+
 ### Environment Variables
 
 - `PORT`: Server port (default: `8000`)
 - `DATA_DIR`: Data directory for database (default: `./data`)
+- `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
+- `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
 
 ## Project Status
 
