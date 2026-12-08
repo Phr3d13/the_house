@@ -6,7 +6,8 @@
 import sqlite from 'node:sqlite';
 import path from 'path';
 import fs from 'fs/promises';
-import { v7 as uuidv7 } from 'uuid';
+import { hostname } from 'node:os';
+import { randomUUID, v7 as uuidv7 } from 'node:crypto';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 
 // Helper function to create UUIDs
@@ -23,6 +24,115 @@ export class DatabaseStorage {
     this.db = null;
     this.initialized = false;
     this.serverInstance = null;
+    this.instanceLeaseOwnerId = null;
+    this.processIdentity = null;
+  }
+
+  async #readProcessIdentity(pid) {
+    try {
+      const [stat, bootId] = await Promise.all([
+        fs.readFile(`/proc/${pid}/stat`, 'utf8'),
+        fs.readFile('/proc/sys/kernel/random/boot_id', 'utf8'),
+      ]);
+      const closeParen = stat.lastIndexOf(')');
+      if (closeParen < 0) throw new Error('Unable to parse Linux process identity');
+      const fields = stat.slice(closeParen + 1).trim().split(/\\s+/);
+      const startTicks = fields[19];
+      if (!startTicks) throw new Error('Linux process start time is unavailable');
+      return { hostname: hostname(), bootId: bootId.trim(), pid, processStartTicks: startTicks };
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
+      throw error;
+    }
+  }
+
+  async #acquireInstanceLease() {
+    this.processIdentity = await this.#readProcessIdentity(process.pid);
+    if (!this.processIdentity) {
+      throw new Error('Cannot establish this House process identity; database ownership was not acquired');
+    }
+    const ownerId = randomUUID();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // Bootstrap before migrations so concurrent first-start processes also
+      // serialize migration and initial-data writes through this same lease.
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS house_instance_lease (
+          id TEXT PRIMARY KEY NOT NULL DEFAULT 'primary' CHECK(id = 'primary'),
+          owner_id TEXT NOT NULL,
+          hostname TEXT NOT NULL,
+          boot_id TEXT NOT NULL,
+          pid INTEGER NOT NULL,
+          process_start_ticks TEXT NOT NULL,
+          acquired_at TEXT NOT NULL,
+          heartbeat_at TEXT NOT NULL
+        )
+      `);
+      const current = this.db.prepare(
+        "SELECT * FROM house_instance_lease WHERE id = 'primary'"
+      ).get();
+
+      if (current) {
+        if (current.hostname !== this.processIdentity.hostname) {
+          throw new Error(
+            `House database is owned by host "${current.hostname}" (PID ${current.pid}); refusing takeover because remote process death cannot be verified. SQLite databases must be owned from one host.`
+          );
+        }
+
+        let priorProcessIsAlive = false;
+        if (current.boot_id === this.processIdentity.bootId) {
+          const priorIdentity = await this.#readProcessIdentity(current.pid);
+          priorProcessIsAlive = Boolean(
+            priorIdentity && priorIdentity.processStartTicks === String(current.process_start_ticks)
+          );
+        }
+
+        if (priorProcessIsAlive) {
+          throw new Error(
+            `House database is already owned by live process ${current.pid} on ${current.hostname} (owner ${current.owner_id}). Stop that server before starting another instance.`
+          );
+        }
+
+        // Same host, but the recorded process no longer exists (or the host
+        // rebooted). A PID match alone is never sufficient: start ticks and
+        // boot identity protect against PID reuse.
+        this.db.prepare("DELETE FROM house_instance_lease WHERE id = 'primary'").run();
+      }
+
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        INSERT INTO house_instance_lease
+          (id, owner_id, hostname, boot_id, pid, process_start_ticks, acquired_at, heartbeat_at)
+        VALUES ('primary', :owner_id, :hostname, :boot_id, :pid, :start_ticks, :now, :now)
+      `).run({
+        ':owner_id': ownerId,
+        ':hostname': this.processIdentity.hostname,
+        ':boot_id': this.processIdentity.bootId,
+        ':pid': process.pid,
+        ':start_ticks': this.processIdentity.processStartTicks,
+        ':now': now,
+      });
+      this.db.exec('COMMIT');
+      this.instanceLeaseOwnerId = ownerId;
+      return this.getInstanceLease();
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  getInstanceLease() {
+    if (!this.db) return null;
+    return this.db.prepare("SELECT * FROM house_instance_lease WHERE id = 'primary'").get() || null;
+  }
+
+  async releaseInstanceLease() {
+    if (!this.db || !this.instanceLeaseOwnerId) return false;
+    const result = this.db.prepare(
+      "DELETE FROM house_instance_lease WHERE id = 'primary' AND owner_id = :owner_id"
+    ).run({ ':owner_id': this.instanceLeaseOwnerId });
+    this.instanceLeaseOwnerId = null;
+    return result.changes === 1;
   }
 
   /**
@@ -52,49 +162,44 @@ export class DatabaseStorage {
    * Initialize the database connection and run migrations
    */
   async initialize() {
+    if (this.initialized) return;
+
     // Ensure data directory exists
     const dataDir = path.dirname(this.databasePath);
+    await fs.mkdir(dataDir, { recursive: true });
 
-    try {
-      await fs.access(dataDir);
-    } catch {
-      await fs.mkdir(dataDir, { recursive: true });
-    }
-
-    // Connect to database
+    // Connect to database. Ownership is acquired before migrations or any
+    // recovery writes, including the first-start schema bootstrap.
     this.db = new sqlite.Database(this.databasePath);
+    try {
+      this.db.exec('PRAGMA foreign_keys = ON');
+      this.db.exec('PRAGMA busy_timeout = 5000');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS schema_version (
+          version TEXT PRIMARY KEY,
+          applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+      await this.#acquireInstanceLease();
+      await this.#runMigrations();
 
-    // Enable foreign key enforcement
-    this.db.exec('PRAGMA foreign_keys = ON');
+      const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
+      if (!existingVersion || !existingVersion.version) this.#insertInitialData();
 
-    // Ensure schema_version table exists (for initial setup or empty DB)
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS schema_version (
-        version TEXT PRIMARY KEY,
-        applied_at TEXT DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
-    // Run migrations
-    await this.#runMigrations();
-
-    // Insert initial data if schema is new
-    const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
-    if (!existingVersion || !existingVersion.version) {
-      this.#insertInitialData();
-    }
-
-    // Crash recovery check: mark any residents with stale heartbeats as needing recovery
-    const staleResidents = this.getStaleResidents(300); // 5 minutes
-    if (staleResidents.length > 0) {
-      console.warn(`Found ${staleResidents.length} resident(s) with stale heartbeats - marking for crash recovery`);
-      for (const resident of staleResidents) {
-        this.setCrashRecovery(resident.id, true);
+      // Safe only after exclusive process ownership has been established.
+      const staleResidents = this.getStaleResidents(300);
+      if (staleResidents.length > 0) {
+        console.warn(`Found ${staleResidents.length} resident(s) with stale heartbeats - marking for crash recovery`);
+        for (const resident of staleResidents) this.setCrashRecovery(resident.id, true);
       }
+      this.initialized = true;
+    } catch (error) {
+      try { await this.releaseInstanceLease(); } catch {}
+      try { this.db.close(); } catch {}
+      this.db = null;
+      throw error;
     }
-
-    this.initialized = true;
   }
 
   /**
@@ -102,14 +207,17 @@ export class DatabaseStorage {
    */
   async close() {
     if (this.db) {
-      // Force WAL checkpoint before closing (ensures data is written to disk)
+      // Flush while still holding ownership. Release is the final DB mutation,
+      // so a new server cannot enter while this instance is still checkpointing.
       try {
         this.db.exec('PRAGMA wal_checkpoint(FULL)');
       } catch (e) {
         console.error('WAL checkpoint error:', e.message);
       }
+      await this.releaseInstanceLease();
       this.db.close();
       this.db = null;
+      this.initialized = false;
     }
   }
 
