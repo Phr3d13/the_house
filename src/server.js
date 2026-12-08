@@ -187,7 +187,6 @@ export class HouseServer {
         }
 
         const requestPath = new URL(req.url, 'http://localhost').pathname;
-        const isAuthRoute = requestPath === '/api/auth/login' || requestPath === '/api/auth/logout' || requestPath === '/api/auth/session';
 
         // Login needs its credential body before authentication. Read it once;
         // all other request bodies are read after the authentication boundary.
