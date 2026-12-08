@@ -140,7 +140,6 @@ test('HouseServer still closes its listener and database when runtime shutdown f
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-stop-failure-'));
   const adapter = makeLifecycleAdapter({ stopError: new Error('mock runtime stop failure') });
   const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: adapter });
-  const originalServer = null;
   t.after(async () => {
     if (server.server?.listening) {
       await new Promise(resolve => server.server.close(resolve));
