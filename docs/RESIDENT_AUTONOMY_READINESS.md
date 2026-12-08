@@ -156,3 +156,23 @@ The next pass reviewed memory APIs/storage, shared conversations, resident lifec
 - **Browser output hardening:** resident status is now passed through the existing `escapeHtml()` helper before insertion into the sidebar. Resident name was already escaped, and message bodies use `textContent`.
 
 No resident-principal API was added in this pass: the correct actor/session contract must be designed before converting the current owner-only API. Tests have still not been executed; all findings and changes remain branch-only.
+
+
+## Memory validation and initial provisioning race — 2026-12-08
+
+Implemented on this branch:
+
+- `HouseAPI.createMemory()` now validates input with the House-owned `MemorySchema`, generates a House ID when omitted, serializes metadata consistently, and rejects unknown residents and invalid memory payloads with a structured API error. SQLite foreign keys remain a second enforcement layer.
+- Storage now provides `getMemoryForResident(id, residentId)` and `deleteMemoryForResident(id, residentId)`. Both enforce ownership in the SQL predicate; deletion is a single conditional statement rather than a read-then-delete sequence.
+- Added resident-scoped HTTP read/delete routes at `/api/v1/residents/{residentId}/memories/{memoryId}`. The existing ID-only `/api/v1/memories/{id}` routes remain owner-administrative endpoints behind the existing owner-authenticated API boundary. They are not a resident-principal interface.
+- Initial runtime provisioning during resident creation now registers its promise in the same per-resident provisioning map used by lazy resume. Deactivation/deletion marks the House record inactive before waiting for the in-flight operation. A late successful runtime creation rechecks the canonical House record and deletes its runtime mapping rather than persisting a mapping for an inactive/deleted resident.
+- Added `test/memory-lifecycle-boundary.test.js` for invalid memory payloads, resident-scoped reads/deletes, and a controlled initial-provisioning/deletion race. Added it to both default test scripts.
+
+Important boundaries still open:
+
+- The ID-only memory GET/DELETE endpoints are intentionally retained for the authenticated owner. Before resident authentication exists, do not expose those owner routes or trust a caller-supplied `resident_id` as an actor identity.
+- Memory creation currently remains an owner API operation: its body names the resident receiving the memory. A future resident-authenticated write route must derive the resident from a trusted principal, not from that body field.
+- The new scoped read/delete route takes a resident ID in the path but is still protected by owner authentication. It is an ownership-safe domain contract, not proof of resident identity.
+- The initial-provisioning race regression test is committed but not executed. Runtime behavior under actual Letta SDK/process conditions still requires isolated local verification.
+
+No tests have been executed in this pass. Changes remain on `resident-autonomy-readiness`; no merge to `main` and no live-installation changes were made.
