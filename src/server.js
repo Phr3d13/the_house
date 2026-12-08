@@ -962,6 +962,10 @@ export class HouseServer {
         return { statusCode: 200, body: { tools } };
       }
 
+      if (path === 'tools/stats' && method === 'GET') {
+        return { statusCode: 200, body: this.toolExecutor.getStats() };
+      }
+
       if (path.startsWith('tools/')) {
         const toolId = path.substring(6); // Extract tool ID
         if (method === 'GET') {
@@ -1031,6 +1035,10 @@ export class HouseServer {
             return { statusCode: 400, body: { error: error.message } };
           }
         }
+      }
+
+      if (path === 'schedules/stats' && method === 'GET') {
+        return { statusCode: 200, body: this.actionScheduler.getStats() };
       }
 
       const scheduleMatch = path.match(/^schedules\/([^/]+)(?:\/(enable|disable|trigger))?$/);
