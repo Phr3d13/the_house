@@ -262,9 +262,8 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
 }
 
 /**
- * Verify a process is House-owned for cleanup purposes
- * More permissive than verifyProcessOwnership: accepts any process from the same House identity
- * but NOT if it matches the current runtime ID (which means it's from another parallel House instance)
+ * Verify a process identity for orphan-cleanup diagnostics.
+ * This function does not authorize termination; ambiguous candidates are report-only.
  * @param {number} pid - Process ID
  * @param {string} houseIdentity - Expected House identity
  * @param {string|null} currentRuntimeId - Current House session runtime ID (null for any)
@@ -301,17 +300,8 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
     return { owned: false, reason: 'PID reuse detected - process start time mismatch' };
   }
 
-  // CRITICAL: If runtime ID differs from current runtime ID, this is from another House session
-  // Do NOT terminate processes from other House sessions (same House identity, different runtime ID)
-  // 
-  // When currentRuntimeId is null: 
-  //   - We cannot determine if this is an orphan from our session or a different session
-  //   - Safe default: do NOT terminate (return owned: false)
-  //   - Callers MUST provide currentRuntimeId to terminate orphans
-  // 
-  // When currentRuntimeId is provided:
-  //   - Terminate only if runtime ID matches (orphan from our session)
-  //   - Skip if runtime ID differs (different House session)
+  // A runtime ID match is useful for diagnostics, but it is not proof that
+  // the owning runtime is gone. Callers must not infer orphan status from it.
   if (currentRuntimeId === null) {
     return { owned: false, reason: 'Cannot verify orphan status without current runtime ID (call with currentRuntimeId to enable cleanup)' };
   }
@@ -320,7 +310,7 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
     return { owned: false, reason: `Runtime ID differs from current session (PID ${pid} is from another House session)` };
   }
   
-  // Only terminate if runtime ID matches (this is an orphan from our session)
+  // Verified identity only; cleanupOrphanedProcesses remains report-only.
   return { owned: true, reason: 'Verified (cleanup mode)', data: identityData };
 }
 
