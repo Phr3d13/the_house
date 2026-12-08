@@ -213,3 +213,27 @@ Boundaries:
 - HouseAPI coalesces concurrent stop operations and remembers a failed stop for the lifetime of the API instance. Reactivation remains blocked after the failed in-flight promise is removed; a later explicit deactivation retry can clear the failure only after runtime cleanup succeeds.
 - Added regression coverage for an unabortable active turn preserving its runtime mapping, reactivation remaining blocked after a failed stop, successful cleanup retry, and cleanup when only an active-turn mapping exists.
 - This failure memory is currently process-local. Durable recovery of an unresolved runtime-stop failure across a full House process crash remains an open hardening item; deactivated residents are not auto-resumed on startup.
+
+
+## Web UI routing and chat latency investigation — 2026-12-08
+
+Reviewed both browser interfaces:
+
+- The built-in server UI (`index.html` + `src/ui/client.js`) posts to `POST /api/v1/conversations/{conversationId}/messages`. House resolves the one canonical conversation, derives its owning resident ID, and calls `generateResponse(residentId, ...)` for that resident.
+- The standalone client (`Phr3d13/the_house_client/index.html`) posts to `POST /api/v1/residents/{residentId}/message`. House validates the optional conversation belongs to that resident, then delegates to the same canonical `addConversationMessage()` pipeline.
+- Neither UI path contains a broadcast/fan-out loop. The backend runtime dispatch is keyed by one resident ID and one House conversation.
+- The resident list's `active` value is the House lifecycle status. Schema 1.0 defaults new residents to `active`; this means enabled/not deactivated, not that every resident currently has a loaded runtime session or is receiving the current message. The built-in UI now labels this as `Lifecycle: Enabled` and explains it is not runtime health.
+
+A real frontend routing race was found in both interfaces. When switching residents, the previous conversation ID remained globally selected while the next resident's conversations/history loaded. A fast send could therefore post to the previous conversation; slower history responses could also render into the newly selected resident's pane. Both UIs now clear the previous conversation immediately, block sends during selection loading, ignore stale asynchronous history responses, and bind each in-flight send to the resident/conversation selected when it began. Replies are rendered only if the UI is still showing that originating resident. The standalone client also labels assistant messages with the selected resident's name.
+
+Chat timeout findings:
+
+- Normal chat calls `runtime.generateResponse()` without a `timeout` option. The House runtime's explicit turn deadline only activates when a caller supplies that option; the regular conversation API does not.
+- Neither browser UI adds an `AbortController`/fetch deadline. The standalone proxy does not set an HTTP response timeout.
+- House sets Node's `server.requestTimeout` to 120 seconds, which bounds receipt of the inbound HTTP request body; it is not a model-generation response deadline.
+- The installed Letta SDK's remote session turn coordinator only arms its silence timeout when `requestTimeoutMs` is supplied. House currently constructs the remote SDK client without that option. Thus the checked-in House/browser layers do not explain a deterministic early chat timeout.
+- Both UIs wait for the complete JSON response. House accumulates assistant stream chunks internally and persists/returns the final message only after the SDK turn finishes. No partial tokens reach either UI, so a slow first response can look stalled even while the runtime is working.
+
+Added server diagnostics to separate resident runtime preparation/resume latency, SDK send acceptance, first assistant content, total turn duration, and failure/timeout outcome. These logs deliberately record timing and identifiers, not prompt or response content.
+
+Conclusion: the apparent all-residents-active state is a lifecycle-label interpretation, not evidence of message fan-out. The selection race could misroute a fast send to the previously selected resident and is now guarded in both UIs. The observed early timeout is not explained by an explicit timeout in either UI or the normal House chat path; inspect the new House runtime logs and the Letta App Server/Ollama logs during one controlled turn to identify whether the delay/failure occurs before send acceptance, before first assistant content, or after streaming begins. Browser UIs still do not stream partial output.
