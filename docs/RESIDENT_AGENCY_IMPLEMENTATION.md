@@ -126,7 +126,7 @@ These changes are implementation in progress, not yet verified. CI runs have bee
 The owner-triggered planning cycle has been moved onto the canonical House conversation-turn path. It no longer writes separate transcript messages around a direct runtime call. The cycle now:
 - records the prompt as a durable user turn before runtime execution;
 - uses the House turn ID as the runtime request ID;
-- forwards the bounded agency-cycle runtime options (one mutation, planning-only tool policy, validated 1–120 second timeout);
+- forwards the bounded agency-cycle runtime options (one mutating tool-call attempt, planning-only tool policy, validated 1–120 second timeout);
 - accepts an idempotency key from the HTTP header or request body;
 - returns an existing turn for same-key retries, including while the original turn is running;
 - serializes distinct concurrent cycles per resident and returns HTTP 409 for a competing cycle;
