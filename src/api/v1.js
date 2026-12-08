@@ -380,6 +380,91 @@ export class HouseAPI {
     return { success: true, data: checkpoint, timestamp: new Date().toISOString() };
   }
 
+  async runAgencyCycle(residentId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (!this.runtime?.isInitialized) return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
+
+    try {
+      if (!this.runtime.activeSessions?.has(residentId)) {
+        const runtimeResult = await this.runtime.createResident(resident);
+        this.storage.updateResident(residentId, {
+          runtime_info: {
+            ...(resident.runtime_info || {}),
+            agentId: runtimeResult.agentId,
+            runtimeId: runtimeResult.runtimeId || this.runtime.runtimeId,
+            conversationId: runtimeResult.conversationId,
+            startedAt: new Date().toISOString(),
+          },
+        });
+      }
+
+      const conversations = this.storage.listConversations(residentId);
+      const conversation = conversations[0] || this.storage.createConversation({
+        resident_id: residentId,
+        summary: 'Resident agency planning session',
+      });
+      const prompt = [
+        'The House owner has explicitly started one bounded planning cycle.',
+        'Review your own House goals and tasks using the House tools available to you.',
+        'Decide whether one useful, concrete next planning step is warranted.',
+        'You may create one goal or task, or update one task. You may also choose to wait.',
+        'Do not use shell, filesystem, network, or external services.',
+        'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
+        'Do not mark tasks completed or cancelled. Do not change another resident\'s records.',
+        'You have a maximum of one successful planning mutation in this cycle.',
+        'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
+      ].join(' ');
+
+      const userMessage = this.storage.createConversationMessage({
+        conversation_id: conversation.id,
+        role: 'user',
+        content: prompt,
+        metadata: { source: 'house-agency-cycle', owner_triggered: true },
+      });
+      const response = await this.runtime.generateResponse(residentId, prompt, 'user', {
+        maxToolMutations: 1,
+        agencyCycle: true,
+        timeout: body.timeout || 60000,
+        requestId: userMessage.id,
+      });
+      const assistantMessage = this.storage.createConversationMessage({
+        conversation_id: conversation.id,
+        role: 'assistant',
+        content: response.content,
+        metadata: { source: 'house-agency-cycle', runtime_message_ids: response.runtimeMessageIds || [] },
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'decision',
+        status: 'completed',
+        summary: 'Owner-triggered agency planning cycle completed',
+        details: { conversation_id: conversation.id, action_budget: 1 },
+      });
+      return {
+        success: true,
+        data: {
+          resident_id: residentId,
+          conversation_id: conversation.id,
+          user_message: userMessage,
+          assistant_message: assistantMessage,
+          action_budget: 1,
+          owner_triggered: true,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'decision',
+        status: 'failed',
+        summary: 'Owner-triggered agency planning cycle failed',
+        details: { error: error.message },
+      });
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
   listAgencyActivity(residentId, query = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     return { success: true, data: this.storage.listAgencyActivity(residentId, query), timestamp: new Date().toISOString() };
