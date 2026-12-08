@@ -272,10 +272,7 @@ GET /api/v1/residents/{resident_id}/conversations
 npm test
 ```
 
-Tests are organized into:
-
-- `test/storage.test.js`: Database persistence and CRUD operations
-- `test/api.test.js`: HTTP API endpoints
+The default command runs the isolated Node test suite using temporary databases, mocked runtime sessions, and in-memory fixtures. It does not start a Letta app-server, connect to a live Ollama model, or use the running House installation. Older manual integration scripts that launch real runtime processes or bind fixed ports are intentionally excluded from the default test command and should be run only as a separately planned integration exercise.
 
 ## Configuration
 
