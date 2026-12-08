@@ -74,7 +74,8 @@ export class HouseServer {
       this.runtime = new LettaRuntime({ 
         model: this.runtimeModel, 
         storage: this.storage,
-        dataDir: this.dataDir
+        dataDir: this.dataDir,
+        toolExecutor: this.toolExecutor
       });
     }
     await this.runtime.initialize();
