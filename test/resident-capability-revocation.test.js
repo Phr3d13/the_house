@@ -66,5 +66,6 @@ test('capability controls reject unknown capabilities and non-boolean state', as
 
   assert.equal(api.setResidentCapability(residentId, 'house_shell', { enabled: true }).success, false);
   assert.equal(api.setResidentCapability(residentId, 'house_create_goal', { enabled: 'false' }).success, false);
+  assert.equal(api.setResidentCapability(residentId, 'house_create_goal', null).success, false);
   assert.equal(storage.isResidentCapabilityEnabled(residentId, 'house_create_goal'), true);
 });
