@@ -116,7 +116,7 @@ test('resident turn collects streamed assistant text and closes its SDK session'
     },
     async *stream() {
       yield { type: 'reasoning', content: 'thinking' };
-      yield { type: 'assistant', content: 'Hello ' , uuid: 'runtime-msg-1' };
+      yield { type: 'assistant', content: 'Hello ', uuid: 'runtime-msg-1', runId: 'local-run-test-1' };
       yield { type: 'assistant', content: 'from Jarvis.', uuid: 'runtime-msg-2' };
       yield { type: 'result', success: true, result: 'Hello from Jarvis.', durationMs: 12 };
     },
@@ -137,6 +137,7 @@ test('resident turn collects streamed assistant text and closes its SDK session'
   assert.deepEqual(sentOptions, { otid: 'house-message-1' });
   assert.equal(reply.content, 'Hello from Jarvis.');
   assert.deepEqual(reply.runtimeMessageIds, ['runtime-msg-1', 'runtime-msg-2']);
+  assert.deepEqual(reply.runtimeRunIds, ['local-run-test-1']);
   assert.equal(reply.residentId, 'resident-house-1');
   assert.equal(closed, true);
 });
