@@ -475,6 +475,114 @@ export class HouseAPI {
     return { success: true, data: this.storage.listAgencyActivity(residentId, query), timestamp: new Date().toISOString() };
   }
 
+  // ==================== Resident Relationships and Shared Conversations ====================
+
+  createRelationship(residentId, body = {}) {
+    const otherId = body.other_resident_id;
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof otherId !== 'string' || !otherId || otherId === residentId) {
+      return { success: false, error: 'A relationship requires a different other_resident_id', timestamp: new Date().toISOString() };
+    }
+    if (!this.storage.getResident(otherId)) return { success: false, error: 'Other resident not found', timestamp: new Date().toISOString() };
+    try {
+      const relationship = this.storage.createRelationship({
+        resident_id: residentId,
+        other_resident_id: otherId,
+        relationship_type: typeof body.relationship_type === 'string' && body.relationship_type.trim()
+          ? body.relationship_type.trim() : 'acquaintance',
+        context: {},
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId, activity_type: 'decision',
+        summary: 'Resident relationship created',
+        details: { relationship_id: relationship.id, other_resident_id: otherId },
+      });
+      return { success: true, data: relationship, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listRelationships(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listRelationships(residentId), timestamp: new Date().toISOString() };
+  }
+
+  createSharedConversation(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Shared conversation title is required', timestamp: new Date().toISOString() };
+    if (body.member_resident_ids !== undefined && (!Array.isArray(body.member_resident_ids) || body.member_resident_ids.some(id => typeof id !== 'string'))) {
+      return { success: false, error: 'member_resident_ids must be an array of resident IDs', timestamp: new Date().toISOString() };
+    }
+    const memberIds = [...new Set(body.member_resident_ids || [])];
+    for (const memberId of memberIds) {
+      if (!this.storage.getResident(memberId)) return { success: false, error: 'Every shared conversation member must be an existing resident', timestamp: new Date().toISOString() };
+    }
+    try {
+      const conversation = this.storage.createSharedConversation({
+        title: body.title.trim(),
+        created_by_resident_id: residentId,
+        member_resident_ids: memberIds,
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId, activity_type: 'decision',
+        summary: 'Shared resident conversation created',
+        details: { shared_conversation_id: conversation.id, member_resident_ids: conversation.members.map(member => member.resident_id) },
+      });
+      return { success: true, data: conversation, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listSharedConversations(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listSharedConversations(residentId), timestamp: new Date().toISOString() };
+  }
+
+  getSharedConversation(residentId, conversationId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const conversation = this.storage.getSharedConversation(conversationId);
+    if (!conversation || !this.storage.isSharedConversationMember(conversationId, residentId)) {
+      return { success: false, error: 'Shared conversation not found for this resident', timestamp: new Date().toISOString() };
+    }
+    return { success: true, data: conversation, timestamp: new Date().toISOString() };
+  }
+
+  addSharedMessage(residentId, conversationId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.content !== 'string' || !body.content.trim()) return { success: false, error: 'Message content is required', timestamp: new Date().toISOString() };
+    if (!this.storage.isSharedConversationMember(conversationId, residentId)) {
+      return { success: false, error: 'Shared conversation not found for this resident', timestamp: new Date().toISOString() };
+    }
+    try {
+      const message = this.storage.addSharedMessage({
+        conversation_id: conversationId,
+        sender_resident_id: residentId,
+        content: body.content,
+        metadata: { source: 'house-shared-conversation' },
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId, activity_type: 'note',
+        summary: 'Message added to shared resident conversation',
+        details: { shared_conversation_id: conversationId, message_id: message.id },
+      });
+      return { success: true, data: message, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listSharedMessages(residentId, conversationId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const messages = this.storage.listSharedMessages(conversationId, residentId, {
+      limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 500),
+      offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+    });
+    if (messages === null) return { success: false, error: 'Shared conversation not found for this resident', timestamp: new Date().toISOString() };
+    return { success: true, data: messages, timestamp: new Date().toISOString() };
+  }
+
   // ==================== Room API ====================
 
   /**
