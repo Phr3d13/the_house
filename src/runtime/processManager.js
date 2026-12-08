@@ -630,10 +630,20 @@ export async function stopLettaAppServer(processInfo) {
 
   // Wait for graceful exit with longer timeout (Letta app-server can take time to shutdown cleanly)
   await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      // Force kill if process doesn't exit gracefully
-      console.log(`Process ${pid} did not exit gracefully within 10s, sending SIGKILL...`);
-      processToStop.kill('SIGKILL');
+    const timeout = setTimeout(async () => {
+      // Re-verify both process identity and PID start time before escalation.
+      const stillOwned = await verifyProcessOwnership(
+        pid,
+        processInfo.runtimeId,
+        processInfo.houseIdentity || null,
+        dataDir,
+      );
+      if (stillOwned.owned && processToStop.exitCode === null && processToStop.signalCode === null) {
+        console.log(`Process ${pid} did not exit gracefully within 10s, sending SIGKILL...`);
+        processToStop.kill('SIGKILL');
+      } else {
+        console.warn(`Refusing SIGKILL for PID ${pid}: process ownership is no longer verified`);
+      }
       reject(new Error(`Letta app-server process ${pid} did not exit within 10 seconds`));
     }, 10000);
 
@@ -739,9 +749,16 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
         // Check if still running
         try {
           process.kill(pid, 0);
-          console.log(`Process ${pid} still running, sending SIGKILL...`);
-          process.kill(pid, 'SIGKILL');
-          await new Promise(resolve => setTimeout(resolve, 500));
+          const stillOwned = await verifyProcessOwnershipForCleanup(
+            pid, houseIdentity, currentRuntimeId, dataDir
+          );
+          if (stillOwned.owned) {
+            console.log(`Process ${pid} still owned and running, sending SIGKILL...`);
+            process.kill(pid, 'SIGKILL');
+            await new Promise(resolve => setTimeout(resolve, 500));
+          } else {
+            console.warn(`Refusing SIGKILL for PID ${pid}: ${stillOwned.reason}`);
+          }
         } catch {
           // Process terminated
         }
