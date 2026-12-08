@@ -318,26 +318,6 @@ export const DATABASE_MIGRATIONS = [
   },
 
   {
-    version: '1.5.0',
-    up: `
-      -- A single local House server owns a database at a time. The owner
-      -- identity is tied to host, boot, PID, and Linux process start ticks.
-      CREATE TABLE IF NOT EXISTS house_instance_lease (
-        id TEXT PRIMARY KEY NOT NULL DEFAULT 'primary' CHECK(id = 'primary'),
-        owner_id TEXT NOT NULL,
-        hostname TEXT NOT NULL,
-        boot_id TEXT NOT NULL,
-        pid INTEGER NOT NULL,
-        process_start_ticks TEXT NOT NULL,
-        acquired_at TEXT NOT NULL,
-        heartbeat_at TEXT NOT NULL
-      );
-    `,
-    down: `
-      DROP TABLE IF EXISTS house_instance_lease;
-    `,
-  },
-  {
     version: '1.4.0',
     up: `
       CREATE TABLE IF NOT EXISTS conversation_turns (
@@ -367,6 +347,26 @@ export const DATABASE_MIGRATIONS = [
     `,
     down: `
       DROP TABLE IF EXISTS conversation_turns;
+    `,
+  },
+  {
+    version: '1.5.0',
+    up: `
+      -- A single local House server owns a database at a time. The owner
+      -- identity is tied to host, boot, PID, and Linux process start ticks.
+      CREATE TABLE IF NOT EXISTS house_instance_lease (
+        id TEXT PRIMARY KEY NOT NULL DEFAULT 'primary' CHECK(id = 'primary'),
+        owner_id TEXT NOT NULL,
+        hostname TEXT NOT NULL,
+        boot_id TEXT NOT NULL,
+        pid INTEGER NOT NULL,
+        process_start_ticks TEXT NOT NULL,
+        acquired_at TEXT NOT NULL,
+        heartbeat_at TEXT NOT NULL
+      );
+    `,
+    down: `
+      DROP TABLE IF EXISTS house_instance_lease;
     `,
   },
 ];
