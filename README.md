@@ -6,7 +6,7 @@ A local-first, self-hosted environment for independent AI residents.
 
 The House Core provides the foundation for *The House* vision: a persistent, server-hosted environment where AI residents maintain their own identity, memories, and relationships - independent of any specific AI runtime.
 
-This repository implements **Milestone 1: Resident Identity & Persistence** - the minimal, runtime-independent core for resident identity and data persistence.
+The current implementation includes the persistent House core and early resident-agency foundations. House owns resident identity and durable state; the current Letta integration is a replaceable runtime adapter, not the source of truth for House identity or history. The active autonomy-readiness work is tracked on the `resident-autonomy-readiness` branch.
 
 ## Features
 
@@ -16,7 +16,7 @@ This repository implements **Milestone 1: Resident Identity & Persistence** - th
 - **Memory Storage**: Store facts, preferences, goals, and working notes per resident
 - **Conversation Persistence**: Track conversations per resident with optional room context
 - **SQLite Persistence**: Local-first, server-restart recovery
-- **REST API**: JSON:API-compliant endpoints
+- **Owner-authenticated API**: House data and action routes are protected by owner authentication
 
 ## Architecture
 
@@ -24,18 +24,24 @@ The architecture follows a three-layer model:
 
 ```
 ┌─────────────────────────────────────────┐
-│           API Layer (HTTP)              │
-│  /api/v1/residents, /api/v1/rooms, ...  │
+│       Stateless Clients / HTTP API      │
+│       Web, desktop, mobile, future AR   │
 └─────────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────────┐
-│         Storage Layer (SQLite)          │
-│     Residents, Rooms, Memories, ...     │
+│        House-Owned Domain + Storage     │
+│ Identity, history, goals, permissions,  │
+│ relationships, capabilities, activity   │
 └─────────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────────┐
-│         Runtime Layer (External)        │
-│    Ollama, OpenAI, Claude, ...          │
+│       Replaceable Runtime Adapter       │
+│       Current implementation: Letta    │
+└─────────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────────┐
+│       Replaceable Inference Provider    │
+│          Current local path: Ollama     │
 └─────────────────────────────────────────┘
 ```
 
@@ -44,7 +50,7 @@ The architecture follows a three-layer model:
 ### Prerequisites
 
 - Node.js 20+ with npm
-- No external dependencies required
+- Install the project dependencies with `npm install`
 
 ### Installation
 
@@ -308,23 +314,20 @@ Browser-session mutations reject a supplied cross-origin `Origin`. JSON request 
 
 ## Project Status
 
-**Milestone 1: Resident Identity & Persistence** ✅
+**Current status: Resident POC / autonomy readiness in progress**
 
-- [x] Unique persistent resident IDs
-- [x] CRUD operations (create, retrieve, update, deactivate)
-- [x] Server-restart recovery via SQLite
-- [x] REST API with JSON:API compliance
-- [x] Documentation
-- [x] Automated tests
+The active implementation branch is `resident-autonomy-readiness`; it is not merged to `main` and has not been applied to the user's live installation. The branch includes House-owned canonical conversation turns, SQLite instance ownership, runtime adapter contract v1, resident goals/tasks/projects/checkpoints, bounded owner-triggered planning, and constrained resident capabilities.
 
-**Upcoming Milestones:**
+**Remaining readiness work:**
 
-- Milestone 2: Runtime integration (Letta, Ollama, etc.)
-- Milestone 3: Resident-to-runtime mapping and session management
-- Milestone 4: Memory synchronization and embedding storage
-- Milestone 5: Room-based collaboration and conversation routing
-- Milestone 6: User Interface (human + resident interaction)
-- Milestone 7: Real-time communication (WebSocket)
+- Run the isolated Node test suite locally; it has not yet been executed in this assessment.
+- Verify the real local Letta/Ollama streaming, cancellation, restart, and process-isolation paths.
+- Expand runtime adapter conformance coverage.
+- Implement general owner pause/stop and capability revocation.
+- Define approval and sandbox boundaries before resident-authored executable tools.
+- Continue the client/UI and future AR/VR work as separate client layers.
+
+See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, and `docs/RESIDENT_AUTONOMY_READINESS.md` for the current inventory and acceptance gates.
 
 ## License
 
