@@ -20,6 +20,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 - Owner authentication and centralized authorization at the HTTP boundary.
 - Per-server tool and schedule registries/executors.
 - A default test command that uses Node's test runner and selected isolated tests.
+- A SQLite database-instance lease acquired before migrations, recovery writes, or server initialization completes.
 
 ### Known blockers and cautions
 
@@ -30,7 +31,9 @@ Those foundations do not yet establish that a resident can safely operate autono
 5. **Custom JavaScript was not sandboxed.** The previous new Function() implementation executed code in the server process and was not a security boundary. The legacy custom action type is now refused rather than evaluated.
 6. **HTTP-request actions need capability restrictions before autonomous use.** The current action path uses fetch() against a supplied URL and does not establish a resident-scoped network policy, destination allowlist, or SSRF boundary.
 7. **Test coverage and default-suite scope need review.** The default npm test script includes a selected group of tests, while additional integration/failure/shutdown tests exist outside that command. Their isolation properties and current relevance need to be classified before relying on them as readiness evidence.
-8. **Operational documentation is stale.** PROJECT_STATUS.md and DEVELOPMENT_STATUS.md describe earlier milestone states and conflict with newer implementation. They should be reconciled after the implementation inventory is complete.
+8. **Database ownership is now guarded, but its operational assumptions need validation.** The lease binds to Linux machine identity, boot ID, PID, and `/proc` process start ticks. It deliberately refuses takeover from a different machine because remote process death cannot be proven. SQLite database files must remain on one host; network/shared-filesystem deployment is not supported by this lease design.
+9. **The runtime adapter contract remains informal.** Injection is available, but adapter lifecycle, cancellation, capability invocation, and error semantics still need a House-owned contract and conformance tests.
+10. **Operational documentation is stale.** PROJECT_STATUS.md and DEVELOPMENT_STATUS.md describe earlier milestone states and conflict with newer implementation. They should be reconciled after the implementation inventory is complete.
 
 ## Changes in the readiness work branch
 
@@ -50,7 +53,9 @@ Those foundations do not yet establish that a resident can safely operate autono
 - User-message insertion and turn creation are one SQLite transaction. Duplicate idempotency keys return the original turn without invoking the runtime again; reusing a key for a different conversation or message body is rejected.
 - Runtime completion writes the assistant message and marks the turn completed in one SQLite transaction. Runtime failures are recorded as failed while preserving the user message.
 - HTTP `Idempotency-Key` headers are forwarded by the conversation and resident-message routes; compatibility methods also accept `idempotency_key` in the body. Callers should reuse the same key for retries.
-- `recoverInterruptedConversationTurns()` can mark pending/running turns as interrupted after a confirmed process restart. It is deliberately not called automatically yet: startup must first gain reliable database-instance ownership/locking so a second live server cannot mark another server's active turns interrupted.
+- SQLite storage now acquires an exclusive `house_instance_lease` before migrations, initial-data writes, stale-resident recovery, or turn recovery. The lease records a random owner token, hostname, Linux machine ID, boot ID, PID, and `/proc` process start ticks. A second live process is refused; a stale same-machine lease can be reclaimed only after PID/start-time verification; a different machine fails closed. Release is compare-and-delete by owner token.
+- Storage initialization now marks pending/running conversation turns as interrupted only after acquiring that exclusive lease. This closes the earlier race where a second live server could incorrectly recover another server's active turn.
+- test/database-instance-lease.test.js covers live-process exclusion, dead-process reclaim, owner-token-safe release, different-machine refusal, and startup turn recovery after the prior owner closes.
 - test/server-runtime-injection.test.js verifies initialization with a mock adapter and rejects an invalid adapter without starting Letta.
 - Both new test files are included in the default npm test and npm run test:watch commands.
 
@@ -89,9 +94,9 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 ## Recommended order of work
 
 1. Legacy resident-engine audit is complete: the detached in-memory Resident/ResidentManager module and its obsolete smoke script are removed. Continue watching for downstream imports if external consumers emerge; no in-repository compatibility surface was found.
-2. Finish durable turn lifecycle/idempotency by adding safe startup recovery under a proven single-server database lease, then prove restart and interruption behavior. The turn ledger, idempotency enforcement, and explicit recovery operation are now implemented; deterministic same-second message ordering is handled by a rowid tie-breaker.
+2. Database ownership and startup turn recovery are implemented on this branch. Next, validate the lease and restart tests on the target Linux/Node runtime, then review edge cases such as abnormal shutdown and filesystem assumptions.
 3. Audit every HTTP route and capability/action execution path, including network access and owner controls.
-4. Prove cancellation and test isolation with mock runtime adapters and isolated resources.
+4. Formalize the House-owned runtime adapter contract and prove cancellation/test isolation with mock adapters and isolated resources.
 5. Reconcile stale project status documents after the implementation inventory is complete.
 6. Implement the smallest manual/owner-triggered autonomy cycle using the existing House agency domain, with no background scheduler dependency.
 7. Invite Jarvis to participate in defining and evaluating his first independent exploration, while keeping execution bounded and revocable.
