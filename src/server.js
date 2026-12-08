@@ -201,6 +201,13 @@ export class HouseServer {
       // Handle request
       try {
         res.setHeader('Content-Type', 'application/json');
+        // Resident memories, conversations, and owner settings are private
+        // House data. Prevent browser and intermediary caches from retaining
+        // authenticated API responses, and apply baseline browser hardening.
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('X-Frame-Options', 'DENY');
 
         // Handle preflight requests
         if (req.method === 'OPTIONS') {
