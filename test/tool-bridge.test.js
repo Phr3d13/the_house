@@ -310,3 +310,20 @@ test('agency planning cycle charges its mutation budget for prohibited closure a
   assert.match(laterMutation.error, /action limit/i);
   assert.equal(goalWrites, 0);
 });
+
+
+test('direct resident-bound builtin execution cannot bypass capability revocation', async () => {
+  let enabled = true;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_residentId, capability) => capability === 'house_datetime' && enabled,
+      addAgencyActivity: () => {},
+    },
+  });
+  assert.equal((await executor.executeTool('builtin-datetime', {}, 'resident-alpha')).success, true);
+  enabled = false;
+  const denied = await executor.executeTool('builtin-datetime', {}, 'resident-alpha');
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /disabled or unavailable/);
+});
