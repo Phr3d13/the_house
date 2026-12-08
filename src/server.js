@@ -635,6 +635,15 @@ export class HouseServer {
         }
       }
 
+      // Owner-controlled resident capability grants and revocations. This
+      // route is protected by the existing owner-authenticated /api boundary.
+      {
+        let match = path.match(/^residents\/([^/]+)\/capabilities$/);
+        if (match && method === 'GET') return { statusCode: 200, body: this.api.listResidentCapabilities(match[1]) };
+        match = path.match(/^residents\/([^/]+)\/capabilities\/([a-z_]+)$/);
+        if (match && method === 'PATCH') return { statusCode: 200, body: this.api.setResidentCapability(match[1], match[2], body || {}) };
+      }
+
       // House-owned resident agency records
       {
         let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
