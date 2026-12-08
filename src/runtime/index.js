@@ -23,7 +23,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function abortSessionWithin(session, timeoutMs = 5000) {
-  if (typeof session?.abort !== 'function') return true;
+  if (typeof session?.abort !== 'function') return false;
   let timer;
   try {
     await Promise.race([
