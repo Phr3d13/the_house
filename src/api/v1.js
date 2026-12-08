@@ -1451,7 +1451,9 @@ export class HouseAPI {
     try {
       // Runtime execution is deliberately after the durable pending/running
       // records. House owns the turn ID and passes it as the runtime request ID.
+      const runtimePreparationStarted = Date.now();
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
+      console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
       const runtimeOptions = options.runtime_options && typeof options.runtime_options === 'object'
         ? options.runtime_options
         : {};
