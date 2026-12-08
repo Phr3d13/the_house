@@ -547,14 +547,9 @@ export class HouseServer {
         const match = path.match(/^residents\/([^/]+)\/message$/);
         if (match) {
           const residentId = match[1];
-          // Extract stream flag from body, default to false
-          const stream = body.stream || false;
-          return { 
-            statusCode: 201, 
-            body: await this.api.sendMessage(residentId, body, {
-              stream,
-              conversation_id: body.conversation_id
-            })
+          return {
+            statusCode: 201,
+            body: await this.api.sendResidentMessage(residentId, body)
           };
         }
       }
@@ -575,7 +570,7 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
-          return { statusCode: 201, body: this.api.addConversationMessage(conversationId, body) };
+          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body) };
         }
       }
 
