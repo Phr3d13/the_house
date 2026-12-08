@@ -135,3 +135,51 @@ test('agency-cycle tools enforce one safe planning mutation and cannot close wor
   assert.equal(closeAttempt.success, false);
   assert.equal(storage.getTask(first.data.id).status, 'pending');
 });
+
+test('owner-triggered agency cycle is persisted and receives a one-mutation budget', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-agency-cycle-api-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-owner-cycle', name: 'Cycle Resident', system_prompt: 'Test', state: {} });
+  const calls = [];
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'runtime-test',
+    async createResident() {
+      return {
+        agentId: 'agent-cycle-test',
+        runtimeId: 'runtime-test',
+        conversationId: 'runtime-conversation-cycle',
+      };
+    },
+    async generateResponse(residentId, prompt, role, options) {
+      calls.push({ residentId, prompt, role, options });
+      return {
+        content: 'I reviewed my House work and created one next task.',
+        runtimeMessageIds: ['runtime-message-cycle'],
+      };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+
+  const result = await api.runAgencyCycle('resident-owner-cycle');
+
+  assert.equal(result.success, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].residentId, 'resident-owner-cycle');
+  assert.equal(calls[0].options.agencyCycle, true);
+  assert.equal(calls[0].options.maxToolMutations, 1);
+  assert.match(calls[0].prompt, /Do not mark tasks completed or cancelled/);
+  const messages = storage.listConversationMessages(result.data.conversation_id);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].metadata.source, 'house-agency-cycle');
+  assert.equal(messages[1].content, 'I reviewed my House work and created one next task.');
+  const activity = storage.listAgencyActivity('resident-owner-cycle');
+  assert.ok(activity.some(entry => entry.summary === 'Owner-triggered agency planning cycle completed'));
+});
