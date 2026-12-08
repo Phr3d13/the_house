@@ -266,7 +266,7 @@ export class LettaRuntime {
     // per-resident queue. Re-check the canonical House state before dispatch.
     const currentSessionData = this.activeSessions.get(residentId);
     const resident = this.storage?.getResident(residentId);
-    if (currentSessionData !== sessionData || (resident?.status && resident.status !== 'active')) {
+    if (currentSessionData !== sessionData || !resident || (resident.status && resident.status !== 'active')) {
       release();
       if (this.turnQueues.get(residentId) === tail) this.turnQueues.delete(residentId);
       throw new Error('Resident is not active');
