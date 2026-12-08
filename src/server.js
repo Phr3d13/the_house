@@ -63,6 +63,7 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
+    this.toolExecutor.setStorage(this.storage);
     this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
     console.log(`House Core server initialized with data directory: ${this.dataDir}`);
     
