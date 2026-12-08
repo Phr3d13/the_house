@@ -1556,6 +1556,13 @@ export class HouseAPI {
     let conversation = null;
     if (options.conversation_id) {
       conversation = this.storage.getConversation(options.conversation_id);
+      if (!conversation || conversation.resident_id !== resident_id) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Conversation not found for this resident',
+          timestamp: new Date().toISOString(),
+        });
+      }
     } else {
       const conversations = this.storage.listConversations(resident_id);
       if (conversations.length > 0) {
