@@ -68,7 +68,7 @@ The authenticated principal is passed as request context to authorization policy
 
 ## Implemented first enforcement slice
 
-The feature branch now includes `src/security/owner-api-key.js`, which validates a configured owner API key using fixed-length SHA-256 digests and Node's timing-safe comparison. `HouseServer` reads the secret from the `HOUSE_OWNER_API_KEY` environment variable (or an explicit server constructor option) and applies the check before dispatching every `/api/` request, including tools and actions. The key may be supplied as `X-API-Key` or as a Bearer token.
+The feature branch now includes `src/security/owner-api-key.js`, which validates a configured owner API key using fixed-length SHA-256 digests and Node's timing-safe comparison. `HouseServer` reads the secret from the `HOUSE_OWNER_API_KEY` environment variable (or an explicit server constructor option) and applies the owner check before dispatching every protected House data/action `/api/` route, including tools and actions. The dedicated `/api/auth/*` session-lifecycle routes apply their own origin and credential rules. The key may be supplied as `X-API-Key` or as a Bearer token.
 
 - Missing or invalid credentials receive HTTP 401.
 - If no sufficiently long owner key is configured, API requests fail closed with HTTP 503.
