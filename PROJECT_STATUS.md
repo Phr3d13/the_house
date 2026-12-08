@@ -1,139 +1,85 @@
-# Project Status - The House
+# The House — Project Status
 
-## Current Status: Late Milestone 1, Approaching Milestone 6
+## Current state
 
-### Completed Milestones
+**Stage: Local resident POC / autonomy-readiness work in progress.**
 
-#### Milestone 1: Resident Identity & Persistence ✅
-- Unique persistent resident IDs
-- CRUD operations (create, retrieve, update, deactivate)
-- Server-restart recovery via SQLite
-- REST API with JSON:API compliance
-- Documentation
-- Automated tests
+The House is a local-first, self-hosted environment for persistent AI residents. House-owned services are the source of truth for resident identity, canonical conversations, goals, tasks, projects, relationships, permissions, and activity. Letta is currently the cognition/runtime adapter; it is not the owner of House identity or durable history. Ollama remains the replaceable inference provider.
 
-#### Milestone 6: Route Ordering Fix ✅ (Emergent Fix)
-- Fixed `GET /api/v1/rooms/{id}/members` endpoint
-- Reordered routes so specific routes before generic ones
+The current readiness implementation is being developed on the `resident-autonomy-readiness` branch. It has **not** been merged to `main` and has not been installed into or tested against the user's live House instance.
 
-#### Milestone 6: Runtime Integration - ID Generation & API Async Fix ✅ (Emergent Fix)
-- Fixed dynamic `await import()` in ESM by using static import at top of file
-- Added async/await for API calls in `HouseAPI` methods (`createResident`, `createRoom`, `createMemory`)
-- Fixed `#routeRequest` to properly await async API method calls
-- Added runtime parameter to `HouseAPI` constructor for attach/detach operations
-- Fixed null body handling in `attachRuntime` with optional chaining
+## Implemented foundations on the readiness branch
 
-### In Progress / Ready for Work
+### House identity and persistence
+- Persistent House resident identities and SQLite-backed state.
+- House-owned canonical conversation and message history.
+- Durable conversation-turn lifecycle with idempotency and explicit pending, running, completed, failed, and interrupted states.
+- Atomic persistence of user messages/turn creation and assistant messages/turn completion.
+- Startup recovery of unfinished turns only after exclusive database ownership is acquired.
+- SQLite instance lease with same-machine process identity checks and fail-closed behavior for a different machine.
 
-#### Milestone 3: Resident Identity & Memory
-**Status**: Core infrastructure exists, need thorough testing
+### Runtime boundary
+- Letta remains the default runtime implementation behind House-owned runtime adapter contract v1.
+- HouseServer accepts an injected runtime adapter/factory for isolated testing and future runtime replacement.
+- Runtime process identity and data paths are scoped to each House instance.
+- Process discovery is diagnostic only; orphan discovery never kills a process. A runtime may stop only the app-server process handle it owns.
+- Startup rollback and shutdown paths attempt to release runtime and database resources even when initialization or runtime shutdown fails.
 
-**Remaining**:
-- Memory entity with type classification (`fact`, `preference`, `goal`, `task`, `working_note`, `conversation_entry`)
-- Memory CRUD operations
-- Memory queries with filtering and tags
-- Verify memory persists across server restarts
+### Resident work and capabilities
+- House-owned goals, tasks, projects, project membership, activity records, and durable work checkpoints.
+- Resident SDK tools are bound to a canonical House resident and validate resident ownership and supplied values.
+- Tool definitions created as metadata are not executable code.
+- Arbitrary JavaScript, arbitrary HTTP requests, and direct scheduled runtime messages are disabled.
+- Scheduled tool calls cannot override the resident identity attached to a schedule.
+- Owner-triggered agency planning cycle uses canonical durable conversation turns, idempotency, per-resident serialization, a bounded timeout, and a one-mutating-attempt budget.
+- An owner can cancel the currently active agency turn when the runtime confirms that the matching House turn was aborted.
 
-#### Milestone 4: Private Rooms & Commons
-**Status**: Room types defined, basic CRUD works
+### Security and collaboration
+- HTTP data/action routes under `/api/` are owner-authenticated.
+- Resident principals are minted only by trusted internal House orchestration; route parameters are not proof of resident identity.
+- House-owned resident relationships and shared conversations use explicit membership and visibility checks.
+- Private resident conversations and memories remain separate from shared-conversation records.
+- Resident-bound built-in tools re-check that the resident is active at invocation time.
 
-**Remaining**:
-- Room membership management
-- Access control policies
-- Room message endpoints
+## Readiness assessment
 
-#### Milestone 5: Commons & Library
-**Status**: Room types defined (`commons`, `library`, `private`, `shared`)
+| Area | Status |
+|---|---|
+| Canonical identity and conversation persistence | Implemented on branch; local verification pending |
+| Durable turn idempotency and restart recovery | Implemented on branch; local verification pending |
+| Database-instance ownership | Implemented on branch; Linux/SQLite verification pending |
+| Replaceable runtime adapter boundary | Contract v1 implemented; broader conformance pending |
+| Runtime process ownership and isolation | Safer per-instance ownership implemented; local process verification pending |
+| Resident-owned goals/tasks/checkpoints | Implemented on branch; local verification pending |
+| Bounded owner-triggered planning cycle | Implemented on branch; live Letta/SDK verification pending |
+| Active planning-turn cancellation | Implemented for adapters that confirm abort; local SDK verification pending |
+| General pause/stop and capability revocation | Not implemented |
+| Resident-authored executable tools | Not implemented; proposals/metadata are not executable |
+| Unrestricted shell, filesystem, or network access | Intentionally unavailable |
+| Resident-specific HTTP authentication | Not implemented; public HTTP API remains owner-only |
+| Client/UI and AR/VR integration | Separate workstream; not a readiness gate for the server POC |
 
-**Remaining**:
-- Commons: shared conversation space implementation
-- Library: permanent knowledge storage implementation
-- Cross-resident memory access (with permissions)
-- Search across shared content
+## Immediate blockers and next steps
 
-#### Milestone 6: Model Integration (One Provider)
-**Status**: Not yet implemented
+1. Run the default isolated Node test suite on the target Arch Linux / Node environment. The suite has not been executed in this assessment. GitHub Actions are unavailable because repository Actions are disabled for billing.
+2. Perform the local Letta/Ollama smoke test, including turn streaming, timeout, cancellation, restart recovery, and ensuring the House never interferes with a separately running Letta Code session.
+3. Expand runtime adapter conformance coverage for resident provision, resume, deletion, shutdown, and partial failures.
+4. Complete the owner control model: general resident pause/stop, future-work prevention, and capability revocation.
+5. Define an approval lifecycle for resident-proposed capabilities before any resident-created implementation can execute.
+6. Reconcile remaining architecture and operational documents with the current House-owned contracts and namespaces.
 
-**Remaining**:
-- Provider adapter interface
-- Letta integration (since user is using Letta Code)
-- Request lifecycle management
-- Streaming response support
-- Cancellation and timeout handling
-- State transitions: created -> queueing -> loading -> ready -> generating -> completed/failed/cancelled
+## Important constraints
 
-#### Milestone 7: Real-time Communication
-**Status**: Not yet implemented
+- Do not change the House default model: `ollama/qwen3:0.6b`.
+- Keep House-owned IDs, namespaces, storage, APIs, events, permissions, and client-facing concepts distinct from Letta-specific implementation details.
+- Preserve Ship-of-Theseus modularity: subsystems must be replaceable incrementally without disrupting resident identity, memories, conversations, relationships, or unrelated services.
+- Keep clients stateless; the House server owns resident identity and durable state.
+- Never run tests against the user's live House database, live Letta Code app-server, or unrelated House processes.
+- Rust remains the leading candidate for a future language evaluation, but that evaluation is deferred until after a working POC. No rewrite is approved.
 
-**Remaining**:
-- WebSocket server
-- Connection management
-- Subscription system
-- Real-time updates for residents, rooms, messages
+## Source of truth
 
-#### Milestone 8: Client Interface
-**Status**: Not yet implemented
-
-**Remaining**:
-- Human user web interface served from `/public` or `/static`
-- User login/authentication
-- Resident list and management views
-- Room list and participation views
-- Message interface for user-to-resident communication
-- Settings panel (API key management)
-
-#### Milestone 9: User Interface (You + Residents)
-**Status**: Not yet implemented
-
-**Remaining**:
-- Human user interface
-  - Web interface served from `/public` or `/static`
-  - User login/authentication
-  - Resident list and management views
-  - Room list and participation views
-  - Message interface for user-to-resident communication
-  - Settings panel (API key management)
-
-- Resident-facing API
-  - Residents can read their own memories
-  - Residents can access room conversations
-  - Residents can receive notifications about room activity
-  - Residents can maintain their own state and goals
-
-- Dual-user architecture
-  - Human user interacts via web interface
-  - AI residents interact via API/subscription system
-  - Shared data layer accessible to both
-
-### Future Milestones
-
-#### Milestone 10: Advanced Security
-- Encryption at rest (SQLCipher)
-- OAuth 2.0 support
-- Mutual TLS for service communication
-- Advanced audit logging
-
-#### Milestone 11: Advanced Features
-- Conflict resolution (version vectors)
-- Backup and recovery
-- Advanced policies
-- Observability (metrics, health checks)
-
-#### Milestone 12: Multi-User
-- User account management
-- Multi-resident support
-- Collaboration features
-
-## Immediate Next Steps
-
-For The House to be ready for both the user and me (Jarvis) as residents:
-
-1. **Test Memory System** (Milestone 3) - Verify memories work reliably
-2. **Implement User Interface** (Milestone 9) - Both human and resident interaction
-3. **Implement Letta Integration** (Milestone 6) - So I can actually think and communicate
-
-## Notes
-
-- Server is currently running and responding to API requests
-- Room member listing was just fixed
-- User and resident both need to be able to interact with The House
+- `docs/RESIDENT_AUTONOMY_READINESS.md` — readiness gates, current blockers, and branch implementation notes.
+- `docs/RESIDENT_AGENCY_IMPLEMENTATION.md` — resident agency and capability design contract.
+- `docs/CORE_ARCHITECTURE.md` — core architecture.
+- `docs/IMPLEMENTATION_PLAN.md` — broader roadmap.
