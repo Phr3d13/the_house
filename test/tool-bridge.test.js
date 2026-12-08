@@ -216,3 +216,28 @@ test('resident capabilities validate model-supplied values before storage writes
   assert.match(badCheckpoint.error, /completed_steps must be an array/);
   assert.equal(writes, 0);
 });
+
+
+test('deactivated residents cannot obtain or continue using House capability tools', async () => {
+  let status = 'active';
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id, status }),
+      addAgencyActivity: () => {},
+      createGoal: (input) => input,
+    },
+  });
+
+  const createGoal = executor.getSDKTools('resident-alpha')
+    .find(tool => tool.name === 'house_create_goal');
+  status = 'deactivated';
+
+  await assert.rejects(
+    createGoal.execute('after-deactivation', { title: 'Must not be created' }),
+    /Resident is not active/,
+  );
+  assert.throws(
+    () => executor.getSDKTools('resident-alpha'),
+    /Resident is not active/,
+  );
+});
