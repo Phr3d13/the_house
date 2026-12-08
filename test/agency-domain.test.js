@@ -331,3 +331,63 @@ test('resident runtime recovery resumes the House-recorded agent instead of crea
   assert.equal(updated.runtime_info.agentId, 'existing-letta-agent');
   assert.equal(updated.runtime_info.conversationId, 'resumed-conversation');
 });
+
+
+test('deactivation waits for an in-flight runtime start and cleans up its late session', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-deactivation-race-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'resident-start-race', name: 'Starting Resident',
+    system_prompt: 'Test', state: {},
+  });
+
+  let releaseStart;
+  let startEntered;
+  const entered = new Promise(resolve => { startEntered = resolve; });
+  const activeSessions = new Map();
+  let deleteCalls = 0;
+  const runtime = {
+    isInitialized: true,
+    runtimeId: 'runtime-race-test',
+    activeSessions,
+    async createResident(resident) {
+      startEntered();
+      await new Promise(resolve => { releaseStart = resolve; });
+      const result = {
+        residentId: resident.id,
+        agentId: 'late-agent',
+        runtimeId: 'runtime-race-test',
+        conversationId: 'late-conversation',
+      };
+      activeSessions.set(resident.id, result);
+      return result;
+    },
+    async deleteResident(residentId) {
+      deleteCalls += 1;
+      activeSessions.delete(residentId);
+    },
+    async generateResponse() {
+      throw new Error('Inactive resident must not receive an agency turn');
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const cycle = api.runAgencyCycle('resident-start-race');
+  await entered;
+
+  const deactivation = api.deactivateResident('resident-start-race', { reason: 'Pause during startup' });
+  releaseStart();
+
+  const result = await deactivation;
+  await cycle;
+  assert.equal(result.success, true);
+  assert.equal(storage.getResident('resident-start-race').status, 'deactivated');
+  assert.equal(activeSessions.has('resident-start-race'), false);
+  assert.equal(deleteCalls, 1);
+  assert.equal(storage.getResident('resident-start-race').runtime_info?.agentId, undefined);
+});
