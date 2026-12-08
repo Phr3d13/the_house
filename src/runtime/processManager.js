@@ -143,6 +143,7 @@ function getProcessIdentityFilePath(pid, dataDir = './data') {
  * @returns {Promise<void>}
  */
 export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, startTime, dataDir = './data') {
+  await ensureRuntimeDataDir(dataDir);
   const identityFile = getProcessIdentityFilePath(pid, dataDir);
   const identityData = {
     runtimeId,
