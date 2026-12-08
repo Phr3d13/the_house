@@ -186,7 +186,7 @@ export class ActionScheduler {
       const result = await this.toolExecutor.executeTool(
         payload.toolId,
         payload.arguments || {},
-        payload.residentId || residentId
+        residentId
       );
 
       return {
