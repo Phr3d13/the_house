@@ -278,3 +278,19 @@ test('crash recovery clear route preserves the complete resident ID', async (t) 
   assert.equal(result.data.id, residentId);
   assert.equal(server.storage.getCrashRecoveryList().length, 0);
 });
+
+
+test('tool and schedule stats routes are matched before generic ID routes', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.toolExecutor.getStats = () => ({ route: 'tool-stats' });
+  server.actionScheduler.getStats = () => ({ route: 'schedule-stats' });
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY };
+
+  const toolStats = await fetch(`${baseUrl}/api/tools/tools/stats`, { headers });
+  assert.equal(toolStats.status, 200);
+  assert.deepEqual(await toolStats.json(), { route: 'tool-stats' });
+
+  const scheduleStats = await fetch(`${baseUrl}/api/actions/schedules/stats`, { headers });
+  assert.equal(scheduleStats.status, 200);
+  assert.deepEqual(await scheduleStats.json(), { route: 'schedule-stats' });
+});
