@@ -272,17 +272,34 @@ GET /api/v1/residents/{resident_id}/conversations
 npm test
 ```
 
-Tests are organized into:
-
-- `test/storage.test.js`: Database persistence and CRUD operations
-- `test/api.test.js`: HTTP API endpoints
+The default command runs the isolated Node test suite using temporary databases, mocked runtime sessions, and in-memory fixtures. It does not start a Letta app-server, connect to a live Ollama model, or use the running House installation. Older manual integration scripts that launch real runtime processes or bind fixed ports are intentionally excluded from the default test command and should be run only as a separately planned integration exercise.
 
 ## Configuration
+
+### Owner authentication
+
+All House data and action endpoints under `/api/` require an authenticated House owner. The `/api/auth/login`, `/api/auth/logout`, and `/api/auth/session` routes are the limited session-lifecycle exceptions. Configure a unique secret of at least 32 characters before starting the server:
+
+```bash
+export HOUSE_OWNER_API_KEY="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')"
+npm start
+```
+
+The browser UI prompts for this key when it first receives an authentication challenge. The key is exchanged for an eight-hour, HttpOnly, SameSite=Strict session cookie; it is not written to local storage or embedded in browser code. API clients may instead send the key in an `X-API-Key` header or an `Authorization: Bearer` header.
+
+If no valid key is configured, protected API calls fail closed with HTTP 503. There is deliberately no built-in/default credential. Restarting the server invalidates browser sessions.
+
+The server binds to loopback (`127.0.0.1`) by default. To expose it on another interface, explicitly set `HOUSE_HOST` (for example, `0.0.0.0`) and provide appropriate network-level protection and HTTPS. Do not expose an HTTP owner key over an untrusted network.
 
 ### Environment Variables
 
 - `PORT`: Server port (default: `8000`)
 - `DATA_DIR`: Data directory for database (default: `./data`)
+- `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
+- `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
+- `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
+
+Browser-session mutations reject a supplied cross-origin `Origin`. JSON request bodies are limited to 1 MiB; malformed JSON receives HTTP 400 and oversized bodies receive HTTP 413.
 
 ## Project Status
 

@@ -9,6 +9,7 @@ import { request } from 'http';
 import { resolve, join } from 'path';
 import { rm, mkdir } from 'fs/promises';
 import { HouseServer } from '../src/server.js';
+import { TEST_OWNER_API_KEY } from './helpers/server.js';
 import { v4 as uuidv4 } from 'uuid';
 
 const TEST_DATA_DIR = resolve('./test/data/api');
@@ -32,7 +33,7 @@ async function cleanup() {
 console.log('Running API tests...\n');
 
 // Start server with UUID-specific database path and fixed port
-const server = new HouseServer({ databasePath: TEST_DB_PATH, port: 9004 });
+const server = new HouseServer({ databasePath: TEST_DB_PATH, port: 9004, ownerApiKey: TEST_OWNER_API_KEY });
 await server.start();
 
 // Wait for server to start
@@ -356,6 +357,7 @@ function makeRequest(method, path, body = null) {
       method,
       headers: {
         'Content-Type': 'application/json',
+        'X-API-Key': TEST_OWNER_API_KEY,
       },
     };
 

@@ -4,17 +4,21 @@
  */
 
 import { createServer } from 'http';
-import { parse } from 'url';
 import { resolve } from 'path';
 import { readFile } from 'fs/promises';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
 import { ResidentManager } from './resident/index.js';
-import { toolRegistry } from './tool/registry.js';
-import { toolExecutor } from './tool/executor.js';
-import { scheduleRegistry } from './action/registry.js';
-import { actionScheduler } from './action/scheduler.js';
+import { ToolRegistry } from './tool/registry.js';
+import { ToolExecutor } from './tool/executor.js';
+import { ScheduleRegistry } from './action/registry.js';
+import { ActionScheduler } from './action/scheduler.js';
+import { ownerApiAuthentication } from './security/owner-api-key.js';
+import { OwnerSessionStore } from './security/owner-session-store.js';
+import { createOwnerPrincipal, authorize } from './security/authorization.js';
+import { isAllowedRequestOrigin } from './security/request-origin.js';
+import { parseRequestTarget } from './http/request-url.js';
 import toolsRouter from './api/tools.js';
 import actionsRouter from './api/actions.js';
 
@@ -29,6 +33,10 @@ export class HouseServer {
    */
   constructor(options = {}) {
     this.port = options.port || 8000;
+    this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
+    this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
+    this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
+    this.ownerSessions = new OwnerSessionStore();
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
@@ -38,16 +46,23 @@ export class HouseServer {
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
-    
+    this.signalHandlers = null;
+
     // Runtime integration (Letta)
     this.runtime = null;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     
     // Tool and action system integration
-    this.toolRegistry = toolRegistry;
-    this.toolExecutor = toolExecutor;
-    this.scheduleRegistry = scheduleRegistry;
-    this.actionScheduler = actionScheduler;
+    // Every HouseServer owns its registries and executors. Module singletons
+    // allowed separate server instances (and isolated tests) to share mutable
+    // state and even overwrite each other's storage references.
+    this.toolRegistry = new ToolRegistry();
+    this.toolExecutor = new ToolExecutor({ toolRegistry: this.toolRegistry });
+    this.scheduleRegistry = new ScheduleRegistry();
+    this.actionScheduler = new ActionScheduler({
+      toolExecutor: this.toolExecutor,
+      scheduleRegistry: this.scheduleRegistry,
+    });
     
     // Resident manager for managing resident identity, state, and message processing
     this.residentManager = new ResidentManager();
@@ -63,6 +78,7 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
+    this.toolExecutor.setStorage(this.storage);
     this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
     console.log(`House Core server initialized with data directory: ${this.dataDir}`);
     
@@ -74,7 +90,8 @@ export class HouseServer {
       this.runtime = new LettaRuntime({ 
         model: this.runtimeModel, 
         storage: this.storage,
-        dataDir: this.dataDir
+        dataDir: this.dataDir,
+        toolExecutor: this.toolExecutor
       });
     }
     await this.runtime.initialize();
@@ -108,6 +125,10 @@ export class HouseServer {
     const residents = this.storage.listResidents({ perPage: 1000 });
     
     for (const resident of residents.data || residents) {
+      // Deactivated residents retain their House records but must not have
+      // runtime sessions resumed automatically.
+      if (resident.status && resident.status !== 'active') continue;
+
       // Check if resident has runtime_info with agentId
       if (resident.runtime_info?.agentId) {
         try {
@@ -156,10 +177,6 @@ export class HouseServer {
 
       // Handle request
       try {
-        // Set CORS headers
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
         res.setHeader('Content-Type', 'application/json');
 
         // Handle preflight requests
@@ -169,16 +186,131 @@ export class HouseServer {
           return;
         }
 
-        // Parse request
-        const url = parse(req.url, true);
-        const pathname = url.pathname;
-        const method = req.method;
-        const query = url.query;
+        const requestPath = new URL(req.url, 'http://localhost').pathname;
 
-        // Read request body for POST/PATCH
+        // Login needs its credential body before authentication. Read it once;
+        // all other request bodies are read after the authentication boundary.
         let body = null;
-        if (method === 'POST' || method === 'PATCH') {
-          body = await this.#readRequestBody(req);
+        let bodyRead = false;
+        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          body = await this.readRequestBody(req);
+          bodyRead = true;
+        }
+
+        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          // Prevent login-CSRF: an attacker-controlled site must not be able
+          // to make a browser exchange credentials into an attacker-chosen
+          // House session. Origin-less non-browser API clients remain valid.
+          const loginOriginAllowed = isAllowedRequestOrigin(
+            req.headers.origin,
+            req.headers.host,
+            Boolean(req.socket.encrypted || this.secureCookies)
+          );
+          if (!loginOriginAllowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+            return;
+          }
+          const authentication = ownerApiAuthentication(this.ownerApiKey, body?.api_key);
+          if (!authentication.authenticated) {
+            res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: authentication.error }));
+            return;
+          }
+          const token = this.ownerSessions.create();
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=28800`
+          });
+          res.end(JSON.stringify({ success: true, data: { authenticated: true } }));
+          return;
+        }
+
+        if (requestPath === '/api/auth/logout' && req.method === 'POST') {
+          // Logout changes browser authentication state too. Reject a
+          // cross-origin request before it can revoke the owner's session.
+          const logoutOriginAllowed = isAllowedRequestOrigin(
+            req.headers.origin,
+            req.headers.host,
+            Boolean(req.socket.encrypted || this.secureCookies)
+          );
+          if (!logoutOriginAllowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+            return;
+          }
+          const token = this.#ownerSessionFromRequest(req);
+          if (token) this.ownerSessions.revoke(token);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': `house_owner_session=; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=0`
+          });
+          res.end(JSON.stringify({ success: true }));
+          return;
+        }
+
+        if (requestPath === '/api/auth/session' && req.method === 'GET') {
+          const token = this.#ownerSessionFromRequest(req);
+          const authenticated = this.ownerSessions.isValid(token);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, data: { authenticated } }));
+          return;
+        }
+
+        if (requestPath.startsWith('/api/')) {
+          const token = this.#ownerSessionFromRequest(req);
+          const sessionValid = this.ownerSessions.isValid(token);
+
+          // Cookie-authenticated state changes must originate from this
+          // House origin. SameSite=Strict is the primary CSRF defense; this
+          // origin check is an additional boundary when browsers send Origin.
+          if (sessionValid && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+            const origin = req.headers.origin;
+            if (origin) {
+              const expectedSecureTransport = Boolean(req.socket.encrypted || this.secureCookies);
+              const sameOrigin = isAllowedRequestOrigin(origin, req.headers.host, expectedSecureTransport);
+              if (!sameOrigin) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+                return;
+              }
+            }
+          }
+
+          const authorizationHeader = req.headers.authorization;
+          const bearerKey = typeof authorizationHeader === 'string' && authorizationHeader.startsWith('Bearer ')
+            ? authorizationHeader.slice(7) : null;
+          const suppliedKey = req.headers['x-api-key'] || bearerKey;
+          const directAuthentication = ownerApiAuthentication(this.ownerApiKey, suppliedKey);
+          if (!sessionValid && !directAuthentication.authenticated) {
+            const statusCode = directAuthentication.statusCode === 503 ? 503 : 401;
+            res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: statusCode === 503 ? directAuthentication.error : 'Authentication required' }));
+            return;
+          }
+
+          // Authentication establishes a House-owned principal. At this stage
+          // the public HTTP surface is owner-only; resident principals are
+          // reserved for trusted internal orchestration and are never minted
+          // from request parameters or headers.
+          const principal = createOwnerPrincipal();
+          const decision = authorize(principal, 'house:admin');
+          if (!decision.allowed) {
+            res.writeHead(decision.statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Forbidden' }));
+            return;
+          }
+          req.housePrincipal = principal;
+        }
+
+        // Parse request
+        const { pathname, query } = parseRequestTarget(req.url);
+        const method = req.method;
+
+        // Read each request stream at most once.
+        if (!bodyRead && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
+          body = await this.readRequestBody(req);
+          bodyRead = true;
         }
 
         // Route request
@@ -197,6 +329,11 @@ export class HouseServer {
           res.end(JSON.stringify(response.body));
         }
       } catch (error) {
+        if (error.statusCode >= 400 && error.statusCode < 500) {
+          res.writeHead(error.statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: error.publicMessage || 'Invalid request' }));
+          return;
+        }
         console.error('Request error:', error);
         res.writeHead(500, {
           'Content-Type': 'application/json',
@@ -208,7 +345,7 @@ export class HouseServer {
       }
     });
 
-    this.server.listen(this.port, () => {
+    this.server.listen(this.port, this.host, () => {
       console.log(`House Core server listening on port ${this.port}`);
       this.isRunning = true;
     });
@@ -218,30 +355,26 @@ export class HouseServer {
       this.server.on('listening', resolve);
     });
 
-    // Handle graceful shutdown - DEBUG: Log when signals received
-    process.on('SIGTERM', async (signal) => {
-      console.log(`[House server] Received SIGTERM at ${new Date().toISOString()}`);
-      console.log(`[House server] Signal: ${signal}, PID: ${process.pid}, PPID: ${process.ppid}`);
-      try {
-        await this.stop();
-      } catch (e) {
-        console.error('[House server] Error during stop:', e);
-      }
-      console.log('[House server] Calling process.exit(0)');
-      process.exit(0);
-    });
-
-    process.on('SIGINT', async (signal) => {
-      console.log(`[House server] Received SIGINT at ${new Date().toISOString()}`);
-      console.log(`[House server] Signal: ${signal}, PID: ${process.pid}, PPID: ${process.ppid}`);
-      try {
-        await this.stop();
-      } catch (e) {
-        console.error('[House server] Error during stop:', e);
-      }
-      console.log('[House server] Calling process.exit(0)');
-      process.exit(0);
-    });
+    // Keep signal handling scoped to this server instance. Never call
+    // process.exit() from a reusable server: tests, embedded hosts, and other
+    // House instances must retain control of the process lifecycle.
+    if (!this.signalHandlers) {
+      const handleSignal = async (signal) => {
+        console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
+        try {
+          await this.stop();
+        } catch (error) {
+          console.error(`[House server] Error during ${signal} shutdown:`, error);
+          process.exitCode = 1;
+        }
+      };
+      this.signalHandlers = {
+        SIGTERM: () => { void handleSignal('SIGTERM'); },
+        SIGINT: () => { void handleSignal('SIGINT'); },
+      };
+      process.on('SIGTERM', this.signalHandlers.SIGTERM);
+      process.on('SIGINT', this.signalHandlers.SIGINT);
+    }
   }
 
   /**
@@ -255,6 +388,12 @@ export class HouseServer {
    * 5. Mark shutdown complete
    */
   async stop() {
+    if (this.signalHandlers) {
+      process.off('SIGTERM', this.signalHandlers.SIGTERM);
+      process.off('SIGINT', this.signalHandlers.SIGINT);
+      this.signalHandlers = null;
+    }
+
     // Prevent concurrent shutdown attempts - use atomic compare-and-swap
     if (this.shuttingDown) {
       console.log('Shutdown already in progress');
@@ -340,26 +479,52 @@ export class HouseServer {
     console.log('=== Shutdown Complete ===');
   }
 
+  #ownerSessionFromRequest(req) {
+    const cookieHeader = req.headers.cookie || '';
+    const match = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('house_owner_session='));
+    return match ? match.slice('house_owner_session='.length) : null;
+  }
+
   /**
    * Read request body
    */
-  async #readRequestBody(req) {
+  async readRequestBody(req) {
+    const maxBodyBytes = 1024 * 1024;
     return new Promise((resolve, reject) => {
       let body = '';
+      let receivedBytes = 0;
+      let settled = false;
 
       req.on('data', (chunk) => {
-        body += chunk;
+        if (settled) return;
+        receivedBytes += chunk.length;
+        if (receivedBytes > maxBodyBytes) {
+          settled = true;
+          const error = new Error('Request body exceeds the 1 MiB limit');
+          error.statusCode = 413;
+          error.publicMessage = error.message;
+          reject(error);
+          req.resume();
+          return;
+        }
+        body += chunk.toString('utf8');
       });
 
       req.on('end', () => {
+        if (settled) return;
         try {
           resolve(body ? JSON.parse(body) : null);
-        } catch (error) {
+        } catch {
+          const error = new Error('Request body must contain valid JSON');
+          error.statusCode = 400;
+          error.publicMessage = error.message;
           reject(error);
         }
       });
 
-      req.on('error', reject);
+      req.on('error', (error) => {
+        if (!settled) reject(error);
+      });
     });
   }
 
@@ -427,6 +592,107 @@ export class HouseServer {
         }
         if (method === 'GET') {
           return { statusCode: 200, body: await this.api.listResidents(query) };
+        }
+      }
+
+      // House-owned resident agency records
+      {
+        let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
+        if (match) {
+          const [, residentId, collection] = match;
+          const queryOptions = {
+            status: query.status,
+            goal_id: query.goal_id,
+            limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 500),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          };
+          if (collection === 'goals') {
+            if (method === 'GET') return { statusCode: 200, body: this.api.listGoals(residentId, queryOptions) };
+            if (method === 'POST') return { statusCode: 201, body: this.api.createGoal(residentId, body) };
+          }
+          if (collection === 'tasks') {
+            if (method === 'GET') return { statusCode: 200, body: this.api.listTasks(residentId, queryOptions) };
+            if (method === 'POST') return { statusCode: 201, body: this.api.createTask(residentId, body) };
+          }
+          if (collection === 'projects') {
+            if (method === 'GET') return { statusCode: 200, body: this.api.listProjects(residentId) };
+            if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
+          }
+          if (collection === 'activity' && method === 'GET') {
+            return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions) };
+          }
+        }
+
+        match = path.match(/^residents\/([^/]+)\/(goals|tasks)\/([^/]+)$/);
+        if (match && method === 'PATCH') {
+          const [, residentId, collection, recordId] = match;
+          if (collection === 'goals') return { statusCode: 200, body: this.api.updateGoal(residentId, recordId, body) };
+          if (collection === 'tasks') return { statusCode: 200, body: this.api.updateTask(residentId, recordId, body) };
+        }
+      }
+
+      // House-owned resident relationships and membership-scoped shared conversations
+      {
+        let match = path.match(/^residents\/([^/]+)\/relationships$/);
+        if (match) {
+          if (method === 'GET') return { statusCode: 200, body: this.api.listRelationships(match[1]) };
+          if (method === 'POST') return { statusCode: 201, body: this.api.createRelationship(match[1], body) };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations$/);
+        if (match) {
+          if (method === 'GET') return { statusCode: 200, body: this.api.listSharedConversations(match[1]) };
+          if (method === 'POST') return { statusCode: 201, body: this.api.createSharedConversation(match[1], body) };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.getSharedConversation(match[1], match[2]) };
+        }
+        if (match && method === 'PATCH' && body?.status === 'archived') {
+          return { statusCode: 200, body: this.api.archiveSharedConversation(match[1], match[2]) };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)\/members\/([^/]+)$/);
+        if (match && method === 'DELETE') {
+          return {
+            statusCode: 200,
+            body: this.api.removeSharedConversationMember(match[1], match[2], match[3]),
+          };
+        }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)\/messages$/);
+        if (match) {
+          if (method === 'GET') {
+            return { statusCode: 200, body: this.api.listSharedMessages(match[1], match[2], {
+              limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 500),
+              offset: Math.max(parseInt(query.offset) || 0, 0),
+            }) };
+          }
+          if (method === 'POST') return { statusCode: 201, body: this.api.addSharedMessage(match[1], match[2], body) };
+        }
+      }
+
+      // Explicit owner-triggered resident agency cycle (never scheduled automatically)
+      {
+        const match = path.match(/^residents\/([^/]+)\/agency\/cycle$/);
+        if (match && method === 'POST') {
+          return { statusCode: 200, body: await this.api.runAgencyCycle(match[1], body || {}) };
+        }
+      }
+
+      // Durable resident work checkpoints
+      {
+        let match = path.match(/^residents\/([^/]+)\/checkpoints$/);
+        if (match) {
+          const [, residentId] = match;
+          const queryOptions = {
+            status: query.status,
+            limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 500),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          };
+          if (method === 'GET') return { statusCode: 200, body: this.api.listWorkCheckpoints(residentId, queryOptions) };
+          if (method === 'POST') return { statusCode: 201, body: this.api.createWorkCheckpoint(residentId, body) };
+        }
+        match = path.match(/^residents\/([^/]+)\/checkpoints\/([^/]+)$/);
+        if (match && method === 'PATCH') {
+          return { statusCode: 200, body: this.api.updateWorkCheckpoint(match[1], match[2], body) };
         }
       }
 
@@ -504,10 +770,17 @@ export class HouseServer {
           return { statusCode: 200, body: this.api.residentShutdownReady(id) };
         }
 
+        // Lifecycle transitions have dedicated endpoints; generic PATCH
+        // cannot change status or bypass runtime cleanup.
+        const activateMatch = path.match(/^residents\/([^/]+)\/activate$/);
+        if (activateMatch && method === 'POST') {
+          return { statusCode: 200, body: this.api.activateResident(activateMatch[1]) };
+        }
+
         // Check for deactivate endpoint first (must be before ID extraction)
         if (path.endsWith('/deactivate') && method === 'POST') {
           const id = path.substring(10, path.length - 11); // Extract ID, excluding '/deactivate'
-          return { statusCode: 200, body: this.api.deactivateResident(id, body) };
+          return { statusCode: 200, body: await this.api.deactivateResident(id, body) };
         }
 
         const id = path.substring(10); // Extract ID (length of 'residents/')
@@ -518,7 +791,7 @@ export class HouseServer {
           return { statusCode: 200, body: await this.api.updateResident(id, body) };
         }
         if (method === 'DELETE') {
-          return { statusCode: 200, body: this.api.deleteResident(id) };
+          return { statusCode: 200, body: await this.api.deleteResident(id) };
         }
       }
 

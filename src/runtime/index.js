@@ -24,6 +24,27 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+async function abortSessionWithin(session, timeoutMs = 5000) {
+  if (typeof session?.abort !== 'function') return true;
+  let timer;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => session.abort()),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`SDK abort did not settle within ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+    return true;
+  } catch (error) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Letta Runtime Integration
  * Manages Letta agent lifecycle for House residents with safe process management
@@ -38,11 +59,13 @@ export class LettaRuntime {
   constructor(options = {}) {
     this.model = options.model || 'ollama/qwen3:0.6b';
     this.storage = options.storage || null;
+    this.toolExecutor = options.toolExecutor || null;
     this.client = null;
     this.serverProcessInfo = null; // { process, url, pid, runtimeId, startTime }
     this.serverUrl = null;
     this.activeSessions = new Map(); // residentId -> House-owned runtime mapping
     this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
+    this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
@@ -146,7 +169,7 @@ export class LettaRuntime {
 
     const agentId = await this.client.createAgent({
       name: options.name,
-      system: options.system,
+      systemPrompt: options.system,
       model: options.model || this.model
     });
 
@@ -192,7 +215,7 @@ export class LettaRuntime {
 
     const agentId = await this.client.createAgent({
       name: resident.name,
-      system: systemPrompt,
+      systemPrompt,
       model: resident.state?.configuration?.model || this.model
     });
 
@@ -260,7 +283,20 @@ export class LettaRuntime {
     this.turnQueues.set(residentId, tail);
     await previous;
 
+    // A resident may have been deactivated while this turn waited in the
+    // per-resident queue. Re-check the canonical House state before dispatch.
+    const currentSessionData = this.activeSessions.get(residentId);
+    const resident = this.storage?.getResident(residentId);
+    if (currentSessionData !== sessionData || !resident || (resident.status && resident.status !== 'active')) {
+      release();
+      if (this.turnQueues.get(residentId) === tail) this.turnQueues.delete(residentId);
+      throw new Error('Resident is not active');
+    }
+
     let session;
+    let timeoutHandle = null;
+    let timedOut = false;
+    let timeoutMs = 0;
     try {
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
@@ -269,8 +305,27 @@ export class LettaRuntime {
         throw new Error(`No runtime conversation is mapped for resident ${residentId}`);
       }
 
-      session = this.client.resumeSession(conversationId);
+      const tools = this.toolExecutor?.getSDKTools(residentId, {
+        maxMutations: options.maxToolMutations,
+        agencyCycle: options.agencyCycle === true,
+      }) || [];
+      session = this.client.resumeSession(conversationId, { tools });
+      this.activeTurnSessions.set(residentId, session);
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
+
+      // A caller may impose a bounded turn duration (agency cycles do). Abort
+      // the SDK session on expiry so the per-resident queue is not held forever.
+      timeoutMs = Number.isFinite(options.timeout)
+        ? Math.min(Math.max(Math.floor(options.timeout), 1000), 300000)
+        : 0;
+      if (timeoutMs > 0) {
+        timeoutHandle = setTimeout(() => {
+          timedOut = true;
+          void Promise.resolve().then(() => session.abort()).catch(error => {
+            console.warn('[House runtime] Session timeout abort warning:', error.message);
+          });
+        }, timeoutMs);
+      }
 
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
@@ -299,6 +354,7 @@ export class LettaRuntime {
         }
       }
 
+      if (timedOut) throw new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
       if (streamError) throw streamError;
       if (terminalResult && terminalResult.success === false) {
         const detail = terminalResult.errorDetail || terminalResult.error ||
@@ -326,15 +382,28 @@ export class LettaRuntime {
         receivedAt: new Date().toISOString(),
       };
     } catch (error) {
+      // SDK aborts commonly reject the in-flight send/stream operation. If
+      // the House deadline triggered that abort, preserve the timeout as the
+      // canonical failure instead of leaking an implementation-specific
+      // cancellation error to the caller.
+      if (timedOut) {
+        const timeoutError = new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
+        console.error(`[House runtime] Turn failed for resident ${residentId}:`, timeoutError);
+        throw timeoutError;
+      }
       console.error(`[House runtime] Turn failed for resident ${residentId}:`, error);
       throw error;
     } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
       // Each turn owns a short-lived SDK session. The shared client/app-server
       // remains alive; only this session transport is released.
       try {
         session?.close();
       } catch (closeError) {
         console.warn('[House runtime] Session close warning:', closeError.message);
+      }
+      if (this.activeTurnSessions.get(residentId) === session) {
+        this.activeTurnSessions.delete(residentId);
       }
       release();
       if (this.turnQueues.get(residentId) === tail) {
@@ -378,16 +447,17 @@ export class LettaRuntime {
     }
 
     const sessionData = this.activeSessions.get(residentId);
-    
-    if (sessionData) {
-      // Note: Agent deletion via WebSocket is not directly supported
-      // We'll just remove the session mapping - actual deletion requires
-      // REST API or manual agent management via Letta CLI
-      
-      // Clean up session mapping
-      this.activeSessions.delete(residentId);
+    const activeTurn = this.activeTurnSessions.get(residentId);
 
-      console.log(`Deleted resident ${residentId} (session removed)`);
+    // Deactivation must stop any in-flight turn as well as prevent queued
+    // turns from starting. The House record and runtime agent remain intact.
+    if (activeTurn && !(await abortSessionWithin(activeTurn))) {
+      console.warn(`[House runtime] Could not confirm abort for resident ${residentId} turn within 5000ms`);
+    }
+
+    if (sessionData) {
+      this.activeSessions.delete(residentId);
+      console.log(`Removed runtime session mapping for resident ${residentId}`);
     }
   }
 
@@ -445,10 +515,17 @@ export class LettaRuntime {
     this.shutdownReady = true;
     this.shutdownInProgress = true;
 
-    // Wait briefly for any in-progress operations to complete
+    // Give active turns a brief opportunity to finish, then explicitly
+    // abort any remaining SDK sessions before closing the shared client.
     await new Promise(resolve => setTimeout(resolve, 500));
+    const activeTurns = Array.from(this.activeTurnSessions.values());
+    const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
+    if (abortResults.some(result => !result)) {
+      console.warn('[House runtime] One or more resident turns did not confirm abort before shutdown timeout');
+    }
+    this.activeTurnSessions.clear();
 
-    // Clear active sessions (they'll be resumed on next startup)
+    // Clear active mappings (they'll be restored from House-owned runtime_info).
     this.activeSessions.clear();
 
     // Close the SDK client first to gracefully close the WebSocket connection

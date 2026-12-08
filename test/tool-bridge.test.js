@@ -1,0 +1,243 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
+
+const residentStorage = {
+  getResident: (id) => id ? { id } : null,
+  addAgencyActivity: () => {},
+};
+
+test('House exposes only reviewed built-in capabilities to resident sessions', () => {
+  const executor = new ToolExecutor({ storage: residentStorage });
+  const tools = executor.getSDKTools('resident-alpha');
+
+  assert.deepEqual(tools.map((tool) => tool.name), [
+    'house_datetime', 'house_system_info', 'house_list_goals',
+    'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
+    'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint',
+  ]);
+  assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
+  assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
+});
+
+test('resident SDK tool calls execute through the House executor', async () => {
+  const executor = new ToolExecutor({ storage: residentStorage });
+  const [dateTool, infoTool] = executor.getSDKTools('resident-alpha');
+
+  const dateResult = JSON.parse(await dateTool.execute(
+    'call-date', {}, undefined, undefined,
+    { agentId: 'runtime-agent-a', conversationId: 'conversation-a' },
+  ));
+  assert.equal(dateResult.success, true);
+  assert.match(dateResult.data, /^\d{4}-\d{2}-\d{2}T/);
+
+  const infoResult = JSON.parse(await infoTool.execute(
+    'call-info', {}, undefined, undefined,
+    { agentId: 'runtime-agent-a', conversationId: 'conversation-a' },
+  ));
+  assert.equal(infoResult.success, true);
+  assert.equal(infoResult.data.platform, process.platform);
+  assert.equal(executor.getStats().executedTools.length, 2);
+});
+
+test('registered metadata-only tools are not exposed as executable SDK tools', () => {
+  const registry = {
+    getTool: () => ({ id: 'tool-example', enabled: true }),
+    getAllTools: () => [{ id: 'tool-example', name: 'example', enabled: true }],
+    canResidentUseTool: () => true,
+  };
+  const executor = new ToolExecutor({ toolRegistry: registry, storage: residentStorage });
+  const names = executor.getSDKTools('resident-alpha').map((tool) => tool.name);
+
+  assert.ok(names.includes('house_create_goal'));
+  assert.ok(names.includes('house_create_task'));
+  assert.equal(names.length, 10);
+  assert.equal(executor.getTool('tool-example'), null);
+  assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
+});
+
+test('resident capabilities enforce House ownership across resident boundaries', async () => {
+  const goals = new Map([
+    ['goal-owned-by-beta', { id: 'goal-owned-by-beta', resident_id: 'resident-beta' }],
+  ]);
+  const tasks = new Map([
+    ['task-owned-by-beta', { id: 'task-owned-by-beta', resident_id: 'resident-beta', status: 'pending' }],
+  ]);
+  const storage = {
+    getResident: (id) => ['resident-alpha', 'resident-beta'].includes(id) ? { id } : null,
+    getGoal: (id) => goals.get(id) || null,
+    getTask: (id) => tasks.get(id) || null,
+    addAgencyActivity: () => {},
+    createTask: (input) => ({ id: 'created-task', ...input }),
+    updateTask: (id, updates) => ({ ...tasks.get(id), ...updates }),
+  };
+  const executor = new ToolExecutor({ storage });
+  const tools = executor.getSDKTools('resident-alpha');
+  const createTask = tools.find((tool) => tool.name === 'house_create_task');
+  const updateTask = tools.find((tool) => tool.name === 'house_update_task');
+
+  const crossResidentGoal = JSON.parse(await createTask.execute('call-1', {
+    title: 'Should not attach', goal_id: 'goal-owned-by-beta',
+  }));
+  assert.equal(crossResidentGoal.success, false);
+  assert.match(crossResidentGoal.error, /Goal not found for this resident/);
+
+  const crossResidentTask = JSON.parse(await updateTask.execute('call-2', {
+    task_id: 'task-owned-by-beta', status: 'completed',
+  }));
+  assert.equal(crossResidentTask.success, false);
+  assert.match(crossResidentTask.error, /Task not found for this resident/);
+});
+
+test('agency planning tools enforce the one-mutation budget and cannot complete tasks', async () => {
+  let created = 0;
+  const storage = {
+    getResident: (id) => id === 'resident-alpha' ? { id } : null,
+    addAgencyActivity: () => {},
+    createGoal: (input) => ({ id: 'goal-created', ...input }),
+  };
+  const executor = new ToolExecutor({ storage });
+  const tools = executor.getSDKTools('resident-alpha', { agencyCycle: true, maxMutations: 1 });
+  const createGoal = tools.find((tool) => tool.name === 'house_create_goal');
+  const updateTask = tools.find((tool) => tool.name === 'house_update_task');
+
+  const first = JSON.parse(await createGoal.execute('call-1', { title: 'One bounded goal' }));
+  created += Number(first.success);
+  const second = JSON.parse(await createGoal.execute('call-2', { title: 'A second goal' }));
+
+  assert.equal(first.success, true);
+  assert.equal(second.success, false);
+  assert.match(second.error, /action limit/);
+  assert.equal(created, 1);
+
+  const completion = JSON.parse(await updateTask.execute('call-3', {
+    task_id: 'task-alpha', status: 'completed',
+  }));
+  assert.equal(completion.success, false);
+  assert.match(completion.error, /cannot mark work completed/);
+});
+
+test('SDK tool cancellation is honored before House state changes', async () => {
+  let created = 0;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id }),
+      addAgencyActivity: () => {},
+      createGoal: (input) => { created += 1; return input; },
+    },
+  });
+  const createGoal = executor.getSDKTools('resident-alpha')
+    .find((tool) => tool.name === 'house_create_goal');
+  const controller = new AbortController();
+  controller.abort();
+
+  await assert.rejects(
+    createGoal.execute('call-cancelled', { title: 'Cancelled' }, controller.signal),
+    /Tool execution cancelled/,
+  );
+  assert.equal(created, 0);
+});
+
+
+test('resident capability executor rejects missing or mismatched trusted principals', async () => {
+  const storage = {
+    getResident: (id) => ['resident-alpha', 'resident-beta'].includes(id) ? { id } : null,
+    addAgencyActivity: () => {},
+    listGoals: () => [],
+  };
+  const executor = new ToolExecutor({ storage });
+
+  await assert.rejects(
+    executor.executeResidentCapability('resident-alpha', 'house_list_goals', {}),
+    /trusted principal/
+  );
+  await assert.rejects(
+    executor.executeResidentCapability('resident-alpha', 'house_list_goals', {}, createResidentPrincipal('resident-beta')),
+    /trusted principal/
+  );
+  const result = await executor.executeResidentCapability(
+    'resident-alpha', 'house_list_goals', {}, createResidentPrincipal('resident-alpha')
+  );
+  assert.deepEqual(result, { success: true, data: [] });
+});
+
+test('untrusted principal-shaped objects cannot invoke resident capabilities', async () => {
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id }),
+      addAgencyActivity: () => {},
+    },
+  });
+  await assert.rejects(
+    executor.executeResidentCapability(
+      'resident-alpha',
+      'house_create_goal',
+      { title: 'forged' },
+      { kind: 'resident', subjectId: 'resident-alpha' }
+    ),
+    /trusted principal/
+  );
+});
+
+
+test('resident capabilities validate model-supplied values before storage writes', async () => {
+  let writes = 0;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id }),
+      addAgencyActivity: () => {},
+      createGoal: (input) => { writes += 1; return input; },
+      createTask: (input) => { writes += 1; return input; },
+      createWorkCheckpoint: (input) => { writes += 1; return input; },
+    },
+  });
+  const tools = executor.getSDKTools('resident-alpha');
+  const createGoal = tools.find(tool => tool.name === 'house_create_goal');
+  const createTask = tools.find(tool => tool.name === 'house_create_task');
+  const createCheckpoint = tools.find(tool => tool.name === 'house_create_checkpoint');
+
+  const badPriority = JSON.parse(await createGoal.execute('bad-priority', {
+    title: 'Invalid priority', priority: 99,
+  }));
+  assert.equal(badPriority.success, false);
+  assert.match(badPriority.error, /Priority must be an integer/);
+
+  const badTask = JSON.parse(await createTask.execute('bad-task', {
+    title: 'Invalid task', priority: 'urgent',
+  }));
+  assert.equal(badTask.success, false);
+  assert.match(badTask.error, /Priority must be an integer/);
+
+  const badCheckpoint = JSON.parse(await createCheckpoint.execute('bad-checkpoint', {
+    intent: 'Invalid checkpoint', completed_steps: 'not-an-array',
+  }));
+  assert.equal(badCheckpoint.success, false);
+  assert.match(badCheckpoint.error, /completed_steps must be an array/);
+  assert.equal(writes, 0);
+});
+
+
+test('deactivated residents cannot obtain or continue using House capability tools', async () => {
+  let status = 'active';
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id, status }),
+      addAgencyActivity: () => {},
+      createGoal: (input) => input,
+    },
+  });
+
+  const createGoal = executor.getSDKTools('resident-alpha')
+    .find(tool => tool.name === 'house_create_goal');
+  status = 'deactivated';
+
+  await assert.rejects(
+    createGoal.execute('after-deactivation', { title: 'Must not be created' }),
+    /Resident is not active/,
+  );
+  assert.throws(
+    () => executor.getSDKTools('resident-alpha'),
+    /Resident is not active/,
+  );
+});

@@ -5,14 +5,16 @@ import { LettaRuntime } from '../src/runtime/index.js';
 function createRuntimeWithSession(sessionFactory) {
   const runtime = new LettaRuntime();
   runtime.isInitialized = true;
+  runtime.storage = { getResident: (id) => ({ id, status: 'active' }) };
   runtime.activeSessions.set('resident-house-1', {
     residentId: 'resident-house-1',
     agentId: 'agent-local-test',
     conversationId: 'conv-test',
   });
   runtime.client = {
-    resumeSession(conversationId) {
+    resumeSession(conversationId, options) {
       assert.equal(conversationId, 'conv-test');
+      runtime.lastSessionOptions = options;
       return sessionFactory();
     },
   };
@@ -38,6 +40,8 @@ test('resident turn collects streamed assistant text and closes its SDK session'
     close() { closed = true; },
   }));
 
+  runtime.toolExecutor = { getSDKTools: (residentId) => [{ name: `tool-for-${residentId}` }] };
+
   const reply = await runtime.generateResponse(
     'resident-house-1',
     'Hello Jarvis',
@@ -46,6 +50,7 @@ test('resident turn collects streamed assistant text and closes its SDK session'
   );
 
   assert.equal(sentMessage, 'Hello Jarvis');
+  assert.deepEqual(runtime.lastSessionOptions, { tools: [{ name: 'tool-for-resident-house-1' }] });
   assert.deepEqual(sentOptions, { otid: 'house-message-1' });
   assert.equal(reply.content, 'Hello from Jarvis.');
   assert.deepEqual(reply.runtimeMessageIds, ['runtime-msg-1', 'runtime-msg-2']);
@@ -68,4 +73,86 @@ test('resident turn surfaces unsuccessful runtime terminal results', async () =>
     /Ollama returned an error/,
   );
   assert.equal(closed, true);
+});
+
+test('bounded resident turn aborts its session and releases the resident queue on timeout', async () => {
+  let releaseSend;
+  let aborted = false;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    send() {
+      return new Promise(resolve => { releaseSend = resolve; });
+    },
+    async *stream() {},
+    async abort() {
+      aborted = true;
+      releaseSend?.();
+    },
+    close() { closed = true; },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'This should time out', 'user', { timeout: 1 }),
+    /exceeded its 1000ms timeout/,
+  );
+  assert.equal(aborted, true);
+  assert.equal(closed, true);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
+
+
+test('timeout remains the reported error when SDK abort rejects the pending send', async () => {
+  let rejectSend;
+  let aborted = false;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    send() {
+      return new Promise((resolve, reject) => { rejectSend = reject; });
+    },
+    async *stream() {},
+    async abort() {
+      aborted = true;
+      rejectSend?.(new Error('SDK session cancelled'));
+    },
+    close() { closed = true; },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'This send will be aborted', 'user', { timeout: 1 }),
+    /exceeded its 1000ms timeout/,
+  );
+  assert.equal(aborted, true);
+  assert.equal(closed, true);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
+
+
+test('deleting a resident aborts its active turn and clears the runtime mapping', async () => {
+  let rejectSend;
+  let abortCalls = 0;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    send() {
+      return new Promise((resolve, reject) => { rejectSend = reject; });
+    },
+    async *stream() {},
+    async abort() {
+      abortCalls += 1;
+      rejectSend?.(new Error('SDK session aborted by resident deactivation'));
+    },
+    close() { closed = true; },
+  }));
+
+  const turn = runtime.generateResponse('resident-house-1', 'A turn that must stop');
+  for (let attempt = 0; attempt < 20 && !runtime.activeTurnSessions.has('resident-house-1'); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  assert.equal(runtime.activeTurnSessions.has('resident-house-1'), true);
+
+  await runtime.deleteResident('resident-house-1');
+  await assert.rejects(turn, /SDK session aborted by resident deactivation/);
+  assert.equal(abortCalls, 1);
+  assert.equal(closed, true);
+  assert.equal(runtime.activeSessions.has('resident-house-1'), false);
+  assert.equal(runtime.activeTurnSessions.has('resident-house-1'), false);
 });

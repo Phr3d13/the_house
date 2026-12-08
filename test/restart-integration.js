@@ -3,8 +3,7 @@
  * Tests that residents can resume after server restart
  */
 
-import { HouseServer } from '../src/server.js';
-import fetch from 'node-fetch';
+import { HouseServer, houseFetch } from './helpers/server.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { rm } from 'fs/promises';
@@ -61,7 +60,7 @@ async function testRestartIntegration() {
     await sleep(500);
     
     // Create resident
-    const residentResponse = await fetch(`${BASE_URL}/api/v1/residents`, {
+    const residentResponse = await houseFetch(`${BASE_URL}/api/v1/residents`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -76,7 +75,7 @@ async function testRestartIntegration() {
     console.log(`✓ Resident created: ${residentId}`);
     
     // Attach runtime
-    const attachResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/runtime-attach`, {
+    const attachResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${residentId}/runtime-attach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -90,7 +89,7 @@ async function testRestartIntegration() {
     console.log(`✓ runtime_info persisted: ${runtimeInfo ? 'yes' : 'no'}`);
     
     // Send message
-    const messageResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/message`, {
+    const messageResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${residentId}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -131,7 +130,7 @@ async function testRestartIntegration() {
     
     // Try to attach runtime again (should reject duplicate)
     console.log('\nPhase 4: Verifying duplicate attachment is rejected');
-    const resumeResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/runtime-attach`, {
+    const resumeResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${residentId}/runtime-attach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -147,12 +146,12 @@ async function testRestartIntegration() {
     }
     
     // Verify messages persisted across restart
-    const listMessagesResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/conversations`);
+    const listMessagesResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${residentId}/conversations`);
     const listMessages = await listMessagesResponse.json();
     const conversationId = listMessages.data?.[0]?.id;
     
     if (conversationId) {
-      const messagesResponse = await fetch(`${BASE_URL}/api/v1/conversations/${conversationId}/messages`);
+      const messagesResponse = await houseFetch(`${BASE_URL}/api/v1/conversations/${conversationId}/messages`);
       const messages = await messagesResponse.json();
       console.log(`✓ Messages retrieved after restart: ${messages.data?.length || 0} messages`);
       
@@ -166,7 +165,7 @@ async function testRestartIntegration() {
     
     // Phase 5: Send another message through the resumed session (CRITICAL TEST)
     console.log('\nPhase 5: Sending message through resumed session');
-    const secondMessageResponse = await fetch(`${BASE_URL}/api/v1/residents/${residentId}/message`, {
+    const secondMessageResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${residentId}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -186,7 +185,7 @@ async function testRestartIntegration() {
     }
     
     // Verify the new message was persisted
-    const newMessagesResponse = await fetch(`${BASE_URL}/api/v1/conversations/${conversationId}/messages`);
+    const newMessagesResponse = await houseFetch(`${BASE_URL}/api/v1/conversations/${conversationId}/messages`);
     const newMessages = await newMessagesResponse.json();
     console.log(`✓ Messages after second send: ${newMessages.data?.length || 0} messages`);
     

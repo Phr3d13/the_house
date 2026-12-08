@@ -4,6 +4,40 @@
  */
 
 import { ToolResultSchema } from './schemas.js';
+import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
+
+const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
+const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
+
+function optionalText(args, field, maxLength = 10000) {
+  const value = args[field];
+  if (value !== undefined && (typeof value !== 'string' || value.length > maxLength)) {
+    throw new Error(`${field} must be a string no longer than ${maxLength} characters`);
+  }
+}
+
+function validatePriority(args) {
+  if (args.priority !== undefined &&
+      (!Number.isInteger(args.priority) || args.priority < 1 || args.priority > 5)) {
+    throw new Error('Priority must be an integer from 1 to 5');
+  }
+}
+
+function validateStringArray(args, field) {
+  const value = args[field];
+  if (value !== undefined &&
+      (!Array.isArray(value) || value.length > 100 ||
+       value.some(item => typeof item !== 'string' || item.length > 2000))) {
+    throw new Error(`${field} must be an array of at most 100 strings (2000 characters each)`);
+  }
+}
+
+function requireActiveResident(storage, residentId) {
+  const resident = storage?.getResident(residentId);
+  if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+  if (resident.status && resident.status !== 'active') throw new Error('Resident is not active');
+  return resident;
+}
 
 /**
  * Built-in tools that are always available
@@ -89,6 +123,7 @@ export class ToolExecutor {
    */
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
+    this.storage = options.storage || null;
     this.executedTools = new Map(); // Track execution history
   }
 
@@ -96,9 +131,14 @@ export class ToolExecutor {
    * Initialize the executor
    * @param {Object} toolRegistry - Tool registry instance
    */
-  async initialize(toolRegistry) {
+  async initialize(toolRegistry, storage = null) {
     this.toolRegistry = toolRegistry;
+    if (storage) this.storage = storage;
     console.log('Tool executor initialized');
+  }
+
+  setStorage(storage) {
+    this.storage = storage || null;
   }
 
   /**
@@ -113,25 +153,10 @@ export class ToolExecutor {
       return builtinTools[builtinName];
     }
 
-    // Check registered tools
-    if (this.toolRegistry) {
-      const tool = this.toolRegistry.getTool(toolId);
-      if (tool && tool.enabled) {
-        return {
-          ...tool,
-          execute: async (args) => {
-            // For now, registered tools return the args as data
-            // In a full implementation, this would execute custom JS code
-            return {
-              success: true,
-              data: args,
-              executedAt: new Date().toISOString()
-            };
-          }
-        };
-      }
-    }
-
+    // House-created tool records are currently proposals/metadata only.
+    // Never report an argument echo as successful execution or imply that
+    // registering a definition installs executable code. A future reviewed
+    // capability backend must explicitly provide the implementation.
     return null;
   }
 
@@ -157,7 +182,7 @@ export class ToolExecutor {
     }
 
     // Check permissions if resident ID provided
-    if (residentId && this.toolRegistry) {
+    if (residentId && this.toolRegistry && !toolId.startsWith('builtin-')) {
       if (!this.toolRegistry.canResidentUseTool(toolId, residentId)) {
         return {
           success: false,
@@ -165,6 +190,18 @@ export class ToolExecutor {
           executedAt: new Date().toISOString()
         };
       }
+    }
+
+    // Record the invocation before execution. Arguments are intentionally not
+    // copied into the activity log by default to avoid persisting secrets.
+    if (residentId && this.storage?.getResident(residentId)) {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'tool_invocation',
+        status: 'started',
+        summary: `Resident invoked ${toolId}`,
+        details: { tool_id: toolId },
+      });
     }
 
     // Execute the tool
@@ -194,6 +231,16 @@ export class ToolExecutor {
       console.error(`Tool execution result validation failed: ${error.message}`);
     }
 
+    if (residentId && this.storage?.getResident(residentId)) {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'tool_result',
+        status: result.success ? 'succeeded' : 'failed',
+        summary: `Tool ${toolId} ${result.success ? 'completed' : 'failed'}`,
+        details: { tool_id: toolId, duration_ms: result.durationMs, error: result.success ? undefined : result.error },
+      });
+    }
+
     // Track execution
     this.executedTools.set(toolId, {
       count: (this.executedTools.get(toolId)?.count || 0) + 1,
@@ -219,6 +266,251 @@ export class ToolExecutor {
     return results;
   }
 
+
+  /**
+   * Build Letta SDK client tools for one House resident.
+   * Only reviewed, built-in capabilities are exposed. User-created tool
+   * definitions remain unavailable until House has a real approval and
+   * execution lifecycle; registering metadata must never imply code execution.
+   *
+   * @param {string} residentId - House-owned resident ID bound to this tool set
+   * @returns {Array<Object>} Letta Agent SDK client tools
+   */
+  async executeResidentCapability(residentId, capability, args = {}, principal = null) {
+    const resident = requireActiveResident(this.storage, residentId);
+    if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
+      throw new Error('A trusted principal bound to this House resident is required');
+    }
+    const readOnlyCapabilities = new Set(['house_list_goals', 'house_list_tasks', 'house_list_checkpoints']);
+    const authorization = authorize(
+      principal,
+      readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
+      { residentId: resident.id }
+    );
+    if (!authorization.allowed) throw new Error('Resident is not authorized for this capability');
+    const recordActivity = (activityType, status, summary, details = {}) => {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: activityType,
+        status,
+        summary,
+        details: { capability, ...details },
+      });
+    };
+
+    recordActivity('tool_invocation', 'started', `Resident invoked ${capability}`);
+    try {
+      let data;
+      if (capability === 'house_list_goals') {
+        data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
+      } else if (capability === 'house_create_goal') {
+        if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 500) throw new Error('Goal title is required and must be at most 500 characters');
+        optionalText(args, 'description');
+        optionalText(args, 'rationale');
+        validatePriority(args);
+        data = this.storage.createGoal({
+          resident_id: residentId, title: args.title.trim(),
+          description: args.description || '', rationale: args.rationale || null,
+          priority: args.priority ?? 3,
+        });
+      } else if (capability === 'house_list_tasks') {
+        data = this.storage.listTasks(residentId, {
+          status: args.status, goal_id: args.goal_id, limit: 50,
+        });
+      } else if (capability === 'house_create_task') {
+        if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 500) throw new Error('Task title is required and must be at most 500 characters');
+        optionalText(args, 'description');
+        optionalText(args, 'next_action', 2000);
+        validatePriority(args);
+        if (args.goal_id !== undefined && typeof args.goal_id !== 'string') throw new Error('Goal ID must be a string');
+        if (args.goal_id) {
+          const goal = this.storage.getGoal(args.goal_id);
+          if (!goal || goal.resident_id !== residentId) throw new Error('Goal not found for this resident');
+        }
+        data = this.storage.createTask({
+          resident_id: residentId, goal_id: args.goal_id || null,
+          title: args.title.trim(), description: args.description || '',
+          priority: args.priority ?? 3, next_action: args.next_action || null,
+          provenance: { created_by: 'resident-capability' },
+        });
+      } else if (capability === 'house_update_task') {
+        if (typeof args.task_id !== 'string' || !args.task_id) throw new Error('Task ID is required');
+        const existing = this.storage.getTask(args.task_id);
+        if (!existing || existing.resident_id !== residentId) throw new Error('Task not found for this resident');
+        const updates = {};
+        if (args.status !== undefined && !TASK_STATUSES.has(args.status)) throw new Error('Task status is invalid');
+        optionalText(args, 'next_action', 2000);
+        optionalText(args, 'description');
+        validatePriority(args);
+        for (const key of ['status', 'next_action', 'priority', 'description']) {
+          if (args[key] !== undefined) updates[key] = args[key];
+        }
+        data = this.storage.updateTask(args.task_id, updates);
+      } else if (capability === 'house_list_checkpoints') {
+        data = this.storage.listWorkCheckpoints(residentId, { status: args.status, limit: 50 });
+      } else if (capability === 'house_create_checkpoint') {
+        if (typeof args.intent !== 'string' || !args.intent.trim() || args.intent.length > 2000) throw new Error('Checkpoint intent is required and must be at most 2000 characters');
+        optionalText(args, 'next_action', 2000);
+        for (const field of ['goal_id', 'task_id', 'conversation_id']) {
+          if (args[field] !== undefined && typeof args[field] !== 'string') throw new Error(`${field} must be a string`);
+        }
+        for (const field of ['completed_steps', 'findings', 'unresolved_questions']) validateStringArray(args, field);
+        for (const [field, getter, label] of [
+          ['goal_id', id => this.storage.getGoal(id), 'Goal'],
+          ['task_id', id => this.storage.getTask(id), 'Task'],
+          ['conversation_id', id => this.storage.getConversation(id), 'Conversation'],
+        ]) {
+          if (args[field]) {
+            const record = getter(args[field]);
+            if (!record || record.resident_id !== residentId) throw new Error(`${label} not found for this resident`);
+          }
+        }
+        data = this.storage.createWorkCheckpoint({
+          ...args, resident_id: residentId, intent: args.intent.trim(),
+        });
+      } else if (capability === 'house_update_checkpoint') {
+        if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id) throw new Error('Checkpoint ID is required');
+        const existing = this.storage.getWorkCheckpoint(args.checkpoint_id);
+        if (!existing || existing.resident_id !== residentId) throw new Error('Checkpoint not found for this resident');
+        const updates = {};
+        if (args.intent !== undefined && (typeof args.intent !== 'string' || !args.intent.trim() || args.intent.length > 2000)) {
+          throw new Error('Checkpoint intent must be a non-empty string no longer than 2000 characters');
+        }
+        optionalText(args, 'next_action', 2000);
+        for (const field of ['completed_steps', 'findings', 'unresolved_questions']) validateStringArray(args, field);
+        if (args.status !== undefined && !CHECKPOINT_STATUSES.has(args.status)) throw new Error('Checkpoint status is invalid');
+        for (const key of ['intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status']) {
+          if (args[key] !== undefined) updates[key] = args[key];
+        }
+        data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
+      } else {
+        throw new Error(`Unsupported resident capability: ${capability}`);
+      }
+
+      recordActivity('tool_result', 'succeeded', `Resident capability ${capability} completed`);
+      return { success: true, data };
+    } catch (error) {
+      recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
+      return { success: false, error: error.message };
+    }
+  }
+
+  /**
+   * Build House-owned capabilities for one resident's Letta SDK session.
+   * Tool closures are bound to a House resident ID, never a Letta agent ID.
+   */
+  getSDKTools(residentId, options = {}) {
+    if (!residentId) throw new Error('A House resident ID is required');
+    const resident = requireActiveResident(this.storage, residentId);
+    // Bind the SDK tool set to the canonical House resident resolved from storage.
+    const residentPrincipal = createResidentPrincipal(resident.id);
+
+    const tools = [
+      {
+        name: 'house_datetime',
+        label: 'House date and time',
+        description: builtinTools.datetime.description,
+        parameters: builtinTools.datetime.parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          const result = await this.executeTool('builtin-datetime', args, residentId);
+          return JSON.stringify(result);
+        },
+      },
+      {
+        name: 'house_system_info',
+        label: 'House system information',
+        description: builtinTools.systemInfo.description,
+        parameters: builtinTools.systemInfo.parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          const result = await this.executeTool('builtin-systemInfo', args, residentId);
+          return JSON.stringify(result);
+        },
+      },
+    ];
+
+    const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
+    const agencyCycle = options.agencyCycle === true;
+    let mutationCount = 0;
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint']);
+    const definitions = [
+      ['house_list_goals', 'List this resident\'s House goals.', {
+        type: 'object', properties: { status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] } },
+      }],
+      ['house_create_goal', 'Create a goal owned by this resident.', {
+        type: 'object', properties: {
+          title: { type: 'string' }, description: { type: 'string' },
+          rationale: { type: 'string' }, priority: { type: 'integer', minimum: 1, maximum: 5 },
+        }, required: ['title'],
+      }],
+      ['house_list_tasks', 'List this resident\'s House tasks.', {
+        type: 'object', properties: {
+          status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'completed', 'cancelled'] },
+          goal_id: { type: 'string' },
+        },
+      }],
+      ['house_create_task', 'Create a task owned by this resident, optionally linked to one of its own goals.', {
+        type: 'object', properties: {
+          title: { type: 'string' }, description: { type: 'string' },
+          goal_id: { type: 'string' }, next_action: { type: 'string' },
+          priority: { type: 'integer', minimum: 1, maximum: 5 },
+        }, required: ['title'],
+      }],
+      ['house_update_task', 'Update a task owned by this resident. This cannot edit another resident\'s tasks.', {
+        type: 'object', properties: {
+          task_id: { type: 'string' },
+          status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'completed', 'cancelled'] },
+          next_action: { type: 'string' }, description: { type: 'string' },
+          priority: { type: 'integer', minimum: 1, maximum: 5 },
+        }, required: ['task_id'],
+      }],
+      ['house_list_checkpoints', 'List this resident\'s saved work checkpoints.', {
+        type: 'object', properties: { status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] } },
+      }],
+      ['house_create_checkpoint', 'Save a durable checkpoint of this resident\'s work and next action.', {
+        type: 'object', properties: {
+          intent: { type: 'string' }, goal_id: { type: 'string' }, task_id: { type: 'string' },
+          conversation_id: { type: 'string' }, completed_steps: { type: 'array', items: { type: 'string' } },
+          findings: { type: 'array', items: { type: 'string' } },
+          unresolved_questions: { type: 'array', items: { type: 'string' } }, next_action: { type: 'string' },
+        }, required: ['intent'],
+      }],
+      ['house_update_checkpoint', 'Update this resident\'s own saved work checkpoint.', {
+        type: 'object', properties: {
+          checkpoint_id: { type: 'string' }, intent: { type: 'string' },
+          completed_steps: { type: 'array', items: { type: 'string' } },
+          findings: { type: 'array', items: { type: 'string' } },
+          unresolved_questions: { type: 'array', items: { type: 'string' } },
+          next_action: { type: 'string' },
+          status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
+        }, required: ['checkpoint_id'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return JSON.stringify({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (mutatingCapabilities.has(name) && mutationCount >= maxMutations) {
+            return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+          }
+          if (mutatingCapabilities.has(name)) mutationCount += 1;
+          const result = await this.executeResidentCapability(residentId, name, args, residentPrincipal);
+          return JSON.stringify(result);
+        },
+      });
+    }
+    return tools;
+  }
+
   /**
    * Get execution statistics
    * @returns {Object} Tool execution statistics
@@ -238,49 +530,17 @@ export class ToolExecutor {
    * @returns {Array} Array of tool definitions (without execute function)
    */
   getAvailableTools(residentId = null) {
-    const tools = [];
-
-    // Add builtin tools
-    for (const [name, tool] of Object.entries(builtinTools)) {
-      tools.push({
-        id: `builtin-${name}`,
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters
-      });
-    }
-
-    // Add registered tools
-    if (this.toolRegistry && residentId) {
-      const registeredTools = this.toolRegistry.getAllTools().filter(tool => {
-        if (!tool.enabled) return false;
-        if (tool.allowedResidentIds === null) return true;
-        return tool.allowedResidentIds.includes(residentId);
-      });
-
-      for (const tool of registeredTools) {
-        tools.push({
-          id: tool.id,
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters || { type: 'object', properties: {} }
-        });
-      }
-    } else if (this.toolRegistry) {
-      const registeredTools = this.toolRegistry.getAllTools().filter(t => t.enabled);
-      for (const tool of registeredTools) {
-        tools.push({
-          id: tool.id,
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters || { type: 'object', properties: {} }
-        });
-      }
-    }
-
-    return tools;
-  }
-}
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools).map(([name, tool]) => ({
+      id: `builtin-${name}`,
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    }));
+  }}
 
 // Export singleton instances
 export const toolExecutor = new ToolExecutor();

@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.2.0';
+export const SCHEMA_VERSION = '1.3.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -159,13 +159,170 @@ export const DATABASE_MIGRATIONS = [
       -- We skip downgrade for v1.2.0
     `,
   },
+  {
+    version: '1.3.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS house_goals (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','completed','cancelled')),
+        priority INTEGER NOT NULL DEFAULT 3 CHECK(priority BETWEEN 1 AND 5),
+        rationale TEXT,
+        review_at TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_goals_resident_status ON house_goals(resident_id, status);
+
+      CREATE TABLE IF NOT EXISTS house_tasks (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','blocked','completed','cancelled')),
+        priority INTEGER NOT NULL DEFAULT 3 CHECK(priority BETWEEN 1 AND 5),
+        due_at TEXT,
+        next_action TEXT,
+        provenance TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(provenance)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_tasks_resident_status ON house_tasks(resident_id, status);
+      CREATE INDEX IF NOT EXISTS idx_house_tasks_goal ON house_tasks(goal_id);
+
+      CREATE TABLE IF NOT EXISTS house_projects (
+        id TEXT PRIMARY KEY NOT NULL,
+        owner_resident_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','completed','archived')),
+        shared_context TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(shared_context)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (owner_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_project_members (
+        project_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (project_id, resident_id),
+        FOREIGN KEY (project_id) REFERENCES house_projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS house_agency_activity (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        activity_type TEXT NOT NULL CHECK(activity_type IN ('decision','checkpoint','tool_invocation','tool_result','note')),
+        status TEXT NOT NULL DEFAULT 'recorded',
+        summary TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_activity_resident_created ON house_agency_activity(resident_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS house_work_checkpoints (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        conversation_id TEXT,
+        intent TEXT NOT NULL,
+        completed_steps TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(completed_steps)),
+        findings TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(findings)),
+        unresolved_questions TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(unresolved_questions)),
+        next_action TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','interrupted','completed','abandoned')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_checkpoints_resident_status ON house_work_checkpoints(resident_id, status);
+
+      CREATE TABLE IF NOT EXISTS house_relationships (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_a_id TEXT NOT NULL,
+        resident_b_id TEXT NOT NULL,
+        relationship_type TEXT NOT NULL DEFAULT 'acquaintance',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','ended')),
+        context TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(context)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        CHECK(resident_a_id < resident_b_id),
+        UNIQUE(resident_a_id, resident_b_id),
+        FOREIGN KEY (resident_a_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_b_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_relationships_a ON house_relationships(resident_a_id);
+      CREATE INDEX IF NOT EXISTS idx_house_relationships_b ON house_relationships(resident_b_id);
+
+      CREATE TABLE IF NOT EXISTS house_shared_conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        created_by_resident_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_shared_conversation_members (
+        conversation_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (conversation_id, resident_id),
+        FOREIGN KEY (conversation_id) REFERENCES house_shared_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_shared_messages (
+        id TEXT PRIMARY KEY NOT NULL,
+        conversation_id TEXT NOT NULL,
+        sender_resident_id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        metadata TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES house_shared_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (sender_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_shared_messages_conversation ON house_shared_messages(conversation_id, created_at);
+
+
+    `,
+    down: `
+      DROP TABLE IF EXISTS house_shared_messages;
+      DROP TABLE IF EXISTS house_shared_conversation_members;
+      DROP TABLE IF EXISTS house_shared_conversations;
+      DROP TABLE IF EXISTS house_relationships;
+      DROP TABLE IF EXISTS house_work_checkpoints;
+      DROP TABLE IF EXISTS house_agency_activity;
+      DROP TABLE IF EXISTS house_project_members;
+      DROP TABLE IF EXISTS house_projects;
+      DROP TABLE IF EXISTS house_tasks;
+      DROP TABLE IF EXISTS house_goals;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.2.0',
+      version: '1.3.0',
     },
   },
 ];

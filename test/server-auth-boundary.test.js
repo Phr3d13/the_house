@@ -1,0 +1,197 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
+
+async function startIsolatedServer(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-http-auth-'));
+  const server = new HouseServer({
+    dataDir: directory,
+    ownerApiKey: TEST_OWNER_API_KEY,
+  });
+  // Use an OS-assigned port and initialize only House storage. This test is
+  // about the HTTP trust boundary; it must not start a Letta process or Ollama.
+  server.port = 0;
+  server.initialize = async function initializeForHttpAuthTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+
+  await server.start();
+  const port = server.server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return { server, baseUrl };
+}
+
+test('House HTTP API fails closed without a valid owner credential', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+
+  const missing = await fetch(`${baseUrl}/api/v1/residents`);
+  assert.equal(missing.status, 401);
+
+  const invalid = await fetch(`${baseUrl}/api/v1/residents`, {
+    headers: { 'X-API-Key': 'incorrect-owner-key' },
+  });
+  assert.equal(invalid.status, 401);
+
+  const valid = await fetch(`${baseUrl}/api/v1/residents`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(valid.status, 200);
+  assert.equal((await valid.json()).success, true);
+
+  server.ownerApiKey = null;
+  const unconfigured = await fetch(`${baseUrl}/api/v1/residents`);
+  assert.equal(unconfigured.status, 503);
+});
+
+test('browser owner sessions reject cross-origin login, mutations, and logout', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const attackerOrigin = 'https://attacker.example';
+
+  const forgedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: attackerOrigin },
+    body: JSON.stringify({ api_key: TEST_OWNER_API_KEY }),
+  });
+  assert.equal(forgedLogin.status, 403);
+
+  const login = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+    body: JSON.stringify({ api_key: TEST_OWNER_API_KEY }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie);
+  const cookieHeader = { Cookie: cookie };
+
+  const cookieAttributes = login.headers.get('set-cookie');
+  assert.match(cookieAttributes, /HttpOnly/i);
+  assert.match(cookieAttributes, /SameSite=Strict/i);
+
+  const forgedMutation = await fetch(`${baseUrl}/api/v1/residents`, {
+    method: 'POST',
+    headers: {
+      ...cookieHeader,
+      'Content-Type': 'application/json',
+      Origin: attackerOrigin,
+    },
+    body: JSON.stringify({ name: 'Must not be created' }),
+  });
+  assert.equal(forgedMutation.status, 403);
+
+  const allowedMutation = await fetch(`${baseUrl}/api/v1/residents`, {
+    method: 'POST',
+    headers: {
+      ...cookieHeader,
+      'Content-Type': 'application/json',
+      Origin: baseUrl,
+    },
+    body: JSON.stringify({ name: 'Allowed owner-created resident' }),
+  });
+  assert.equal(allowedMutation.status, 200);
+  assert.equal((await allowedMutation.json()).success, true);
+
+  const forgedLogout = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: { ...cookieHeader, Origin: attackerOrigin },
+  });
+  assert.equal(forgedLogout.status, 403);
+
+  const stillAuthenticated = await fetch(`${baseUrl}/api/auth/session`, {
+    headers: cookieHeader,
+  });
+  assert.equal((await stillAuthenticated.json()).data.authenticated, true);
+
+  const logout = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: { ...cookieHeader, Origin: baseUrl },
+  });
+  assert.equal(logout.status, 200);
+
+  const afterLogout = await fetch(`${baseUrl}/api/auth/session`, {
+    headers: cookieHeader,
+  });
+  assert.equal((await afterLogout.json()).data.authenticated, false);
+});
+
+
+test('server signal handlers are removed on stop and never terminate the host process', async (t) => {
+  const baselineInt = process.listenerCount('SIGINT');
+  const baselineTerm = process.listenerCount('SIGTERM');
+  const { server } = await startIsolatedServer(t);
+
+  assert.equal(process.listenerCount('SIGINT'), baselineInt + 1);
+  assert.equal(process.listenerCount('SIGTERM'), baselineTerm + 1);
+  assert.equal(typeof server.signalHandlers.SIGINT, 'function');
+  assert.equal(typeof server.signalHandlers.SIGTERM, 'function');
+
+  await server.stop();
+
+  assert.equal(server.signalHandlers, null);
+  assert.equal(process.listenerCount('SIGINT'), baselineInt);
+  assert.equal(process.listenerCount('SIGTERM'), baselineTerm);
+});
+
+
+test('owner HTTP API can revoke a shared conversation member through the canonical route', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({ id: 'http-owner', name: 'Owner', system_prompt: 'Test', state: {} });
+  server.storage.createResident({ id: 'http-member', name: 'Member', system_prompt: 'Test', state: {} });
+  const conversation = server.storage.createSharedConversation({
+    title: 'HTTP membership test',
+    created_by_resident_id: 'http-owner',
+    member_resident_ids: ['http-member'],
+  });
+  server.storage.addSharedMessage({
+    conversation_id: conversation.id,
+    sender_resident_id: 'http-member',
+    content: 'Historical message remains.',
+  });
+
+  const response = await fetch(
+    `${baseUrl}/api/v1/residents/http-owner/shared-conversations/${conversation.id}/members/http-member`,
+    { method: 'DELETE', headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.deepEqual(
+    result.data.members.map(member => member.resident_id),
+    ['http-owner'],
+  );
+
+  assert.equal(server.storage.listSharedMessages(conversation.id, 'http-member'), null);
+  assert.equal(server.storage.listSharedMessages(conversation.id, 'http-owner')[0].content, 'Historical message remains.');
+});
+
+
+test('resident reactivation is exposed as an explicit authenticated lifecycle route', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({
+    id: 'http-reactivation-resident',
+    name: 'Paused Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  server.storage.deactivateResident('http-reactivation-resident', 'Paused for maintenance');
+
+  const response = await fetch(
+    `${baseUrl}/api/v1/residents/http-reactivation-resident/activate`,
+    { method: 'POST', headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'active');
+  assert.equal(result.data.status_reason, null);
+});

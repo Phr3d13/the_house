@@ -5,6 +5,42 @@
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
+let ownerLoginInProgress = null;
+
+async function apiFetch(input, init = {}) {
+    const options = { ...init, credentials: "same-origin" };
+    let response = await fetch(input, options);
+    if (response.status !== 401 || input === "/api/auth/login") return response;
+
+    if (!ownerLoginInProgress) {
+        ownerLoginInProgress = (async () => {
+            const key = window.prompt("Enter the House owner API key to unlock this browser session:");
+            if (!key) return false;
+            const login = await fetch("/api/auth/login", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ api_key: key })
+            });
+            if (!login.ok) {
+                const result = await login.json().catch(() => ({}));
+                throw new Error(result.error || "House owner authentication failed");
+            }
+            return true;
+        })().finally(() => { ownerLoginInProgress = null; });
+    }
+
+    try {
+        if (!await ownerLoginInProgress) return response;
+    } catch (error) {
+        window.alert(error.message);
+        return response;
+    }
+    // The key is not persisted in browser storage or sent with ordinary API
+    // requests. The server retains it only as an HttpOnly session cookie.
+    return fetch(input, options);
+}
+
 // State
 let residents = [];
 let selectedResidentId = null;
@@ -31,7 +67,7 @@ let availableModels = [];
 
 async function loadModels() {
     try {
-        const response = await fetch(`${API_BASE_URL}/models`);
+        const response = await apiFetch(`${API_BASE_URL}/models`);
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Model discovery failed");
         const data = result.data || {};
@@ -50,7 +86,7 @@ async function loadModels() {
 
 async function openSettings() {
     await loadModels();
-    const response = await fetch(`${API_BASE_URL}/settings`); const result = await response.json();
+    const response = await apiFetch(`${API_BASE_URL}/settings`); const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Could not load settings");
     const model = result.data.default_model || "ollama/qwen3:0.6b";
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
@@ -64,13 +100,13 @@ async function openResidentEditor() {
     editModelSelect.value = model; editModal.classList.remove("hidden");
 }
 async function saveSettings() {
-    const response = await fetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
+    const response = await apiFetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
     const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
     settingsModal.classList.add("hidden"); showSystemMessage("House settings saved. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident=residents.find(item=>item.id===selectedResidentId); if(!resident) return;
-    const response=await fetch(`${API_BASE_URL}/residents/${resident.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:editNameInput.value.trim(),system_prompt:editPromptInput.value,configuration:{model:editModelSelect.value}})});
+    const response=await apiFetch(`${API_BASE_URL}/residents/${resident.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:editNameInput.value.trim(),system_prompt:editPromptInput.value,configuration:{model:editModelSelect.value}})});
     const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not update resident");
     Object.assign(resident,result.data); renderResidentList(); editModal.classList.add("hidden");
     showSystemMessage("Resident configuration saved and applied to the existing runtime agent.");
@@ -89,7 +125,7 @@ const residentPromptInput = document.getElementById("residentSystemPrompt");
  */
 async function fetchResidents() {
     try {
-        const response = await fetch(`${API_BASE_URL}/residents`);
+        const response = await apiFetch(`${API_BASE_URL}/residents`);
         if (!response.ok) throw new Error(`Failed to fetch residents: ${response.status}`);
         const result = await response.json();
         // API returns {success: true, data: {data: [...], pagination: {...}}}
@@ -142,7 +178,7 @@ async function selectResident(residentId) {
  */
 async function loadConversations(residentId) {
     try {
-        const response = await fetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
+        const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
         if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
         const result = await response.json();
         // API returns {success: true, data: [...]}
@@ -172,7 +208,7 @@ async function loadConversationHistory(conversationId) {
     }
 
     try {
-        const response = await fetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
         if (!response.ok) throw new Error(`Failed to fetch messages: ${response.status}`);
         const result = await response.json();
         // API returns {success: true, data: [...]}
@@ -240,7 +276,7 @@ async function sendMessage() {
 
     try {
         if (!activeConversationId) {
-            const convResponse = await fetch(`${API_BASE_URL}/conversations`, {
+            const convResponse = await apiFetch(`${API_BASE_URL}/conversations`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -255,7 +291,7 @@ async function sendMessage() {
             activeConversationId = convResult.data.id;
         }
 
-        const response = await fetch(`${API_BASE_URL}/conversations/${activeConversationId}/messages`, {
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${activeConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ role: "user", content: text })
@@ -309,7 +345,7 @@ async function createResident() {
     saveResidentBtn.disabled = true;
 
     try {
-        const response = await fetch(`${API_BASE_URL}/residents`, {
+        const response = await apiFetch(`${API_BASE_URL}/residents`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ name, system_prompt: systemPrompt || undefined })

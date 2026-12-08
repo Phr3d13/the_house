@@ -22,6 +22,88 @@ export class HouseAPI {
   constructor(storage, options = {}) {
     this.storage = storage;
     this.runtime = options.runtime || null;
+    this.runtimeProvisioning = new Map();
+  }
+
+  async #ensureResidentRuntime(resident, runtime) {
+    if (!runtime) throw new Error('Runtime not attached');
+    const residentId = resident.id;
+    const currentResident = this.storage.getResident(residentId);
+    if (!currentResident || (currentResident.status && currentResident.status !== 'active')) {
+      throw new Error('Resident is not active');
+    }
+    if (runtime.activeSessions?.has(residentId)) {
+      return runtime.activeSessions.get(residentId);
+    }
+
+    const pending = this.runtimeProvisioning.get(residentId);
+    if (pending) return pending;
+
+    const provisioning = (async () => {
+      // Re-check after joining the per-resident provisioning queue.
+      const latestResident = this.storage.getResident(residentId);
+      if (!latestResident || (latestResident.status && latestResident.status !== 'active')) {
+        throw new Error('Resident is not active');
+      }
+      if (runtime.activeSessions?.has(residentId)) {
+        return runtime.activeSessions.get(residentId);
+      }
+
+      let runtimeResult;
+      if (latestResident.runtime_info?.agentId && typeof runtime.resumeResident === 'function') {
+        runtimeResult = await runtime.resumeResident(residentId, latestResident.runtime_info.agentId);
+      } else {
+        runtimeResult = await runtime.createResident(latestResident);
+      }
+
+      if (!runtimeResult?.agentId || !runtimeResult?.conversationId) {
+        throw new Error('Runtime did not return a valid resident session mapping');
+      }
+
+      // Deactivation or deletion may race with an asynchronous runtime start.
+      const afterStart = this.storage.getResident(residentId);
+      if (!afterStart || (afterStart.status && afterStart.status !== 'active')) {
+        await runtime.deleteResident(residentId);
+        throw new Error('Resident is not active');
+      }
+
+      this.storage.updateResident(residentId, {
+        runtime_info: {
+          ...(afterStart.runtime_info || {}),
+          agentId: runtimeResult.agentId,
+          runtimeId: runtimeResult.runtimeId || runtime.runtimeId,
+          conversationId: runtimeResult.conversationId,
+          startedAt: new Date().toISOString(),
+        },
+      });
+      return runtimeResult;
+    })();
+
+    this.runtimeProvisioning.set(residentId, provisioning);
+    try {
+      return await provisioning;
+    } finally {
+      if (this.runtimeProvisioning.get(residentId) === provisioning) {
+        this.runtimeProvisioning.delete(residentId);
+      }
+    }
+  }
+
+  async #stopResidentRuntime(residentId) {
+    // A start/resume may already be in flight when the owner deactivates or
+    // deletes the resident. Wait for that operation to observe the inactive
+    // House record and clean up its late-created runtime mapping.
+    const pending = this.runtimeProvisioning.get(residentId);
+    if (pending) {
+      try {
+        await pending;
+      } catch {
+        // Failed provisioning leaves no usable session to stop.
+      }
+    }
+    if (this.runtime?.activeSessions?.has(residentId)) {
+      await this.runtime.deleteResident(residentId);
+    }
   }
 
   getHouseSettings() { return { success: true, data: this.storage.getHouseSettings(), timestamp: new Date().toISOString() }; }
@@ -165,6 +247,13 @@ export class HouseAPI {
    * @returns {Object} Updated resident or error
    */
   async updateResident(id, body) {
+    if (body.status !== undefined || body.status_reason !== undefined) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident lifecycle state must be changed through the activate or deactivate operation',
+        timestamp: new Date().toISOString(),
+      });
+    }
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
@@ -179,8 +268,6 @@ export class HouseAPI {
     if (body.name !== undefined) updates.name = body.name;
     if (body.system_prompt !== undefined) updates.system_prompt = body.system_prompt;
     if (body.state !== undefined) updates.state = body.state;
-    if (body.status !== undefined) updates.status = body.status;
-    if (body.status_reason !== undefined) updates.status_reason = body.status_reason;
 
     const config = body.configuration || {};
     const priorConfig = existing.state?.configuration || {};
@@ -207,13 +294,47 @@ export class HouseAPI {
   }
 
   /**
+   * Reactivate a deactivated resident without creating a new identity.
+   * Its existing runtime association is resumed lazily on the next turn.
+   */
+  activateResident(id) {
+    const existing = this.storage.getResident(id);
+    if (!existing) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (existing.status === 'active') {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: existing,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const updated = this.storage.activateResident(id);
+    this.storage.addAgencyActivity({
+      resident_id: id,
+      activity_type: 'decision',
+      summary: 'Resident reactivated by House owner',
+      details: { previous_status: existing.status || 'active' },
+    });
+    return ApiResponseSchema.parse({
+      success: true,
+      data: updated,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
    * Deactivate a resident
    * POST /api/v1/residents/{id}/deactivate
    * @param {string} id - Resident ID
    * @param {Object} body - Deactivation data
    * @returns {Object} Deactivated resident or error
    */
-  deactivateResident(id, body = {}) {
+  async deactivateResident(id, body = {}) {
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
@@ -224,7 +345,10 @@ export class HouseAPI {
     }
 
     const reason = body.reason || null;
+    // Stop accepting new turns immediately at the API boundary, then remove
+    // the in-memory runtime mapping. House identity and history remain intact.
     const updated = this.storage.deactivateResident(id, reason);
+    await this.#stopResidentRuntime(id);
 
     return ApiResponseSchema.parse({
       success: true,
@@ -239,13 +363,24 @@ export class HouseAPI {
    * @param {string} id - Resident ID
    * @returns {Object} Success or error
    */
-  deleteResident(id) {
-    const deleted = this.storage.deleteResident(id);
-
-    if (!deleted) {
+  async deleteResident(id) {
+    const existing = this.storage.getResident(id);
+    if (!existing) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    // Mark inactive before awaiting runtime cleanup so no new turn can begin.
+    this.storage.deactivateResident(id, 'Resident deleted by House owner');
+    await this.#stopResidentRuntime(id);
+    const deleted = this.storage.deleteResident(id);
+    if (!deleted) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident could not be deleted',
         timestamp: new Date().toISOString(),
       });
     }
@@ -254,6 +389,372 @@ export class HouseAPI {
       success: true,
       timestamp: new Date().toISOString(),
     });
+  }
+
+  // ==================== House Agency API ====================
+
+  createGoal(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Goal title is required', timestamp: new Date().toISOString() };
+    const goal = this.storage.createGoal({ ...body, resident_id: residentId, title: body.title.trim() });
+    this.storage.addAgencyActivity({
+      resident_id: residentId, goal_id: goal.id, activity_type: 'decision',
+      summary: `Goal created: ${goal.title}`, details: { source: 'house-api' },
+    });
+    return { success: true, data: goal, timestamp: new Date().toISOString() };
+  }
+
+  listGoals(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listGoals(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  updateGoal(residentId, goalId, body = {}) {
+    const existing = this.storage.getGoal(goalId);
+    if (!existing || existing.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    const allowed = ['title', 'description', 'status', 'priority', 'rationale', 'review_at'];
+    const updates = Object.fromEntries(allowed.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    if (updates.title !== undefined && (typeof updates.title !== 'string' || !updates.title.trim())) return { success: false, error: 'Goal title must be a non-empty string', timestamp: new Date().toISOString() };
+    const goal = this.storage.updateGoal(goalId, updates);
+    this.storage.addAgencyActivity({ resident_id: residentId, goal_id: goalId, activity_type: 'decision', summary: `Goal updated: ${goal.title}`, details: { changed_fields: Object.keys(updates) } });
+    return { success: true, data: goal, timestamp: new Date().toISOString() };
+  }
+
+  createTask(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Task title is required', timestamp: new Date().toISOString() };
+    if (body.goal_id) {
+      const goal = this.storage.getGoal(body.goal_id);
+      if (!goal || goal.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const task = this.storage.createTask({ ...body, resident_id: residentId, title: body.title.trim() });
+    this.storage.addAgencyActivity({ resident_id: residentId, goal_id: task.goal_id, task_id: task.id, activity_type: 'decision', summary: `Task created: ${task.title}`, details: { source: 'house-api' } });
+    return { success: true, data: task, timestamp: new Date().toISOString() };
+  }
+
+  listTasks(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listTasks(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  updateTask(residentId, taskId, body = {}) {
+    const existing = this.storage.getTask(taskId);
+    if (!existing || existing.resident_id !== residentId) return { success: false, error: 'Task not found for this resident', timestamp: new Date().toISOString() };
+    if (body.goal_id) {
+      const goal = this.storage.getGoal(body.goal_id);
+      if (!goal || goal.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const allowed = ['goal_id', 'title', 'description', 'status', 'priority', 'due_at', 'next_action', 'provenance'];
+    const updates = Object.fromEntries(allowed.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    if (updates.title !== undefined && (typeof updates.title !== 'string' || !updates.title.trim())) return { success: false, error: 'Task title must be a non-empty string', timestamp: new Date().toISOString() };
+    const task = this.storage.updateTask(taskId, updates);
+    this.storage.addAgencyActivity({ resident_id: residentId, goal_id: task.goal_id, task_id: taskId, activity_type: 'decision', summary: `Task updated: ${task.title}`, details: { changed_fields: Object.keys(updates) } });
+    return { success: true, data: task, timestamp: new Date().toISOString() };
+  }
+
+  createProject(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Project title is required', timestamp: new Date().toISOString() };
+    const project = this.storage.createProject({ ...body, owner_resident_id: residentId, title: body.title.trim() });
+    return { success: true, data: project, timestamp: new Date().toISOString() };
+  }
+
+  listProjects(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listProjects(residentId), timestamp: new Date().toISOString() };
+  }
+
+  createWorkCheckpoint(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.intent !== 'string' || !body.intent.trim()) return { success: false, error: 'Checkpoint intent is required', timestamp: new Date().toISOString() };
+    if (body.goal_id) {
+      const goal = this.storage.getGoal(body.goal_id);
+      if (!goal || goal.resident_id !== residentId) return { success: false, error: 'Goal not found for this resident', timestamp: new Date().toISOString() };
+    }
+    if (body.task_id) {
+      const task = this.storage.getTask(body.task_id);
+      if (!task || task.resident_id !== residentId) return { success: false, error: 'Task not found for this resident', timestamp: new Date().toISOString() };
+    }
+    if (body.conversation_id) {
+      const conversation = this.storage.getConversation(body.conversation_id);
+      if (!conversation || conversation.resident_id !== residentId) return { success: false, error: 'Conversation not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const checkpoint = this.storage.createWorkCheckpoint({
+      ...body, resident_id: residentId, intent: body.intent.trim(),
+    });
+    this.storage.addAgencyActivity({
+      resident_id: residentId, goal_id: checkpoint.goal_id, task_id: checkpoint.task_id,
+      activity_type: 'checkpoint', summary: 'Work checkpoint saved',
+      details: { checkpoint_id: checkpoint.id, status: checkpoint.status },
+    });
+    return { success: true, data: checkpoint, timestamp: new Date().toISOString() };
+  }
+
+  listWorkCheckpoints(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listWorkCheckpoints(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  updateWorkCheckpoint(residentId, checkpointId, body = {}) {
+    const existing = this.storage.getWorkCheckpoint(checkpointId);
+    if (!existing || existing.resident_id !== residentId) return { success: false, error: 'Checkpoint not found for this resident', timestamp: new Date().toISOString() };
+    for (const [field, getter, label] of [
+      ['goal_id', id => this.storage.getGoal(id), 'Goal'],
+      ['task_id', id => this.storage.getTask(id), 'Task'],
+      ['conversation_id', id => this.storage.getConversation(id), 'Conversation'],
+    ]) {
+      if (body[field]) {
+        const record = getter(body[field]);
+        if (!record || record.resident_id !== residentId) return { success: false, error: `${label} not found for this resident`, timestamp: new Date().toISOString() };
+      }
+    }
+    const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
+      'findings', 'unresolved_questions', 'next_action', 'status'];
+    const updates = Object.fromEntries(allowed.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    const checkpoint = this.storage.updateWorkCheckpoint(checkpointId, updates);
+    this.storage.addAgencyActivity({
+      resident_id: residentId, goal_id: checkpoint.goal_id, task_id: checkpoint.task_id,
+      activity_type: 'checkpoint', summary: 'Work checkpoint updated',
+      details: { checkpoint_id: checkpointId, status: checkpoint.status },
+    });
+    return { success: true, data: checkpoint, timestamp: new Date().toISOString() };
+  }
+
+  async runAgencyCycle(residentId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (resident.status && resident.status !== 'active') {
+      return { success: false, error: 'Resident is not active', timestamp: new Date().toISOString() };
+    }
+    if (!this.runtime?.isInitialized) return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
+
+    try {
+      await this.#ensureResidentRuntime(resident, this.runtime);
+
+      const conversations = this.storage.listConversations(residentId);
+      const conversation = conversations[0] || this.storage.createConversation({
+        resident_id: residentId,
+        summary: 'Resident agency planning session',
+      });
+      const prompt = [
+        'The House owner has explicitly started one bounded planning cycle.',
+        'Review your own House goals and tasks using the House tools available to you.',
+        'Decide whether one useful, concrete next planning step is warranted.',
+        'You may create one goal or task, or update one task. You may also choose to wait.',
+        'Do not use shell, filesystem, network, or external services.',
+        'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
+        'Do not mark tasks completed or cancelled. Do not change another resident\'s records.',
+        'You have a maximum of one successful planning mutation in this cycle.',
+        'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
+      ].join(' ');
+
+      const userMessage = this.storage.createConversationMessage({
+        conversation_id: conversation.id,
+        role: 'user',
+        content: prompt,
+        metadata: { source: 'house-agency-cycle', owner_triggered: true },
+      });
+      const response = await this.runtime.generateResponse(residentId, prompt, 'user', {
+        maxToolMutations: 1,
+        agencyCycle: true,
+        timeout: body.timeout || 60000,
+        requestId: userMessage.id,
+      });
+      const assistantMessage = this.storage.createConversationMessage({
+        conversation_id: conversation.id,
+        role: 'assistant',
+        content: response.content,
+        metadata: { source: 'house-agency-cycle', runtime_message_ids: response.runtimeMessageIds || [] },
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'decision',
+        status: 'completed',
+        summary: 'Owner-triggered agency planning cycle completed',
+        details: { conversation_id: conversation.id, action_budget: 1 },
+      });
+      return {
+        success: true,
+        data: {
+          resident_id: residentId,
+          conversation_id: conversation.id,
+          user_message: userMessage,
+          assistant_message: assistantMessage,
+          action_budget: 1,
+          owner_triggered: true,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: 'decision',
+        status: 'failed',
+        summary: 'Owner-triggered agency planning cycle failed',
+        details: { error: error.message },
+      });
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listAgencyActivity(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listAgencyActivity(residentId, query), timestamp: new Date().toISOString() };
+  }
+
+  // ==================== Resident Relationships and Shared Conversations ====================
+
+  createRelationship(residentId, body = {}) {
+    const otherId = body.other_resident_id;
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof otherId !== 'string' || !otherId || otherId === residentId) {
+      return { success: false, error: 'A relationship requires a different other_resident_id', timestamp: new Date().toISOString() };
+    }
+    if (!this.storage.getResident(otherId)) return { success: false, error: 'Other resident not found', timestamp: new Date().toISOString() };
+    try {
+      const relationship = this.storage.createRelationship({
+        resident_id: residentId,
+        other_resident_id: otherId,
+        relationship_type: typeof body.relationship_type === 'string' && body.relationship_type.trim()
+          ? body.relationship_type.trim() : 'acquaintance',
+        context: {},
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId, activity_type: 'decision',
+        summary: 'Resident relationship created',
+        details: { relationship_id: relationship.id, other_resident_id: otherId },
+      });
+      return { success: true, data: relationship, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listRelationships(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listRelationships(residentId), timestamp: new Date().toISOString() };
+  }
+
+  createSharedConversation(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Shared conversation title is required', timestamp: new Date().toISOString() };
+    if (body.member_resident_ids !== undefined && (!Array.isArray(body.member_resident_ids) || body.member_resident_ids.some(id => typeof id !== 'string'))) {
+      return { success: false, error: 'member_resident_ids must be an array of resident IDs', timestamp: new Date().toISOString() };
+    }
+    const memberIds = [...new Set(body.member_resident_ids || [])];
+    for (const memberId of memberIds) {
+      if (!this.storage.getResident(memberId)) return { success: false, error: 'Every shared conversation member must be an existing resident', timestamp: new Date().toISOString() };
+    }
+    try {
+      const conversation = this.storage.createSharedConversation({
+        title: body.title.trim(),
+        created_by_resident_id: residentId,
+        member_resident_ids: memberIds,
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId, activity_type: 'decision',
+        summary: 'Shared resident conversation created',
+        details: { shared_conversation_id: conversation.id, member_resident_ids: conversation.members.map(member => member.resident_id) },
+      });
+      return { success: true, data: conversation, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listSharedConversations(residentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data: this.storage.listSharedConversations(residentId), timestamp: new Date().toISOString() };
+  }
+
+  getSharedConversation(residentId, conversationId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const conversation = this.storage.getSharedConversation(conversationId);
+    if (!conversation || !this.storage.isSharedConversationMember(conversationId, residentId)) {
+      return { success: false, error: 'Shared conversation not found for this resident', timestamp: new Date().toISOString() };
+    }
+    return { success: true, data: conversation, timestamp: new Date().toISOString() };
+  }
+
+  removeSharedConversationMember(residentId, conversationId, memberResidentId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof memberResidentId !== 'string' || !memberResidentId) {
+      return { success: false, error: 'member_resident_id is required', timestamp: new Date().toISOString() };
+    }
+    const conversation = this.storage.getSharedConversation(conversationId);
+    if (!conversation || conversation.created_by_resident_id !== residentId) {
+      return { success: false, error: 'Shared conversation not found for this resident as owner', timestamp: new Date().toISOString() };
+    }
+    if (memberResidentId === residentId) {
+      return { success: false, error: 'The conversation owner cannot remove themselves; archive the conversation instead', timestamp: new Date().toISOString() };
+    }
+    const removed = this.storage.removeSharedConversationMember(
+      conversationId, residentId, memberResidentId
+    );
+    if (!removed) {
+      return { success: false, error: 'Member not found or membership cannot be removed', timestamp: new Date().toISOString() };
+    }
+    this.storage.addAgencyActivity({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: 'Shared conversation member access revoked',
+      details: { shared_conversation_id: conversationId, removed_resident_id: memberResidentId },
+    });
+    return {
+      success: true,
+      data: this.storage.getSharedConversation(conversationId),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  archiveSharedConversation(residentId, conversationId) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const conversation = this.storage.getSharedConversation(conversationId);
+    if (!conversation || conversation.created_by_resident_id !== residentId) {
+      return { success: false, error: 'Shared conversation not found for this resident as owner', timestamp: new Date().toISOString() };
+    }
+    const archived = this.storage.archiveSharedConversation(conversationId, residentId);
+    if (!archived) return { success: false, error: 'Shared conversation is not active', timestamp: new Date().toISOString() };
+    this.storage.addAgencyActivity({
+      resident_id: residentId, activity_type: 'decision',
+      summary: 'Shared resident conversation archived',
+      details: { shared_conversation_id: conversationId },
+    });
+    return { success: true, data: archived, timestamp: new Date().toISOString() };
+  }
+
+  addSharedMessage(residentId, conversationId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof body.content !== 'string' || !body.content.trim()) return { success: false, error: 'Message content is required', timestamp: new Date().toISOString() };
+    if (!this.storage.isSharedConversationMember(conversationId, residentId)) {
+      return { success: false, error: 'Shared conversation not found for this resident', timestamp: new Date().toISOString() };
+    }
+    try {
+      const message = this.storage.addSharedMessage({
+        conversation_id: conversationId,
+        sender_resident_id: residentId,
+        content: body.content,
+        metadata: { source: 'house-shared-conversation' },
+      });
+      this.storage.addAgencyActivity({
+        resident_id: residentId, activity_type: 'note',
+        summary: 'Message added to shared resident conversation',
+        details: { shared_conversation_id: conversationId, message_id: message.id },
+      });
+      return { success: true, data: message, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  listSharedMessages(residentId, conversationId, query = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const messages = this.storage.listSharedMessages(conversationId, residentId, {
+      limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 500),
+      offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+    });
+    if (messages === null) return { success: false, error: 'Shared conversation not found for this resident', timestamp: new Date().toISOString() };
+    return { success: true, data: messages, timestamp: new Date().toISOString() };
   }
 
   // ==================== Room API ====================
@@ -668,6 +1169,22 @@ export class HouseAPI {
       });
     }
 
+    const conversationResident = this.storage.getResident(conversation.resident_id);
+    if (!conversationResident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'The conversation resident no longer exists',
+        timestamp,
+      });
+    }
+    if (conversationResident.status && conversationResident.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident is not active',
+        timestamp,
+      });
+    }
+
     // House persistence is canonical and happens before runtime execution.
     // A runtime outage must never erase a message the user already sent.
     const userMessage = this.storage.createConversationMessage({
@@ -721,9 +1238,7 @@ export class HouseAPI {
     try {
       // Re-establish the runtime mapping when needed. Resident identity and
       // conversation history remain House-owned across runtime reconnects.
-      if (!this.runtime.activeSessions?.has(residentId)) {
-        await this.runtime.createResident(resident);
-      }
+      await this.#ensureResidentRuntime(resident, this.runtime);
 
       const runtimeReply = await this.runtime.generateResponse(
         residentId,
@@ -1324,6 +1839,14 @@ export class HouseAPI {
       });
     }
 
+    if (resident.status && resident.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident is not active',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     const message = body.message;
     if (!message) {
       return ApiResponseSchema.parse({
@@ -1337,6 +1860,13 @@ export class HouseAPI {
     let conversation = null;
     if (options.conversation_id) {
       conversation = this.storage.getConversation(options.conversation_id);
+      if (!conversation || conversation.resident_id !== resident_id) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Conversation not found for this resident',
+          timestamp: new Date().toISOString(),
+        });
+      }
     } else {
       const conversations = this.storage.listConversations(resident_id);
       if (conversations.length > 0) {
@@ -1357,28 +1887,7 @@ export class HouseAPI {
     // have no Letta agent/session yet; without this, the queue only times out.
     const server = this.storage.getServerInstance();
     if (server?.runtime) {
-      const hasActiveSession = server.runtime.activeSessions?.has(resident_id);
-      if (!hasActiveSession) {
-        try {
-          const runtimeResult = await server.runtime.createResident(resident);
-          this.storage.updateResident(resident_id, {
-            runtime_info: {
-              ...(resident.runtime_info || {}),
-              agentId: runtimeResult.agentId,
-              runtimeId: runtimeResult.runtimeId || server.runtime.runtimeId,
-              conversationId: runtimeResult.conversationId,
-              startedAt: new Date().toISOString(),
-            },
-          });
-        } catch (runtimeError) {
-          console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
-          return ApiResponseSchema.parse({
-            success: false,
-            error: `Resident runtime could not be started: ${runtimeError.message}`,
-            timestamp: new Date().toISOString(),
-          });
-        }
-      }
+      await this.#ensureResidentRuntime(resident, server.runtime);
     }
 
     // Store the user's message in conversation_messages
@@ -1415,16 +1924,19 @@ export class HouseAPI {
         { timeout }
       );
 
-      // Store the assistant's response
+      // Runtime.generateResponse returns one normalized assistant message,
+      // not an array. Accept an array as a compatibility shape for older
+      // adapters, but persist the current object contract directly.
+      const assistantResponse = Array.isArray(responses) ? responses[0] : responses;
       let assistantMessage = null;
-      if (responses && responses.length > 0 && responses[0].content) {
+      if (assistantResponse && typeof assistantResponse.content === 'string' && assistantResponse.content.trim()) {
         assistantMessage = this.storage.createConversationMessage({
           conversation_id: conversation.id,
           role: 'assistant',
-          content: responses[0].content,
+          content: assistantResponse.content,
           metadata: {
             source: 'runtime',
-            agent_id: responses[0].agentId,
+            agent_id: assistantResponse.agentId,
             timestamp: new Date().toISOString(),
           },
         });
@@ -1467,6 +1979,14 @@ export class HouseAPI {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (resident.status && resident.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident is not active',
         timestamp: new Date().toISOString(),
       });
     }
@@ -1520,27 +2040,15 @@ export class HouseAPI {
       });
     }
 
-    const hasActiveSession = server.runtime.activeSessions?.has(resident_id);
-    if (!hasActiveSession) {
-      try {
-        const runtimeResult = await server.runtime.createResident(resident);
-        this.storage.updateResident(resident_id, {
-          runtime_info: {
-            ...(resident.runtime_info || {}),
-            agentId: runtimeResult.agentId,
-            runtimeId: runtimeResult.runtimeId || server.runtime.runtimeId,
-            conversationId: runtimeResult.conversationId,
-            startedAt: new Date().toISOString(),
-          },
-        });
-      } catch (runtimeError) {
-        console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
-        return ApiResponseSchema.parse({
-          success: false,
-          error: `Resident runtime could not be started: ${runtimeError.message}`,
-          timestamp: new Date().toISOString(),
-        });
-      }
+    try {
+      await this.#ensureResidentRuntime(resident, server.runtime);
+    } catch (runtimeError) {
+      console.error('[sendMessage] Runtime provisioning failed:', runtimeError);
+      return ApiResponseSchema.parse({
+        success: false,
+        error: `Resident runtime could not be started: ${runtimeError.message}`,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     // Store the user's message in conversation_messages only after the runtime

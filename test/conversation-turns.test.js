@@ -86,3 +86,63 @@ test('House API keeps the canonical user message when runtime generation fails',
   assert.equal(messages.length, 1);
   assert.equal(messages[0].role, 'user');
 });
+
+test('legacy generate endpoint persists the normalized runtime assistant response', async () => {
+  const messages = [];
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() {
+      return {
+        content: 'The normalized response is persisted.',
+        agentId: 'agent-local-test',
+        conversationId: 'conv-runtime-1',
+        runtimeMessageIds: ['runtime-message-legacy'],
+      };
+    },
+  };
+  const storage = {
+    getResident: (id) => id === 'house-resident-1'
+      ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
+      : null,
+    getServerInstance: () => ({ runtime }),
+    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
+    createConversationMessage(message) {
+      const saved = { ...message, id: `message-${messages.length + 1}` };
+      messages.push(saved);
+      return saved;
+    },
+  };
+  const api = new HouseAPI(storage);
+
+  const result = await api.generateMessage('house-resident-1', { message: 'Please respond.' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.assistant_message.content, 'The normalized response is persisted.');
+  assert.equal(result.data.assistant_message.role, 'assistant');
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'user');
+  assert.equal(messages[1].role, 'assistant');
+});
+
+test('legacy generate endpoint rejects another resident conversation before writing', async () => {
+  const writes = [];
+  const storage = {
+    getResident: (id) => id === 'house-resident-1' ? { id, name: 'Jarvis' } : null,
+    getConversation: (id) => id === 'private-conversation-b'
+      ? { id, resident_id: 'house-resident-2' }
+      : null,
+    createConversation: () => { throw new Error('Should not create a replacement conversation'); },
+    createConversationMessage: (message) => { writes.push(message); return message; },
+  };
+  const api = new HouseAPI(storage);
+
+  const result = await api.generateMessage(
+    'house-resident-1',
+    { message: 'This must not be stored elsewhere.' },
+    { conversation_id: 'private-conversation-b' },
+  );
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /Conversation not found for this resident/);
+  assert.equal(writes.length, 0);
+});

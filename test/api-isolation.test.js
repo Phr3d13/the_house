@@ -7,7 +7,7 @@ import { ok, equal, deepEqual } from 'assert';
 import { request } from 'http';
 import { resolve, join } from 'path';
 import { rm, mkdir } from 'fs/promises';
-import { HouseServer } from '../src/server.js';
+import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { v4 as uuidv4 } from 'uuid';
 import { setTimeout } from 'timers/promises';
 
@@ -135,6 +135,7 @@ function makeRequest(port, method, path, body = null) {
       method,
       headers: {
         'Content-Type': 'application/json',
+        'X-API-Key': TEST_OWNER_API_KEY,
       },
     };
 

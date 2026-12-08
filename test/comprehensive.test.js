@@ -5,7 +5,7 @@
  */
 
 import { ok, equal, rejects, notEqual } from 'assert';
-import { HouseServer } from './helpers/server.js';
+import { HouseServer, houseFetch } from './helpers/server.js';
 import { rm, mkdir } from 'fs/promises';
 import { resolve, join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -39,7 +39,7 @@ async function createTestResident(server, name = 'Test Resident') {
     system_prompt: 'You are a helpful test assistant.',
     state: { goals: ['test'] }
   };
-  const response = await fetch(`http://localhost:${server.port}/api/v1/residents`, {
+  const response = await houseFetch(`http://localhost:${server.port}/api/v1/residents`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(residentData)
@@ -50,7 +50,7 @@ async function createTestResident(server, name = 'Test Resident') {
 
 // Helper function to create a test conversation via API
 async function createTestConversation(server, residentId, message = 'Hello') {
-  const response = await fetch(`http://localhost:${server.port}/api/v1/conversations`, {
+  const response = await houseFetch(`http://localhost:${server.port}/api/v1/conversations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -74,7 +74,7 @@ async function cleanup() {
 
 // Helper to verify a conversation exists and has correct properties
 async function verifyConversation(server, conversationId) {
-  const response = await fetch(`http://localhost:${server.port}/api/v1/conversations/${conversationId}`);
+  const response = await houseFetch(`http://localhost:${server.port}/api/v1/conversations/${conversationId}`);
   const result = await response.json();
   ok(result.success && result.data, 'Conversation exists');
   ok(result.data.id, 'Conversation has ID');
@@ -223,7 +223,7 @@ async function testConversationHistoryLoading() {
     system_prompt: 'You are a helpful test assistant.',
     state: { goals: ['test'] }
   };
-  const residentResponse = await fetch(`http://localhost:${server.port}/api/v1/residents`, {
+  const residentResponse = await houseFetch(`http://localhost:${server.port}/api/v1/residents`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(residentData)
@@ -233,7 +233,7 @@ async function testConversationHistoryLoading() {
   // Create multiple conversations with messages via API
   const conversations = [];
   for (let i = 0; i < 3; i++) {
-    const convResponse = await fetch(`http://localhost:${server.port}/api/v1/conversations`, {
+    const convResponse = await houseFetch(`http://localhost:${server.port}/api/v1/conversations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -245,7 +245,7 @@ async function testConversationHistoryLoading() {
     conversations.push(conv);
     
     // Add more messages to each conversation via API
-    await fetch(`http://localhost:${server.port}/api/v1/conversations/${conv.id}/messages`, {
+    await houseFetch(`http://localhost:${server.port}/api/v1/conversations/${conv.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ 
@@ -256,13 +256,13 @@ async function testConversationHistoryLoading() {
   }
   
   // Verify we can list conversations
-  const listResponse = await fetch(`http://localhost:${server.port}/api/v1/residents/${resident.id}/conversations`);
+  const listResponse = await houseFetch(`http://localhost:${server.port}/api/v1/residents/${resident.id}/conversations`);
   const listResult = (await listResponse.json()).data;
   equal(listResult.length, 3, 'All conversations listed');
   
   // Verify we can load history for each conversation
   for (const conv of conversations) {
-    const historyResponse = await fetch(`http://localhost:${server.port}/api/v1/conversations/${conv.id}/messages?limit=10`);
+    const historyResponse = await houseFetch(`http://localhost:${server.port}/api/v1/conversations/${conv.id}/messages?limit=10`);
     const historyResult = (await historyResponse.json()).data;
     ok(Array.isArray(historyResult) && historyResult.length >= 2, `Conversation ${conv.id} has history`);
   }
@@ -289,7 +289,7 @@ async function testClientConversationHistory() {
     system_prompt: 'You are a helpful test assistant.',
     state: { goals: ['test'] }
   };
-  const residentResponse = await fetch(`http://localhost:${server.port}/api/v1/residents`, {
+  const residentResponse = await houseFetch(`http://localhost:${server.port}/api/v1/residents`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(residentData)
@@ -297,7 +297,7 @@ async function testClientConversationHistory() {
   const resident = (await residentResponse.json()).data;
   
   // Create conversations with different message counts via API
-  const conv1Response = await fetch(`http://localhost:${server.port}/api/v1/conversations`, {
+  const conv1Response = await houseFetch(`http://localhost:${server.port}/api/v1/conversations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -307,7 +307,7 @@ async function testClientConversationHistory() {
   });
   const conv1 = (await conv1Response.json()).data;
   
-  const conv2Response = await fetch(`http://localhost:${server.port}/api/v1/conversations`, {
+  const conv2Response = await houseFetch(`http://localhost:${server.port}/api/v1/conversations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -319,7 +319,7 @@ async function testClientConversationHistory() {
   
   // Add more messages to conv1 via API
   for (let i = 0; i < 5; i++) {
-    await fetch(`http://localhost:${server.port}/api/v1/conversations/${conv1.id}/messages`, {
+    await houseFetch(`http://localhost:${server.port}/api/v1/conversations/${conv1.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ 
@@ -330,12 +330,12 @@ async function testClientConversationHistory() {
   }
   
   // Test pagination
-  const history1_page1_response = await fetch(`http://localhost:${server.port}/api/v1/conversations/${conv1.id}/messages?limit=3`);
+  const history1_page1_response = await houseFetch(`http://localhost:${server.port}/api/v1/conversations/${conv1.id}/messages?limit=3`);
   const history1_page1 = (await history1_page1_response.json()).data;
   
   ok(Array.isArray(history1_page1) && history1_page1.length <= 3, 'First page has correct limit');
   
-  const history1_page2_response = await fetch(`http://localhost:${server.port}/api/v1/conversations/${conv1.id}/messages?limit=3&offset=3`);
+  const history1_page2_response = await houseFetch(`http://localhost:${server.port}/api/v1/conversations/${conv1.id}/messages?limit=3&offset=3`);
   const history1_page2 = (await history1_page2_response.json()).data;
   
   ok(Array.isArray(history1_page2) && history1_page2.length > 0, 'Second page has content');
@@ -364,7 +364,7 @@ async function testResidentShutdownIntegration() {
     system_prompt: 'You are a helpful test assistant.',
     state: { goals: ['test'] }
   };
-  const residentResponse = await fetch(`http://localhost:${server.port}/api/v1/residents`, {
+  const residentResponse = await houseFetch(`http://localhost:${server.port}/api/v1/residents`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(residentData)
@@ -372,7 +372,7 @@ async function testResidentShutdownIntegration() {
   const resident = (await residentResponse.json()).data;
   
   // Create a conversation via API
-  const convResponse = await fetch(`http://localhost:${server.port}/api/v1/conversations`, {
+  const convResponse = await houseFetch(`http://localhost:${server.port}/api/v1/conversations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -383,7 +383,7 @@ async function testResidentShutdownIntegration() {
   const conversation = (await convResponse.json()).data;
   
   // Verify resident exists via API
-  const getResponse = await fetch(`http://localhost:${server.port}/api/v1/residents/${resident.id}`);
+  const getResponse = await houseFetch(`http://localhost:${server.port}/api/v1/residents/${resident.id}`);
   const loadedResident = (await getResponse.json()).data;
   equal(loadedResident.id, resident.id, 'Resident loaded correctly');
   
@@ -399,12 +399,12 @@ async function testResidentShutdownIntegration() {
   await server2.start();
   
   // Verify resident still exists (data persisted) via API
-  const getResponse2 = await fetch(`http://localhost:${server2.port}/api/v1/residents/${resident.id}`);
+  const getResponse2 = await houseFetch(`http://localhost:${server2.port}/api/v1/residents/${resident.id}`);
   const resident2 = (await getResponse2.json()).data;
   equal(resident2.id, resident.id, 'Resident persisted after shutdown');
   
   // Verify conversation still exists via API
-  const convResponse2 = await fetch(`http://localhost:${server2.port}/api/v1/conversations/${conversation.id}`);
+  const convResponse2 = await houseFetch(`http://localhost:${server2.port}/api/v1/conversations/${conversation.id}`);
   const conv2 = (await convResponse2.json()).data;
   equal(conv2.id, conversation.id, 'Conversation persisted after shutdown');
   
@@ -428,7 +428,7 @@ async function testShutdownStatePersistence() {
   const resident = await createTestResident(server, 'Persistence Test');
   
   // Create conversation via API
-  const convResponse = await fetch(`http://localhost:${server.port}/api/v1/conversations`, {
+  const convResponse = await houseFetch(`http://localhost:${server.port}/api/v1/conversations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

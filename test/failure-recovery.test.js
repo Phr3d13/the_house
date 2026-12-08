@@ -3,8 +3,7 @@
  * Tests runtime recovery from failures
  */
 
-import { HouseServer } from '../src/server.js';
-import fetch from 'node-fetch';
+import { HouseServer, houseFetch } from './helpers/server.js';
 import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs/promises';
@@ -78,7 +77,7 @@ async function testFailureRecovery() {
     
     // Create a resident
     console.log('\nStep 3: Creating resident...');
-    const residentResponse = await fetch(`${BASE_URL}/api/v1/residents`, {
+    const residentResponse = await houseFetch(`${BASE_URL}/api/v1/residents`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -98,7 +97,7 @@ async function testFailureRecovery() {
     
     // Attach runtime
     console.log('\nStep 4: Attaching runtime to resident...');
-    const attachResponse = await fetch(`${BASE_URL}/api/v1/residents/${testResidentId}/runtime-attach`, {
+    const attachResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${testResidentId}/runtime-attach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -113,7 +112,7 @@ async function testFailureRecovery() {
     
     // Send a message to confirm it's working
     console.log('\nStep 5: Sending initial message...');
-    const messageResponse = await fetch(`${BASE_URL}/api/v1/residents/${testResidentId}/message`, {
+    const messageResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${testResidentId}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -184,7 +183,7 @@ async function testFailureRecovery() {
     
     // Try to send a message to the resident
     console.log('\nStep 9: Testing recovery - sending message after crash...');
-    const recoveryResponse = await fetch(`${BASE_URL}/api/v1/residents/${testResidentId}/message`, {
+    const recoveryResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${testResidentId}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -203,7 +202,7 @@ async function testFailureRecovery() {
     // Detach runtime from recovered session
     console.log('\nStep 9: Cleaning up - detaching runtime...');
     try {
-      const detachResponse = await fetch(`${BASE_URL}/api/v1/residents/${testResidentId}/runtime-detach`, {
+      const detachResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${testResidentId}/runtime-detach`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });
