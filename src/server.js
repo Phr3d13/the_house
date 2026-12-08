@@ -53,6 +53,7 @@ export class HouseServer {
 
     // Runtime integration (Letta)
     this.runtime = options.runtimeAdapter || null;
+    this.runtimeAdapterProvided = Boolean(options.runtimeAdapter);
     this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     
@@ -80,37 +81,59 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
-    this.toolExecutor.setStorage(this.storage);
-    this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
-    console.log(`House Core server initialized with data directory: ${this.dataDir}`);
-    
-    // Set server instance reference for runtime access
-    this.storage.setServerInstance(this);
-    
-    // Initialize runtime integration (only once)
-    if (!this.runtime) {
-      this.runtime = this.runtimeFactory({
-        model: this.runtimeModel,
-        storage: this.storage,
-        dataDir: this.dataDir,
-        toolExecutor: this.toolExecutor,
-      });
+    try {
+      this.toolExecutor.setStorage(this.storage);
+      this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
+      console.log(`House Core server initialized with data directory: ${this.dataDir}`);
+
+      // Set server instance reference for runtime access.
+      this.storage.setServerInstance(this);
+
+      // Initialize the replaceable runtime integration (only once).
+      if (!this.runtime) {
+        this.runtime = this.runtimeFactory({
+          model: this.runtimeModel,
+          storage: this.storage,
+          dataDir: this.dataDir,
+          toolExecutor: this.toolExecutor,
+        });
+      }
+      assertRuntimeAdapter(this.runtime);
+      await this.runtime.initialize();
+      assertRuntimeAdapter(this.runtime, { initialized: true });
+
+      // Pass runtime to API for attach/detach operations.
+      this.api.runtime = this.runtime;
+
+      // Resume residents with existing runtime_info (restart scenario).
+      await this.#resumeResidents();
+
+      // Initialize tool and action registries.
+      await this.toolRegistry.initialize(this.dataDir);
+      await this.scheduleRegistry.initialize(this.dataDir);
+
+      this.isInitialized = true;
+    } catch (error) {
+      // Initialization owns the database lease from storage.initialize().
+      // Release every resource acquired during this attempt before surfacing
+      // the error, so a failed startup cannot strand a live database lease.
+      this.api.runtime = null;
+      this.storage.setServerInstance(null);
+      if (this.runtime && typeof this.runtime.stop === 'function') {
+        try {
+          await this.runtime.stop();
+        } catch (stopError) {
+          console.error('[House server] Runtime cleanup after initialization failure failed:', stopError);
+        }
+      }
+      if (!this.runtimeAdapterProvided) this.runtime = null;
+      try {
+        await this.storage.close();
+      } catch (closeError) {
+        console.error('[House server] Storage cleanup after initialization failure failed:', closeError);
+      }
+      throw error;
     }
-    assertRuntimeAdapter(this.runtime);
-    await this.runtime.initialize();
-    assertRuntimeAdapter(this.runtime, { initialized: true });
-    
-    // Pass runtime to API for attach/detach operations
-    this.api.runtime = this.runtime;
-    
-    // Resume residents with existing runtime_info (restart scenario)
-    await this.#resumeResidents();
-    
-    // Initialize tool and action registries
-    await this.toolRegistry.initialize(this.dataDir);
-    await this.scheduleRegistry.initialize(this.dataDir);
-    
-    this.isInitialized = true;
   }
   
   /**
