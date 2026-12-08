@@ -91,6 +91,7 @@ test('resident capability executions are recorded in House activity history', as
   const dateTool = tools.find(tool => tool.name === 'house_datetime');
   const createGoal = tools.find(tool => tool.name === 'house_create_goal');
   const createTask = tools.find(tool => tool.name === 'house_create_task');
+  const createCheckpoint = tools.find(tool => tool.name === 'house_create_checkpoint');
   const output = JSON.parse(await dateTool.execute('call-1', {}, undefined, undefined, {
     agentId: 'runtime-agent', conversationId: 'runtime-conversation',
   }));
@@ -100,9 +101,15 @@ test('resident capability executions are recorded in House activity history', as
   const task = JSON.parse(await createTask.execute('call-3', { title: 'Resident-authored task', goal_id: goal.data.id }));
   assert.equal(task.success, true);
   assert.equal(task.data.resident_id, 'resident-tool');
+  const checkpoint = JSON.parse(await createCheckpoint.execute('call-4', {
+    intent: 'Continue research', task_id: task.data.id, completed_steps: ['Created task'],
+    next_action: 'Find the first source',
+  }));
+  assert.equal(checkpoint.success, true);
+  assert.equal(checkpoint.data.resident_id, 'resident-tool');
   const events = storage.listAgencyActivity('resident-tool');
-  assert.equal(events.filter(event => event.activity_type === 'tool_invocation').length, 3);
-  assert.equal(events.filter(event => event.activity_type === 'tool_result' && event.status === 'succeeded').length, 3);
+  assert.equal(events.filter(event => event.activity_type === 'tool_invocation').length, 4);
+  assert.equal(events.filter(event => event.activity_type === 'tool_result' && event.status === 'succeeded').length, 4);
 });
 
 test('agency-cycle tools enforce one safe planning mutation and cannot close work', async (t) => {
