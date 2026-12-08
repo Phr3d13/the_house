@@ -422,6 +422,20 @@ export class DatabaseStorage {
   }
 
   /**
+   * Reactivate a previously deactivated resident.
+   * Runtime recovery is lazy and uses the House-owned runtime association
+   * when the resident next starts a turn.
+   */
+  activateResident(id) {
+    const existing = this.getResident(id);
+    if (!existing) return null;
+    return this.updateResident(id, {
+      status: 'active',
+      status_reason: null,
+    });
+  }
+
+  /**
    * Deactivate a resident
    * @param {string} id - Resident ID
    * @param {string} reason - Reason for deactivation
