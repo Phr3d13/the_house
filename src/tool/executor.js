@@ -291,6 +291,32 @@ export class ToolExecutor {
           if (args[key] !== undefined) updates[key] = args[key];
         }
         data = this.storage.updateTask(args.task_id, updates);
+      } else if (capability === 'house_list_checkpoints') {
+        data = this.storage.listWorkCheckpoints(residentId, { status: args.status, limit: 50 });
+      } else if (capability === 'house_create_checkpoint') {
+        if (typeof args.intent !== 'string' || !args.intent.trim()) throw new Error('Checkpoint intent is required');
+        for (const [field, getter, label] of [
+          ['goal_id', id => this.storage.getGoal(id), 'Goal'],
+          ['task_id', id => this.storage.getTask(id), 'Task'],
+          ['conversation_id', id => this.storage.getConversation(id), 'Conversation'],
+        ]) {
+          if (args[field]) {
+            const record = getter(args[field]);
+            if (!record || record.resident_id !== residentId) throw new Error(`${label} not found for this resident`);
+          }
+        }
+        data = this.storage.createWorkCheckpoint({
+          ...args, resident_id: residentId, intent: args.intent.trim(),
+        });
+      } else if (capability === 'house_update_checkpoint') {
+        if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id) throw new Error('Checkpoint ID is required');
+        const existing = this.storage.getWorkCheckpoint(args.checkpoint_id);
+        if (!existing || existing.resident_id !== residentId) throw new Error('Checkpoint not found for this resident');
+        const updates = {};
+        for (const key of ['intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status']) {
+          if (args[key] !== undefined) updates[key] = args[key];
+        }
+        data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
       } else {
         throw new Error(`Unsupported resident capability: ${capability}`);
       }
@@ -338,7 +364,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint']);
     const definitions = [
       ['house_list_goals', 'List this resident\'s House goals.', {
         type: 'object', properties: { status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] } },
@@ -369,6 +395,27 @@ export class ToolExecutor {
           next_action: { type: 'string' }, description: { type: 'string' },
           priority: { type: 'integer', minimum: 1, maximum: 5 },
         }, required: ['task_id'],
+      }],
+      ['house_list_checkpoints', 'List this resident\'s saved work checkpoints.', {
+        type: 'object', properties: { status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] } },
+      }],
+      ['house_create_checkpoint', 'Save a durable checkpoint of this resident\'s work and next action.', {
+        type: 'object', properties: {
+          intent: { type: 'string' }, goal_id: { type: 'string' }, task_id: { type: 'string' },
+          conversation_id: { type: 'string' }, completed_steps: { type: 'array', items: { type: 'string' } },
+          findings: { type: 'array', items: { type: 'string' } },
+          unresolved_questions: { type: 'array', items: { type: 'string' } }, next_action: { type: 'string' },
+        }, required: ['intent'],
+      }],
+      ['house_update_checkpoint', 'Update this resident\'s own saved work checkpoint.', {
+        type: 'object', properties: {
+          checkpoint_id: { type: 'string' }, intent: { type: 'string' },
+          completed_steps: { type: 'array', items: { type: 'string' } },
+          findings: { type: 'array', items: { type: 'string' } },
+          unresolved_questions: { type: 'array', items: { type: 'string' } },
+          next_action: { type: 'string' },
+          status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
+        }, required: ['checkpoint_id'],
       }],
     ];
 
