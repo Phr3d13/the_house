@@ -54,7 +54,6 @@ export class HouseServer {
     // Runtime integration (Letta)
     this.runtimeAdapter = options.runtimeAdapter || null;
     this.runtime = this.runtimeAdapter;
-    this.runtimeAdapterProvided = Boolean(options.runtimeAdapter);
     this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     
