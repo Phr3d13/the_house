@@ -1,44 +1,53 @@
-# House Development Status
+# The House — Development Status
 
-## Current Milestone: Milestone 9 (User Interface) - In Progress
+## Current development target
 
-### Completed Milestones
+**Resident POC continuity and safe autonomy readiness.**
 
-#### Milestone 1: Resident Identity & Persistence ✅
-- Server running on port 8000
-- Residents can be created, listed, and managed
-- Rooms can be created
-- Room member listing works (fixed route ordering bug)
+The active engineering branch is `resident-autonomy-readiness`. Changes on this branch are not merged to `main` and have not been applied to the user's live installation.
 
-#### Milestone 6: Route Ordering Fix ✅ (Emergent Fix)
-- Fixed `GET /api/v1/rooms/{id}/members` endpoint
-- Reordered routes so specific routes before generic ones
+The implementation direction is House-first:
+- House owns resident identity, canonical conversation history, durable turns, goals, tasks, projects, relationships, permissions, activity, and capability policy.
+- Letta is currently the replaceable cognition/runtime adapter behind House runtime adapter contract v1.
+- Ollama is the replaceable inference provider.
+- Desktop, web, mobile, and future AR/VR clients are stateless windows into House-owned APIs.
 
-### Milestone 9: User Interface (You + Residents) - In Progress
+## Current implementation inventory
 
-**Status**: Architecture documented, not yet implemented
+- SQLite persistence with an exclusive database-instance lease.
+- Canonical conversation messages and an idempotent durable turn ledger.
+- Restart recovery of unfinished turns after exclusive database ownership is established.
+- Versioned House runtime adapter contract v1 and runtime injection for isolated tests.
+- Per-instance runtime process identity; process discovery is report-only and never kills ambiguous processes.
+- Startup rollback and shutdown cleanup that continue releasing resources when runtime initialization or shutdown fails.
+- House-owned goals, tasks, projects, relationships, shared conversations, activity, and work checkpoints.
+- Resident-bound House SDK capabilities with ownership checks and bounded input validation.
+- Owner-triggered bounded planning cycle with a one-mutating-attempt budget, timeout, idempotency, per-resident serialization, and matching-turn cancellation.
+- Owner-authenticated HTTP API; resident-specific HTTP authentication is not yet implemented.
+- Arbitrary JavaScript, arbitrary HTTP actions, and scheduled direct runtime messaging remain disabled.
 
-**What's needed**:
-- Human user web interface
-- Resident-facing API
-- Dual-user architecture with shared data layer
+## Test status
 
-**Architecture Documentation**:
-- See `docs/CORE_ARCHITECTURE.md` - Dual-User Architecture section
-- See `docs/IMPLEMENTATION_PLAN.md` - Milestone 9
-- See `PROJECT_STATUS.md` - Current status overview
+The default `npm test` and `npm run test:watch` commands include the isolated test set for database leases, process isolation, runtime adapter contracts/lifecycle/cancellation, conversation turns, agency tools, authorization, and HTTP boundaries.
 
-### Next Steps
+**Tests have not been run as part of this assessment.** Do not report them as passing. GitHub Actions are disabled for billing, and the live local House/Letta installation must not be used as a substitute for isolated tests.
 
-For The House to be ready for both user and Jarvis:
+## Next engineering sequence
 
-1. **Test Memory System** (Milestone 3) - Verify memories work reliably
-2. **Implement User Interface** (Milestone 9) - Both human and resident interaction
-3. **Implement Letta Integration** (Milestone 6) - So Jarvis can actually think and communicate
+1. Run the isolated suite locally and fix failures before treating any gate as verified.
+2. Perform the real local Letta/Ollama smoke test without touching the separate Letta Code app-server.
+3. Expand adapter lifecycle and failure conformance tests.
+4. Implement and test general owner pause/stop and capability revocation.
+5. Design resident-proposed capability review/approval before any executable resident-authored tools.
+6. Reconcile remaining status, API, and architecture documentation.
 
-### Key Files
+## Operational rules
 
-- `docs/CORE_ARCHITECTURE.md` - Main architecture doc
-- `docs/IMPLEMENTATION_PLAN.md` - Milestone-based roadmap
-- `PROJECT_STATUS.md` - Current progress summary
-- `ROOM_MEMBERS_FIX.md` - Recent bug fix documentation
+- Do not change the default model `ollama/qwen3:0.6b`.
+- Do not test against live user data, live Letta Code sessions, or unrelated House processes.
+- Keep House-owned namespaces separate from Letta-specific namespaces.
+- Keep each subsystem behind a stable House-owned contract and preserve incremental replacement/migration paths.
+- No unrestricted shell, filesystem, or network execution.
+- Defer language migration evaluation until after a working POC; Rust is the leading candidate, not an approved rewrite.
+
+See `docs/RESIDENT_AUTONOMY_READINESS.md` for the detailed gates and implementation notes.
