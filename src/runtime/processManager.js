@@ -95,7 +95,7 @@ export async function getHouseIdentity(dataDir = './data') {
  */
 export function getHouseRuntimeId(houseIdentity = null) {
   const identity = houseIdentity || 'unknown';
-  return `house-runtime-${Date.now()}-${identity.substring(0, 8)}`;
+  return `house-runtime-${Date.now()}-${randomUUID()}-${identity.substring(0, 8)}`;
 }
 
 /**
