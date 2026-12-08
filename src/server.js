@@ -31,6 +31,7 @@ export class HouseServer {
    */
   constructor(options = {}) {
     this.port = options.port || 8000;
+    this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.ownerSessions = new Map();
     this.ownerSessionTtlMs = 8 * 60 * 60 * 1000;
@@ -198,7 +199,7 @@ export class HouseServer {
           this.ownerSessions.set(token, Date.now() + this.ownerSessionTtlMs);
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`
+            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted ? '; Secure' : ''}; Max-Age=28800`
           });
           res.end(JSON.stringify({ success: true, data: { authenticated: true } }));
           return;
@@ -282,7 +283,7 @@ export class HouseServer {
       }
     });
 
-    this.server.listen(this.port, () => {
+    this.server.listen(this.port, this.host, () => {
       console.log(`House Core server listening on port ${this.port}`);
       this.isRunning = true;
     });
