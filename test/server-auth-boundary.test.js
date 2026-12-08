@@ -195,3 +195,40 @@ test('resident reactivation is exposed as an explicit authenticated lifecycle ro
   assert.equal(result.data.status, 'active');
   assert.equal(result.data.status_reason, null);
 });
+
+
+test('conversation routes forward the Idempotency-Key header into the durable turn pipeline', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-idempotency-resident',
+    name: 'HTTP Idempotency Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: 'http-idempotency-conversation',
+    resident_id: resident.id,
+  });
+  const endpoint = `${baseUrl}/api/v1/conversations/${conversation.id}/messages`;
+  const headers = {
+    'X-API-Key': TEST_OWNER_API_KEY,
+    'Content-Type': 'application/json',
+    'Idempotency-Key': 'http-turn-retry-001',
+  };
+  const body = JSON.stringify({ role: 'user', content: 'Persist this once.' });
+
+  const firstResponse = await fetch(endpoint, { method: 'POST', headers, body });
+  assert.equal(firstResponse.status, 201);
+  const first = await firstResponse.json();
+  assert.equal(first.success, true);
+  assert.equal(first.data.status, 'failed'); // No runtime is attached in this HTTP-boundary fixture.
+  assert.equal(first.data.turn.idempotency_key, 'http-turn-retry-001');
+
+  const retryResponse = await fetch(endpoint, { method: 'POST', headers, body });
+  assert.equal(retryResponse.status, 201);
+  const retry = await retryResponse.json();
+  assert.equal(retry.success, true);
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.turn.id, first.data.turn.id);
+  assert.equal(server.storage.listConversationMessages(conversation.id).length, 1);
+});
