@@ -46,6 +46,7 @@ Those foundations do not yet establish that a resident can safely operate autono
 - Fixed HTTP routing defects found during the audit: request headers are explicitly passed to route dispatch for idempotency keys; schedule operation suffixes are parsed separately from schedule IDs; crash-recovery clear uses an exact route match rather than a truncating substring.
 - Runtime process discovery and identity checks now use `execFile()` with fixed executable/argument vectors instead of shell-interpolated PID strings or shell-composed `pgrep` commands. Cleanup still requires the House process-identity handshake and matching runtime ownership before termination.
 - Tool/schedule statistics routes are matched before generic ID routes; regression coverage protects their route precedence.
+- Built-in tool resolution now accepts the exact declared IDs (including kebab-case `builtin-system-info`) as well as internal registry keys, so scheduled/tool-bridge calls cannot silently fail due to name normalization.
 - test/action-scheduler-isolation.test.js covers injected-registry use and verifies that custom JavaScript payloads are not evaluated.
 - HouseServer now accepts a House-owned runtimeFactory (or an already constructed runtimeAdapter), while retaining LettaRuntime as the default adapter.
 - Legacy generateMessage() and sendMessage() now delegate to the canonical House conversation pipeline rather than maintaining separate persistence/queue behavior.
