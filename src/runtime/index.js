@@ -22,6 +22,9 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// SDK abort() discards the app-server's { success, aborted } response.
+// Use sendCommand() when available so House distinguishes a completed request
+// from a backend-confirmed cancellation.
 async function abortSessionWithin(session, timeoutMs = 5000) {
   if (typeof session?.sendCommand !== 'function' &&
       typeof session?.abort !== 'function') return false;
