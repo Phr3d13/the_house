@@ -461,49 +461,17 @@ export class ToolExecutor {
    * @returns {Array} Array of tool definitions (without execute function)
    */
   getAvailableTools(residentId = null) {
-    const tools = [];
-
-    // Add builtin tools
-    for (const [name, tool] of Object.entries(builtinTools)) {
-      tools.push({
-        id: `builtin-${name}`,
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters
-      });
-    }
-
-    // Add registered tools
-    if (this.toolRegistry && residentId) {
-      const registeredTools = this.toolRegistry.getAllTools().filter(tool => {
-        if (!tool.enabled) return false;
-        if (tool.allowedResidentIds === null) return true;
-        return tool.allowedResidentIds.includes(residentId);
-      });
-
-      for (const tool of registeredTools) {
-        tools.push({
-          id: tool.id,
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters || { type: 'object', properties: {} }
-        });
-      }
-    } else if (this.toolRegistry) {
-      const registeredTools = this.toolRegistry.getAllTools().filter(t => t.enabled);
-      for (const tool of registeredTools) {
-        tools.push({
-          id: tool.id,
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters || { type: 'object', properties: {} }
-        });
-      }
-    }
-
-    return tools;
-  }
-}
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools).map(([name, tool]) => ({
+      id: `builtin-${name}`,
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    }));
+  }}
 
 // Export singleton instances
 export const toolExecutor = new ToolExecutor();
