@@ -198,6 +198,51 @@ test('resident turn captures active run IDs from loop status before stream failu
   );
 });
 
+
+test('resident turn verifies the app-server abort response before treating cancellation as confirmed', async () => {
+  let abortCommand;
+  const runtime = createRuntimeWithSession(() => ({
+    agentId: 'agent-local-1',
+    conversationId: 'conversation-local-1',
+    async send() {},
+    async sendCommand(command, options) {
+      abortCommand = { command, options };
+      return {
+        type: 'abort_message_response',
+        success: true,
+        aborted: true,
+      };
+    },
+    async *stream() {
+      yield {
+        type: 'loop_status',
+        status: 'RUNNING',
+        activeRunIds: ['local-run-verified'],
+      };
+      throw new Error('stream transport dropped');
+    },
+    close() {},
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Continue after a run starts'),
+    /stream transport dropped/,
+  );
+  assert.deepEqual(abortCommand, {
+    command: {
+      type: 'abort_message',
+      runtime: {
+        agent_id: 'agent-local-1',
+        conversation_id: 'conversation-local-1',
+      },
+    },
+    options: {
+      responseType: 'abort_message_response',
+      timeoutMs: 5000,
+    },
+  });
+});
+
 test('resident turn does not abort an unrelated run reported by a busy-conflict error', async () => {
   let abortCalls = 0;
   const runtime = createRuntimeWithSession(() => ({
