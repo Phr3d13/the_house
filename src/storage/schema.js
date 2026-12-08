@@ -232,8 +232,31 @@ export const DATABASE_MIGRATIONS = [
         FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL
       );
       CREATE INDEX IF NOT EXISTS idx_house_activity_resident_created ON house_agency_activity(resident_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS house_work_checkpoints (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        conversation_id TEXT,
+        intent TEXT NOT NULL,
+        completed_steps TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(completed_steps)),
+        findings TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(findings)),
+        unresolved_questions TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(unresolved_questions)),
+        next_action TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','interrupted','completed','abandoned')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_checkpoints_resident_status ON house_work_checkpoints(resident_id, status);
+
     `,
     down: `
+      DROP TABLE IF EXISTS house_work_checkpoints;
       DROP TABLE IF EXISTS house_agency_activity;
       DROP TABLE IF EXISTS house_project_members;
       DROP TABLE IF EXISTS house_projects;
