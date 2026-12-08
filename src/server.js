@@ -648,6 +648,13 @@ export class HouseServer {
         if (match && method === 'PATCH' && body?.status === 'archived') {
           return { statusCode: 200, body: this.api.archiveSharedConversation(match[1], match[2]) };
         }
+        match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)\/members\/([^/]+)$/);
+        if (match && method === 'DELETE') {
+          return {
+            statusCode: 200,
+            body: this.api.removeSharedConversationMember(match[1], match[2], match[3]),
+          };
+        }
         match = path.match(/^residents\/([^/]+)\/shared-conversations\/([^/]+)\/messages$/);
         if (match) {
           if (method === 'GET') {
