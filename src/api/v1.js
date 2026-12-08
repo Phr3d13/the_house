@@ -1634,16 +1634,19 @@ export class HouseAPI {
         { timeout }
       );
 
-      // Store the assistant's response
+      // Runtime.generateResponse returns one normalized assistant message,
+      // not an array. Accept an array as a compatibility shape for older
+      // adapters, but persist the current object contract directly.
+      const assistantResponse = Array.isArray(responses) ? responses[0] : responses;
       let assistantMessage = null;
-      if (responses && responses.length > 0 && responses[0].content) {
+      if (assistantResponse && typeof assistantResponse.content === 'string' && assistantResponse.content.trim()) {
         assistantMessage = this.storage.createConversationMessage({
           conversation_id: conversation.id,
           role: 'assistant',
-          content: responses[0].content,
+          content: assistantResponse.content,
           metadata: {
             source: 'runtime',
-            agent_id: responses[0].agentId,
+            agent_id: assistantResponse.agentId,
             timestamp: new Date().toISOString(),
           },
         });
