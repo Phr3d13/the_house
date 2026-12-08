@@ -44,10 +44,16 @@ export class HouseServer {
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     
     // Tool and action system integration
-    this.toolRegistry = toolRegistry;
-    this.toolExecutor = toolExecutor;
-    this.scheduleRegistry = scheduleRegistry;
-    this.actionScheduler = actionScheduler;
+    // Every HouseServer owns its registries and executors. Module singletons
+    // allowed separate server instances (and isolated tests) to share mutable
+    // state and even overwrite each other's storage references.
+    this.toolRegistry = new ToolRegistry();
+    this.toolExecutor = new ToolExecutor({ toolRegistry: this.toolRegistry });
+    this.scheduleRegistry = new ScheduleRegistry();
+    this.actionScheduler = new ActionScheduler({
+      toolExecutor: this.toolExecutor,
+      scheduleRegistry: this.scheduleRegistry,
+    });
     
     // Resident manager for managing resident identity, state, and message processing
     this.residentManager = new ResidentManager();
