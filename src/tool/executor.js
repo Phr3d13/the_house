@@ -242,30 +242,146 @@ export class ToolExecutor {
    * @param {string} residentId - House-owned resident ID bound to this tool set
    * @returns {Array<Object>} Letta Agent SDK client tools
    */
+  async executeResidentCapability(residentId, capability, args = {}) {
+    if (!this.storage?.getResident(residentId)) throw new Error('Resident not found');
+    const recordActivity = (activityType, status, summary, details = {}) => {
+      this.storage.addAgencyActivity({
+        resident_id: residentId,
+        activity_type: activityType,
+        status,
+        summary,
+        details: { capability, ...details },
+      });
+    };
+
+    recordActivity('tool_invocation', 'started', `Resident invoked ${capability}`);
+    try {
+      let data;
+      if (capability === 'house_list_goals') {
+        data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
+      } else if (capability === 'house_create_goal') {
+        if (typeof args.title !== 'string' || !args.title.trim()) throw new Error('Goal title is required');
+        data = this.storage.createGoal({
+          resident_id: residentId, title: args.title.trim(),
+          description: args.description || '', rationale: args.rationale || null,
+          priority: args.priority ?? 3,
+        });
+      } else if (capability === 'house_list_tasks') {
+        data = this.storage.listTasks(residentId, {
+          status: args.status, goal_id: args.goal_id, limit: 50,
+        });
+      } else if (capability === 'house_create_task') {
+        if (typeof args.title !== 'string' || !args.title.trim()) throw new Error('Task title is required');
+        if (args.goal_id) {
+          const goal = this.storage.getGoal(args.goal_id);
+          if (!goal || goal.resident_id !== residentId) throw new Error('Goal not found for this resident');
+        }
+        data = this.storage.createTask({
+          resident_id: residentId, goal_id: args.goal_id || null,
+          title: args.title.trim(), description: args.description || '',
+          priority: args.priority ?? 3, next_action: args.next_action || null,
+          provenance: { created_by: 'resident-capability' },
+        });
+      } else if (capability === 'house_update_task') {
+        if (typeof args.task_id !== 'string' || !args.task_id) throw new Error('Task ID is required');
+        const existing = this.storage.getTask(args.task_id);
+        if (!existing || existing.resident_id !== residentId) throw new Error('Task not found for this resident');
+        const updates = {};
+        for (const key of ['status', 'next_action', 'priority', 'description']) {
+          if (args[key] !== undefined) updates[key] = args[key];
+        }
+        data = this.storage.updateTask(args.task_id, updates);
+      } else {
+        throw new Error(`Unsupported resident capability: ${capability}`);
+      }
+
+      recordActivity('tool_result', 'succeeded', `Resident capability ${capability} completed`);
+      return { success: true, data };
+    } catch (error) {
+      recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
+      return { success: false, error: error.message };
+    }
+  }
+
+  /**
+   * Build House-owned capabilities for one resident's Letta SDK session.
+   * Tool closures are bound to a House resident ID, never a Letta agent ID.
+   */
   getSDKTools(residentId) {
     if (!residentId) throw new Error('A House resident ID is required');
 
-    const safeBuiltins = ['datetime', 'systemInfo'];
-    return safeBuiltins.map((key) => {
-      const definition = builtinTools[key];
-      const name = key === 'systemInfo' ? 'house_system_info' : 'house_datetime';
-      return {
-        name,
-        label: definition.name,
-        description: definition.description,
-        parameters: definition.parameters,
-        execute: async (toolCallId, args = {}, signal, onUpdate, context = {}) => {
+    const tools = [
+      {
+        name: 'house_datetime',
+        label: 'House date and time',
+        description: builtinTools.datetime.description,
+        parameters: builtinTools.datetime.parameters,
+        execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
-          const result = await this.executeTool(`builtin-${key}`, args, residentId);
-          return JSON.stringify({
-            success: result.success,
-            data: result.data,
-            error: result.error,
-            executedAt: result.executedAt,
-          });
+          const result = await this.executeTool('builtin-datetime', args, residentId);
+          return JSON.stringify(result);
         },
-      };
-    });
+      },
+      {
+        name: 'house_system_info',
+        label: 'House system information',
+        description: builtinTools.systemInfo.description,
+        parameters: builtinTools.systemInfo.parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          const result = await this.executeTool('builtin-systemInfo', args, residentId);
+          return JSON.stringify(result);
+        },
+      },
+    ];
+
+    const definitions = [
+      ['house_list_goals', 'List this resident\'s House goals.', {
+        type: 'object', properties: { status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] } },
+      }],
+      ['house_create_goal', 'Create a goal owned by this resident.', {
+        type: 'object', properties: {
+          title: { type: 'string' }, description: { type: 'string' },
+          rationale: { type: 'string' }, priority: { type: 'integer', minimum: 1, maximum: 5 },
+        }, required: ['title'],
+      }],
+      ['house_list_tasks', 'List this resident\'s House tasks.', {
+        type: 'object', properties: {
+          status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'completed', 'cancelled'] },
+          goal_id: { type: 'string' },
+        },
+      }],
+      ['house_create_task', 'Create a task owned by this resident, optionally linked to one of its own goals.', {
+        type: 'object', properties: {
+          title: { type: 'string' }, description: { type: 'string' },
+          goal_id: { type: 'string' }, next_action: { type: 'string' },
+          priority: { type: 'integer', minimum: 1, maximum: 5 },
+        }, required: ['title'],
+      }],
+      ['house_update_task', 'Update a task owned by this resident. This cannot edit another resident\'s tasks.', {
+        type: 'object', properties: {
+          task_id: { type: 'string' },
+          status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'completed', 'cancelled'] },
+          next_action: { type: 'string' }, description: { type: 'string' },
+          priority: { type: 'integer', minimum: 1, maximum: 5 },
+        }, required: ['task_id'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          const result = await this.executeResidentCapability(residentId, name, args);
+          return JSON.stringify(result);
+        },
+      });
+    }
+    return tools;
   }
 
   /**
