@@ -23,11 +23,25 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function abortSessionWithin(session, timeoutMs = 5000) {
-  if (typeof session?.abort !== 'function') return false;
+  if (typeof session?.sendCommand !== 'function' &&
+      typeof session?.abort !== 'function') return false;
   let timer;
   try {
-    await Promise.race([
-      Promise.resolve().then(() => session.abort()),
+    const abortRequest = typeof session.sendCommand === 'function' &&
+      typeof session.conversationId === 'string'
+      ? session.sendCommand({
+          type: 'abort_message',
+          runtime: {
+            agent_id: session.agentId ?? null,
+            conversation_id: session.conversationId,
+          },
+        }, {
+          responseType: 'abort_message_response',
+          timeoutMs,
+        }).then(response => response?.success === true && response?.aborted === true)
+      : Promise.resolve().then(() => session.abort()).then(() => true);
+    return await Promise.race([
+      abortRequest,
       new Promise((_, reject) => {
         timer = setTimeout(
           () => reject(new Error(`SDK abort did not settle within ${timeoutMs}ms`)),
@@ -35,7 +49,6 @@ async function abortSessionWithin(session, timeoutMs = 5000) {
         );
       }),
     ]);
-    return true;
   } catch (error) {
     return false;
   } finally {
@@ -474,7 +487,7 @@ export class LettaRuntime {
           runtimeRunIds.size > 0 && !isBusyConflict && !this.shutdownInProgress) {
         const aborted = await abortSessionWithin(session, 5000);
         console.warn(
-          `[House runtime] Turn ${turnId} failed before terminal completion; observed run(s) ${[...runtimeRunIds].join(', ')}; abort confirmed=${aborted}`
+          `[House runtime] Turn ${turnId} failed before terminal completion; observed run(s) ${[...runtimeRunIds].join(', ')}; backend cancellation confirmed=${aborted}`
         );
       }
       console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}; observed runs: ${[...runtimeRunIds].join(', ') || 'none'}):`, error);
@@ -519,7 +532,7 @@ export class LettaRuntime {
     const aborted = await abortSessionWithin(session, 5000);
     if (!aborted) {
       if (this.cancelledTurns.get(residentId) === requestId) this.cancelledTurns.delete(residentId);
-      return { cancelled: false, reason: 'Runtime session abort did not settle within 5000ms' };
+      return { cancelled: false, reason: 'Runtime did not confirm backend cancellation within 5000ms' };
     }
     if (this.activeTurnRequestIds.get(residentId) !== requestId) {
       return { cancelled: false, reason: 'Turn finished before cancellation could be confirmed' };
