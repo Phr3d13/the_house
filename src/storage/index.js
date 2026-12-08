@@ -203,6 +203,13 @@ export class DatabaseStorage {
         console.warn(`Found ${staleResidents.length} resident(s) with stale heartbeats - marking for crash recovery`);
         for (const resident of staleResidents) this.setCrashRecovery(resident.id, true);
       }
+
+      // The exclusive database lease is already held. Pending/running turns
+      // therefore belong to a prior owner, not another live House process.
+      const interruptedTurns = this.recoverInterruptedConversationTurns();
+      if (interruptedTurns > 0) {
+        console.warn(`Marked ${interruptedTurns} unfinished conversation turn(s) as interrupted after restart`);
+      }
       this.initialized = true;
     } catch (error) {
       try { await this.releaseInstanceLease(); } catch {}
