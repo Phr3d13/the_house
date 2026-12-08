@@ -1141,7 +1141,7 @@ export class HouseAPI {
    * @param {Object} body - Message data
    * @returns {Object} Created message
    */
-  async addConversationMessage(conversation_id, body = {}) {
+  async addConversationMessage(conversation_id, body = {}, options = {}) {
     const { role, content, metadata } = body;
     const timestamp = new Date().toISOString();
 
@@ -1207,7 +1207,7 @@ export class HouseAPI {
     }
 
     const residentId = conversation.resident_id;
-    const idempotencyKey = body.idempotency_key || body.id || createId();
+    const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
       return ApiResponseSchema.parse({
         success: false,
@@ -1354,7 +1354,7 @@ export class HouseAPI {
    * conversation, then uses the exact same canonical message pipeline as the
    * conversation endpoint. No separate in-memory queue or transcript exists.
    */
-  async sendResidentMessage(residentId, body = {}) {
+  async sendResidentMessage(residentId, body = {}, options = {}) {
     const resident = this.storage.getResident(residentId);
     if (!resident) {
       return ApiResponseSchema.parse({
@@ -1396,7 +1396,9 @@ export class HouseAPI {
       role: 'user',
       content: body.message,
       metadata: { source: 'resident_message_api' },
-    });
+      id: body.id,
+      idempotency_key: body.idempotency_key,
+    }, options);
   }
 
   /**
@@ -1889,7 +1891,7 @@ export class HouseAPI {
       metadata: { source: 'legacy_generate_endpoint' },
       id: body.id,
       idempotency_key: body.idempotency_key,
-    });
+    }, options);
     if (!result.success || !result.data) return result;
 
     // Preserve the legacy response envelope while sourcing all persistence
