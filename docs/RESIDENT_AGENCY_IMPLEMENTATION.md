@@ -76,6 +76,19 @@ All records must have House-owned IDs, timestamps, ownership checks, and audit m
 7. The UI exposes meaningful status and owner controls for agency, approvals, and activity.
 8. The user has run the final local Ollama/Letta smoke test. Remote code review alone cannot establish live local runtime success.
 
+
+
+### 5a. Relationship and shared-conversation foundation
+
+- Added House-owned relationship records and resident-scoped relationship listing.
+- Added shared-conversation creation, membership listing, message posting, and paginated history APIs.
+- Shared conversation membership is explicit. The creator is always included as owner; additional members must be existing House residents.
+- Reads and writes are checked against the shared-conversation membership table. Non-members receive no conversation metadata or message history and cannot post.
+- Shared messages are stored separately from private resident conversations and private memories. Message activity is audited without copying message content into the audit record.
+- Added isolated tests for relationship visibility, shared message exchange, unknown-member rejection, non-member denial, and private-memory separation.
+
+**Important security boundary:** these checks enforce House domain membership, but the current HTTP server does not yet authenticate callers. The resident ID in a route identifies the requested House actor; it is not proof of identity. Do not expose these endpoints to untrusted networks or treat them as authenticated resident identity until a House-owned authentication/authorization layer binds requests to verified principals. This is an explicit remaining security requirement, not a solved problem.
+
 ## Delivery approach
 Implement in small, reviewable changes on the resident-agency-foundation branch. Do not merge incomplete work to main. Report each gate as implemented, tested, or awaiting local verification; never conflate those states.
 ## Implementation progress
