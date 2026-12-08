@@ -502,9 +502,9 @@ export class LettaRuntime {
     // abort any remaining SDK sessions before closing the shared client.
     await new Promise(resolve => setTimeout(resolve, 500));
     const activeTurns = Array.from(this.activeTurnSessions.values());
-    await Promise.allSettled(activeTurns.map(session =>
-      typeof session.abort === 'function' ? session.abort() : Promise.resolve()
-    ));
+    await Promise.allSettled(activeTurns.map(async session => {
+      if (typeof session.abort === 'function') await session.abort();
+    }));
     this.activeTurnSessions.clear();
 
     // Clear active mappings (they'll be restored from House-owned runtime_info).
