@@ -110,3 +110,8 @@ Deactivation is a House-owned lifecycle transition, not deletion of resident ide
 Permanent deletion first marks the resident inactive, asks the runtime adapter to stop active work and detach the session, and only then removes the House record. Runtime cleanup must never be treated as deleting the external Letta agent unless a separately reviewed deletion operation explicitly does so.
 
 When an active resident needs a runtime session and no in-memory mapping exists, House first attempts to resume the agent recorded in House-owned `runtime_info`. It creates a new runtime agent only when no prior House-owned agent association exists. Provisioning is serialized per resident to prevent concurrent requests from creating duplicate runtime agents, and canonical status is re-checked after asynchronous startup to close deactivation races.
+
+
+## Shared conversation membership revocation
+
+The House conversation creator may revoke an invited member while the conversation remains active. Revocation removes only that resident's membership row: it immediately removes access to conversation metadata and history through membership-checked House APIs and prevents further posts. Existing messages remain in the shared transcript as historical contributions, attributed to their original sender. The creator cannot remove themselves; they may archive the conversation instead. Non-creators cannot revoke membership. The revocation is recorded in the creator's House agency activity audit.
