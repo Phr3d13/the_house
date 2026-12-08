@@ -575,7 +575,6 @@ export class HouseAPI {
 
     this.agencyCyclesInFlight.add(residentId);
     try {
-      await this.#ensureResidentRuntime(resident, this.runtime);
       const conversations = this.storage.listConversations(residentId);
       const conversation = conversations[0] || this.storage.createConversation({
         resident_id: residentId,
