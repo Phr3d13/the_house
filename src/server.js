@@ -189,10 +189,13 @@ export class HouseServer {
         const requestPath = new URL(req.url, 'http://localhost').pathname;
         const isAuthRoute = requestPath === '/api/auth/login' || requestPath === '/api/auth/logout' || requestPath === '/api/auth/session';
 
-        // Parse request body before auth only for the small, explicit login endpoint.
+        // Login needs its credential body before authentication. Read it once;
+        // all other request bodies are read after the authentication boundary.
         let body = null;
-        if ((req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') && isAuthRoute) {
-          body = await this.#readRequestBody(req);
+        let bodyRead = false;
+        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          body = await this.readRequestBody(req);
+          bodyRead = true;
         }
 
         if (requestPath === '/api/auth/login' && req.method === 'POST') {
@@ -305,10 +308,10 @@ export class HouseServer {
         const { pathname, query } = parseRequestTarget(req.url);
         const method = req.method;
 
-        // Read request body for POST/PATCH
-        let body = null;
-        if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
-          body = await this.#readRequestBody(req);
+        // Read each request stream at most once.
+        if (!bodyRead && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
+          body = await this.readRequestBody(req);
+          bodyRead = true;
         }
 
         // Route request
@@ -486,7 +489,7 @@ export class HouseServer {
   /**
    * Read request body
    */
-  async #readRequestBody(req) {
+  async readRequestBody(req) {
     const maxBodyBytes = 1024 * 1024;
     return new Promise((resolve, reject) => {
       let body = '';
