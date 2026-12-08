@@ -772,7 +772,7 @@ export class HouseServer {
           return { statusCode: 200, body: await this.api.updateResident(id, body) };
         }
         if (method === 'DELETE') {
-          return { statusCode: 200, body: this.api.deleteResident(id) };
+          return { statusCode: 200, body: await this.api.deleteResident(id) };
         }
       }
 
