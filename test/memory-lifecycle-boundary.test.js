@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+
+test('memory writes validate House memory schema and resident ownership', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-boundary-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const residentA = storage.createResident({ id: 'resident-a', name: 'A', system_prompt: 'A', state: {} });
+  storage.createResident({ id: 'resident-b', name: 'B', system_prompt: 'B', state: {} });
+  const api = new HouseAPI(storage);
+
+  assert.equal((await api.createMemory({ resident_id: residentA.id, type: 'secret', content: 'nope' })).success, false);
+  assert.equal((await api.createMemory({ resident_id: residentA.id, type: 'fact', content: 'fact', metadata: '{bad json' })).success, false);
+  assert.equal((await api.createMemory({ resident_id: 'missing', type: 'fact', content: 'fact' })).success, false);
+
+  const created = await api.createMemory({ resident_id: residentA.id, type: 'fact', content: 'A private fact', metadata: { source: 'test' } });
+  assert.equal(created.success, true);
+  const memoryId = created.data.id;
+  assert.equal(storage.getMemoryForResident(memoryId, residentA.id).content, 'A private fact');
+  assert.equal(storage.getMemoryForResident(memoryId, 'resident-b'), null);
+  assert.equal(api.getMemory(memoryId, 'resident-b').success, false);
+  assert.equal(api.deleteMemory(memoryId, 'resident-b').success, false);
+  assert.equal(storage.getMemory(memoryId).content, 'A private fact');
+  assert.equal(api.deleteMemory(memoryId, residentA.id).success, true);
+  assert.equal(storage.getMemory(memoryId), null);
+});
+
+test('initial resident provisioning is joined by deletion and late runtime is cleaned up', async () => {
+  let resolveProvision;
+  const provisioned = new Promise(resolve => { resolveProvision = resolve; });
+  const residents = new Map();
+  const deletedRuntimeResidents = [];
+  const storage = {
+    createResident(input) {
+      const resident = { ...input, status: 'active', runtime_info: null };
+      residents.set(resident.id, resident);
+      return resident;
+    },
+    getResident(id) { return residents.get(id) || null; },
+    updateResident(id, updates) {
+      const resident = residents.get(id);
+      if (!resident) return null;
+      Object.assign(resident, updates);
+      return resident;
+    },
+    deactivateResident(id, reason) {
+      const resident = residents.get(id);
+      if (!resident) return null;
+      resident.status = 'deactivated';
+      resident.status_reason = reason;
+      return resident;
+    },
+    deleteResident(id) { return residents.delete(id); },
+  };
+  const runtime = {
+    runtimeId: 'mock-runtime',
+    async createResident() { return provisioned; },
+    async deleteResident(id) { deletedRuntimeResidents.push(id); },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const creating = api.createResident({ name: 'Race Resident', system_prompt: 'Test resident' });
+
+  while (api.runtimeProvisioning.size === 0) await new Promise(resolve => setImmediate(resolve));
+  const residentId = [...residents.keys()][0];
+  const deleting = api.deleteResident(residentId);
+  assert.equal(storage.getResident(residentId).status, 'deactivated');
+
+  resolveProvision({ agentId: 'late-agent', conversationId: 'late-conversation', runtimeId: 'mock-runtime' });
+  const [createdResult, deletedResult] = await Promise.all([creating, deleting]);
+
+  assert.equal(createdResult.success, true);
+  assert.equal(deletedResult.success, true);
+  assert.equal(residents.has(residentId), false);
+  assert.deepEqual(deletedRuntimeResidents, [residentId]);
+  assert.equal(api.runtimeProvisioning.has(residentId), false);
+});
