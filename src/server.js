@@ -468,6 +468,25 @@ export class HouseServer {
         }
       }
 
+      // Durable resident work checkpoints
+      {
+        let match = path.match(/^residents\/([^/]+)\/checkpoints$/);
+        if (match) {
+          const [, residentId] = match;
+          const queryOptions = {
+            status: query.status,
+            limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 500),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          };
+          if (method === 'GET') return { statusCode: 200, body: this.api.listWorkCheckpoints(residentId, queryOptions) };
+          if (method === 'POST') return { statusCode: 201, body: this.api.createWorkCheckpoint(residentId, body) };
+        }
+        match = path.match(/^residents\/([^/]+)\/checkpoints\/([^/]+)$/);
+        if (match && method === 'PATCH') {
+          return { statusCode: 200, body: this.api.updateWorkCheckpoint(match[1], match[2], body) };
+        }
+      }
+
       // Room Member operations (must come before generic rooms/ route)
       if (path.startsWith('residents/') && path.endsWith('/join-room') && method === 'POST') {
         const id = path.substring(10, path.length - 10); // Extract ID, excluding '/join-room'
