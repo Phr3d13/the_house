@@ -262,6 +262,8 @@ export class LettaRuntime {
     await previous;
 
     let session;
+    let timeoutHandle = null;
+    let timedOut = false;
     try {
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
@@ -276,6 +278,20 @@ export class LettaRuntime {
       }) || [];
       session = this.client.resumeSession(conversationId, { tools });
       console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
+
+      // A caller may impose a bounded turn duration (agency cycles do). Abort
+      // the SDK session on expiry so the per-resident queue is not held forever.
+      const timeoutMs = Number.isFinite(options.timeout)
+        ? Math.min(Math.max(Math.floor(options.timeout), 1000), 300000)
+        : 0;
+      if (timeoutMs > 0) {
+        timeoutHandle = setTimeout(() => {
+          timedOut = true;
+          void session.abort().catch(error => {
+            console.warn('[House runtime] Session timeout abort warning:', error.message);
+          });
+        }, timeoutMs);
+      }
 
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
@@ -304,6 +320,7 @@ export class LettaRuntime {
         }
       }
 
+      if (timedOut) throw new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
       if (streamError) throw streamError;
       if (terminalResult && terminalResult.success === false) {
         const detail = terminalResult.errorDetail || terminalResult.error ||
@@ -334,6 +351,7 @@ export class LettaRuntime {
       console.error(`[House runtime] Turn failed for resident ${residentId}:`, error);
       throw error;
     } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
       // Each turn owns a short-lived SDK session. The shared client/app-server
       // remains alive; only this session transport is released.
       try {
