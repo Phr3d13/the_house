@@ -93,4 +93,11 @@ The current owner-session implementation additionally:
 - Limits JSON request bodies to 1 MiB and returns HTTP 400 for malformed JSON or 413 for oversized bodies.
 - Keeps the server loopback-bound unless `HOUSE_HOST` is explicitly changed.
 
-The origin check is defense in depth alongside SameSite cookies, not a substitute for route-level authorization. The current external HTTP principal remains owner-only. Resident actor contexts are still an internal orchestration concern and must be introduced only alongside explicit resident authentication/consent rules.
+The origin check now covers browser login, logout, and cookie-authenticated state-changing API requests. Origin-less non-browser clients remain supported. This is defense in depth alongside SameSite cookies, not a substitute for route-level authorization. The current external HTTP principal remains owner-only; the centralized policy is currently used to establish the owner boundary, not yet to authorize resident-specific HTTP actions. Resident actor contexts remain an internal orchestration concern and must be introduced only alongside explicit resident authentication/consent rules.
+
+
+## Verification status
+
+- GitHub Actions is unavailable because the repository owner's GitHub account is blocked from using Actions by a billing restriction. Do not interpret missing workflow results as either a pass or a code failure.
+- Tests have been added for the security policy, owner credential/session primitives, origin validation, resident capability scoping, and runtime turn behavior. They have not been executed in this development environment.
+- Static review is not a substitute for running the suite. The owner must run the isolated local test suite before this security milestone is considered verified.
