@@ -45,6 +45,15 @@ test('House goals, tasks, projects and activity persist with resident ownership'
     title: 'Cross resident reference', goal_id: goal.id,
   }).success, false);
 
+  const checkpointResponse = api.createWorkCheckpoint('resident-a', {
+    goal_id: goal.id, task_id: taskResponse.data.id,
+    intent: 'Research the goal', completed_steps: ['Defined the first question'],
+    findings: ['A first finding'], unresolved_questions: ['Which source is authoritative?'],
+    next_action: 'Compare sources',
+  });
+  assert.equal(checkpointResponse.success, true);
+  assert.equal(api.updateWorkCheckpoint('resident-b', checkpointResponse.data.id, { status: 'completed' }).success, false);
+
   const project = api.createProject('resident-a', { title: 'Personal workspace' }).data;
   assert.equal(project.owner_resident_id, 'resident-a');
   assert.deepEqual(project.members.map((member) => member.resident_id), ['resident-a']);
@@ -61,6 +70,9 @@ test('House goals, tasks, projects and activity persist with resident ownership'
   assert.equal(reopened.getGoal(goal.id).title, 'Build a useful skill');
   assert.equal(reopened.getTask(taskResponse.data.id).status, 'in_progress');
   assert.equal(reopened.getProject(project.id).title, 'Personal workspace');
+  const restoredCheckpoint = reopened.getWorkCheckpoint(checkpointResponse.data.id);
+  assert.deepEqual(restoredCheckpoint.completed_steps, ['Defined the first question']);
+  assert.equal(restoredCheckpoint.next_action, 'Compare sources');
   await reopened.close();
 });
 
