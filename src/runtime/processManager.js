@@ -300,18 +300,19 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
     return { owned: false, reason: 'PID reuse detected - process start time mismatch' };
   }
 
-  // A runtime ID match is useful for diagnostics, but it is not proof that
-  // the owning runtime is gone. Callers must not infer orphan status from it.
-  if (currentRuntimeId === null) {
-    return { owned: false, reason: 'Cannot verify orphan status without current runtime ID (call with currentRuntimeId to enable cleanup)' };
-  }
-  
-  if (identityData.runtimeId !== currentRuntimeId) {
-    return { owned: false, reason: `Runtime ID differs from current session (PID ${pid} is from another House session)` };
-  }
-  
-  // Verified identity only; cleanupOrphanedProcesses remains report-only.
-  return { owned: true, reason: 'Verified (cleanup mode)', data: identityData };
+  // Runtime ID is diagnostic only. Neither a match nor a mismatch proves
+  // that the process is orphaned, so this helper reports House ownership but
+  // never grants permission to terminate the process.
+  const runtimeRelation = currentRuntimeId === null
+    ? 'runtime session not compared'
+    : identityData.runtimeId === currentRuntimeId
+      ? 'runtime session matches'
+      : 'runtime session differs';
+  return {
+    owned: true,
+    reason: `Verified House identity; ${runtimeRelation}; report-only`,
+    data: identityData,
+  };
 }
 
 /**
@@ -650,18 +651,16 @@ export async function stopLettaAppServer(processInfo) {
 }
 
 /**
- * Detect and clean up orphaned House-owned Letta app-servers
- * 
- * Strategy:
- * 1. Get the stable House identity
- * 2. Find all Letta processes that have a House runtime ID file
- * 3. For each such process:
- *    - If runtime ID differs from current runtime ID: skip (another parallel House instance)
- *    - If runtime ID matches current runtime ID: terminate (our orphan from previous session)
- *    - If we can't verify: skip (safety constraint)
- * 
- * @param {string} currentRuntimeId - Current House session runtime ID (optional)
- * @returns {Promise<Object>} - Results of cleanup operation
+ * Discover House-owned Letta processes for diagnostics only.
+ *
+ * A process identity file cannot prove that its owning runtime is dead. This
+ * function therefore never sends signals; each runtime must stop only the
+ * ChildProcess handle it created and still owns.
+ *
+ * @param {string|null} currentRuntimeId - Optional runtime ID for diagnostics
+ * @param {string} caller - Diagnostic caller label
+ * @param {string} dataDir - Explicit House data directory to inspect
+ * @returns {Promise<Object>} Report of detected, skipped, and unverifiable PIDs
  */
 export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown', dataDir) {
   // Create a unique ID for this call to distinguish in logs
@@ -704,9 +703,8 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
 
       results.detected++;
 
-      // Use a more permissive verification for cleanupOrphanedProcesses
-      // House owns ALL Letta processes it has ever spawned, not just current session
-      // But DO NOT terminate processes with different runtime IDs (they're from another parallel House instance)
+      // Verify House ownership for diagnostics only. Runtime ID differences
+      // are not evidence that another runtime is dead.
       const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId, dataDir);
       
       console.log(`[${callId}] Verification for PID ${pid}: owned=${verification.owned}, reason=${verification.reason}`);
@@ -726,7 +724,7 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
       // HouseServer/runtime may be live under the same House data directory.
       // Only the runtime instance holding the ChildProcess handle may stop it.
       console.warn(
-        `Verified House-owned Letta process ${pid} belongs to another runtime session; reporting only, not terminating it`
+        `Verified House-owned Letta process ${pid}; reporting only, not terminating it`
       );
       results.skipped++;
 
