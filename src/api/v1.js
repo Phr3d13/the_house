@@ -544,10 +544,10 @@ export class HouseAPI {
       'The House owner has explicitly started one bounded planning cycle.',
       'Review your own House goals and tasks using the House tools available to you.',
       'Decide whether one useful, concrete next planning step is warranted.',
-      'You may create one goal or task, or update one task. You may also choose to wait.',
+      'You may create one goal, task, or checkpoint, or update one task or checkpoint. You may also choose to wait.',
       'Do not use shell, filesystem, network, or external services.',
       'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
-      'Do not mark tasks completed or cancelled. Do not change another resident\'s records.',
+      'Do not mark tasks completed or cancelled, or close or abandon checkpoints. Do not change another resident\'s records.',
       'You have a maximum of one mutating tool-call attempt in this cycle; even a failed attempt consumes that budget.',
       'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
     ].join(' ');
