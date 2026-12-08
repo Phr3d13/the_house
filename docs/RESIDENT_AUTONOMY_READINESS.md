@@ -204,3 +204,12 @@ Boundaries:
 - These controls govern the resident SDK capabilities listed above. They do not yet implement general resident pause/stop, arbitrary custom-tool approval, or per-resource capability scopes.
 - The HTTP control endpoints inherit the existing owner-only authentication boundary; resident authentication is still not exposed over HTTP.
 - Tests are committed but have not been executed in this environment.
+
+
+## Fail-closed resident runtime deactivation — 2026-12-08
+
+- Runtime deactivation now throws if the active SDK turn cannot be confirmed aborted. It preserves the runtime session mapping instead of logging a warning and pretending cleanup succeeded.
+- House lifecycle cleanup now invokes the runtime adapter when either a resident session mapping or an active-turn mapping exists, so an active turn cannot be skipped merely because the session map is absent.
+- HouseAPI coalesces concurrent stop operations and remembers a failed stop for the lifetime of the API instance. Reactivation remains blocked after the failed in-flight promise is removed; a later explicit deactivation retry can clear the failure only after runtime cleanup succeeds.
+- Added regression coverage for an unabortable active turn preserving its runtime mapping, reactivation remaining blocked after a failed stop, successful cleanup retry, and cleanup when only an active-turn mapping exists.
+- This failure memory is currently process-local. Durable recovery of an unresolved runtime-stop failure across a full House process crash remains an open hardening item; deactivated residents are not auto-resumed on startup.
