@@ -368,6 +368,14 @@ export class HouseServer {
       }
     });
 
+    // Bound HTTP resource retention. The body parser separately caps request
+    // payloads at 1 MiB; these server deadlines bound slow header/body sends
+    // and keep-alive idle time for clients that never finish a request.
+    this.server.requestTimeout = 120000;
+    this.server.headersTimeout = 30000;
+    this.server.keepAliveTimeout = 5000;
+    this.server.maxHeadersCount = 100;
+
     this.server.listen(this.port, this.host, () => {
       console.log(`House Core server listening on port ${this.port}`);
       this.isRunning = true;
