@@ -482,6 +482,9 @@ test('agency cycles are idempotent and serialize concurrent work per resident', 
   assert.equal(replay.success, true);
   assert.equal(replay.data.duplicate, true);
   assert.equal(replay.data.status, 'completed');
+  assert.equal(replay.data.owner_triggered, true);
+  assert.equal(replay.data.resident_id, 'resident-cycle-lock');
+  assert.equal(replay.data.action_budget, 1);
   assert.equal(runtimeCalls, 1);
 });
 
