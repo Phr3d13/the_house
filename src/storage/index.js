@@ -992,6 +992,10 @@ export class DatabaseStorage {
     if (!resident_id || !conversation_id || !idempotency_key || !user_message?.id) {
       throw new TypeError('A resident, conversation, idempotency key, and user message ID are required');
     }
+    const conversation = this.getConversation(conversation_id);
+    if (!conversation || conversation.resident_id !== resident_id) {
+      throw new Error('Conversation does not belong to the specified resident');
+    }
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1115,6 +1119,21 @@ export class DatabaseStorage {
 
   // ==================== House Agency Domain ====================
 
+  #assertResidentReferences(residentId, references = {}) {
+    for (const [field, getter, label] of [
+      ['goal_id', id => this.getGoal(id), 'Goal'],
+      ['task_id', id => this.getTask(id), 'Task'],
+      ['conversation_id', id => this.getConversation(id), 'Conversation'],
+    ]) {
+      const id = references[field];
+      if (id === undefined || id === null || id === '') continue;
+      const record = getter(id);
+      if (!record || record.resident_id !== residentId) {
+        throw new Error(`${label} must belong to the same resident`);
+      }
+    }
+  }
+
   createGoal(input) {
     const id = input.id || createId();
     this.db.prepare(`
@@ -1167,6 +1186,13 @@ export class DatabaseStorage {
   }
 
   createTask(input) {
+    if (!this.getResident(input.resident_id)) throw new Error('Task owner resident does not exist');
+    if (input.goal_id) {
+      const goal = this.getGoal(input.goal_id);
+      if (!goal || goal.resident_id !== input.resident_id) {
+        throw new Error('Task goal must belong to the same resident');
+      }
+    }
     const id = input.id || createId();
     this.db.prepare(`
       INSERT INTO house_tasks
@@ -1209,6 +1235,12 @@ export class DatabaseStorage {
   updateTask(id, updates = {}) {
     const existing = this.getTask(id);
     if (!existing) return null;
+    if (updates.goal_id) {
+      const goal = this.getGoal(updates.goal_id);
+      if (!goal || goal.resident_id !== existing.resident_id) {
+        throw new Error('Task goal must belong to the same resident');
+      }
+    }
     const allowed = ['goal_id', 'title', 'description', 'status', 'priority', 'due_at', 'next_action', 'provenance'];
     const fields = [];
     const params = { ':id': id };
@@ -1262,6 +1294,8 @@ export class DatabaseStorage {
   }
 
   addAgencyActivity(input) {
+    if (!this.getResident(input.resident_id)) throw new Error('Activity owner resident does not exist');
+    this.#assertResidentReferences(input.resident_id, input);
     const id = input.id || createId();
     this.db.prepare(`
       INSERT INTO house_agency_activity
@@ -1291,6 +1325,8 @@ export class DatabaseStorage {
   }
 
   createWorkCheckpoint(input) {
+    if (!this.getResident(input.resident_id)) throw new Error('Checkpoint owner resident does not exist');
+    this.#assertResidentReferences(input.resident_id, input);
     const id = input.id || createId();
     const encodeList = value => JSON.stringify(Array.isArray(value) ? value : []);
     this.db.prepare(`
@@ -1334,6 +1370,7 @@ export class DatabaseStorage {
   updateWorkCheckpoint(id, updates = {}) {
     const existing = this.getWorkCheckpoint(id);
     if (!existing) return null;
+    this.#assertResidentReferences(existing.resident_id, updates);
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status'];
     const fields = [];
