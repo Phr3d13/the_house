@@ -72,7 +72,11 @@ export class HouseAPI {
       });
     } catch (error) {
       console.error('[createResident] Error:', error.message);
-      throw error;
+      return {
+        success: false,
+        error: error.message || 'Failed to create resident',
+        timestamp: new Date().toISOString(),
+      };
     }
   }
 
