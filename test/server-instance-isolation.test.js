@@ -13,6 +13,9 @@ test('each HouseServer owns isolated tool, schedule, and executor services', () 
   assert.equal(new HouseServer({ ownerApiKey: 'test-owner-key-that-is-long-enough-123456' }).ownerApiKey,
     'test-owner-key-that-is-long-enough-123456');
 
+  assert.notEqual(first.ownerSessions, second.ownerSessions);
+  assert.equal(new HouseServer({ secureCookies: true }).secureCookies, true);
+
   assert.notEqual(first.toolRegistry, second.toolRegistry);
   assert.notEqual(first.toolExecutor, second.toolExecutor);
   assert.notEqual(first.scheduleRegistry, second.scheduleRegistry);
