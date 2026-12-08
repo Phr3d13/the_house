@@ -173,6 +173,20 @@ export class ToolExecutor {
   async executeTool(toolId, args = {}, residentId = null) {
     const startTime = Date.now();
 
+    // A resident-bound invocation must resolve to an active canonical
+    // House resident, including built-ins reached through scheduled actions.
+    if (residentId) {
+      try {
+        requireActiveResident(this.storage, residentId);
+      } catch (error) {
+        return {
+          success: false,
+          error: error.message,
+          executedAt: new Date().toISOString(),
+        };
+      }
+    }
+
     // Get tool definition
     const tool = this.getTool(toolId);
 
