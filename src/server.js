@@ -624,6 +624,17 @@ export class HouseServer {
         }
       }
 
+      // Resident-scoped memory access. The resident ID is part of the
+      // resource path and storage applies it in the SQL predicate as well.
+      {
+        const match = path.match(/^residents\/([^/]+)\/memories\/([^/]+)$/);
+        if (match) {
+          const [, residentId, memoryId] = match;
+          if (method === 'GET') return { statusCode: 200, body: this.api.getMemory(memoryId, residentId) };
+          if (method === 'DELETE') return { statusCode: 200, body: this.api.deleteMemory(memoryId, residentId) };
+        }
+      }
+
       // House-owned resident agency records
       {
         let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
