@@ -80,3 +80,45 @@ test('initial resident provisioning is joined by deletion and late runtime is cl
   assert.deepEqual(deletedRuntimeResidents, [residentId]);
   assert.equal(api.runtimeProvisioning.has(residentId), false);
 });
+
+
+test('reactivation waits for an in-flight runtime stop', async () => {
+  const residentId = '00000000-0000-4000-8000-00000000000c';
+  const resident = { id: residentId, name: 'Lifecycle', system_prompt: 'Test', state: {}, status: 'active' };
+  let resolveDelete;
+  const deletingRuntime = new Promise(resolve => { resolveDelete = resolve; });
+  const storage = {
+    resident: { ...resident },
+    getResident(id) { return id === residentId ? this.resident : null; },
+    deactivateResident(id, reason) {
+      this.resident.status = 'deactivated';
+      this.resident.status_reason = reason;
+      return { ...this.resident };
+    },
+    activateResident() { this.resident.status = 'active'; return { ...this.resident }; },
+    addAgencyActivity() {},
+  };
+  let deleteCalls = 0;
+  const runtime = {
+    activeSessions: new Map([[residentId, { agentId: 'agent' }]]),
+    async deleteResident(id) {
+      deleteCalls++;
+      await deletingRuntime;
+      this.activeSessions.delete(id);
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const deactivating = api.deactivateResident(residentId);
+  while (!api.runtimeStopping.has(residentId)) await new Promise(resolve => setImmediate(resolve));
+  const activating = api.activateResident(residentId);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(storage.resident.status, 'deactivated');
+  assert.equal(deleteCalls, 1);
+  resolveDelete();
+  const [deactivated, activated] = await Promise.all([deactivating, activating]);
+  assert.equal(deactivated.success, true);
+  assert.equal(activated.success, true);
+  assert.equal(storage.resident.status, 'active');
+  assert.equal(runtime.activeSessions.has(residentId), false);
+  assert.equal(deleteCalls, 1);
+});
