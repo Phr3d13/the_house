@@ -824,7 +824,7 @@ export class HouseServer {
         // cannot change status or bypass runtime cleanup.
         const activateMatch = path.match(/^residents\/([^/]+)\/activate$/);
         if (activateMatch && method === 'POST') {
-          return { statusCode: 200, body: this.api.activateResident(activateMatch[1]) };
+          return { statusCode: 200, body: await this.api.activateResident(activateMatch[1]) };
         }
 
         // Check for deactivate endpoint first (must be before ID extraction)
