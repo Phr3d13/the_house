@@ -104,4 +104,4 @@ The first implementation slice is now on `resident-agency-foundation`:
 - Added an explicit owner-triggered planning-cycle endpoint. It is not scheduled automatically, has a one-successful-mutation budget, and cannot mark tasks completed or cancelled.
 - Added isolated tests and a CI workflow for syntax checks plus the agency/tool/runtime test slice.
 
-These changes are implementation in progress, not yet verified. The CI workflow has been added, but no run result has been observed yet. Local Ollama/Letta behavior remains unverified until the owner runs the eventual smoke test.
+These changes are implementation in progress, not yet verified. CI runs have been observed, but the GitHub Actions job terminates before exposing any executed steps or logs (`steps: null`, `logs_url: null`), so neither a code failure nor a passing test result can be established. Local Ollama/Letta behavior remains unverified until the owner runs the eventual smoke test.
