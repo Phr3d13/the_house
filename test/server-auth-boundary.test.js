@@ -141,3 +141,35 @@ test('server signal handlers are removed on stop and never terminate the host pr
   assert.equal(process.listenerCount('SIGINT'), baselineInt);
   assert.equal(process.listenerCount('SIGTERM'), baselineTerm);
 });
+
+
+test('owner HTTP API can revoke a shared conversation member through the canonical route', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({ id: 'http-owner', name: 'Owner', system_prompt: 'Test', state: {} });
+  server.storage.createResident({ id: 'http-member', name: 'Member', system_prompt: 'Test', state: {} });
+  const conversation = server.storage.createSharedConversation({
+    title: 'HTTP membership test',
+    created_by_resident_id: 'http-owner',
+    member_resident_ids: ['http-member'],
+  });
+  server.storage.addSharedMessage({
+    conversation_id: conversation.id,
+    sender_resident_id: 'http-member',
+    content: 'Historical message remains.',
+  });
+
+  const response = await fetch(
+    `${baseUrl}/api/v1/residents/http-owner/shared-conversations/${conversation.id}/members/http-member`,
+    { method: 'DELETE', headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.deepEqual(
+    result.data.members.map(member => member.resident_id),
+    ['http-owner'],
+  );
+
+  assert.equal(server.storage.listSharedMessages(conversation.id, 'http-member'), null);
+  assert.equal(server.storage.listSharedMessages(conversation.id, 'http-owner')[0].content, 'Historical message remains.');
+});
