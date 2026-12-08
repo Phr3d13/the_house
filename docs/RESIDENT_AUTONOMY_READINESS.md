@@ -92,7 +92,7 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 - Tests use temporary databases/data directories, mocked runtime adapters, and isolated ports; they do not touch live Letta Code, Ollama, or unrelated House processes.
 - Resident capabilities are identity-bound, ownership-checked, validated, budgeted where applicable, and logged. Active-turn cancellation is available for the owner-triggered agency cycle; general pause, stop, and capability revocation are not yet implemented.
 - No arbitrary JavaScript, shell, unrestricted filesystem, or unrestricted network execution is available.
-- Owner pause/stop controls reliably interrupt active and future resident work.
+- The current owner control cancels only the active planning turn; a general resident pause/stop control that blocks future work remains unimplemented.
 
 ### Gate 3 — Resident Autonomy 0.1
 
