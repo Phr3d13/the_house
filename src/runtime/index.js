@@ -41,7 +41,8 @@ export class LettaRuntime {
     this.client = null;
     this.serverProcessInfo = null; // { process, url, pid, runtimeId, startTime }
     this.serverUrl = null;
-    this.activeSessions = new Map(); // residentId -> session
+    this.activeSessions = new Map(); // residentId -> House-owned runtime mapping
+    this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
@@ -232,209 +233,123 @@ export class LettaRuntime {
   }
 
   /**
-   * Send a message to a resident via Letta Agent SDK and wait for response
-   * 
-   * Architecture:
-   * 1. Use SDK to send user message via session.send()
-   * 2. Poll for assistant response via session.listMessages()
-   * 3. Extract assistant response from returned messages
-   * 
-   * @param {string} residentId - House resident ID
-   * @param {string} message - Message to send
-   * @param {string} role - Message role (user/assistant/system/tool)
-   * @param {Object} options - Additional options
-   * @returns {Promise<Array>} - Array of assistant responses
+   * Execute one House conversation turn through the runtime adapter.
+   *
+   * The House owns the canonical user/assistant messages. Letta is used only
+   * to execute the turn; its transcript is not polled or copied as House
+   * history. Turns for one resident are serialized because the runtime
+   * processes a resident's work sequentially.
    */
   async generateResponse(residentId, message, role = 'user', options = {}) {
-    if (!this.isInitialized) {
-      throw new Error('Runtime not initialized');
+    if (!this.isInitialized) throw new Error('Runtime not initialized');
+    if (role !== 'user') throw new Error('Only user messages can start a resident turn');
+    if (typeof message !== 'string' || !message.trim()) {
+      throw new Error('Message content must be a non-empty string');
     }
+    if (!this.client) throw new Error('Client not initialized');
 
     const sessionData = this.activeSessions.get(residentId);
-    
-    if (!sessionData) {
-      throw new Error(`No active session for resident ${residentId}`);
-    }
+    if (!sessionData) throw new Error(`No active session for resident ${residentId}`);
 
-    console.log(`[generateResponse] Using Letta Agent SDK for resident ${residentId}`);
-    console.log(`[generateResponse] Session data: ${JSON.stringify(sessionData)}`);
+    // Letta documents that concurrent turns against one agent can interleave.
+    // Serialize at the House boundary rather than relying on UI behavior.
+    const previous = this.turnQueues.get(residentId) || Promise.resolve();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const tail = previous.then(() => gate);
+    this.turnQueues.set(residentId, tail);
+    await previous;
 
-    if (!this.client) {
-      throw new Error('Client not initialized');
-    }
-
-    // Resume the existing session using the conversation ID (more reliable than agent ID for the SDK)
-    const conversationId = sessionData.conversationId || `house-${residentId}-${Date.now()}`;
-    const session = this.client.resumeSession(conversationId);
-    console.log(`[generateResponse] Session resumed with conversation: ${conversationId}`);
-
+    let session;
     try {
-      // Establish a baseline before sending so polling cannot mistake an older
-      // assistant message in this conversation for the reply to this request.
-      const beforeSend = await session.listMessages({ order: 'asc', limit: 100 });
-      const priorMessages = (beforeSend.messages || []).sort((a, b) =>
-        new Date(a.date) - new Date(b.date)
-      );
-      sessionData.lastMessageId = priorMessages.at(-1)?.id || null;
+      if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
-      // Send the user message via SDK
-      console.log(`[generateResponse] Sending message via SDK...`);
-      await session.send(message);
-
-      // Poll for assistant response
-      const response = await this.#waitForAssistantResponse(session, sessionData, options.timeout || 120000);
-      
-      console.log(`[generateResponse] Received response: "${response.content.slice(0, 50)}..."`);
-      return [response];
-    } catch (error) {
-      console.error(`[generateResponse] Error: ${error.message}`);
-      throw error;
-    }
-    // NOTE: We don't close the session here to keep the WebSocket connection alive
-    // The session will be closed during runtime shutdown if needed
-  }
-
-  /**
-   * Poll for assistant response from Letta conversation
-   * @param {Object} session - Letta SDK session
-   * @param {Object} sessionData - Session data with agentId and conversationId
-   * @param {number} timeoutMs - Timeout in milliseconds
-   * @returns {Promise<Object>} - Assistant response object
-   */
-  async #waitForAssistantResponse(session, sessionData, timeoutMs = 30000) {
-    const startTime = Date.now();
-    const lastMessageId = sessionData.lastMessageId || null;
-
-    console.log(`[waitForAssistantResponse] Starting poll, lastMessageId: ${lastMessageId}`);
-
-    while (Date.now() - startTime < timeoutMs) {
-      // Check for shutdown during polling
-      if (this.shutdownInProgress) {
-        console.log('[waitForAssistantResponse] Shutdown in progress, aborting wait');
-        throw new Error('Shutdown in progress');
+      const conversationId = sessionData.conversationId;
+      if (!conversationId) {
+        throw new Error(`No runtime conversation is mapped for resident ${residentId}`);
       }
 
-      try {
-        // Get recent messages from the conversation
-        console.log(`[waitForAssistantResponse] Listing messages for session: ${sessionData.agentId}`);
-        const result = await session.listMessages({ order: 'asc', limit: 100 });
+      session = this.client.resumeSession(conversationId);
+      console.log(`[House runtime] Starting turn for resident ${residentId} in ${conversationId}`);
 
-        // Sort by date (oldest first), then only inspect messages after this
-        // request's baseline. This prevents stale replies from being returned.
-        const messages = (result.messages || []).sort((a, b) =>
-          new Date(a.date) - new Date(b.date)
-        );
-        const baselineIndex = lastMessageId
-          ? messages.findIndex(msg => msg.id === lastMessageId)
-          : -1;
-        const newMessages = lastMessageId
-          ? (baselineIndex >= 0 ? messages.slice(baselineIndex + 1) : [])
-          : messages;
+      // send() dispatches the turn. stream() is the authoritative response
+      // channel and yields assistant text plus the terminal result/error.
+      await session.send(message, options.requestId ? { otid: options.requestId } : undefined);
 
-        console.log(`[waitForAssistantResponse] Found ${messages.length} messages; ${newMessages.length} after request baseline`);
+      let content = '';
+      let terminalResult = null;
+      let streamError = null;
+      const runtimeMessageIds = [];
 
-        // Find the first assistant message produced after this request began.
-        for (const msg of newMessages) {
-          // Check if this is an assistant message
-          // Letta's persisted message records identify assistant output with
-          // message_type="assistant_message". Unlike SDK stream events, these
-          // records are not guaranteed to include role="assistant".
-          const isAssistantMessage =
-            msg.message_type === 'assistant_message' ||
-            msg.type === 'assistant_message' ||
-            (msg.role === 'assistant' && msg.type === 'assistant');
-
-          if (isAssistantMessage) {
-            
-            // Extract text content from content array
-            let content = '';
-            if (Array.isArray(msg.content)) {
-              content = msg.content.map(part => part?.text || '').join('');
-            } else if (typeof msg.content === 'string') {
-              content = msg.content;
-            }
-
-            // Ignore non-text/empty assistant records (for example, tool-only
-            // or metadata events); continue until actual user-facing text exists.
-            if (!content.trim()) {
-              continue;
-            }
-
-            // Update last seen message ID
-            if (msg.id !== lastMessageId) {
-              sessionData.lastMessageId = msg.id;
-            }
-
-            return {
-              id: msg.id,
-              type: 'assistant',
-              content: content,
-              agentId: sessionData.agentId,
-              residentId: sessionData.residentId,
-              receivedAt: new Date(msg.date).toISOString()
-            };
-          }
+      for await (const event of session.stream()) {
+        if (this.shutdownInProgress) {
+          await session.abort().catch(() => {});
+          throw new Error('House runtime is shutting down');
         }
-      } catch (error) {
-        console.error(`[waitForAssistantResponse] Error polling messages: ${error.message}`);
+
+        if (event.type === 'assistant' && typeof event.content === 'string') {
+          content += event.content;
+          if (event.uuid) runtimeMessageIds.push(event.uuid);
+        } else if (event.type === 'error') {
+          streamError = new Error(
+            event.message || event.errorDetail || event.error || 'Runtime reported an error'
+          );
+        } else if (event.type === 'result') {
+          terminalResult = event;
+        }
       }
 
-      // Wait before polling again
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
+      if (streamError) throw streamError;
+      if (terminalResult && terminalResult.success === false) {
+        const detail = terminalResult.errorDetail || terminalResult.error ||
+          terminalResult.stopReason || 'Runtime turn failed';
+        throw new Error(detail);
+      }
 
-    throw new Error(`Timeout waiting for assistant response (timeout: ${timeoutMs}ms)`);
+      // Some SDK/runtime combinations include the final text on result rather
+      // than emitting assistant chunks. Use it only when no chunks were sent.
+      if (!content.trim() && typeof terminalResult?.result === 'string') {
+        content = terminalResult.result;
+      }
+      if (!content.trim()) {
+        const reason = terminalResult?.stopReason ? ` (stop reason: ${terminalResult.stopReason})` : '';
+        throw new Error(`Runtime completed without producing assistant text${reason}`);
+      }
+
+      return {
+        type: 'assistant',
+        content,
+        residentId,
+        agentId: sessionData.agentId,
+        conversationId,
+        runtimeMessageIds,
+        receivedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      console.error(`[House runtime] Turn failed for resident ${residentId}:`, error);
+      throw error;
+    } finally {
+      // Each turn owns a short-lived SDK session. The shared client/app-server
+      // remains alive; only this session transport is released.
+      try {
+        session?.close();
+      } catch (closeError) {
+        console.warn('[House runtime] Session close warning:', closeError.message);
+      }
+      release();
+      if (this.turnQueues.get(residentId) === tail) {
+        this.turnQueues.delete(residentId);
+      }
+    }
   }
-  
+
   /**
-   * Send a message to a resident via Letta Agent SDK (fire-and-forget)
-   * 
-   * @param {string} residentId - House resident ID
-   * @param {string} message - Message to send
-   * @param {string} role - Message role (user/assistant/system/tool)
-   * @param {Object} options - Additional options
+   * Compatibility method for callers that previously used fire-and-forget.
+   * House turns are now completed through generateResponse so the API can
+   * persist the assistant message and report an honest completion state.
    */
   async sendMessage(residentId, message, role = 'user', options = {}) {
-    if (!this.isInitialized) {
-      throw new Error('Runtime not initialized');
-    }
-
-    const sessionData = this.activeSessions.get(residentId);
-    
-    if (!sessionData) {
-      throw new Error(`No active session for resident ${residentId}`);
-    }
-
-    if (!this.client) {
-      throw new Error('Client not initialized');
-    }
-
-    // Resume the existing session using the agent ID (more reliable than conversation ID)
-    const session = this.client.resumeSession(sessionData.agentId);
-
-    try {
-      // Send the user message via SDK
-      console.log(`[sendMessage] Sending message via SDK to resident ${residentId}...`);
-      await session.send(message);
-      
-      // Update last message ID tracking
-      sessionData.lastMessageId = null; // Reset to get new messages
-
-      // Return immediately with a "message queued" response
-      return [{
-        id: `msg-${Date.now()}`,
-        type: 'assistant',
-        content: '',
-        agentId: sessionData.agentId,
-        queued: true,
-        queued_at: new Date().toISOString()
-      }];
-    } catch (error) {
-      console.error(`[sendMessage] Error: ${error.message}`);
-      throw error;
-    }
-    // NOTE: We don't close the session here to keep the WebSocket connection alive
-    // The session will be closed during runtime shutdown if needed
+    return this.generateResponse(residentId, message, role, options);
   }
 
   async updateResidentConfiguration(residentId, agentId, configuration = {}) {
