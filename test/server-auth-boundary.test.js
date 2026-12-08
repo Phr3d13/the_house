@@ -47,6 +47,10 @@ test('House HTTP API fails closed without a valid owner credential', async (t) =
   });
   assert.equal(valid.status, 200);
   assert.equal((await valid.json()).success, true);
+  assert.equal(valid.headers.get('cache-control'), 'no-store');
+  assert.equal(valid.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(valid.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(valid.headers.get('x-frame-options'), 'DENY');
 
   server.ownerApiKey = null;
   const unconfigured = await fetch(`${baseUrl}/api/v1/residents`);
