@@ -122,3 +122,33 @@ test('reactivation waits for an in-flight runtime stop', async () => {
   assert.equal(runtime.activeSessions.has(residentId), false);
   assert.equal(deleteCalls, 1);
 });
+
+
+test('reactivation fails closed when the prior runtime stop fails', async () => {
+  const residentId = '00000000-0000-4000-8000-00000000000d';
+  const storage = {
+    resident: { id: residentId, name: 'Lifecycle', system_prompt: 'Test', state: {}, status: 'active' },
+    getResident(id) { return id === residentId ? this.resident : null; },
+    deactivateResident(id, reason) {
+      this.resident.status = 'deactivated';
+      this.resident.status_reason = reason;
+      return { ...this.resident };
+    },
+    activateResident() { this.resident.status = 'active'; return { ...this.resident }; },
+    addAgencyActivity() {},
+  };
+  const runtime = {
+    activeSessions: new Map([[residentId, { agentId: 'agent' }]]),
+    async deleteResident() { throw new Error('runtime shutdown failed'); },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const deactivating = api.deactivateResident(residentId);
+  while (!api.runtimeStopping.has(residentId)) await new Promise(resolve => setImmediate(resolve));
+  const activating = api.activateResident(residentId);
+  await assert.rejects(deactivating, /runtime shutdown failed/);
+  const activationResult = await activating;
+  assert.equal(activationResult.success, false);
+  assert.match(activationResult.error, /could not be stopped safely/);
+  assert.equal(storage.resident.status, 'deactivated');
+  assert.equal(runtime.activeSessions.has(residentId), true);
+});
