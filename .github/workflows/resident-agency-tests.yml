@@ -21,4 +21,4 @@ jobs:
       - name: Check JavaScript syntax
         run: find src test -name '*.js' -print0 | xargs -0 -n1 node --check
       - name: Run isolated agency and runtime tests
-        run: node --test --test-concurrency=1 test/agency-domain.test.js test/tool-bridge.test.js test/runtime-streaming.test.js test/server-instance-isolation.test.js test/conversation-turns.test.js test/resident-relationships.test.js test/authorization-policy.test.js test/owner-api-key.test.js test/owner-session-store.test.js test/request-origin.test.js
+        run: node --test --test-concurrency=1 test/agency-domain.test.js test/tool-bridge.test.js test/runtime-streaming.test.js test/server-instance-isolation.test.js test/conversation-turns.test.js test/resident-relationships.test.js test/authorization-policy.test.js test/owner-api-key.test.js test/owner-session-store.test.js test/request-origin.test.js test/request-url.test.js
