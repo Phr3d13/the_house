@@ -1185,61 +1185,114 @@ export class HouseAPI {
       });
     }
 
-    // House persistence is canonical and happens before runtime execution.
-    // A runtime outage must never erase a message the user already sent.
-    const userMessage = this.storage.createConversationMessage({
-      id: body.id || createId(),
-      conversation_id,
-      role,
-      content,
-      metadata: JSON.stringify({
-        ...(metadata && typeof metadata === 'object' ? metadata : {}),
-        source: metadata?.source || 'house_api',
-        created_at: timestamp,
-      }),
-    });
-
+    // Non-user messages are durable transcript entries but do not create a
+    // resident response turn.
     if (role !== 'user') {
+      const message = this.storage.createConversationMessage({
+        id: body.id || createId(),
+        conversation_id,
+        role,
+        content,
+        metadata: JSON.stringify({
+          ...(metadata && typeof metadata === 'object' ? metadata : {}),
+          source: metadata?.source || 'house_api',
+          created_at: timestamp,
+        }),
+      });
       return ApiResponseSchema.parse({
         success: true,
-        data: { message: userMessage, status: 'stored' },
+        data: { message, status: 'stored' },
         timestamp: new Date().toISOString(),
       });
     }
 
     const residentId = conversation.resident_id;
-    const resident = this.storage.getResident(residentId);
-    if (!resident) {
+    const idempotencyKey = body.idempotency_key || body.id || createId();
+    if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'idempotency_key must be a non-empty string of at most 200 characters',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    let persisted;
+    try {
+      persisted = this.storage.createConversationTurn({
+        resident_id: residentId,
+        conversation_id,
+        idempotency_key: idempotencyKey,
+        user_message: {
+          id: body.id || createId(),
+          content,
+          metadata: {
+            ...(metadata && typeof metadata === 'object' ? metadata : {}),
+            source: metadata?.source || 'house_api',
+            created_at: timestamp,
+          },
+        },
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error.message || 'Unable to persist conversation turn',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const { turn, user_message: userMessage } = persisted;
+    if (!persisted.created) {
+      const assistantMessage = turn.assistant_message_id
+        ? this.storage.getConversationMessage(turn.assistant_message_id)
+        : null;
       return ApiResponseSchema.parse({
         success: true,
         data: {
+          turn,
+          user_message: userMessage,
+          assistant_message: assistantMessage,
+          status: turn.status,
+          ...(turn.error ? { error: turn.error } : {}),
+          duplicate: true,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const started = this.storage.startConversationTurn(turn.id);
+    if (!started.started) {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          turn: started.turn,
           user_message: userMessage,
           assistant_message: null,
-          status: 'failed',
-          error: 'The conversation resident no longer exists',
+          status: started.turn?.status || 'interrupted',
+          duplicate: true,
         },
         timestamp: new Date().toISOString(),
       });
     }
 
     if (!this.runtime) {
+      const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
       return ApiResponseSchema.parse({
         success: true,
         data: {
+          turn: failedTurn,
           user_message: userMessage,
           assistant_message: null,
-          status: 'stored',
-          error: 'Message saved by The House; no runtime is currently attached to generate a reply',
+          status: failedTurn.status,
+          error: failedTurn.error,
         },
         timestamp: new Date().toISOString(),
       });
     }
 
     try {
-      // Re-establish the runtime mapping when needed. Resident identity and
-      // conversation history remain House-owned across runtime reconnects.
-      await this.#ensureResidentRuntime(resident, this.runtime);
-
+      // Runtime execution is deliberately after the durable pending/running
+      // records. House owns the turn ID and passes it as the runtime request ID.
+      await this.#ensureResidentRuntime(conversationResident, this.runtime);
       const runtimeReply = await this.runtime.generateResponse(
         residentId,
         content,
@@ -1247,12 +1300,14 @@ export class HouseAPI {
         { requestId: userMessage.id }
       );
 
-      const assistantMessage = this.storage.createConversationMessage({
+      if (typeof runtimeReply?.content !== 'string' || !runtimeReply.content.trim()) {
+        throw new Error('Runtime returned an empty assistant response');
+      }
+
+      const completed = this.storage.completeConversationTurn(turn.id, {
         id: createId(),
-        conversation_id,
-        role: 'assistant',
         content: runtimeReply.content,
-        metadata: JSON.stringify({
+        metadata: {
           source: 'house_runtime',
           reply_to_message_id: userMessage.id,
           runtime: {
@@ -1262,29 +1317,32 @@ export class HouseAPI {
             message_ids: runtimeReply.runtimeMessageIds || [],
           },
           created_at: new Date().toISOString(),
-        }),
+        },
       });
 
       return ApiResponseSchema.parse({
         success: true,
         data: {
+          turn: completed.turn,
           user_message: userMessage,
-          assistant_message: assistantMessage,
-          status: 'completed',
+          assistant_message: completed.assistant_message,
+          status: completed.turn.status,
         },
         timestamp: new Date().toISOString(),
       });
     } catch (runtimeError) {
-      // Preserve the user message and expose the failed turn honestly. The
-      // House transcript is authoritative; Letta's transcript is diagnostic.
+      // Keep the user message and terminal failure record. A process crash
+      // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
+      const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
       return ApiResponseSchema.parse({
         success: true,
         data: {
+          turn: failedTurn,
           user_message: userMessage,
           assistant_message: null,
-          status: 'failed',
-          error: runtimeError.message || 'Resident runtime failed',
+          status: failedTurn.status,
+          error: failedTurn.error,
         },
         timestamp: new Date().toISOString(),
       });
