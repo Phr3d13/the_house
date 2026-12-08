@@ -449,16 +449,18 @@ export async function startLettaAppServer(options = {}) {
   // Find the letta.js script path
   const lettaPath = path.resolve(__dirname, '../../../letta-code/letta.js');
   
+  // Force the self-hosted local backend. Without this flag, Letta defaults
+  // to its Cloud backend and requires LETTA_API_KEY.
   let command = 'node';
-  let args = [lettaPath, 'server', '--listen', 'ws://127.0.0.1:0'];
+  let args = [lettaPath, 'server', '--backend', 'local', '--listen', 'ws://127.0.0.1:0'];
   
   // Check if letta.js exists
   try {
     await fs.access(lettaPath);
   } catch {
-    // Try using letta command from PATH
+    // PATH fallback must use the same explicit local backend.
     command = 'letta';
-    args = ['server', '--listen', 'ws://127.0.0.1:0'];
+    args = ['server', '--backend', 'local', '--listen', 'ws://127.0.0.1:0'];
   }
   
   // Add runtime ID and House identity to environment
