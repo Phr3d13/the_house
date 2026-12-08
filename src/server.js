@@ -112,15 +112,23 @@ export class HouseServer {
         try {
           console.log(`Resuming resident ${resident.id} with agent ${resident.runtime_info.agentId}`);
           
-          // Create active session for the resumed resident
-          const conversationId = resident.runtime_info.conversationId || `house-${resident.id}-${Date.now()}`;
-          this.runtime.activeSessions.set(resident.id, {
-            agentId: resident.runtime_info.agentId,
-            residentId: resident.id,
-            conversationId: conversationId,
-            createdAt: Date.now()
+          // Ask the runtime adapter to restore the real Letta session.
+          // Never fabricate a conversation ID: it would not identify a real
+          // Letta conversation and would make the resident appear attached.
+          const resumed = await this.runtime.resumeResident(
+            resident.id,
+            resident.runtime_info.agentId
+          );
+          // Keep the canonical runtime association synchronized with the
+          // actual conversation selected by the adapter.
+          this.storage.updateResident(resident.id, {
+            runtime_info: {
+              ...resident.runtime_info,
+              runtimeId: this.runtime.runtimeId,
+              conversationId: resumed.conversationId
+            }
           });
-          console.log(`  Created active session for resident ${resident.id}`);
+          console.log(`  Resumed resident ${resident.id} with conversation ${resumed.conversationId}`);
         } catch (error) {
           console.error(`Failed to resume resident ${resident.id}:`, error.message);
         }
