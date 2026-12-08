@@ -205,7 +205,7 @@ async function loadConversations(residentId, revision = residentSelectionRevisio
             await loadConversationHistory(conversations[0].id, revision);
         } else {
             activeConversationId = null;
-            showSystemMessage("Select a resident to start chatting");
+            showEmptyState("No conversation yet. Send a message to start one.");
         }
     } catch (error) {
         if (revision !== residentSelectionRevision) return;
@@ -224,7 +224,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     chatContainer.innerHTML = "";
 
     if (!conversationId) {
-        showSystemMessage("Select a resident to start chatting");
+        showEmptyState("No conversation yet. Send a message to start one.");
         return;
     }
 
@@ -234,6 +234,10 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         const result = await response.json();
         if (revision !== residentSelectionRevision) return;
         const messages = result.data || [];
+        if (messages.length === 0) {
+            showEmptyState("This conversation is empty. Send a message to begin.");
+            return;
+        }
         messages.forEach(message => renderMessage(message));
         scrollToBottom();
     } catch (error) {
@@ -247,6 +251,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
  * Render a message in the chat container
  */
 function renderMessage(message) {
+    chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
     messageDiv.className = `message ${message.role}`;
 
@@ -260,9 +265,23 @@ function renderMessage(message) {
 }
 
 /**
+ * Show a non-conversational empty state in the chat pane. This is UI only
+ * and must never be represented as a conversation message.
+ */
+function showEmptyState(text) {
+    chatContainer.innerHTML = "";
+    const emptyState = document.createElement("div");
+    emptyState.className = "chat-empty-state";
+    emptyState.textContent = text;
+    emptyState.style.cssText = "padding: 32px 20px; text-align: center; color: #888;";
+    chatContainer.appendChild(emptyState);
+}
+
+/**
  * Show a system message in the chat
  */
 function showSystemMessage(text) {
+    chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
     messageDiv.className = "message system";
     messageDiv.textContent = text;
