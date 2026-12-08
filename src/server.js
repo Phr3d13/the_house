@@ -4,6 +4,7 @@
  */
 
 import { createServer } from 'http';
+import { randomBytes } from 'node:crypto';
 import { parse } from 'url';
 import { resolve } from 'path';
 import { readFile } from 'fs/promises';
@@ -31,6 +32,8 @@ export class HouseServer {
   constructor(options = {}) {
     this.port = options.port || 8000;
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
+    this.ownerSessions = new Map();
+    this.ownerSessionTtlMs = 8 * 60 * 60 * 1000;
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
@@ -166,10 +169,6 @@ export class HouseServer {
 
       // Handle request
       try {
-        // Set CORS headers
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
         res.setHeader('Content-Type', 'application/json');
 
         // Handle preflight requests
@@ -179,19 +178,67 @@ export class HouseServer {
           return;
         }
 
-        // Every API surface (including tools and actions) is protected by the
-        // same House-owned owner credential. Health and static UI assets remain
-        // readable so operators can diagnose and load the local application.
         const requestPath = new URL(req.url, 'http://localhost').pathname;
+        const isAuthRoute = requestPath === '/api/auth/login' || requestPath === '/api/auth/logout' || requestPath === '/api/auth/session';
+
+        // Parse request body before auth only for the small, explicit login endpoint.
+        let body = null;
+        if ((req.method === 'POST' || req.method === 'PATCH') && isAuthRoute) {
+          body = await this.#readRequestBody(req);
+        }
+
+        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          const authentication = ownerApiAuthentication(this.ownerApiKey, body?.api_key);
+          if (!authentication.authenticated) {
+            res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: authentication.error }));
+            return;
+          }
+          const token = randomBytes(32).toString('base64url');
+          this.ownerSessions.set(token, Date.now() + this.ownerSessionTtlMs);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`
+          });
+          res.end(JSON.stringify({ success: true, data: { authenticated: true } }));
+          return;
+        }
+
+        if (requestPath === '/api/auth/logout' && req.method === 'POST') {
+          const token = this.#ownerSessionFromRequest(req);
+          if (token) this.ownerSessions.delete(token);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': 'house_owner_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
+          });
+          res.end(JSON.stringify({ success: true }));
+          return;
+        }
+
+        if (requestPath === '/api/auth/session' && req.method === 'GET') {
+          const token = this.#ownerSessionFromRequest(req);
+          const expiresAt = token ? this.ownerSessions.get(token) : null;
+          const authenticated = Boolean(expiresAt && expiresAt > Date.now());
+          if (token && !authenticated) this.ownerSessions.delete(token);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, data: { authenticated } }));
+          return;
+        }
+
         if (requestPath.startsWith('/api/')) {
+          const token = this.#ownerSessionFromRequest(req);
+          const expiresAt = token ? this.ownerSessions.get(token) : null;
+          const sessionValid = Boolean(expiresAt && expiresAt > Date.now());
+          if (token && !sessionValid) this.ownerSessions.delete(token);
           const authorizationHeader = req.headers.authorization;
           const bearerKey = typeof authorizationHeader === 'string' && authorizationHeader.startsWith('Bearer ')
             ? authorizationHeader.slice(7) : null;
           const suppliedKey = req.headers['x-api-key'] || bearerKey;
-          const authentication = ownerApiAuthentication(this.ownerApiKey, suppliedKey);
-          if (!authentication.authenticated) {
-            res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: false, error: authentication.error }));
+          const directAuthentication = ownerApiAuthentication(this.ownerApiKey, suppliedKey);
+          if (!sessionValid && !directAuthentication.authenticated) {
+            const statusCode = directAuthentication.statusCode === 503 ? 503 : 401;
+            res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: statusCode === 503 ? directAuthentication.error : 'Authentication required' }));
             return;
           }
         }
@@ -365,6 +412,12 @@ export class HouseServer {
     this.isRunning = false;
     this.shuttingDown = false;
     console.log('=== Shutdown Complete ===');
+  }
+
+  #ownerSessionFromRequest(req) {
+    const cookieHeader = req.headers.cookie || '';
+    const match = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('house_owner_session='));
+    return match ? decodeURIComponent(match.slice('house_owner_session='.length)) : null;
   }
 
   /**
