@@ -243,6 +243,35 @@ test('resident turn verifies the app-server abort response before treating cance
   });
 });
 
+
+test('owner cancellation is not reported as successful when the app-server declines to abort', async () => {
+  const runtime = new LettaRuntime();
+  let abortCommandCount = 0;
+  const session = {
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
+    async sendCommand() {
+      abortCommandCount += 1;
+      return {
+        type: 'abort_message_response',
+        success: true,
+        aborted: false,
+      };
+    },
+  };
+  runtime.activeTurnSessions.set('resident-house-1', session);
+  runtime.activeTurnRequestIds.set('resident-house-1', 'house-turn-1');
+
+  const result = await runtime.cancelResidentTurn('resident-house-1', 'house-turn-1');
+
+  assert.equal(abortCommandCount, 1);
+  assert.deepEqual(result, {
+    cancelled: false,
+    reason: 'Runtime did not confirm backend cancellation within 5000ms',
+  });
+  assert.equal(runtime.cancelledTurns.has('resident-house-1'), false);
+});
+
 test('resident turn does not abort an unrelated run reported by a busy-conflict error', async () => {
   let abortCalls = 0;
   const runtime = createRuntimeWithSession(() => ({
