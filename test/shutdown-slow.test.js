@@ -100,6 +100,7 @@ async function testSlowShutdown() {
     // The slow request should have completed (3000ms elapsed since start, 2500ms remaining after shutdown started)
     // Or it should have been aborted
     console.log('\n=== Test Complete ===');
+    process.exit(0);
   });
 }
 

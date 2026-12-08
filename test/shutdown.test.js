@@ -129,6 +129,7 @@ console.log('✓ Stop on already-stopped server handled correctly\n');
 await rm(TEST_DATA_DIR, { recursive: true, force: true });
 
 console.log('All shutdown tests passed!');
+process.exit(0);
 
 /**
  * Make HTTP request to test server

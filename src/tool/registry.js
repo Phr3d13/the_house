@@ -1,0 +1,270 @@
+/**
+ * Tool Registry - Manages custom tool definitions
+ * Stores, retrieves, and validates tools for resident use
+ */
+
+import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { validateTool, ToolSchema } from './schemas.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+import { toolExecutor, builtinTools } from './executor.js';
+
+/**
+ * Tool Registry
+ * Manages tool definitions for House residents
+ */
+export class ToolRegistry {
+  /**
+   * @param {Object} options - Registry options
+   * @param {string} options.dataDir - Data directory for tool storage
+   */
+  constructor(options = {}) {
+    this.dataDir = options.dataDir || null;
+    this.tools = new Map(); // id -> tool
+    this.isInitialized = false;
+  }
+
+  /**
+   * Initialize the registry
+   * @param {string} dataDir - Data directory for tool storage
+   */
+  async initialize(dataDir) {
+    if (this.isInitialized) {
+      console.log('Tool registry is already initialized');
+      return;
+    }
+
+    this.dataDir = dataDir;
+    const toolsDir = path.join(this.dataDir, 'tools');
+
+    // Create tools directory
+    await fs.mkdir(toolsDir, { recursive: true, mode: 0o700 });
+
+    // Load existing tools
+    await this.#loadTools();
+
+    this.isInitialized = true;
+    console.log(`Tool registry initialized with ${this.tools.size} tools`);
+  }
+
+  /**
+   * Load tools from storage
+   */
+  async #loadTools() {
+    if (!this.dataDir) {
+      throw new Error('Data directory not set');
+    }
+
+    const toolsDir = path.join(this.dataDir, 'tools');
+
+    try {
+      const files = await fs.readdir(toolsDir);
+
+      for (const file of files) {
+        if (!file.endsWith('.json')) continue;
+
+        try {
+          const filePath = path.join(toolsDir, file);
+          const content = await fs.readFile(filePath, 'utf8');
+          const tool = JSON.parse(content);
+          validateTool(tool); // Validate before adding
+          this.tools.set(tool.id, tool);
+        } catch (error) {
+          console.warn(`Failed to load tool ${file}: ${error.message}`);
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.error('Error loading tools:', error.message);
+      }
+    }
+  }
+
+  /**
+   * Get all tools
+   * @returns {Array} Array of tool definitions
+   */
+  getAllTools() {
+    return Array.from(this.tools.values());
+  }
+
+  /**
+   * Get a tool by ID
+   * @param {string} toolId - Tool ID
+   * @returns {Object|null} Tool definition or null if not found
+   */
+  getTool(toolId) {
+    return this.tools.get(toolId) || null;
+  }
+
+  /**
+   * Create a new tool
+   * @param {Object} toolData - Tool data (name, description, parameters, etc.)
+   * @returns {Object} Created tool definition
+   */
+  async createTool(toolData) {
+    if (!this.isInitialized) {
+      throw new Error('Tool registry not initialized');
+    }
+
+    const tool = validateTool({
+      ...toolData,
+      id: `tool-${crypto.randomUUID()}`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+
+    this.tools.set(tool.id, tool);
+    await this.#saveTool(tool);
+
+    return tool;
+  }
+
+  /**
+   * Update an existing tool
+   * @param {string} toolId - Tool ID
+   * @param {Object} updates - Tool updates
+   * @returns {Object|null} Updated tool or null if not found
+   */
+  async updateTool(toolId, updates) {
+    if (!this.isInitialized) {
+      throw new Error('Tool registry not initialized');
+    }
+
+    const existing = this.tools.get(toolId);
+    if (!existing) {
+      return null;
+    }
+
+    const updated = validateTool({
+      ...existing,
+      ...updates,
+      updatedAt: new Date().toISOString()
+    });
+
+    this.tools.set(toolId, updated);
+    await this.#saveTool(updated);
+
+    return updated;
+  }
+
+  /**
+   * Delete a tool
+   * @param {string} toolId - Tool ID
+   * @returns {boolean} True if tool was deleted
+   */
+  async deleteTool(toolId) {
+    if (!this.isInitialized) {
+      throw new Error('Tool registry not initialized');
+    }
+
+    if (!this.tools.has(toolId)) {
+      return false;
+    }
+
+    this.tools.delete(toolId);
+    await this.#deleteToolFile(toolId);
+
+    return true;
+  }
+
+  /**
+   * Enable or disable a tool
+   * @param {string} toolId - Tool ID
+   * @param {boolean} enabled - Whether to enable the tool
+   * @returns {Object|null} Updated tool or null if not found
+   */
+  async setToolEnabled(toolId, enabled) {
+    return this.updateTool(toolId, { enabled });
+  }
+
+  /**
+   * Check if a resident is allowed to use a tool
+   * @param {string} toolId - Tool ID
+   * @param {string} residentId - Resident ID
+   * @returns {boolean} True if resident can use the tool
+   */
+  canResidentUseTool(toolId, residentId) {
+    const tool = this.tools.get(toolId);
+    if (!tool) {
+      return false;
+    }
+
+    if (!tool.enabled) {
+      return false;
+    }
+
+    // If allowedResidentIds is null, all residents can use the tool
+    if (tool.allowedResidentIds === null) {
+      return true;
+    }
+
+    return tool.allowedResidentIds.includes(residentId);
+  }
+
+  /**
+   * Save a tool to storage
+   * @param {Object} tool - Tool definition
+   */
+  async #saveTool(tool) {
+    if (!this.dataDir) {
+      throw new Error('Data directory not set');
+    }
+
+    const toolsDir = path.join(this.dataDir, 'tools');
+    const filePath = path.join(toolsDir, `${tool.id}.json`);
+
+    await fs.writeFile(filePath, JSON.stringify(tool, null, 2), { mode: 0o600 });
+  }
+
+  /**
+   * Delete a tool file from storage
+   * @param {string} toolId - Tool ID
+   */
+  async #deleteToolFile(toolId) {
+    if (!this.dataDir) {
+      throw new Error('Data directory not set');
+    }
+
+    const filePath = path.join(this.dataDir, 'tools', `${toolId}.json`);
+
+    try {
+      await fs.unlink(filePath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.warn(`Failed to delete tool file ${toolId}: ${error.message}`);
+      }
+    }
+  }
+
+  /**
+   * Get builtin tools (system-provided tools)
+   * @returns {Array} Array of builtin tool definitions
+   */
+  getBuiltinTools() {
+    // Builtin tools are defined in builtinTools
+    return Object.entries(builtinTools).map(([name, tool]) => ({
+      id: `builtin-${name}`,
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+      enabled: true,
+      allowedResidentIds: null
+    }));
+  }
+
+  /**
+   * Get user-created tools
+   * @returns {Array} Array of user tool definitions
+   */
+  getUserTools() {
+    return this.getAllTools().filter(tool => !tool.id.startsWith('builtin-'));
+  }
+}
+
+// Export singleton instance
+export const toolRegistry = new ToolRegistry();

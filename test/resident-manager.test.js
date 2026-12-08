@@ -42,3 +42,4 @@ console.log('Delete resident:', manager.deleteResident('test-resident-001'));
 console.log('Get deleted resident:', manager.getResident('test-resident-001'));
 
 console.log('\n=== Resident Manager Tests Complete ===');
+process.exit(0);

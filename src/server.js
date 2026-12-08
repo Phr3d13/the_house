@@ -11,6 +11,12 @@ import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
 import { ResidentManager } from './resident/index.js';
+import { toolRegistry } from './tool/registry.js';
+import { toolExecutor } from './tool/executor.js';
+import { scheduleRegistry } from './action/registry.js';
+import { actionScheduler } from './action/scheduler.js';
+import toolsRouter from './api/tools.js';
+import actionsRouter from './api/actions.js';
 
 export class HouseServer {
   /**
@@ -36,6 +42,12 @@ export class HouseServer {
     // Runtime integration (Letta)
     this.runtime = null;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
+    
+    // Tool and action system integration
+    this.toolRegistry = toolRegistry;
+    this.toolExecutor = toolExecutor;
+    this.scheduleRegistry = scheduleRegistry;
+    this.actionScheduler = actionScheduler;
     
     // Resident manager for managing resident identity, state, and message processing
     this.residentManager = new ResidentManager();
@@ -77,6 +89,10 @@ export class HouseServer {
     
     // Resume residents with existing runtime_info (restart scenario)
     await this.#resumeResidents();
+    
+    // Initialize tool and action registries
+    await this.toolRegistry.initialize(this.dataDir);
+    await this.scheduleRegistry.initialize(this.dataDir);
     
     this.isInitialized = true;
   }
@@ -250,6 +266,14 @@ export class HouseServer {
       if (this.runtime) {
         await this.runtime.stop();
         console.log('Phase 0 complete: Runtime integration stopped');
+      }
+      
+      console.log('Phase 0.5: Stopping action scheduler...');
+      
+      // Phase 0.5: Stop action scheduler
+      if (this.actionScheduler) {
+        await this.actionScheduler.stop();
+        console.log('Phase 0.5 complete: Action scheduler stopped');
       }
       
       console.log('Phase 1: Notifying residents...');
@@ -582,6 +606,176 @@ export class HouseServer {
 
       // Debug routes (removed)
       // The room member routes are now before the generic rooms/ route
+    }
+
+    // Tools API routes
+    if (pathname.startsWith('/api/tools/')) {
+      const path = pathname.substring(11); // Remove '/api/tools/'
+
+      // Handle tool-specific routes
+      if (path === 'tools') {
+        if (method === 'GET') {
+          return { statusCode: 200, body: { tools: this.toolRegistry.getAllTools() } };
+        }
+        if (method === 'POST') {
+          try {
+            const tool = await this.toolRegistry.createTool(body);
+            return { statusCode: 201, body: { tool } };
+          } catch (error) {
+            return { statusCode: 400, body: { error: error.message } };
+          }
+        }
+      }
+
+      if (path === 'tools/builtin' && method === 'GET') {
+        const tools = this.toolRegistry.getBuiltinTools();
+        return { statusCode: 200, body: { tools } };
+      }
+
+      if (path === 'tools/available' && method === 'GET') {
+        const { residentId } = query;
+        const tools = this.toolExecutor.getAvailableTools(residentId || null);
+        return { statusCode: 200, body: { tools } };
+      }
+
+      if (path.startsWith('tools/')) {
+        const toolId = path.substring(6); // Extract tool ID
+        if (method === 'GET') {
+          const tool = this.toolRegistry.getTool(toolId);
+          if (!tool) {
+            return { statusCode: 404, body: { error: 'Tool not found' } };
+          }
+          return { statusCode: 200, body: { tool } };
+        }
+        if (method === 'PUT') {
+          const tool = await this.toolRegistry.updateTool(toolId, body);
+          if (!tool) {
+            return { statusCode: 404, body: { error: 'Tool not found' } };
+          }
+          return { statusCode: 200, body: { tool } };
+        }
+        if (method === 'DELETE') {
+          const deleted = await this.toolRegistry.deleteTool(toolId);
+          if (!deleted) {
+            return { statusCode: 404, body: { error: 'Tool not found' } };
+          }
+          return { statusCode: 200, body: { success: true } };
+        }
+      }
+
+      if (path.startsWith('tools/') && path.includes('/execute') && method === 'POST') {
+        const toolId = path.substring(6, path.length - 8); // Extract tool ID
+        const { residentId } = body;
+        try {
+          const result = await this.toolExecutor.executeTool(toolId, body.args || {}, residentId);
+          return { statusCode: 200, body: result };
+        } catch (error) {
+          return { statusCode: 400, body: { error: error.message } };
+        }
+      }
+
+      if (path === 'tools/available' && method === 'GET') {
+        const { residentId } = query;
+        const tools = this.toolExecutor.getAvailableTools(residentId || null);
+        return { statusCode: 200, body: { tools } };
+      }
+
+      if (path === 'tools/stats' && method === 'GET') {
+        const stats = this.toolExecutor.getStats();
+        return { statusCode: 200, body: stats };
+      }
+
+      if (path === 'tools/builtin' && method === 'GET') {
+        const tools = this.toolRegistry.getBuiltinTools();
+        return { statusCode: 200, body: { tools } };
+      }
+    }
+
+    // Actions API routes
+    if (pathname.startsWith('/api/actions/')) {
+      const path = pathname.substring(13); // Remove '/api/actions/'
+
+      if (path === 'schedules') {
+        if (method === 'GET') {
+          return { statusCode: 200, body: { schedules: this.scheduleRegistry.getAllSchedules() } };
+        }
+        if (method === 'POST') {
+          try {
+            const schedule = await this.scheduleRegistry.createSchedule(body);
+            return { statusCode: 201, body: { schedule } };
+          } catch (error) {
+            return { statusCode: 400, body: { error: error.message } };
+          }
+        }
+      }
+
+      if (path.startsWith('schedules/')) {
+        const scheduleId = path.substring(10); // Extract schedule ID
+        if (method === 'GET') {
+          const schedule = this.scheduleRegistry.getSchedule(scheduleId);
+          if (!schedule) {
+            return { statusCode: 404, body: { error: 'Schedule not found' } };
+          }
+          return { statusCode: 200, body: { schedule } };
+        }
+        if (method === 'PUT') {
+          const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, body);
+          if (!schedule) {
+            return { statusCode: 404, body: { error: 'Schedule not found' } };
+          }
+          return { statusCode: 200, body: { schedule } };
+        }
+        if (method === 'DELETE') {
+          const deleted = await this.scheduleRegistry.deleteSchedule(scheduleId);
+          if (!deleted) {
+            return { statusCode: 404, body: { error: 'Schedule not found' } };
+          }
+          return { statusCode: 200, body: { success: true } };
+        }
+        if (method === 'PATCH') {
+          if (path.endsWith('/enable')) {
+            const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, { enabled: true });
+            if (!schedule) {
+              return { statusCode: 404, body: { error: 'Schedule not found' } };
+            }
+            return { statusCode: 200, body: { schedule } };
+          }
+          if (path.endsWith('/disable')) {
+            const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, { enabled: false });
+            if (!schedule) {
+              return { statusCode: 404, body: { error: 'Schedule not found' } };
+            }
+            return { statusCode: 200, body: { schedule } };
+          }
+          if (path.endsWith('/trigger')) {
+            const schedule = this.scheduleRegistry.getSchedule(scheduleId);
+            if (!schedule) {
+              return { statusCode: 404, body: { error: 'Schedule not found' } };
+            }
+            try {
+              // Trigger the schedule manually
+              const result = await this.actionScheduler.triggerSchedule(schedule);
+              return { statusCode: 200, body: result };
+            } catch (error) {
+              return { statusCode: 500, body: { error: error.message } };
+            }
+          }
+        }
+      }
+
+      if (path.startsWith('residents/') && path.endsWith('/schedules') && method === 'GET') {
+        const match = path.match(/^residents\/([^/]+)\/schedules$/);
+        if (match) {
+          const residentId = match[1];
+          const schedules = this.scheduleRegistry.getSchedulesForResident(residentId);
+          return { statusCode: 200, body: { schedules } };
+        }
+      }
+
+      if (path === 'schedules/stats' && method === 'GET') {
+        const stats = this.actionScheduler.getStats();
+        return { statusCode: 200, body: stats };
+      }
     }
 
     // Default: 404 Not Found

@@ -397,3 +397,4 @@ await rm(TEST_DATA_DIR, { recursive: true, force: true });
 console.log('✓ Cleanup completed\n');
 
 console.log('All storage tests passed!');
+process.exit(0);
