@@ -1064,6 +1064,132 @@ export class DatabaseStorage {
     return this.getWorkCheckpoint(id);
   }
 
+  // ==================== House Relationships and Shared Conversations ====================
+
+  createRelationship(input) {
+    const [resident_a_id, resident_b_id] = [input.resident_id, input.other_resident_id].sort();
+    if (!resident_a_id || !resident_b_id || resident_a_id === resident_b_id) {
+      throw new Error('A relationship requires two different residents');
+    }
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_relationships
+        (id, resident_a_id, resident_b_id, relationship_type, status, context)
+      VALUES (:id, :a, :b, :type, :status, :context)
+    `).run({
+      ':id': id, ':a': resident_a_id, ':b': resident_b_id,
+      ':type': input.relationship_type || 'acquaintance',
+      ':status': input.status || 'active',
+      ':context': JSON.stringify(input.context || {}),
+    });
+    return this.getRelationship(id);
+  }
+
+  getRelationship(id) {
+    const row = this.db.prepare('SELECT * FROM house_relationships WHERE id = :id').get({ ':id': id });
+    return row ? { ...row, context: JSON.parse(row.context) } : null;
+  }
+
+  listRelationships(residentId) {
+    return this.db.prepare(`
+      SELECT * FROM house_relationships
+      WHERE resident_a_id = :id OR resident_b_id = :id
+      ORDER BY updated_at DESC
+    `).all({ ':id': residentId }).map(row => ({
+      ...row,
+      context: JSON.parse(row.context),
+      other_resident_id: row.resident_a_id === residentId ? row.resident_b_id : row.resident_a_id,
+    }));
+  }
+
+  createSharedConversation(input) {
+    const id = input.id || createId();
+    const members = [...new Set([input.created_by_resident_id, ...(input.member_resident_ids || [])])];
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        INSERT INTO house_shared_conversations (id, title, created_by_resident_id)
+        VALUES (:id, :title, :owner)
+      `).run({ ':id': id, ':title': input.title, ':owner': input.created_by_resident_id });
+      const insertMember = this.db.prepare(`
+        INSERT INTO house_shared_conversation_members (conversation_id, resident_id, role)
+        VALUES (:conversation_id, :resident_id, :role)
+      `);
+      for (const residentId of members) {
+        insertMember.run({
+          ':conversation_id': id, ':resident_id': residentId,
+          ':role': residentId === input.created_by_resident_id ? 'owner' : 'member',
+        });
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getSharedConversation(id);
+  }
+
+  getSharedConversation(id) {
+    const row = this.db.prepare('SELECT * FROM house_shared_conversations WHERE id = :id').get({ ':id': id });
+    if (!row) return null;
+    return {
+      ...row,
+      members: this.db.prepare(`
+        SELECT resident_id, role, joined_at FROM house_shared_conversation_members
+        WHERE conversation_id = :id ORDER BY joined_at
+      `).all({ ':id': id }),
+    };
+  }
+
+  isSharedConversationMember(conversationId, residentId) {
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM house_shared_conversation_members
+      WHERE conversation_id = :conversation_id AND resident_id = :resident_id
+    `).get({ ':conversation_id': conversationId, ':resident_id': residentId }));
+  }
+
+  listSharedConversations(residentId) {
+    return this.db.prepare(`
+      SELECT c.id FROM house_shared_conversations c
+      JOIN house_shared_conversation_members m ON m.conversation_id = c.id
+      WHERE m.resident_id = :resident_id ORDER BY c.updated_at DESC
+    `).all({ ':resident_id': residentId }).map(row => this.getSharedConversation(row.id));
+  }
+
+  addSharedMessage(input) {
+    if (!this.isSharedConversationMember(input.conversation_id, input.sender_resident_id)) {
+      throw new Error('Sender is not a member of this shared conversation');
+    }
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_shared_messages
+        (id, conversation_id, sender_resident_id, content, metadata)
+      VALUES (:id, :conversation_id, :sender, :content, :metadata)
+    `).run({
+      ':id': id, ':conversation_id': input.conversation_id,
+      ':sender': input.sender_resident_id, ':content': input.content,
+      ':metadata': JSON.stringify(input.metadata || {}),
+    });
+    this.db.prepare('UPDATE house_shared_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+      .run({ ':id': input.conversation_id });
+    return this.getSharedMessage(id);
+  }
+
+  getSharedMessage(id) {
+    const row = this.db.prepare('SELECT * FROM house_shared_messages WHERE id = :id').get({ ':id': id });
+    return row ? { ...row, metadata: JSON.parse(row.metadata) } : null;
+  }
+
+  listSharedMessages(conversationId, residentId, options = {}) {
+    if (!this.isSharedConversationMember(conversationId, residentId)) return null;
+    const { limit = 50, offset = 0 } = options;
+    return this.db.prepare(`
+      SELECT * FROM house_shared_messages WHERE conversation_id = :conversation_id
+      ORDER BY created_at ASC LIMIT :limit OFFSET :offset
+    `).all({ ':conversation_id': conversationId, ':limit': limit, ':offset': offset })
+      .map(row => ({ ...row, metadata: JSON.parse(row.metadata) }));
+  }
+
   // ==================== Shutdown State Management ====================
 
   /**
