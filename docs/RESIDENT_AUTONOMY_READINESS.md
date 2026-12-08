@@ -143,3 +143,16 @@ These changes are on the resident-autonomy-readiness branch. They have **not** b
 - No Letta-specific ownership of House identity, goals, autonomy, or canonical history.
 - No arbitrary resident-written executable tools.
 - No unattended autonomy until the readiness gates are demonstrated.
+
+
+## Follow-up boundary review — 2026-12-08
+
+The next pass reviewed memory APIs/storage, shared conversations, resident lifecycle transitions, and the browser resident list. Findings are intentionally recorded separately from implemented protections:
+
+- **Memory privacy is not yet resident-principal isolation.** The HTTP memory routes are behind the owner-authenticated API boundary today, but `getMemory(id)` and `deleteMemory(id)` are ID-only operations, and `createMemory(body)` accepts a caller-supplied `resident_id`. This is not currently a cross-resident HTTP privilege escalation because the API is owner-only; however, it is not an acceptable contract for future resident-authenticated clients or resident capabilities. Before introducing resident principals, add resident-scoped get/delete operations and mint the resident identity from trusted orchestration rather than request bodies. Audit all memory read/write/delete callers and preserve owner administrative behavior explicitly.
+- **Memory API validation is incomplete.** `MemorySchema` is imported by the API module but the current create path constructs storage input directly. Validate memory type/content/metadata and confirm the resident exists before accepting writes; retain SQLite foreign-key enforcement as a second line of defense.
+- **Shared conversations have a sound initial membership boundary.** Shared-message insertion checks sender membership and active conversation status in storage; listing checks membership before returning rows; member removal and archive operations verify the conversation owner. Keep these checks in storage even if route-level authorization evolves. The generic `getSharedMessage(id)` is an unscoped storage primitive and must remain internal to already-authorized flows or gain a membership-scoped wrapper before any resident-facing API exposes it.
+- **Lifecycle provisioning is serialized for lazy resume/create**, and deactivation marks the House resident inactive before waiting for in-flight provisioning to finish. The separate initial `createResident()` path still provisions the runtime outside that per-resident queue; concurrent deletion during initial runtime creation deserves a dedicated race test and likely the same provisioning coordination/late-result cleanup. Do not assume this race is already closed.
+- **Browser output hardening:** resident status is now passed through the existing `escapeHtml()` helper before insertion into the sidebar. Resident name was already escaped, and message bodies use `textContent`.
+
+No resident-principal API was added in this pass: the correct actor/session contract must be designed before converting the current owner-only API. Tests have still not been executed; all findings and changes remain branch-only.
