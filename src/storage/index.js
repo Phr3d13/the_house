@@ -231,7 +231,13 @@ export class DatabaseStorage {
       } catch (e) {
         console.error('WAL checkpoint error:', e.message);
       }
-      await this.releaseInstanceLease();
+      try {
+        await this.releaseInstanceLease();
+      } catch (error) {
+        // Closing the connection still allows a later owner to prove that
+        // this process is gone and reclaim the stale lease safely.
+        console.error('Database lease release error:', error.message);
+      }
       this.db.close();
       this.db = null;
       this.initialized = false;
