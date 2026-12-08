@@ -213,7 +213,7 @@ export class HouseAPI {
    * @param {Object} body - Deactivation data
    * @returns {Object} Deactivated resident or error
    */
-  deactivateResident(id, body = {}) {
+  async deactivateResident(id, body = {}) {
     const existing = this.storage.getResident(id);
     if (!existing) {
       return ApiResponseSchema.parse({
@@ -224,7 +224,12 @@ export class HouseAPI {
     }
 
     const reason = body.reason || null;
+    // Stop accepting new turns immediately at the API boundary, then remove
+    // the in-memory runtime mapping. House identity and history remain intact.
     const updated = this.storage.deactivateResident(id, reason);
+    if (this.runtime?.activeSessions?.has(id)) {
+      await this.runtime.deleteResident(id);
+    }
 
     return ApiResponseSchema.parse({
       success: true,
@@ -1014,6 +1019,22 @@ export class HouseAPI {
       });
     }
 
+    const conversationResident = this.storage.getResident(conversation.resident_id);
+    if (!conversationResident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'The conversation resident no longer exists',
+        timestamp,
+      });
+    }
+    if (conversationResident.status && conversationResident.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident is not active',
+        timestamp,
+      });
+    }
+
     // House persistence is canonical and happens before runtime execution.
     // A runtime outage must never erase a message the user already sent.
     const userMessage = this.storage.createConversationMessage({
@@ -1670,6 +1691,14 @@ export class HouseAPI {
       });
     }
 
+    if (resident.status && resident.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident is not active',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     const message = body.message;
     if (!message) {
       return ApiResponseSchema.parse({
@@ -1823,6 +1852,14 @@ export class HouseAPI {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (resident.status && resident.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident is not active',
         timestamp: new Date().toISOString(),
       });
     }
