@@ -6,7 +6,7 @@ export function isSameHouseOrigin(origin, host, secureTransport = false) {
   if (typeof origin !== 'string' || typeof host !== 'string' || !host) return false;
   try {
     const parsed = new URL(origin);
-    return parsed.host === host && parsed.protocol === (secureTransport ? 'https:' : 'http:');
+    return parsed.host.toLowerCase() === host.toLowerCase() && parsed.protocol === (secureTransport ? 'https:' : 'http:');
   } catch {
     return false;
   }
