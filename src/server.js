@@ -1033,56 +1033,40 @@ export class HouseServer {
         }
       }
 
-      if (path.startsWith('schedules/')) {
-        const scheduleId = path.substring(10); // Extract schedule ID
-        if (method === 'GET') {
+      const scheduleMatch = path.match(/^schedules\/([^/]+)(?:\/(enable|disable|trigger))?$/);
+      if (scheduleMatch) {
+        const [, scheduleId, operation] = scheduleMatch;
+
+        if (!operation && method === 'GET') {
           const schedule = this.scheduleRegistry.getSchedule(scheduleId);
-          if (!schedule) {
-            return { statusCode: 404, body: { error: 'Schedule not found' } };
-          }
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
           return { statusCode: 200, body: { schedule } };
         }
-        if (method === 'PUT') {
+        if (!operation && method === 'PUT') {
           const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, body);
-          if (!schedule) {
-            return { statusCode: 404, body: { error: 'Schedule not found' } };
-          }
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
           return { statusCode: 200, body: { schedule } };
         }
-        if (method === 'DELETE') {
+        if (!operation && method === 'DELETE') {
           const deleted = await this.scheduleRegistry.deleteSchedule(scheduleId);
-          if (!deleted) {
-            return { statusCode: 404, body: { error: 'Schedule not found' } };
-          }
+          if (!deleted) return { statusCode: 404, body: { error: 'Schedule not found' } };
           return { statusCode: 200, body: { success: true } };
         }
-        if (method === 'PATCH') {
-          if (path.endsWith('/enable')) {
-            const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, { enabled: true });
-            if (!schedule) {
-              return { statusCode: 404, body: { error: 'Schedule not found' } };
-            }
-            return { statusCode: 200, body: { schedule } };
-          }
-          if (path.endsWith('/disable')) {
-            const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, { enabled: false });
-            if (!schedule) {
-              return { statusCode: 404, body: { error: 'Schedule not found' } };
-            }
-            return { statusCode: 200, body: { schedule } };
-          }
-          if (path.endsWith('/trigger')) {
-            const schedule = this.scheduleRegistry.getSchedule(scheduleId);
-            if (!schedule) {
-              return { statusCode: 404, body: { error: 'Schedule not found' } };
-            }
-            try {
-              // Trigger the schedule manually
-              const result = await this.actionScheduler.triggerSchedule(schedule);
-              return { statusCode: 200, body: result };
-            } catch (error) {
-              return { statusCode: 500, body: { error: error.message } };
-            }
+        if (method === 'PATCH' && (operation === 'enable' || operation === 'disable')) {
+          const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, {
+            enabled: operation === 'enable',
+          });
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
+          return { statusCode: 200, body: { schedule } };
+        }
+        if (method === 'PATCH' && operation === 'trigger') {
+          const schedule = this.scheduleRegistry.getSchedule(scheduleId);
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
+          try {
+            const result = await this.actionScheduler.triggerSchedule(schedule);
+            return { statusCode: 200, body: result };
+          } catch (error) {
+            return { statusCode: 500, body: { error: error.message } };
           }
         }
       }
