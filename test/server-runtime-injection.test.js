@@ -96,3 +96,66 @@ test('HouseServer releases the database lease and stops a partially initialized 
   assert.ok(successor.getInstanceLease());
   await successor.close();
 });
+
+
+function makeLifecycleAdapter({ stopError = null } = {}) {
+  return {
+    contractVersion: 1,
+    isInitialized: false,
+    runtimeId: 'mock-lifecycle-runtime',
+    async initialize() { this.isInitialized = true; },
+    async createResident() { return { agentId: 'agent', conversationId: 'conversation' }; },
+    async resumeResident() { return { agentId: 'agent', conversationId: 'conversation' }; },
+    async generateResponse() { return { content: 'response', runtimeMessageIds: [] }; },
+    async deleteResident() {},
+    async stop() {
+      this.isInitialized = false;
+      if (stopError) throw stopError;
+    },
+  };
+}
+
+test('HouseServer shutdown closes storage and resets lifecycle state', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-stop-'));
+  const adapter = makeLifecycleAdapter();
+  const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: adapter });
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.start();
+  assert.equal(server.isRunning, true);
+  assert.equal(server.server.listening, true);
+
+  await server.stop();
+  assert.equal(server.isRunning, false);
+  assert.equal(server.isInitialized, false);
+  assert.equal(server.server, null);
+  assert.equal(server.storage.db, null);
+  assert.equal(adapter.isInitialized, false);
+});
+
+test('HouseServer still closes its listener and database when runtime shutdown fails', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-stop-failure-'));
+  const adapter = makeLifecycleAdapter({ stopError: new Error('mock runtime stop failure') });
+  const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: adapter });
+  const originalServer = null;
+  t.after(async () => {
+    if (server.server?.listening) {
+      await new Promise(resolve => server.server.close(resolve));
+    }
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.start();
+  const listener = server.server;
+  await assert.rejects(server.stop(), /shutdown completed with errors/);
+  assert.equal(listener.listening, false);
+  assert.equal(server.server, null);
+  assert.equal(server.storage.db, null);
+  assert.equal(server.isRunning, false);
+  assert.equal(server.isInitialized, false);
+  assert.equal(server.shuttingDown, false);
+});
