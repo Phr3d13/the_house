@@ -263,3 +263,71 @@ test('deactivation removes runtime mapping and blocks all new resident turns', a
   assert.equal(storage.listConversationMessages(conversation.id).length, 0);
   assert.equal(runtimeCalls, 1);
 });
+
+
+test('resident runtime recovery resumes the House-recorded agent instead of creating a duplicate', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-runtime-resume-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'resident-runtime-resume', name: 'Returning Resident',
+    system_prompt: 'Test', state: {},
+  });
+  storage.updateResident('resident-runtime-resume', {
+    runtime_info: {
+      agentId: 'existing-letta-agent',
+      runtimeId: 'existing-runtime',
+      conversationId: 'old-conversation',
+    },
+  });
+
+  const activeSessions = new Map();
+  let createCalls = 0;
+  let resumeCalls = 0;
+  let resumedAgentId = null;
+  const runtime = {
+    isInitialized: true,
+    runtimeId: 'runtime-current',
+    activeSessions,
+    async createResident() {
+      createCalls += 1;
+      throw new Error('Recovery must not create a duplicate Letta agent');
+    },
+    async resumeResident(residentId, agentId) {
+      resumeCalls += 1;
+      resumedAgentId = agentId;
+      const result = {
+        residentId,
+        agentId,
+        runtimeId: 'runtime-current',
+        conversationId: 'resumed-conversation',
+      };
+      activeSessions.set(residentId, result);
+      return result;
+    },
+    async generateResponse(residentId, prompt) {
+      return {
+        content: 'I resumed my existing runtime identity.',
+        agentId: activeSessions.get(residentId).agentId,
+        conversationId: activeSessions.get(residentId).conversationId,
+        runtimeMessageIds: [],
+      };
+    },
+  };
+
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.runAgencyCycle('resident-runtime-resume');
+
+  assert.equal(result.success, true);
+  assert.equal(createCalls, 0);
+  assert.equal(resumeCalls, 1);
+  assert.equal(resumedAgentId, 'existing-letta-agent');
+  const updated = storage.getResident('resident-runtime-resume');
+  assert.equal(updated.runtime_info.agentId, 'existing-letta-agent');
+  assert.equal(updated.runtime_info.conversationId, 'resumed-conversation');
+});
