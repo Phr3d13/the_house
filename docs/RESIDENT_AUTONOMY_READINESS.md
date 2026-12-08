@@ -185,3 +185,22 @@ No tests have been executed in this pass. Changes remain on `resident-autonomy-r
 - The HTTP activation route awaits the asynchronous lifecycle operation.
 - Added a controlled regression test that holds runtime deletion open, requests reactivation during that interval, and verifies the resident remains deactivated until cleanup completes. It also checks that the runtime stop is invoked only once.
 - This serializes the stop/reactivate boundary, but it is not a general lifecycle transaction system: concurrent create/delete and repeated delete response semantics remain separate review items. Tests have not been executed.
+
+
+## Durable resident capability revocation — 2026-12-08
+
+Implemented on `resident-autonomy-readiness`:
+
+- Added the House-owned capability identifier contract in `src/security/resident-capabilities.js`. It defines the stable House capability names independently of Letta SDK tool naming.
+- Added schema migration 1.6.0 with `resident_capability_controls`, keyed by House resident ID and House capability. Explicit enable/disable overrides survive server and runtime restarts; no row preserves the existing enabled-by-default policy for compatibility.
+- Added storage read/write methods and owner API operations to list effective capability states and enable/revoke a known capability. Every change is recorded in House agency activity.
+- Added owner-authenticated routes: `GET /api/v1/residents/{residentId}/capabilities` and `PATCH /api/v1/residents/{residentId}/capabilities/{capability}` with a boolean `enabled` field.
+- Resident SDK tool closures check the durable control on each invocation, not only when the SDK tool list is created. Revoking a capability therefore also disables stale tool handles already held by a runtime session. The check fails closed if the storage adapter does not implement the control contract.
+- The control list currently covers all ten resident SDK tools: date/time, system information, and the eight House goal/task/checkpoint capabilities. Unknown capability names are rejected.
+- Added database-backed tests for revocation of already-issued tool handles, persistence across storage restart, owner re-enablement, and invalid capability/state rejection. Updated executor unit-test storage doubles and added the new test to both default test scripts.
+
+Boundaries:
+- Revocation prevents new invocations after the durable change is committed; it does not retroactively undo a tool operation that already passed authorization and began executing.
+- These controls govern the resident SDK capabilities listed above. They do not yet implement general resident pause/stop, arbitrary custom-tool approval, or per-resource capability scopes.
+- The HTTP control endpoints inherit the existing owner-only authentication boundary; resident authentication is still not exposed over HTTP.
+- Tests are committed but have not been executed in this environment.
