@@ -468,6 +468,14 @@ export class HouseServer {
         }
       }
 
+      // Explicit owner-triggered resident agency cycle (never scheduled automatically)
+      {
+        const match = path.match(/^residents\/([^/]+)\/agency\/cycle$/);
+        if (match && method === 'POST') {
+          return { statusCode: 200, body: await this.api.runAgencyCycle(match[1], body || {}) };
+        }
+      }
+
       // Durable resident work checkpoints
       {
         let match = path.match(/^residents\/([^/]+)\/checkpoints$/);
