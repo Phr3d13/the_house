@@ -166,12 +166,18 @@ export class HouseAPI {
 
       const created = this.storage.createResident(residentData);
 
-      // If runtime is available, attach it to the new resident
+      // Initial provisioning participates in the per-resident lifecycle queue.
+      // Deactivation/deletion marks the House record inactive first and waits for
+      // this promise; late runtime results are explicitly cleaned up.
       if (this.runtime) {
-        try {
+        const provisioning = (async () => {
           const result = await this.runtime.createResident(created);
-          
-          // Update resident with runtime info
+          if (!result?.agentId || !result?.conversationId) throw new Error('Runtime did not return a valid resident session mapping');
+          const latest = this.storage.getResident(created.id);
+          if (!latest || (latest.status && latest.status !== 'active')) {
+            await this.runtime.deleteResident(created.id);
+            return null;
+          }
           this.storage.updateResident(created.id, {
             runtime_info: {
               agentId: result.agentId,
@@ -180,9 +186,15 @@ export class HouseAPI {
               startedAt: new Date().toISOString(),
             },
           });
+          return result;
+        })();
+        this.runtimeProvisioning.set(created.id, provisioning);
+        try {
+          await provisioning;
         } catch (runtimeError) {
           console.error('[createResident] Failed to attach runtime:', runtimeError.message);
-          // Don't fail the resident creation if runtime attach fails
+        } finally {
+          if (this.runtimeProvisioning.get(created.id) === provisioning) this.runtimeProvisioning.delete(created.id);
         }
       }
 
@@ -913,29 +925,23 @@ export class HouseAPI {
    * @param {Object} body - Memory data
    * @returns {Object} Created memory
    */
-  async createMemory(body) {
-    // If ID is provided in body, use it; otherwise generate a new one
-    const memoryData = {
-      resident_id: body.resident_id,
-      type: body.type,
-      content: body.content,
-      metadata: typeof body.metadata === 'string' ? body.metadata : JSON.stringify(body.metadata),
-    };
-
-    // Preserve provided ID if present, otherwise generate one
-    if (body.id) {
-      memoryData.id = body.id;
-    } else {
-      memoryData.id = createId();
+  async createMemory(body = {}) {
+    try {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Memory payload must be an object');
+      if (!this.storage.getResident(body.resident_id)) throw new Error('Resident not found');
+      const memoryData = MemorySchema.parse({
+        id: body.id || createId(),
+        resident_id: body.resident_id,
+        type: body.type,
+        content: body.content,
+        metadata: typeof body.metadata === 'string' ? body.metadata : JSON.stringify(body.metadata ?? {}),
+        created_at: new Date().toISOString(),
+      });
+      const created = this.storage.createMemory(memoryData);
+      return ApiResponseSchema.parse({ success: true, data: created, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Invalid memory', timestamp: new Date().toISOString() });
     }
-
-    const created = this.storage.createMemory(memoryData);
-
-    return ApiResponseSchema.parse({
-      success: true,
-      data: created,
-      timestamp: new Date().toISOString(),
-    });
   }
 
   /**
@@ -944,8 +950,8 @@ export class HouseAPI {
    * @param {string} id - Memory ID
    * @returns {Object} Memory or error
    */
-  getMemory(id) {
-    const memory = this.storage.getMemory(id);
+  getMemory(id, residentId = null) {
+    const memory = residentId ? this.storage.getMemoryForResident(id, residentId) : this.storage.getMemory(id);
 
     if (!memory) {
       return ApiResponseSchema.parse({
@@ -1001,8 +1007,8 @@ export class HouseAPI {
    * @param {string} id - Memory ID
    * @returns {Object} Success or error
    */
-  deleteMemory(id) {
-    const deleted = this.storage.deleteMemory(id);
+  deleteMemory(id, residentId = null) {
+    const deleted = residentId ? this.storage.deleteMemoryForResident(id, residentId) : this.storage.deleteMemory(id);
 
     if (!deleted) {
       return ApiResponseSchema.parse({
