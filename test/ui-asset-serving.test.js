@@ -20,3 +20,25 @@ test('conversation selection reports fetch, parse, and render timings without lo
   }
   assert.doesNotMatch(clientSource, /console\.(?:info|log)\([^\n]*(?:message\.content|messages\.map)/);
 });
+
+
+test('server exposes a no-store UI fingerprint and embeds the served version in HTML', () => {
+  assert.match(serverSource, /async function getUiClientVersion\(\)/);
+  assert.match(serverSource, /pathname === '\/client-version'/);
+  assert.match(serverSource, /Cache-Control': 'no-store'/);
+  assert.match(serverSource, /house-client-version/);
+  assert.match(serverSource, /createHash\('sha256'\)/);
+});
+
+test('browser detects stale UI assets and defers automatic reload during active work', () => {
+  assert.match(clientSource, /function checkClientVersion\(\)/);
+  assert.match(clientSource, /fetch\("\/client-version"/);
+  assert.match(clientSource, /clientUpdatePending/);
+  assert.match(clientSource, /function hasActiveUiWork\(\)/);
+  assert.match(clientSource, /sendingResidentIds\.size > 0/);
+  assert.match(clientSource, /Boolean\(activeTurnId\)/);
+  assert.match(clientSource, /isCancellingTurn/);
+  assert.match(clientSource, /modalOpen/);
+  assert.match(clientSource, /window\.location\.reload\(\)/);
+  assert.match(clientSource, /maybeReloadForClientUpdate\(\)/);
+});
