@@ -39,6 +39,7 @@ export class HouseServer {
    * @param {string} options.databasePath - Full path to database file (overrides dataDir)
    * @param {Object} options.runtime - Runtime integration options
    * @param {string} options.runtime.model - Model to use for Letta agents
+   * @param {number} options.maxConcurrentInference - Maximum whole resident turns admitted at once (default: 1)
    */
   constructor(options = {}) {
     this.port = options.port ?? 8000;
