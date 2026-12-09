@@ -56,7 +56,7 @@ test('initial resident provisioning applies model settings and context limit bef
     contextWindowLimit: 40960,
   }]);
   assert.equal(calls[2][0], 'conversations.list');
-  assert.equal(calls[3][0], 'storage.updateResident');
+  assert.equal(calls.length, 3, 'runtime adapter must not persist House-owned resident records');
 });
 
 test('initial resident provisioning skips an empty model-configuration update', async () => {
