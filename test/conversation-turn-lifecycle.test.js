@@ -218,3 +218,32 @@ test('owner cancellation cannot target a turn belonging to another conversation'
   assert.equal(runtimeCalled, false);
   assert.equal(storage.getConversationTurn(created.turn.id).status, 'running');
 });
+
+
+test('owner can cancel a pending turn without calling the runtime', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'owner-cancel-pending-turn',
+    user_message: { id: 'owner-cancel-pending-message', content: 'Cancel before dispatch' },
+  });
+
+  let runtimeCalled = false;
+  const api = new HouseAPI(storage, {
+    runtime: {
+      async cancelResidentTurn() {
+        runtimeCalled = true;
+        return { cancelled: true };
+      },
+    },
+  });
+
+  const result = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(result.data.turn.status, 'cancelled');
+  assert.match(result.data.turn.error, /before runtime dispatch/);
+  assert.equal(runtimeCalled, false);
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
+});
