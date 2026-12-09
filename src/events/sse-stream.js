@@ -72,7 +72,7 @@ export function attachHouseEventStream({
   };
 
   const heartbeat = setInterval(() => {
-    if (!closed && !writing && queue.length === 0) {
+    if (!closed && !writing && queue.length === 0 && !res.writableNeedDrain) {
       void write(': keep-alive\n\n');
     }
   }, heartbeatMs);
