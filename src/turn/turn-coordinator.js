@@ -91,12 +91,23 @@ export class HouseTurnCoordinator {
 
   #waitForPrevious(previous, signal) {
     if (signal.aborted) return Promise.reject(signal.reason || new Error('Turn cancelled'));
-    return Promise.race([
-      previous,
-      new Promise((_, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason || new Error('Turn cancelled')), { once: true });
-      }),
-    ]);
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort);
+        reject(signal.reason || new Error('Turn cancelled'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      previous.then(
+        value => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        error => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
   }
 
   cancelQueuedTurn(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
