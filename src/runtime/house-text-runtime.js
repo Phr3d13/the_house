@@ -2,9 +2,9 @@
  * Minimal House-owned text resident runtime.
  *
  * This first native runtime deliberately handles one bounded text inference
- * request per House turn. House Core supplies a bounded context package;
- * this runtime owns no durable identity, persistence, memory retrieval, tools,
- * or autonomy.
+ * request per House turn. House Core supplies a bounded context package
+ * and mediates an optional, narrowly scoped read-only capability. This runtime
+ * owns no durable identity, persistence, memory retrieval, or autonomy.
  */
 import { randomUUID } from 'node:crypto';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
@@ -32,6 +32,21 @@ function normalizeModel(model) {
     model_id: model.slice(separator + 1),
   });
 }
+
+const HOUSE_NATIVE_TOOLS = Object.freeze({
+  house_datetime: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_datetime',
+      description: 'Ask House for the current date and time. Read-only; takes no arguments.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({}),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+});
 
 export class HouseTextResidentRuntime {
   constructor({ broker, model, runtimeId } = {}) {
@@ -145,12 +160,19 @@ export class HouseTextResidentRuntime {
       { role: 'user', content: input.content },
     ];
     const options = request.options || {};
+    const availableCapabilities = Array.isArray(request.available_capabilities)
+      ? request.available_capabilities : [];
+    const capabilityExecutor = request.capability_executor;
+    const tools = typeof capabilityExecutor === 'function' &&
+      availableCapabilities.includes('house_datetime')
+      ? [HOUSE_NATIVE_TOOLS.house_datetime] : [];
     const inferenceOptions = {};
     for (const key of ['temperature', 'top_p', 'max_output_tokens', 'stop']) {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
     }
 
     let content = '';
+    const toolCalls = [];
     const active = { turnId, residentId };
     this.activeTurns.set(residentId, active);
     try {
@@ -166,6 +188,7 @@ export class HouseTextResidentRuntime {
         model: this.model,
         messages,
         options: inferenceOptions,
+        tools,
         deadline_at: typeof options.deadline_at === 'string' ? options.deadline_at : null,
         signal: executionContext.signal,
       }, {
@@ -177,11 +200,37 @@ export class HouseTextResidentRuntime {
             if (typeof request.event_reporter === 'function') {
               await request.event_reporter('assistant.content.delta', { text: event.data.text });
             }
+          } else if (event.type === 'tool.call') {
+            toolCalls.push(event.data);
           }
         },
       });
-      if (result.status !== 'completed' || !content.trim()) {
-        throw new Error('House text inference completed without assistant text');
+      if (result.status !== 'completed') {
+        throw new Error('House text inference did not complete');
+      }
+      if (toolCalls.length > 1) {
+        throw new Error('House native runtime permits at most one capability call per turn');
+      }
+      if (toolCalls.length === 1) {
+        const call = toolCalls[0];
+        if (call.name !== 'house_datetime' || Object.keys(call.arguments).length !== 0) {
+          throw new Error(`House native runtime refused unsupported capability call: ${call.name}`);
+        }
+        if (typeof capabilityExecutor !== 'function' ||
+            !availableCapabilities.includes('house_datetime')) {
+          throw new Error('House date/time capability is not available to this resident');
+        }
+        const capabilityResult = await capabilityExecutor('house_datetime', {});
+        const toolText = capabilityResult?.success === true && typeof capabilityResult.data === 'string'
+          ? `The current date and time is ${capabilityResult.data}.`
+          : `I couldn't access the House date/time capability: ${capabilityResult?.error || 'execution was denied'}.`;
+        content = content ? `${content.trim()}\\n\\n${toolText}` : toolText;
+        if (typeof request.event_reporter === 'function') {
+          await request.event_reporter('assistant.content.delta', { text: toolText });
+        }
+      }
+      if (!content.trim()) {
+        throw new Error('House text inference completed without assistant text or an authorized capability result');
       }
       return Object.freeze({
         content,
@@ -189,6 +238,7 @@ export class HouseTextResidentRuntime {
           runtime: 'house-text',
           inference_provider: this.model.provider_id,
           model: this.model.model_id,
+          tool_calls: toolCalls.map(call => call.name),
         }),
       });
     } catch (error) {
