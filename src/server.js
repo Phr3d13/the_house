@@ -4,7 +4,8 @@
  */
 
 import { createServer } from 'http';
-import { resolve } from 'path';
+import { dirname, resolve } from 'path';
+import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
 import { loadHouseEnvironment } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
@@ -21,6 +22,10 @@ import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { parseRequestTarget } from './http/request-url.js';
+
+// Resolve source assets relative to this module, independently of the
+// installation's writable data directory.
+const SERVER_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
 
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
@@ -679,7 +684,7 @@ export class HouseServer {
     // Serve the shared browser model-catalog helper as an ES module.
     if (method === 'GET' && pathname === '/src/ui/model-catalog.js') {
       try {
-        const catalogScript = await readFile(resolve(this.dataDir, '..', 'src/ui/model-catalog.js'), 'utf-8');
+        const catalogScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'), 'utf-8');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
