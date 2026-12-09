@@ -145,7 +145,7 @@ test('HouseServer shutdown closes storage and resets lifecycle state', async (t)
   assert.equal(adapter.isInitialized, false);
 });
 
-test('HouseServer still closes its listener and database when runtime shutdown fails', async (t) => {
+test('HouseServer retains runtime ownership and database lease when runtime shutdown fails, then retries', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-stop-failure-'));
   const adapter = makeLifecycleAdapter({ stopError: new Error('mock runtime stop failure') });
   const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: adapter });
@@ -159,11 +159,21 @@ test('HouseServer still closes its listener and database when runtime shutdown f
 
   await server.start();
   const listener = server.server;
-  await assert.rejects(server.stop(), /shutdown completed with errors/);
+  await assert.rejects(server.stop(), /runtime ownership is unresolved/);
   assert.equal(listener.listening, false);
   assert.equal(server.server, null);
-  assert.equal(server.storage.db, null);
+  assert.ok(server.storage.db, 'database connection and lease must remain owned');
+  assert.equal(server.runtime, adapter, 'runtime reference must remain available for retry');
   assert.equal(server.isRunning, false);
+  assert.equal(server.isInitialized, true);
+  assert.equal(server.shuttingDown, false);
+
+  // Once the adapter can confirm shutdown, the same server instance can
+  // safely retry and release its storage lease.
+  adapter.stop = async () => { adapter.isInitialized = false; };
+  await server.stop();
+  assert.equal(server.storage.db, null);
+  assert.equal(server.runtime, null);
   assert.equal(server.isInitialized, false);
   assert.equal(server.shuttingDown, false);
 });
