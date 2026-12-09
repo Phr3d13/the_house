@@ -418,11 +418,17 @@ test('resident turn marks an accepted stream failure uncertain when backend abor
 });
 
 test('resident timeout is marked uncertain when backend cancellation is not confirmed', async () => {
+  let rejectSend;
   const runtime = createRuntimeWithSession(() => ({
     agentId: 'agent-local-test',
     conversationId: 'conv-test',
-    send() { return new Promise(() => {}); },
-    async sendCommand() { return { type: 'abort_message_response', success: true, aborted: false }; },
+    send() {
+      return new Promise((resolve, reject) => { rejectSend = reject; });
+    },
+    async sendCommand() {
+      rejectSend?.(new Error('local stream transport closed'));
+      return { type: 'abort_message_response', success: true, aborted: false };
+    },
     async *stream() {},
     close() {},
   }));
