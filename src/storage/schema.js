@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.9.0';
+export const SCHEMA_VERSION = '1.10.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -517,6 +517,21 @@ export const DATABASE_MIGRATIONS = [
     `,
     down: `
       DROP TABLE IF EXISTS conversation_turn_tool_call_reviews;
+    `,
+  },
+  {
+    version: '1.10.0',
+    up: `
+      -- Internal autonomy turns have their own durable House conversation.
+      -- They are excluded from normal resident chat listings by default.
+      ALTER TABLE conversations
+        ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'
+        CHECK(kind IN ('chat', 'autonomy'));
+      CREATE INDEX idx_conversations_resident_kind_created
+        ON conversations(resident_id, kind, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
     `,
   },
 ];
