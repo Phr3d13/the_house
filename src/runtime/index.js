@@ -977,7 +977,9 @@ export class LettaRuntime {
       }
       // Owner cancellation is a House-level outcome, not an SDK-specific error.
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
-        throw new Error('Turn cancelled by owner');
+        const cancellationError = new Error('Turn cancelled by owner');
+        cancellationError.houseRuntimeCancelled = true;
+        throw cancellationError;
       }
       // SDK aborts commonly reject the in-flight send/stream operation. If
       // the House deadline triggered that abort, preserve the timeout as the
