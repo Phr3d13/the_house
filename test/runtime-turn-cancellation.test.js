@@ -57,6 +57,47 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
 });
 
 
+test('resident turn waits for its asynchronous SDK session close before releasing the queue', async () => {
+  let closeStarted;
+  const closeIsStarted = new Promise(resolve => { closeStarted = resolve; });
+  let finishClose;
+  const closeGate = new Promise(resolve => { finishClose = resolve; });
+  const session = {
+    async send() {},
+    async close() {
+      closeStarted();
+      await closeGate;
+    },
+    async *stream() {
+      yield { type: 'assistant', content: 'Completed response' };
+      yield { type: 'result', success: true };
+    },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-close-test', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-close-test', {
+    agentId: 'agent-close-test',
+    conversationId: 'conversation-close-test',
+  });
+
+  const turn = runtime.generateResponse('resident-close-test', 'Finish and close', 'user', {
+    requestId: 'house-turn-close-test',
+  });
+  await closeIsStarted;
+
+  assert.equal(runtime.turnQueues.has('resident-close-test'), true);
+  assert.equal(runtime.activeTurnSessions.get('resident-close-test'), session);
+
+  finishClose();
+  const result = await turn;
+  assert.equal(result.content, 'Completed response');
+  assert.equal(runtime.turnQueues.has('resident-close-test'), false);
+  assert.equal(runtime.activeTurnSessions.has('resident-close-test'), false);
+});
+
 test('runtime cancellation fails closed when the SDK session has no abort operation', async () => {
   const runtime = new LettaRuntime();
   const session = { async send() {}, async close() {} };
