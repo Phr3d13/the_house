@@ -285,3 +285,54 @@ test('autonomy cycles are labeled as House-scheduled rather than owner-triggered
   assert.equal(activities[0].summary, 'Resident autonomy cycle completed');
   assert.equal(activities[0].details.source, 'house-autonomy-cycle');
 });
+
+test('agency cycles use a separate hidden House conversation from owner chat', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-isolation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-isolation', name: 'Isolation', system_prompt: 'Test', state: {} });
+  const ownerConversation = storage.createConversation({
+    resident_id: 'resident-isolation',
+    summary: 'Owner chat',
+  });
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  let captured = null;
+  api.addConversationMessage = async (conversationId, message, options) => {
+    captured = { conversationId, message, options };
+    return {
+      success: true,
+      data: {
+        status: 'completed',
+        turn: { id: 'autonomy-turn', status: 'completed' },
+      },
+    };
+  };
+
+  const result = await api.runAgencyCycle('resident-isolation', {}, {
+    idempotency_key: 'autonomy-isolation-test',
+    source: 'autonomy',
+    wake_reason: 'scheduled',
+  });
+
+  assert.equal(result.success, true);
+  assert.ok(captured);
+  assert.notEqual(captured.conversationId, ownerConversation.id);
+  assert.equal(captured.options.runtime_options.isolatedConversation, true);
+  assert.equal(captured.options.runtime_options.agencyCycle, true);
+  assert.equal(captured.options.runtime_options.maxToolMutations, 1);
+
+  const autonomyConversation = storage.getConversation(captured.conversationId);
+  assert.equal(autonomyConversation.kind, 'autonomy');
+  assert.equal(storage.getResidentAutonomySettings('resident-isolation').conversation_id, captured.conversationId);
+  assert.deepEqual(storage.listConversations('resident-isolation').map(item => item.id), [ownerConversation.id]);
+  assert.deepEqual(
+    storage.listConversations('resident-isolation', { includeAutonomy: true }).map(item => item.kind || 'chat').sort(),
+    ['autonomy', 'chat'],
+  );
+});
+
