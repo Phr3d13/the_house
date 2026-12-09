@@ -13,7 +13,7 @@ function createApi(runtime) {
     },
     getResident(id) {
       return id === 'house-resident-1'
-        ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
+        ? { id, name: 'Jarvis', system_prompt: 'You are Jarvis.', runtime_info: { agentId: 'agent-local-test' } }
         : null;
     },
     getConversationMessage(id) { return messages.find(message => message.id === id) || null; },
