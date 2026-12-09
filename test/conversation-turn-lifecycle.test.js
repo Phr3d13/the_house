@@ -295,3 +295,30 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
     event.source.kind === 'house'
   ));
 });
+
+
+test('House API emits a terminal failure event only after persisting the failed turn', async (t) => {
+  const storage = await createFixture(t);
+  const events = [];
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() {
+        throw new Error('Backend rejected the turn');
+      },
+    },
+    eventBus: { async publish(event) { events.push(event); } },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Please fail predictably',
+  }, { idempotency_key: 'house-event-failure' });
+
+  assert.equal(result.data.status, 'failed');
+  assert.deepEqual(events.map(event => event.type), ['turn.started', 'turn.failed']);
+  assert.equal(events[1].data.error, 'Backend rejected the turn');
+  assert.deepEqual(events.map(event => event.sequence), [1, 2]);
+  assert.ok(events.every(event => event.source.kind === 'house'));
+});
