@@ -344,6 +344,77 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
   assert.equal((await mismatched.json()).success, false);
 });
 
+
+test('native tool-call owner reconciliation is append-only, authenticated, and never authorizes retry', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-tool-review-resident', name: 'Review Resident', system_prompt: 'Test', state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: 'http-tool-review-conversation', resident_id: resident.id,
+  });
+  const created = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'http-tool-review-turn',
+    user_message: { id: 'http-tool-review-user', content: 'Review this call', metadata: {} },
+  });
+  server.storage.startConversationTurn(created.turn.id);
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
+    arguments: {}, status: 'executing',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
+    arguments: {}, status: 'uncertain', error: 'Simulated interrupted execution',
+  });
+
+  const endpoint = `${baseUrl}/api/v1/conversations/${conversation.id}/turns/${created.turn.id}/tool-calls/review-call/reviews`;
+  const payload = {
+    decision: 'unable_to_determine',
+    evidence_note: 'Checked the available target-system history; it does not establish whether the operation took effect.',
+    external_reference: 'incident-123',
+  };
+  const unauthorized = await fetch(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.review.decision, 'unable_to_determine');
+  assert.equal(result.data.review.reviewed_by, 'owner');
+  assert.equal(result.data.journal_status_unchanged, true);
+  assert.equal(result.data.retry_authorized, false);
+  assert.equal(server.storage.getConversationTurnToolCall(created.turn.id, 'review-call').status, 'uncertain');
+
+  const invalid = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'retry_now', evidence_note: 'Try again' }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const journal = await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/turns/${created.turn.id}/tool-calls`,
+    { headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  const journalResult = await journal.json();
+  assert.equal(journalResult.data.calls[0].status, 'uncertain');
+  assert.equal(journalResult.data.calls[0].owner_reviews.length, 1);
+  assert.equal(journalResult.data.calls[0].owner_reviews[0].external_reference, 'incident-123');
+});
+
 test('schedule action routes resolve the schedule ID before the operation suffix', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const schedule = { id: 'schedule-route-test', name: 'Route test', action: { type: 'custom', payload: {} } };
