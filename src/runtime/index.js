@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
 import { normalizeLettaStreamEvent } from './letta-stream-normalizer.js';
 import { createLettaApprovalRecoveryState } from './letta-approval-recovery.js';
+import { createLettaToolApprovalCallback } from './letta-tool-approval.js';
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
@@ -549,31 +550,31 @@ export class LettaRuntime {
       // the House adapter. The tool execute closures still re-check grants
       // immediately before execution, so revocation takes effect mid-session.
       const houseToolsByName = new Map(tools.map(tool => [tool.name, tool]));
-      const canUseTool = async (toolName) => {
+      const canUseTool = createLettaToolApprovalCallback(async (toolName) => {
         const houseTool = houseToolsByName.get(toolName);
         if (!houseTool) {
           return {
-            behavior: 'deny',
+            allowed: false,
             message: 'This tool is not registered as an owner-authorized House resident capability.',
           };
         }
 
         if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') {
           return {
-            behavior: 'deny',
+            allowed: false,
             message: 'House resident capability controls are unavailable; refusing tool approval.',
           };
         }
 
         if (!this.storage.isResidentCapabilityEnabled(residentId, toolName)) {
           return {
-            behavior: 'deny',
+            allowed: false,
             message: `The House owner has not enabled resident capability: ${toolName}`,
           };
         }
 
-        return { behavior: 'allow' };
-      };
+        return { allowed: true };
+      });
 
       const providerSession = this.client.resumeSession(conversationId, {
         tools,
