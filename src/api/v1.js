@@ -13,7 +13,13 @@ import {
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
-import { getRuntimeAssociation, setRuntimeAssociation } from '../runtime/association.js';
+import {
+  getRuntimeAssociation,
+  setRuntimeAssociation,
+  provisionRuntimeResident,
+  restoreRuntimeResident,
+  configureRuntimeResident,
+} from '../runtime/association.js';
 
 export class HouseAPI {
   /**
@@ -57,19 +63,12 @@ export class HouseAPI {
 
       let runtimeResult;
       const adapterId = runtime.adapterId || 'letta';
-      const association = getRuntimeAssociation(latestResident.runtime_info, adapterId);
-      if (association?.data?.agent_id && typeof runtime.resumeResident === 'function') {
-        runtimeResult = await runtime.resumeResident(
-          residentId,
-          association.data.agent_id,
-          association.data.conversation_id || null
-        );
+      let association = getRuntimeAssociation(latestResident.runtime_info, adapterId);
+      if (association) {
+        runtimeResult = await restoreRuntimeResident(runtime, residentId, association);
       } else {
-        runtimeResult = await runtime.createResident(latestResident);
-      }
-
-      if (!runtimeResult?.agentId || !runtimeResult?.conversationId) {
-        throw new Error('Runtime did not return a valid resident session mapping');
+        association = await provisionRuntimeResident(runtime, latestResident);
+        runtimeResult = runtime.activeSessions?.get(residentId) || association;
       }
 
       // Deactivation or deletion may race with an asynchronous runtime start.
@@ -81,13 +80,7 @@ export class HouseAPI {
 
       this.storage.updateResident(residentId, {
         runtime_info: {
-          ...setRuntimeAssociation(afterStart.runtime_info, adapterId, {
-            runtime_id: runtimeResult.runtimeId || runtime.runtimeId,
-            data: {
-              agent_id: runtimeResult.agentId,
-              conversation_id: runtimeResult.conversationId,
-            },
-          }),
+          ...setRuntimeAssociation(afterStart.runtime_info, adapterId, association),
           startedAt: new Date().toISOString(),
         },
       });
@@ -207,8 +200,7 @@ export class HouseAPI {
       // this promise; late runtime results are explicitly cleaned up.
       if (this.runtime) {
         const provisioning = (async () => {
-          const result = await this.runtime.createResident(created);
-          if (!result?.agentId || !result?.conversationId) throw new Error('Runtime did not return a valid resident session mapping');
+          const association = await provisionRuntimeResident(this.runtime, created);
           const latest = this.storage.getResident(created.id);
           if (!latest || (latest.status && latest.status !== 'active')) {
             await this.runtime.deleteResident(created.id);
@@ -217,17 +209,11 @@ export class HouseAPI {
           const adapterId = this.runtime.adapterId || 'letta';
           this.storage.updateResident(created.id, {
             runtime_info: {
-              ...setRuntimeAssociation(null, adapterId, {
-                runtime_id: result.runtimeId || this.runtime.runtimeId,
-                data: {
-                  agent_id: result.agentId,
-                  conversation_id: result.conversationId,
-                },
-              }),
+              ...setRuntimeAssociation(null, adapterId, association),
               startedAt: new Date().toISOString(),
             },
           });
-          return result;
+          return association;
         })();
         this.runtimeProvisioning.set(created.id, provisioning);
         try {
@@ -334,7 +320,7 @@ export class HouseAPI {
     }
     const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId || 'letta');
     if (runtimeAssociation?.data?.agent_id && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
-      await this.runtime.updateResidentConfiguration(id, runtimeAssociation.data.agent_id, {
+      await configureRuntimeResident(this.runtime, id, runtimeAssociation, {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.system_prompt !== undefined ? { system_prompt: body.system_prompt } : {}),
         ...nextConfig
@@ -2212,20 +2198,13 @@ export class HouseAPI {
       });
     }
 
-    // Create resident in runtime (must await since it's async)
-    const result = await server.runtime.createResident(resident);
+    // Provision through the adapter-neutral lifecycle boundary.
+    const association = await provisionRuntimeResident(server.runtime, resident);
 
-    // Update resident with runtime info
+    // House persists the opaque association; the adapter owns its payload.
     this.storage.updateResident(resident_id, {
       runtime_info: {
-        ...setRuntimeAssociation(resident.runtime_info, adapterId, {
-          runtime_id: result.runtimeId || server.runtime.runtimeId,
-          data: {
-            agent_id: result.agentId,
-            conversation_id: result.conversationId || null,
-            session_id: result.sessionId || null,
-          },
-        }),
+        ...setRuntimeAssociation(resident.runtime_info, adapterId, association),
         attachedAt: new Date().toISOString(),
       },
     });
