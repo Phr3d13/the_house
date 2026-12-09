@@ -331,21 +331,46 @@ export class LettaRuntime {
 
     console.log(`Created resident ${resident.id} with agent ID: ${agentId}`);
 
-    // Update resident with runtime info for persistence
-    const updatedResident = this.storage.updateResident(resident.id, {
-      runtime_info: {
-        agentId: agentId,
-        runtimeId: this.runtimeId,
-        conversationId: defaultConversationId,
-        startedAt: new Date().toISOString()
-      }
-    });
+    // House Core persists the opaque adapter association after provisioning.
 
     return {
       agentId: agentId,
       residentId: resident.id,
       conversationId: defaultConversationId
     };
+  }
+
+  /**
+   * Adapter-neutral resident lifecycle surface.
+   * Letta identifiers remain inside this adapter's association payload.
+   */
+  async provisionResident(resident) {
+    const result = await this.createResident(resident);
+    return {
+      runtime_id: result.runtimeId || this.runtimeId,
+      association: {
+        agent_id: result.agentId,
+        conversation_id: result.conversationId,
+      },
+    };
+  }
+
+  async restoreResident(residentId, association) {
+    if (!association || typeof association.agent_id !== 'string') {
+      throw new TypeError('Letta association is missing agent_id');
+    }
+    return this.resumeResident(
+      residentId,
+      association.agent_id,
+      association.conversation_id || null
+    );
+  }
+
+  async configureResident(residentId, association, configuration = {}) {
+    if (!association || typeof association.agent_id !== 'string') {
+      throw new TypeError('Letta association is missing agent_id');
+    }
+    return this.updateResidentConfiguration(residentId, association.agent_id, configuration);
   }
 
   /**
