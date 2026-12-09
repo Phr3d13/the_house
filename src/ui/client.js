@@ -419,10 +419,10 @@ function updateTurnControls() {
         stopBtn.hidden = !activeTurnId && !recovering;
         stopBtn.disabled = isCancellingTurn || (!activeTurnId && !recovering);
         stopBtn.textContent = isCancellingTurn
-            ? (recovering ? "Recovering…" : "Stopping…")
-            : (recovering ? (runtimeRecoveryStatus === "unknown" ? "Check runtime recovery" : "Recover stuck run") : "Stop");
+            ? (recovering ? "Checking…" : "Stopping…")
+            : (recovering ? "Cancel prior run" : "Stop");
         stopBtn.title = recovering
-            ? "Explicitly cancel the pre-existing runtime operation blocking this resident."
+            ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
             : "Stop the active House conversation turn.";
     }
 }
@@ -583,6 +583,8 @@ async function cancelActiveTurn() {
     if (recovering) {
         const residentId = selectedResidentId;
         if (!residentId) return;
+        const confirmed = window.confirm("The previous runtime operation may still be working and could finish on its own. House will check its current state and, if it is still active, request cancellation. Continue?");
+        if (!confirmed) return;
         isCancellingTurn = true;
         updateTurnControls();
         try {
@@ -595,7 +597,7 @@ async function cancelActiveTurn() {
             runtimeRecoveryStatus = 'none';
             showSystemMessage(result.data?.recovered
                 ? "The runtime operation had already finished. You can try messaging the resident again."
-                : "The stuck runtime operation was cancelled and the runtime is idle. You can try messaging the resident again.");
+                : "The previous runtime operation was cancelled and the runtime is idle. You can try messaging the resident again.");
             await syncConversationState();
         } catch (error) {
             console.error("Could not recover resident runtime:", error);
