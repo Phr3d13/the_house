@@ -6,7 +6,7 @@
 
 ## Executive finding
 
-The House already owns important outer lifecycle and persistence responsibilities, but the current runtime adapter remains a broad Letta integration. It combines process management, resident provisioning, Letta conversation/session mapping, per-resident turn serialization, inference admission, SDK streaming, tool-protocol adaptation, cancellation/recovery, model catalog access, and shutdown.
+The House already owns outer lifecycle, persistence, per-resident turn serialization, and global inference admission. The runtime adapter remains a broad Letta integration for process management, resident provisioning, Letta conversation/session mapping, SDK streaming, tool-protocol adaptation, provider cancellation/recovery, model catalog access, and shutdown.
 
 The cleanest path is to extract responsibilities in layers rather than replace the adapter wholesale.
 
@@ -95,7 +95,7 @@ Once direct inference is stable, build a minimal House Resident Runtime that ass
 - `src/server.js`: runtime selection, initialization, resident resumption, shutdown.
 - `src/runtime/contract.js`: current versioned adapter contract.
 - `src/runtime/default-adapter.js`: lazy default Letta adapter factory.
-- `src/runtime/index.js`: Letta SDK adapter, session lifecycle, turn serialization, streaming, tool bridge, cancellation, recovery and model operations.
+- `src/runtime/index.js`: Letta SDK adapter, session lifecycle, direct-call compatibility queue, streaming, tool bridge, provider cancellation, recovery and model operations.
 - `src/runtime/processManager.js`: House identity plus Letta app-server process supervision.
 - `src/runtime/inference-scheduler.js`: current inference admission primitive.
 - `src/api/v1.js`: canonical message/turn pipeline, agency cycles, runtime cancellation, model/configuration endpoints.
