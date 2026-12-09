@@ -704,6 +704,23 @@ export class HouseServer {
         }
       }
 
+      // Owner-controlled recovery for a runtime operation that predates
+      // the attempted House turn. These are House resident IDs only; Letta
+      // identifiers remain private to the runtime adapter.
+      {
+        const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel))?$/);
+        if (match) {
+          const [, residentId, action] = match;
+          if (!action && method === 'GET') {
+            return { statusCode: 200, body: await this.api.getResidentRuntimeRecovery(residentId) };
+          }
+          if (action === 'cancel' && method === 'POST') {
+            const result = await this.api.cancelResidentRuntimeRecovery(residentId);
+            return { statusCode: result.success ? 200 : 409, body: result };
+          }
+        }
+      }
+
       // Resident-scoped memory access. The resident ID is part of the
       // resource path and storage applies it in the SQL predicate as well.
       {
