@@ -1656,7 +1656,10 @@ export class HouseAPI {
         .filter(message => message.role === 'user' &&
           ['house-autonomy-cycle', 'house-agency-cycle'].includes(message.metadata?.source))
         .map(message => message.id));
-      if (legacyAutonomyUserIds.size > 0) {
+      const recoverySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+      const ownerContextAlreadyRecovered =
+        recoverySettings.legacy_owner_context_recovered_for === conversation_id;
+      if (legacyAutonomyUserIds.size > 0 && !ownerContextAlreadyRecovered) {
         const ownerHistory = history
           .filter(message => message.id !== userMessage.id &&
             (message.role === 'user' || message.role === 'assistant') &&
@@ -1688,6 +1691,22 @@ export class HouseAPI {
       },
       onRuntimeDispatchAccepted: event => {
         runtimeDispatchState = 'accepted';
+        if (legacyOwnerConversationContext &&
+            typeof this.storage.getResidentAutonomySettings === 'function' &&
+            typeof this.storage.updateResidentAutonomySettings === 'function') {
+          try {
+            const current = this.storage.getResidentAutonomySettings(residentId);
+            this.storage.updateResidentAutonomySettings(residentId, {
+              ...current,
+              legacy_owner_context_recovered_for: conversation_id,
+            });
+          } catch (error) {
+            // The provider has accepted the turn. A House settings write
+            // failure must not turn that accepted dispatch into a false send
+            // failure; the next owner turn may safely retry the bootstrap.
+            console.warn('[House conversation] Could not persist legacy context recovery marker:', error.message);
+          }
+        }
         suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event);
       },
     };
