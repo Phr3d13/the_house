@@ -571,6 +571,72 @@ test('a turn can be cancelled after acquiring a slot but before session.send dis
 });
 
 
+test('shutdown cancels a session still in preflight without aborting the conversation', async () => {
+  let statusStarted;
+  const statusIsStarted = new Promise(resolve => { statusStarted = resolve; });
+  let finishStatus;
+  const statusGate = new Promise(resolve => { finishStatus = resolve; });
+  let sendCalls = 0;
+  let abortCalls = 0;
+  let sessionCloseCalls = 0;
+  let clientCloseCalls = 0;
+  const session = {
+    agentId: 'agent-shutdown-preflight-turn',
+    conversationId: 'conversation-shutdown-preflight-turn',
+    async getDeviceStatus() {
+      statusStarted();
+      await statusGate;
+      return { isProcessing: false };
+    },
+    async send() { sendCalls += 1; },
+    async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
+    async close() { sessionCloseCalls += 1; },
+    async *stream() {
+      yield { type: 'assistant', content: 'Must not run' };
+      yield { type: 'result', success: true };
+    },
+  };
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession: () => session,
+    async close() { clientCloseCalls += 1; },
+  };
+  runtime.activeSessions.set('resident-shutdown-preflight-turn', {
+    agentId: session.agentId,
+    conversationId: session.conversationId,
+  });
+
+  const turn = runtime.generateResponse(
+    'resident-shutdown-preflight-turn',
+    'Wait for preflight',
+    'user',
+    { requestId: 'house-shutdown-preflight-turn' },
+  ).then(value => ({ value }), error => ({ error }));
+  await statusIsStarted;
+
+  const shutdown = runtime.stop();
+  while (!runtime.shutdownInProgress) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  finishStatus();
+
+  const [turnOutcome] = await Promise.all([turn, shutdown.then(
+    value => ({ value }),
+    error => ({ error }),
+  )]);
+  assert.equal(turnOutcome.error?.houseRuntimeCancelled, true);
+  assert.equal(sendCalls, 0, 'shutdown must prevent an undispatched turn from reaching send()');
+  assert.equal(abortCalls, 0, 'shutdown must not abort a conversation before this turn dispatches');
+  assert.equal(sessionCloseCalls, 1);
+  assert.equal(clientCloseCalls, 1);
+  assert.equal(runtime.pendingTurnRequests.size, 0);
+  assert.equal(runtime.inferenceScheduler.getStats().active, 0);
+  assert.equal(runtime.inferenceScheduler.getStats().closed, true);
+  assert.equal(runtime.isInitialized, false);
+});
+
+
 test('a turn queued behind another turn for the same resident can be cancelled without dispatch', async () => {
   let streamStarted;
   const started = new Promise(resolve => { streamStarted = resolve; });
