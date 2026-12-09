@@ -674,7 +674,7 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
 
 test('resident autonomy cycle fails closed when the model returns its instructions verbatim three times', async () => {
   const prompt = 'SCHEDULED AUTONOMY CYCLE: inspect your own goals. DECISION: state act or wait.';
-  const echoed = [prompt, prompt, prompt].join('\\n\\n');
+  const echoed = [prompt, prompt, prompt].join('\n\n');
   const runtime = createRuntimeWithSession(() => ({
     async send() {},
     async *stream() {
