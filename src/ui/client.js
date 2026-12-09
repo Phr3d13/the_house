@@ -459,6 +459,7 @@ async function selectResident(residentId) {
     renderResidentList();
     try {
         await loadConversations(residentId, revision);
+        if (revision === residentSelectionRevision) renderActiveStreamsForResident(residentId);
     } finally {
         endResidentLoad(residentId);
         // Always refresh the composer state for the currently selected resident.
@@ -590,6 +591,7 @@ async function syncConversationState() {
  * Render a message in the chat container
  */
 function renderMessage(message) {
+    reconcileLiveStreamWithMessage(message);
     if (message.id) {
         const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
             .find(element => element.dataset.messageId === message.id);
@@ -948,6 +950,74 @@ function closeModal() {
 }
 
 /**
+ * Live assistant text is a transient view of normalized House content events.
+ * Canonical persisted messages replace these bubbles when the turn is saved.
+ */
+const liveTurnStreams = new Map();
+
+function getOrCreateLiveStream(payload) {
+    if (!payload || typeof payload.turn_id !== "string" ||
+        typeof payload.resident_id !== "string") return null;
+    let stream = liveTurnStreams.get(payload.turn_id);
+    if (!stream) {
+        stream = {
+            turnId: payload.turn_id,
+            residentId: payload.resident_id,
+            text: "",
+            lastSequence: 0,
+            element: null,
+            cleanupTimer: null,
+        };
+        liveTurnStreams.set(payload.turn_id, stream);
+    }
+    if (stream.residentId !== payload.resident_id) return null;
+    return stream;
+}
+
+function renderLiveStream(stream) {
+    if (!stream || stream.residentId !== selectedResidentId) return;
+    if (!stream.element || !stream.element.isConnected) {
+        chatContainer.querySelector(".chat-empty-state")?.remove();
+        const message = document.createElement("div");
+        message.className = "message assistant live-stream-message";
+        message.dataset.streamTurnId = stream.turnId;
+        message.setAttribute("aria-live", "polite");
+        message.setAttribute("aria-atomic", "false");
+        const content = document.createElement("div");
+        content.className = "message-content";
+        message.appendChild(content);
+        stream.element = message;
+        chatContainer.appendChild(message);
+    }
+    const content = stream.element.querySelector(".message-content");
+    if (content) content.textContent = stream.text;
+    scrollToBottom();
+}
+
+function renderActiveStreamsForResident(residentId) {
+    for (const stream of liveTurnStreams.values()) {
+        if (stream.residentId === residentId && stream.text) renderLiveStream(stream);
+    }
+}
+
+function removeLiveStream(turnId) {
+    const stream = liveTurnStreams.get(turnId);
+    if (!stream) return;
+    if (stream.cleanupTimer) clearTimeout(stream.cleanupTimer);
+    stream.element?.remove();
+    liveTurnStreams.delete(turnId);
+}
+
+function reconcileLiveStreamWithMessage(message) {
+    if (message?.role !== "assistant" || typeof message.content !== "string") return;
+    for (const [turnId, stream] of liveTurnStreams) {
+        if (stream.residentId === selectedResidentId && stream.text === message.content) {
+            removeLiveStream(turnId);
+        }
+    }
+}
+
+/**
  * Subscribe to House normalized events. Durable conversation snapshots remain
  * canonical; terminal events trigger immediate reconciliation, with a slower
  * periodic refresh as a recovery safety net.
@@ -974,9 +1044,18 @@ function connectHouseEventStream() {
     source.addEventListener("assistant.content.delta", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
-        if (payload.resident_id !== selectedResidentId) return;
+        const delta = payload?.data?.text;
+        if (typeof delta !== "string" || delta.length === 0) return;
+        const stream = getOrCreateLiveStream(payload);
+        if (!stream) return;
+        if (Number.isInteger(payload.sequence) && payload.sequence <= stream.lastSequence) return;
+        if (Number.isInteger(payload.sequence)) stream.lastSequence = payload.sequence;
+        stream.text += delta;
         liveResidentActivity.set(payload.resident_id, "responding");
-        setResidentThinking(true, "responding");
+        if (payload.resident_id === selectedResidentId) {
+            setResidentThinking(true, "responding");
+            renderLiveStream(stream);
+        }
     });
 
     for (const type of ["turn.completed", "turn.failed", "turn.cancelled"]) {
@@ -984,12 +1063,30 @@ function connectHouseEventStream() {
             let payload;
             try { payload = JSON.parse(event.data); } catch { return; }
             liveResidentActivity.delete(payload.resident_id);
+            const stream = liveTurnStreams.get(payload.turn_id);
+            if (type !== "turn.completed") {
+                removeLiveStream(payload.turn_id);
+            } else if (stream) {
+                // The adapter emits completion just before House persists the
+                // returned assistant message. Give canonical storage time to
+                // catch up, then reconcile; never make the transient bubble
+                // itself authoritative.
+                if (stream.cleanupTimer) clearTimeout(stream.cleanupTimer);
+                stream.cleanupTimer = setTimeout(() => removeLiveStream(payload.turn_id), 10_000);
+            }
             if (payload.resident_id !== selectedResidentId) return;
             if (terminalSyncTimer) clearTimeout(terminalSyncTimer);
             terminalSyncTimer = setTimeout(() => {
                 terminalSyncTimer = null;
                 void syncConversationState();
             }, 300);
+            if (type === "turn.completed" && stream) {
+                setTimeout(() => {
+                    if (liveTurnStreams.has(payload.turn_id) && payload.resident_id === selectedResidentId) {
+                        void syncConversationState();
+                    }
+                }, 1_500);
+            }
         });
     }
 
