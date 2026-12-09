@@ -91,8 +91,8 @@ async function main() {
   });
   const runtime = new HouseTextResidentRuntime({ broker, model: `ollama/${MODEL}` });
   const prompts = [
-    'In your own words, what is your name and what do you like?',
-    'Earlier we talked about the sky being blue. What did we discuss, and how did you say you felt about it?',
+    'What is your name, and what do you like? Answer in one sentence.',
+    'What did we say about the blue sky earlier, and how did you say you felt? Answer in one or two sentences.',
   ];
   const responses = [];
 
