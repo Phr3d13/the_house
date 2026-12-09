@@ -878,7 +878,11 @@ test('House-admitted turns do not enter the adapter pending-request registry', a
   );
   assert.equal(runtime.activeTurnRequestIds.get('resident-house-owned-turn'), 'house-owned-turn-001');
 
-  const cancellation = await runtime.cancelResidentTurn('resident-house-owned-turn', 'house-owned-turn-001');
+  const cancellation = await runtime.cancelResidentTurn(
+    'resident-house-owned-turn',
+    'house-owned-turn-001',
+    'House server shutdown',
+  );
   assert.equal(cancellation.cancelled, true);
   assert.equal(abortCalls, 1);
 
@@ -886,6 +890,7 @@ test('House-admitted turns do not enter the adapter pending-request registry', a
   const outcome = await turn;
   assert.ok(outcome.error);
   assert.equal(outcome.error.houseRuntimeCancelled, true);
+  assert.equal(outcome.error.houseRuntimeCancellationReason, 'House server shutdown');
   assert.equal(runtime.activeTurnSessions.has('resident-house-owned-turn'), false);
   assert.equal(runtime.activeTurnRequestIds.has('resident-house-owned-turn'), false);
   assert.equal(runtime.pendingTurnRequests.has('resident-house-owned-turn'), false);
