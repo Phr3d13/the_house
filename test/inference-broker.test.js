@@ -144,3 +144,55 @@ test('broker rejects unknown providers, duplicate adapters and registration afte
   assert.throws(() => broker.registerAdapter(fakeAdapter()), /closed/);
   assert.equal(broker.getStats().registered_providers, 0);
 });
+
+
+test('broker enforces a deadline during streaming and requires confirmed backend cancellation', async () => {
+  const scheduler = new InferenceScheduler();
+  let cancelled = 0;
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () {
+          await new Promise(() => {});
+        })(),
+        async cancel() { cancelled++; return true; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const result = await broker.execute(request({
+    deadline_at: new Date(Date.now() + 20).toISOString(),
+  }));
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.terminal.data.confirmed, true);
+  assert.equal(cancelled, 1);
+  assert.equal(closed, 1);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker reports dispatched cancellation as uncertain when backend does not confirm', async () => {
+  const scheduler = new InferenceScheduler();
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { return false; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  await assert.rejects(
+    broker.execute(request({ deadline_at: new Date(Date.now() + 20).toISOString() })),
+    error => error.code === 'inference_cancellation_unconfirmed' && error.cancellationConfirmed === false,
+  );
+  assert.equal(closed, 1);
+  assert.equal(scheduler.getStats().active, 0);
+});
