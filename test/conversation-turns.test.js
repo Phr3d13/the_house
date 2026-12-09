@@ -391,3 +391,45 @@ test('House refuses resident deletion while durable turns remain unresolved', as
   assert.match(result.error, /unresolved House conversation turn.*unresolved-turn-1/);
   assert.equal(deleteCalls, 0, 'resident deletion must not cascade away unresolved turn history');
 });
+
+
+test('House API assembles resident-scoped context before invoking a context-aware runtime', async () => {
+  let received;
+  const runtime = {
+    adapterId: 'house-text',
+    requiresHouseContext: true,
+    activeSessions: new Map([['house-resident-1', { resident_id: 'house-resident-1' }]]),
+    async executeTurn(request) {
+      received = request;
+      return { content: 'Context-aware response.', adapter_metadata: { runtime: 'house-text' } };
+    },
+  };
+  const { api, storage } = createApi(runtime);
+  storage.createConversationMessage({
+    id: 'prior-user',
+    conversation_id: 'house-conversation-1',
+    role: 'user',
+    content: 'Remember this earlier question.',
+  });
+  storage.createConversationMessage({
+    id: 'prior-assistant',
+    conversation_id: 'house-conversation-1',
+    role: 'assistant',
+    content: 'I remember the earlier question.',
+  });
+  const result = await api.addConversationMessage('house-conversation-1', {
+    id: 'current-user',
+    role: 'user',
+    content: 'What did I ask before?',
+  });
+  assert.equal(result.success, true);
+  assert.equal(received.house_context.version, 1);
+  assert.equal(received.house_context.resident.id, 'house-resident-1');
+  assert.equal(received.house_context.conversation.id, 'house-conversation-1');
+  assert.deepEqual(received.house_context.conversation_history.map(message => message.content), [
+    'Remember this earlier question.',
+    'I remember the earlier question.',
+  ]);
+  assert.equal(received.house_context.conversation_history.some(message => message.content === 'What did I ask before?'), false);
+  assert.equal(result.data.assistant_message.content, 'Context-aware response.');
+});
