@@ -111,11 +111,15 @@ export class ToolRegistry {
       throw new Error('Tool registry not initialized');
     }
 
+    const now = new Date().toISOString();
     const tool = validateTool({
       ...toolData,
+      // A newly authored definition is not implicitly shared with every
+      // resident. Explicit null remains the deliberate all-residents value.
+      allowedResidentIds: toolData.allowedResidentIds === undefined ? [] : toolData.allowedResidentIds,
       id: `tool-${crypto.randomUUID()}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      createdAt: now,
+      updatedAt: now
     });
 
     this.tools.set(tool.id, tool);
@@ -143,6 +147,11 @@ export class ToolRegistry {
     const updated = validateTool({
       ...existing,
       ...updates,
+      // Registry identity and creation provenance are immutable. Allowing an
+      // update payload to replace id would desynchronize the Map key and the
+      // on-disk filename, and could orphan the original definition.
+      id: existing.id,
+      createdAt: existing.createdAt,
       updatedAt: new Date().toISOString()
     });
 
