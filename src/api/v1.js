@@ -1503,6 +1503,23 @@ export class HouseAPI {
       // Keep the user message and terminal failure record. A process crash
       // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
+      if (runtimeError?.houseRuntimeOutcomeUncertain === true) {
+        const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
+          ? this.storage.markConversationTurnUncertain(turn.id, runtimeError.message || 'Runtime outcome uncertain; cancellation was not confirmed')
+          : this.storage.getConversationTurn(turn.id);
+        return ApiResponseSchema.parse({
+          success: true,
+          data: {
+            turn: uncertainTurn,
+            user_message: userMessage,
+            assistant_message: null,
+            status: uncertainTurn?.status || 'running',
+            error: uncertainTurn?.error || runtimeError.message,
+            outcome_uncertain: true,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
       return ApiResponseSchema.parse({
         success: true,
