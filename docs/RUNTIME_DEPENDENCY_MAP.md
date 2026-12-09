@@ -202,3 +202,8 @@ These boundaries imply that the future Inference Broker should not inherit a res
 ### Provider-neutral inference contract (defined; not yet wired)
 
 `src/inference/contract.js` defines one bounded invocation as a request with House request/turn/resident correlation, explicit provider/model selection, role/content messages, generation options, absolute deadline, and optional AbortSignal. The backend returns an execution handle with an AsyncIterable of normalized `content.delta`, `usage`, `completed`, `failed`, and `cancelled` events plus cancel/close methods. Event sequence and request correlation are validated; provider-specific payloads are stripped. Fake-adapter tests exercise the boundary. This contract does not yet enforce deadlines, admit resources, route models, or call any backend.
+
+
+### House Inference Broker (implemented behind fakes; not production-wired)
+
+`src/inference/inference-broker.js` owns provider selection, admission through the existing `InferenceScheduler`, absolute deadline signalling, normalized event validation/delivery, terminal outcome handling, and handle/permit cleanup. It uses the existing scheduler rather than introducing a second queue. Fake adapter tests cover admission, serialization, pre-dispatch cancellation, expiry, terminal handling, and cleanup. Production House turns still use the existing Letta adapter and HouseTurnCoordinator; this broker is not yet wired to either resident or any real inference backend.
