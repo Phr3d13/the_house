@@ -20,14 +20,6 @@ export class LettaExecutionHandle {
     Object.freeze(this);
   }
 
-  get conversationId() {
-    return this.#session.conversationId || null;
-  }
-
-  get agentId() {
-    return this.#session.agentId || null;
-  }
-
   async getStatus(options) {
     if (typeof this.#session.getDeviceStatus !== 'function') {
       return { busy: null, operationIds: [] };
