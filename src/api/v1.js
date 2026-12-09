@@ -861,7 +861,23 @@ export class HouseAPI {
 
   listAgencyActivity(residentId, query = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
-    return { success: true, data: this.storage.listAgencyActivity(residentId, query), timestamp: new Date().toISOString() };
+    const activities = this.storage.listAgencyActivity(residentId, query).map(activity => {
+      const turnId = activity.details?.turn_id;
+      const turn = turnId && typeof this.storage.getConversationTurn === 'function'
+        ? this.storage.getConversationTurn(turnId)
+        : null;
+      return {
+        ...activity,
+        details: {
+          ...(activity.details || {}),
+          ...(turn ? {
+            turn_status: turn.status,
+            turn_error: turn.error || null,
+          } : {}),
+        },
+      };
+    });
+    return { success: true, data: activities, timestamp: new Date().toISOString() };
   }
 
   // ==================== Resident Relationships and Shared Conversations ====================
