@@ -50,12 +50,15 @@ let residentSelectionRevision = 0;
 let isLoadingResident = false;
 let isSending = false;
 let conversationSyncInFlight = false;
+let activeTurnId = null;
+let isCancellingTurn = false;
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
 const chatContainer = document.getElementById("chatContainer");
 const messageInput = document.getElementById("messageInput");
 const sendBtn = document.getElementById("sendBtn");
+const stopBtn = document.getElementById("stopBtn");
 const addResidentBtn = document.getElementById("addResidentBtn");
 
 // Administration controls
@@ -365,7 +368,10 @@ async function syncConversationState() {
             activeConversationId !== latestConversation.id) return;
         const state = stateResult.data || {};
         (state.messages || []).forEach(renderMessage);
-        setResidentThinking((state.active_turns || []).length > 0);
+        const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
+        activeTurnId = activeTurn?.id || null;
+        updateTurnControls();
+        setResidentThinking(Boolean(activeTurn));
     } catch (error) {
         console.warn("Conversation synchronization unavailable:", error.message);
     } finally {
@@ -394,6 +400,14 @@ function renderMessage(message) {
     messageDiv.appendChild(contentDiv);
     chatContainer.appendChild(messageDiv);
     scrollToBottom();
+}
+
+function updateTurnControls() {
+    if (stopBtn) {
+        stopBtn.hidden = !activeTurnId;
+        stopBtn.disabled = isCancellingTurn || !activeTurnId;
+        stopBtn.textContent = isCancellingTurn ? "Stopping…" : "Stop";
+    }
 }
 
 function setResidentThinking(active) {
@@ -503,7 +517,9 @@ async function sendMessage() {
         optimisticElement?.remove();
         if (turn.user_message) renderMessage(turn.user_message);
         if (turn.assistant_message) renderMessage(turn.assistant_message);
-        if (turn.status === "failed") {
+        if (turn.status === "cancelled") {
+            showSystemMessage("The resident's response was stopped.");
+        } else if (turn.status === "failed") {
             showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || "Unknown runtime error"}`);
         } else if (turn.status === "stored") {
             showSystemMessage(turn.error || "Your message is saved in The House. The resident runtime is not currently available.");
@@ -520,7 +536,33 @@ async function sendMessage() {
         isSending = false;
         setResidentThinking(false);
         sendBtn.disabled = isLoadingResident || !selectedResidentId;
+        updateTurnControls();
         messageInput.focus();
+    }
+}
+
+async function cancelActiveTurn() {
+    if (!activeConversationId || !activeTurnId || isCancellingTurn) return;
+    const conversationId = activeConversationId;
+    const turnId = activeTurnId;
+    isCancellingTurn = true;
+    updateTurnControls();
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/cancel`,
+            { method: "POST" }
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || `House could not stop the turn: ${response.status}`);
+        }
+        await syncConversationState();
+    } catch (error) {
+        console.error("Could not cancel resident turn:", error);
+        showSystemMessage(`Could not stop the resident's response: ${error.message}`);
+    } finally {
+        isCancellingTurn = false;
+        updateTurnControls();
     }
 }
 
@@ -633,6 +675,7 @@ async function init() {
 
     // Event listeners
     sendBtn.addEventListener("click", sendMessage);
+    stopBtn?.addEventListener("click", cancelActiveTurn);
     messageInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
