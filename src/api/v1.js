@@ -899,6 +899,8 @@ export class HouseAPI {
       const turn = result.data?.turn;
       const completed = result.success && result.data?.status === 'completed';
       const cancelled = result.data?.status === 'cancelled';
+      const shutdownCancellation = cancelled &&
+        /House server shutdown/i.test(result.data?.error || turn?.error || '');
       this.storage.addAgencyActivity({
         resident_id: residentId,
         activity_type: 'decision',
@@ -906,7 +908,9 @@ export class HouseAPI {
         summary: completed
           ? (ownerTriggered ? 'Owner-triggered agency planning cycle completed' : 'Resident autonomy cycle completed')
           : cancelled
-            ? 'Agency planning cycle was cancelled by the House owner'
+            ? (shutdownCancellation
+              ? 'Agency planning cycle was cancelled during House shutdown'
+              : 'Agency planning cycle was cancelled by the House owner')
             : (ownerTriggered ? 'Owner-triggered agency planning cycle did not complete' : 'Resident autonomy cycle did not complete'),
         details: {
           conversation_id: conversation.id,
