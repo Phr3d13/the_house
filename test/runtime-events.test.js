@@ -92,3 +92,24 @@ test('Letta adapter executeTurn emits only normalized House lifecycle events', a
   assert.equal(events[1].data.text, 'Hi');
   assert.equal(JSON.stringify(events).includes('provider-agent-id'), false);
 });
+
+
+test('Letta adapter reports content only when House supplies the lifecycle event emitter', async () => {
+  const { LettaRuntime } = await import('../src/runtime/index.js');
+  const runtime = new LettaRuntime();
+  runtime.generateResponse = async (_residentId, _content, _role, options) => {
+    await options.onHouseEvent('assistant.content.delta', { text: 'Hello from adapter' });
+    return { content: 'Hello from adapter' };
+  };
+  const events = [];
+  const houseEmit = async (type, data = {}) => events.push({ type, data });
+  const result = await runtime.executeTurn({
+    turn_id: 'house-turn-owned',
+    resident_id: 'house-resident-owned',
+    input: { role: 'user', content: 'Hello' },
+    event_emitter: houseEmit,
+  });
+
+  assert.equal(result.content, 'Hello from adapter');
+  assert.deepEqual(events.map(event => event.type), ['assistant.content.delta']);
+});
