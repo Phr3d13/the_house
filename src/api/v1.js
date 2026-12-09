@@ -1581,6 +1581,7 @@ export class HouseAPI {
         turnId: turn.id,
         residentId,
         adapterId: this.runtime?.adapterId || 'unspecified',
+        sourceKind: 'house',
         sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
       });
       await emitRuntimeEvent('turn.started');
@@ -1599,9 +1600,6 @@ export class HouseAPI {
         conversation_id,
         input: { role: 'user', content },
         options: runtimeOptions,
-        ...(this.eventBus ? {
-          event_sink: event => this.eventBus.publish(event),
-        } : {}),
         event_emitter: emitRuntimeEvent,
       };
       let runtimeReply;
