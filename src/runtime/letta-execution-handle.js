@@ -98,7 +98,8 @@ export class LettaExecutionHandle {
     if (this.#closed) return true;
     if (typeof this.#session.close !== 'function') return false;
     try {
-      await this.#session.close();
+      const result = await this.#session.close();
+      if (result === false) return false;
       this.#closed = true;
       return true;
     } catch {
