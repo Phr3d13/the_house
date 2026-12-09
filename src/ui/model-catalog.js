@@ -3,7 +3,9 @@
  *
  * Runtime availability is the compatibility baseline. Provider metadata is
  * descriptive only: it does not prove that Letta can load a model or that
- * House capabilities are usable with it.
+ * House capabilities are usable with it. Declared tuning labels are not
+ * behavioral guarantees; keep them separate from advertised capabilities
+ * and explicit provider controls.
  */
 export function mergeModelCatalogs(runtimeData = {}, ollamaData = {}) {
   const models = new Map();
@@ -24,12 +26,26 @@ export function mergeModelCatalogs(runtimeData = {}, ollamaData = {}) {
     if (!model || typeof model.name !== "string" || !model.name.trim()) continue;
     const handle = `ollama/${model.name}`;
     const existing = models.get(handle);
+    const metadata = model.model_metadata && typeof model.model_metadata === "object"
+      ? model.model_metadata
+      : {};
     models.set(handle, {
       handle,
       runtimeAvailable: existing?.runtimeAvailable === true,
       ollama: {
         capabilities: Array.isArray(model.capabilities) ? model.capabilities : [],
-        thinking: model.thinking && typeof model.thinking === "object" ? model.thinking : null,
+        thinking: model.thinking && typeof model.thinking === "object" && !Array.isArray(model.thinking)
+          ? model.thinking
+          : null,
+        modelMetadata: {
+          basename: typeof metadata.basename === "string" ? metadata.basename : null,
+          finetune: typeof metadata.finetune === "string" ? metadata.finetune : null,
+          version: typeof metadata.version === "string" ? metadata.version : null,
+          license: typeof metadata.license === "string" ? metadata.license : null,
+        },
+        declaredTuning: ['thinking', 'instruct'].includes(model.declared_tuning)
+          ? model.declared_tuning
+          : null,
         advertisedContext: model.advertised_context_length ?? null,
         allocatedContext: model.allocated_context_length ?? null,
         loaded: model.loaded === true,
