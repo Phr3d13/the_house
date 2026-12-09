@@ -10,9 +10,6 @@ export const RUNTIME_ADAPTER_CONTRACT_VERSION = 1;
 
 export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
   'initialize',
-  'createResident',
-  'resumeResident',
-  'generateResponse',
   'deleteResident',
   'stop',
 ]);
@@ -61,6 +58,21 @@ export function assertRuntimeAdapter(adapter, { initialized = false } = {}) {
     if (typeof adapter[method] !== 'function') {
       throw new TypeError(`House runtime adapter must implement ${method}()`);
     }
+  }
+  const hasProvision = typeof adapter.provisionResident === 'function' ||
+    typeof adapter.createResident === 'function';
+  const hasRestore = typeof adapter.restoreResident === 'function' ||
+    typeof adapter.resumeResident === 'function';
+  const hasTurnExecution = typeof adapter.executeTurn === 'function' ||
+    typeof adapter.generateResponse === 'function';
+  if (!hasProvision) {
+    throw new TypeError('House runtime adapter must implement provisionResident() or legacy createResident()');
+  }
+  if (!hasRestore) {
+    throw new TypeError('House runtime adapter must implement restoreResident() or legacy resumeResident()');
+  }
+  if (!hasTurnExecution) {
+    throw new TypeError('House runtime adapter must implement executeTurn() or legacy generateResponse()');
   }
   if (initialized) {
     if (adapter.isInitialized !== true) {
