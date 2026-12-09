@@ -6,10 +6,14 @@ import { ToolExecutor } from '../src/tool/executor.js';
 test('runtime denies Letta Code and arbitrary tools not supplied by the House adapter', async () => {
   const residentId = 'resident-tool-boundary';
   let datetimeEnabled = true;
+  let systemInfoEnabled = true;
   const storage = {
     getResident: id => id === residentId ? { id, status: 'active' } : null,
     isResidentCapabilityEnabled: (id, capability) =>
-      id === residentId && capability === 'house_datetime' && datetimeEnabled,
+      id === residentId && (
+        (capability === 'house_datetime' && datetimeEnabled) ||
+        (capability === 'house_system_info' && systemInfoEnabled)
+      ),
     addAgencyActivity: () => {},
   };
   const toolExecutor = new ToolExecutor({ storage });
@@ -72,6 +76,15 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
   const revokedPayload = JSON.parse(revokedResult.content[0].text);
   assert.equal(revokedPayload.success, false);
   assert.match(revokedPayload.error, /disabled or unavailable.*house_datetime/);
+
+  const systemInfoAllowed = await sessionOptions.canUseTool('house_system_info');
+  assert.deepEqual(systemInfoAllowed, { behavior: 'allow' });
+  systemInfoEnabled = false;
+  const systemInfoTool = sessionOptions.tools.find(tool => tool.name === 'house_system_info');
+  const revokedSystemInfo = await systemInfoTool.execute('system-info-revoked', {});
+  const revokedSystemInfoPayload = JSON.parse(revokedSystemInfo.content[0].text);
+  assert.equal(revokedSystemInfoPayload.success, false);
+  assert.match(revokedSystemInfoPayload.error, /disabled or unavailable.*house_system_info/);
 
   for (const name of [
     'Bash', 'Read', 'Write', 'Edit', 'Agent', 'TaskCreate',
