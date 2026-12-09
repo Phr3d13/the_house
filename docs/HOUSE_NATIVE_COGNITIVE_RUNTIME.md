@@ -401,3 +401,10 @@ assistant content, message UUIDs, or error payload fields. Provider event names
 remain confined to adapter-local diagnostics and the Letta approval-recovery
 protocol. House event publication remains governed by the separate versioned
 House event contract; provider event names are never exposed as House events.
+
+
+### Session lifecycle is not inference lifecycle
+
+A resident's durable identity and House conversation are not equivalent to a provider conversation/session. In the current adapter, Letta agent/conversation provisioning and restoration are backend session lifecycle operations; `LettaExecutionHandle` is a conversation-scoped transport for send/stream/status/cancel/close; actual model inference is delegated farther down through Letta App Server and Letta Code. The future House Inference Broker must remain session-agnostic: it executes bounded inference requests and reports normalized stream/results. The House Resident Runtime owns context assembly and maps a canonical House turn to inference requests and capability continuations. Letta agent IDs, conversation IDs, session construction, app-server process control, approval protocol, and approval-conflict continuation remain adapter-specific until a separately tested replacement exists.
+
+The House installation identity and per-startup runtime-instance identity have now been separated into `src/runtime/house-runtime-identity.js`; `src/runtime/processManager.js` retains Letta-specific process supervision and re-exports the identity helpers temporarily for compatibility. This is a small infrastructure boundary cleanup, not a change to resident sessions or inference behavior.
