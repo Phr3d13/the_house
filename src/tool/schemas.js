@@ -224,3 +224,52 @@ export function createBuiltinTool(name, description, parameters = { type: 'objec
     enabled: true
   });
 }
+
+
+/**
+ * House-owned resident tool proposal. This is review metadata only; it never
+ * contains executable source and approval does not install an implementation.
+ */
+export const ToolProposalSchema = z.object({
+  id: z.string().regex(/^proposal-[a-f0-9-]+$/),
+  name: z.string().min(1).max(100),
+  description: z.string().min(10).max(2000),
+  rationale: z.string().min(1).max(4000),
+  parameters: z.object({
+    type: z.literal('object'),
+    properties: z.record(z.any()),
+    required: z.array(z.string()).max(100).optional(),
+  }).default({ type: 'object', properties: {} }),
+  proposedByResidentId: z.string().min(1),
+  status: z.enum(['pending', 'approved', 'rejected']),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  reviewedAt: z.string().nullable().default(null),
+  reviewNote: z.string().max(4000).nullable().default(null),
+});
+
+export const CreateToolProposalInputSchema = z.object({
+  name: z.string().min(1).max(100),
+  description: z.string().min(10).max(2000),
+  rationale: z.string().min(1).max(4000),
+  parameters: z.object({
+    type: z.literal('object'),
+    properties: z.record(z.any()),
+    required: z.array(z.string()).max(100).optional(),
+  }).optional(),
+});
+
+export function validateToolProposal(rawData) {
+  try {
+    const proposal = ToolProposalSchema.parse(rawData);
+    if (JSON.stringify(proposal.parameters).length > 32000) {
+      throw new Error('Tool proposal parameter schema exceeds 32 KB');
+    }
+    return proposal;
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      throw new Error(`Tool proposal validation failed: ${error.errors.map(e => e.message).join(', ')}`);
+    }
+    throw error;
+  }
+}
