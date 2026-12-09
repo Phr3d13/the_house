@@ -126,7 +126,7 @@ export class LettaRuntime {
     this.serverProcessInfo = null; // { process, url, pid, runtimeId, startTime }
     this.serverUrl = null;
     this.activeSessions = new Map(); // residentId -> House-owned runtime mapping
-    this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
+    this.turnQueues = new Map(); // direct-call compatibility queue; House API turns use HouseTurnCoordinator
     this.pendingTurnRequests = new Map(); // residentId -> Map(requestId -> queued/active request)
     this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
     this.runtimeRecoverySessions = new Map(); // residentId -> explicitly recoverable pre-existing Letta run
@@ -411,8 +411,8 @@ export class LettaRuntime {
    *
    * The House owns the canonical user/assistant messages. Letta is used only
    * to execute the turn; its transcript is not polled or copied as House
-   * history. Turns for one resident are serialized because the runtime
-   * processes a resident's work sequentially.
+   * history. House API turns arrive already serialized/admitted; direct adapter
+   * callers retain a compatibility queue.
    */
   async generateResponse(residentId, message, role = 'user', options = {}) {
     if (!this.isInitialized) throw new Error('Runtime not initialized');
