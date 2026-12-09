@@ -293,7 +293,7 @@ It should be a dependency map and contract-test suite around the current LettaRu
 4. Add tests proving House Core only sees House-owned data types and events.
 5. Keep current behavior unchanged while creating this seam.
 
-**First seam started:** HouseServer now obtains its default runtime through a House-owned lazy adapter factory. The server module no longer imports LettaRuntime or the Letta SDK implementation directly; the SDK implementation is loaded only when the default adapter is actually selected. A source-boundary regression test was added to the test suite. The owner subsequently reported that the full local test suite passes. This is user-reported validation, not an independently executed test run. This is a dependency-isolation step, not a native runtime implementation.
+**First seam started:** HouseServer now obtains its default runtime through a House-owned lazy adapter factory. The server module no longer imports LettaRuntime or the Letta SDK implementation directly; the SDK implementation is loaded only when the default adapter is actually selected. A source-boundary regression test was added to the test suite. The owner subsequently reported that the full local test suite passes. This is user-reported validation, not an independently executed test run. At the time of that extraction this was a dependency-isolation step; the separate isolated native text runtime is documented below.
 
 The initial source dependency map is documented in [Current Runtime Dependency Map](RUNTIME_DEPENDENCY_MAP.md). The first cleanup is complete: House conversation metadata now uses an adapter-supplied identifier instead of hard-coding Letta. Runtime associations now have a House-owned adapter namespace, with temporary Letta dual-write compatibility for existing residents. Provisioning, restoration, and configuration also have adapter-neutral lifecycle methods that exchange opaque association data; legacy adapters use a compatibility shim. The next substantial boundary is the House turn-execution contract, which still reflects the current Letta-shaped generateResponse method. Expand contract tests beyond import boundaries to cover House-owned turn requests, normalized events, timeout/retry provenance, and cancellation outcomes.
 
@@ -416,17 +416,17 @@ The first standalone inference seam is defined in `src/inference/contract.js`. O
 
 Backend adapters implement `startInference(request)` and return an execution handle with an asynchronous normalized event stream plus `cancel()` and `close()`. The stream vocabulary is limited to `content.delta`, `usage`, `completed`, `failed`, and `cancelled`; sequence and request correlation are validated. Provider payloads are discarded at the boundary. Cancellation events distinguish interruption from confirmed backend cancellation.
 
-This is a contract and fake-adapter test seam only. It is not yet an Inference Broker, does not perform admission/routing/deadline enforcement, and is not connected to Ollama or any resident. The fake-backed broker now exists. Before production wiring, reconcile permit ownership with HouseTurnCoordinator so a turn and its inference request cannot acquire the same global scheduler twice; then implement an isolated direct Ollama adapter.
+This contract is now consumed by the House Inference Broker and the direct local Ollama adapter. Neither is wired into production turns.
 
 
 ### House Inference Broker (fake-backed first implementation)
 
 `src/inference/inference-broker.js` adds a provider-neutral broker that selects a registered adapter, obtains a permit from the existing `InferenceScheduler`, passes a broker-owned cancellation signal to the adapter, enforces the request's absolute deadline, validates contiguous normalized events and terminal outcomes, forwards events to the caller, and closes the execution handle/releases the permit in `finally`. It does not assemble resident context, own sessions, or authorize tools.
 
-This first implementation is deliberately not wired into production turns and has no Ollama adapter. Its fake-backed tests exercise scheduler admission/serialization, pre-dispatch cancellation and expired deadlines, normalized event forwarding, terminal/failure handling, and cleanup. Dispatched cancellation is accepted only after explicit adapter confirmation; an unconfirmed cancellation is surfaced as uncertain rather than reported as stopped.
+The broker remains isolated from production turns. Its tests exercise scheduler admission/serialization, pre-dispatch cancellation and expired deadlines, normalized event forwarding, terminal/failure handling, and cleanup. Dispatched cancellation is accepted only after explicit adapter confirmation; an unconfirmed cancellation is surfaced as uncertain rather than reported as stopped.
 
 
-**Admission integration constraint:** HouseTurnCoordinator currently acquires the shared InferenceScheduler for canonical House turns. The broker independently acquires that same scheduler when used as a standalone invocation boundary. Do not simply call the broker from the currently admitted turn path: that would double-queue and could deadlock at concurrency one. A future integration must transfer/borrow the existing admission lease or move the single global permit acquisition into one authoritative layer, with tests proving FIFO and cancellation semantics.
+**Admission integration:** HouseTurnCoordinator remains the sole scheduler admission authority for canonical House turns and transfers a one-shot House-owned admission lease to the runtime operation. The broker claims/releases that permit instead of acquiring a second one. Standalone broker calls still acquire the scheduler themselves. Tests cover lease ownership, one-shot claims, and idempotent coordinator fallback release.
 
 
 ### Coordinator-to-broker admission lease handoff
@@ -436,7 +436,7 @@ This first implementation is deliberately not wired into production turns and ha
 
 ### Direct local Ollama inference adapter (text-only proof)
 
-`src/inference/ollama-adapter.js` implements the provider-neutral adapter contract over Ollama's local `POST /api/chat` streaming NDJSON endpoint. It maps House generation options to Ollama options, converts content chunks and token counts into normalized events, and turns HTTP/transport errors into normalized failures. It rejects remote endpoints and tool-role messages. It creates no Ollama/Letta resident sessions and is not wired into production turns.
+`src/inference/ollama-adapter.js` implements the provider-neutral adapter contract over Ollama's local `POST /api/chat` streaming NDJSON endpoint. It maps House generation options to Ollama options, converts content chunks and token counts into normalized events, and turns HTTP/transport errors into normalized failures. It rejects remote endpoints and tool-role messages. It creates no Ollama/Letta resident sessions and is not wired into production turns. The isolated House-native text runtime can now call this adapter through the broker in a test or explicitly constructed runtime, but the default HouseServer path remains Letta.
 
 Cancellation is deliberately conservative: aborting the HTTP stream interrupts the client transport, but Ollama's response protocol provides no explicit backend cancellation acknowledgement. The adapter therefore returns `false` from `cancel()`; the broker reports cancellation as unconfirmed rather than claiming the model stopped. A future backend-specific confirmation mechanism would need independent evidence and tests before changing this behavior.
 
