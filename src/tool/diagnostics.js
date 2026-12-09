@@ -4,7 +4,7 @@
  */
 import os from 'node:os';
 import path from 'node:path';
-import { statfs } from 'node:fs/promises';
+import { statfs, readFile } from 'node:fs/promises';
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -52,6 +52,19 @@ async function ollamaGet(base, endpoint) {
   }
 }
 
+async function availableMemoryBytes() {
+  if (process.platform === 'linux') {
+    try {
+      const meminfo = await readFile('/proc/meminfo', 'utf8');
+      const match = meminfo.match(/^MemAvailable:\s+(\d+)\s+kB$/m);
+      if (match) return Number(match[1]) * 1024;
+    } catch {
+      // Fall back to Node's portable free-memory metric.
+    }
+  }
+  return os.freemem();
+}
+
 async function diskSnapshot(directory) {
   try {
     const info = await statfs(directory);
@@ -93,7 +106,7 @@ export function createDiagnosticTools(options = {}) {
 
   return {
     async systemResources() {
-      const [disk, gpu] = await Promise.all([diskSnapshot(dataDirectory), gpuSnapshot()]);
+      const [disk, gpu, availableMemory] = await Promise.all([diskSnapshot(dataDirectory), gpuSnapshot(), availableMemoryBytes()]);
       const cpus = os.cpus();
       return {
         captured_at: new Date().toISOString(),
@@ -105,8 +118,8 @@ export function createDiagnosticTools(options = {}) {
         },
         memory: {
           total_bytes: os.totalmem(),
-          available_bytes: os.freemem(),
-          used_bytes: Math.max(0, os.totalmem() - os.freemem()),
+          available_bytes: availableMemory,
+          used_bytes: Math.max(0, os.totalmem() - availableMemory),
         },
         disk: { house_data_directory: disk },
         gpu,
@@ -155,24 +168,25 @@ export function createDiagnosticTools(options = {}) {
         fixedCommand('ss', ['-ltnH']),
       ]);
       const rows = processes.available ? processes.stdout.trim().split('\n').filter(Boolean) : [];
-      const snapshot = rows.slice(0, 40).map(line => {
+      const allSnapshot = rows.slice(0, 500).map(line => {
         const match = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)$/);
         return match ? {
           pid: Number(match[1]), name: match[2],
           cpu_percent: Number(match[3]), memory_percent: Number(match[4]),
         } : null;
       }).filter(Boolean);
-      const listening = listeners.available ? listeners.stdout.trim().split('\n').filter(Boolean).slice(0, 100)
+      const snapshot = allSnapshot.slice(0, 40);\n      const listening = listeners.available ? listeners.stdout.trim().split('\n').filter(Boolean).slice(0, 100)
         .map(line => {
           const fields = line.trim().split(/\s+/);
           return { local_address: fields[3] || null };
         }) : [];
-      const names = new Set(snapshot.map(item => item.name.toLowerCase()));
+      const names = new Set(allSnapshot.map(item => item.name.toLowerCase()));
       return {
         captured_at: new Date().toISOString(),
         process_list_available: processes.available,
         process_list_reason: processes.reason || null,
         processes: snapshot,
+        total_processes_observed: allSnapshot.length,
         listening_ports_available: listeners.available,
         listening_ports_reason: listeners.reason || null,
         listening_ports: listening,
