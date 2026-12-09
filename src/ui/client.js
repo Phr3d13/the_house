@@ -416,8 +416,20 @@ async function fetchResidents({ quiet = false } = {}) {
 /**
  * Render the resident list in the sidebar
  */
+function isResidentActive(residentId) {
+    const resident = residents.find(item => item.id === residentId);
+    // Older House records without a lifecycle field retain the backend's
+    // compatibility behavior and are treated as active.
+    return Boolean(resident) && (!resident.status || resident.status === "active");
+}
+
 function updateSendButton() {
-    sendBtn.disabled = !selectedResidentId || isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId);
+    const inactive = Boolean(selectedResidentId) && !isResidentActive(selectedResidentId);
+    sendBtn.disabled = !selectedResidentId || inactive ||
+        isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId);
+    sendBtn.title = inactive
+        ? "This resident is deactivated and cannot receive new messages."
+        : "Send a message to the selected resident.";
 }
 
 function renderResidentList() {
@@ -749,7 +761,8 @@ function showUncertainTurnNotice(turn) {
  */
 async function sendMessage() {
     const text = messageInput.value.trim();
-    if (!text || !selectedResidentId || isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId)) return;
+    if (!text || !selectedResidentId || !isResidentActive(selectedResidentId) ||
+        isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId)) return;
 
     // Freeze the recipient and conversation for this turn. Changing residents
     // while the request is in flight must never retarget or misrender the reply.
