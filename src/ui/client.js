@@ -256,7 +256,10 @@ async function loadConversationHistory(conversationId, revision = residentSelect
  * of truth for both messages and shared resident activity.
  */
 async function syncConversationState() {
-    if (document.hidden || isSending || isLoadingResident || !selectedResidentId || conversationSyncInFlight) return;
+    // Keep polling while a local send is in flight. This lets this window observe
+    // turns initiated by another House client; canonical message IDs make the
+    // concurrent snapshot reconciliation safe for our own optimistic send too.
+    if (document.hidden || isLoadingResident || !selectedResidentId || conversationSyncInFlight) return;
     const residentId = selectedResidentId;
     const revision = residentSelectionRevision;
     conversationSyncInFlight = true;
@@ -324,7 +327,7 @@ function setResidentThinking(active) {
         indicator.className = "resident-thinking";
         indicator.setAttribute("role", "status");
         indicator.setAttribute("aria-live", "polite");
-        indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is thinking...</span>';
+        indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is forming a response...</span>';
         chatContainer.appendChild(indicator);
         scrollToBottom();
     } else if (!active && indicator && !isSending) {
