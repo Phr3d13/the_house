@@ -524,8 +524,8 @@ export class HouseAPI {
       return { success: false, error: 'interval_minutes must be an integer between 60 and 1440', timestamp: new Date().toISOString() };
     }
     if (body.timeout_ms !== undefined &&
-        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 120000)) {
-      return { success: false, error: 'timeout_ms must be an integer between 1000 and 120000', timestamp: new Date().toISOString() };
+        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 600000)) {
+      return { success: false, error: 'timeout_ms must be an integer between 1000 and 600000', timestamp: new Date().toISOString() };
     }
 
     const current = this.storage.getResidentAutonomySettings(residentId);
