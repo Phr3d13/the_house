@@ -2050,6 +2050,7 @@ export class HouseAPI {
       return {
         ...call,
         reconciliation: { ...guidance, automatic_retry: false, automatic_resolution: false },
+        owner_reviews: this.storage.listConversationTurnToolCallReviews(turnId, call.call_id),
       };
     });
     return ApiResponseSchema.parse({
@@ -2057,6 +2058,56 @@ export class HouseAPI {
       data: { conversation_id: conversationId, turn_id: turnId, calls, automatic_retry: false },
       timestamp: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Append an owner assertion to a native capability-call reconciliation record.
+   * This never changes the execution journal or authorizes a retry.
+   */
+  recordConversationTurnToolCallReview(conversationId, turnId, callId, input = {}) {
+    const conversation = this.storage.getConversation(conversationId);
+    if (!conversation) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Conversation not found', timestamp: new Date().toISOString(),
+      });
+    }
+    const turn = this.storage.getConversationTurn(turnId);
+    if (!turn || turn.conversation_id !== conversationId) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Turn not found in this conversation', timestamp: new Date().toISOString(),
+      });
+    }
+    const call = this.storage.getConversationTurnToolCall(turnId, callId);
+    if (!call) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Native tool journal call not found', timestamp: new Date().toISOString(),
+      });
+    }
+    try {
+      const review = this.storage.recordConversationTurnToolCallReview({
+        turn_id: turnId,
+        call_id: callId,
+        decision: input.decision,
+        evidence_note: input.evidence_note,
+        external_reference: input.external_reference ?? null,
+      });
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          conversation_id: conversationId,
+          turn_id: turnId,
+          call_id: callId,
+          review,
+          journal_status_unchanged: true,
+          retry_authorized: false,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, error: error.message, timestamp: new Date().toISOString(),
+      });
+    }
   }
 
   /**
