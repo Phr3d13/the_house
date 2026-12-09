@@ -27,6 +27,9 @@ const HOUSE_MUTATION = Object.freeze({
 export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_datetime: REPEATABLE_READ,
   house_system_info: REPEATABLE_READ,
+  house_system_resources: REPEATABLE_READ,
+  house_model_inventory: REPEATABLE_READ,
+  house_process_snapshot: REPEATABLE_READ,
   house_list_goals: REPEATABLE_READ,
   house_list_tasks: REPEATABLE_READ,
   house_list_checkpoints: REPEATABLE_READ,
