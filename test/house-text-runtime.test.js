@@ -343,3 +343,105 @@ test('native runtime fails closed for unavailable, unknown, multiple, or argumen
     await runtime.stop();
   }
 });
+
+
+test('native runtime returns House tool results to the model for one bounded continuation', async () => {
+  const calls = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push({ request, options });
+      options.onDispatch?.();
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-clock-1', name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'It is exactly noon according to House.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  const executed = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-continuation',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async (name, args) => {
+      executed.push({ name, args });
+      return { success: true, data: '2026-12-09T12:00:00.000Z' };
+    },
+    execution_context: execution.context,
+  });
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(executed, [{ name: 'house_datetime', args: {} }]);
+  assert.deepEqual(calls[0].request.tools.map(tool => tool.function.name), ['house_datetime']);
+  assert.deepEqual(calls[1].request.tools, []);
+  assert.equal(calls[1].request.request_id, 'turn-continuation:continuation:1');
+  assert.deepEqual(calls[1].request.messages.slice(-2), [
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'call-clock-1', name: 'house_datetime', arguments: {} }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'call-clock-1',
+      name: 'house_datetime',
+      content: '{"success":true,"data":"2026-12-09T12:00:00.000Z"}',
+    },
+  ]);
+  assert.equal(calls[0].options.admissionLease, execution.context.inferenceAdmission);
+  assert.equal(calls[1].options.admissionLease, undefined);
+  assert.equal(execution.getDispatchCount(), 1);
+  assert.equal(result.content, 'It is exactly noon according to House.');
+  assert.deepEqual(result.adapter_metadata.tool_calls, ['house_datetime']);
+  assert.equal(result.adapter_metadata.inference_invocations, 2);
+  await runtime.stop();
+});
+
+test('native runtime refuses a second capability request during continuation', async () => {
+  let executions = 0;
+  let invocation = 0;
+  const broker = {
+    async execute(request, options) {
+      invocation += 1;
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(),
+        data: { id: `call-${invocation}`, name: 'house_datetime', arguments: {} },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-second-tool',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => { executions += 1; return { success: true, data: 'time' }; },
+    execution_context: executionContext().context,
+  }), /additional capability calls/);
+  assert.equal(invocation, 2);
+  assert.equal(executions, 1);
+  await runtime.stop();
+});
