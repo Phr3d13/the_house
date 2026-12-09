@@ -790,6 +790,7 @@ export class HouseAPI {
           source: metadata.source,
           wake_reason: metadata.wake_reason,
           status: result.data?.status || 'failed',
+          error: result.data?.error || turn?.error || result.error || null,
         },
       });
       return {
