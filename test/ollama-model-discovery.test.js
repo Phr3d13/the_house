@@ -97,6 +97,23 @@ test('normalizes a default-on thinking mode that can explicitly be disabled', as
   assert.equal(result.models[0].declared_tuning, null);
 });
 
+test('does not claim thinking can be disabled when Ollama exposes only the enabled value', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'qwen3:thinking-only' }] });
+    if (url.endsWith('/api/ps')) return response({ models: [] });
+    return response({
+      capabilities: ['completion', 'thinking'],
+      thinking: { values: [true], default: true },
+      model_info: { 'general.finetune': 'Thinking' },
+    });
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+  assert.deepEqual(result.models[0].thinking_control, {
+    supported: true, values: [true], configurable: false,
+    can_disable: false, can_enable: true, default: true,
+  });
+});
+
 test('does not infer a declared tuning profile from the model name', async () => {
   const fetchImpl = async url => {
     if (url.endsWith('/api/tags')) return response({ models: [{ name: 'qwen3:4b-thinking' }] });
