@@ -26,6 +26,7 @@ export class ToolRegistry {
     this.dataDir = options.dataDir || null;
     this.tools = new Map(); // id -> tool
     this.proposals = new Map(); // id -> House-owned, non-executable proposal
+    this.proposalReviewLocks = new Map(); // serialize competing decisions per proposal
     this.isInitialized = false;
   }
 
@@ -129,6 +130,7 @@ export class ToolRegistry {
       createdAt: now,
       updatedAt: now,
       reviewedAt: null,
+      reviewedByOwnerId: null,
       reviewNote: null,
     });
     await this.#saveProposal(proposal);
@@ -151,27 +153,52 @@ export class ToolRegistry {
    * Owner review changes proposal status only. Approval does not create an
    * executable tool or install code.
    */
-  async reviewToolProposal(proposalId, { decision, reviewNote = null } = {}) {
+  async reviewToolProposal(proposalId, {
+    decision,
+    reviewNote = null,
+    reviewerOwnerId,
+  } = {}) {
     if (!this.isInitialized) throw new Error('Tool registry not initialized');
     if (!['approved', 'rejected'].includes(decision)) {
       throw new Error('Proposal decision must be approved or rejected');
     }
+    if (typeof reviewerOwnerId !== 'string' || !reviewerOwnerId.trim()) {
+      throw new Error('An authenticated House owner identity is required to review proposals');
+    }
     if (reviewNote !== null && (typeof reviewNote !== 'string' || reviewNote.length > 4000)) {
       throw new Error('Review note must be null or a string no longer than 4000 characters');
     }
-    const existing = this.proposals.get(proposalId);
-    if (!existing) return null;
-    if (existing.status !== 'pending') throw new Error('Only pending tool proposals can be reviewed');
-    const reviewed = validateToolProposal({
-      ...existing,
-      status: decision,
-      reviewNote,
-      reviewedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    await this.#saveProposal(reviewed);
-    this.proposals.set(proposalId, reviewed);
-    return reviewed;
+
+    // Multiple owner requests can arrive before the first atomic file write
+    // completes. Serialize decisions per proposal so a pending proposal cannot
+    // be approved and rejected concurrently by racing requests.
+    const previous = this.proposalReviewLocks.get(proposalId) || Promise.resolve();
+    let release;
+    const lock = new Promise(resolve => { release = resolve; });
+    this.proposalReviewLocks.set(proposalId, lock);
+    await previous;
+    try {
+      const existing = this.proposals.get(proposalId);
+      if (!existing) return null;
+      if (existing.status !== 'pending') throw new Error('Only pending tool proposals can be reviewed');
+      const now = new Date().toISOString();
+      const reviewed = validateToolProposal({
+        ...existing,
+        status: decision,
+        reviewNote,
+        reviewedAt: now,
+        reviewedByOwnerId,
+        updatedAt: now,
+      });
+      await this.#saveProposal(reviewed);
+      this.proposals.set(proposalId, reviewed);
+      return reviewed;
+    } finally {
+      release();
+      if (this.proposalReviewLocks.get(proposalId) === lock) {
+        this.proposalReviewLocks.delete(proposalId);
+      }
+    }
   }
 
   async #saveProposal(proposal) {
