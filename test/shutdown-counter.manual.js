@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('shutdown-counter.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Test: Verify activeRequests counter behavior during shutdown
