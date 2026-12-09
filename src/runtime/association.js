@@ -70,3 +70,57 @@ export function setRuntimeAssociation(runtimeInfo, adapterId, association = {}) 
 
   return next;
 }
+
+/**
+ * Prefer the adapter-neutral lifecycle surface. The legacy fallbacks keep
+ * third-party/test adapters on contract v1 working during the transition.
+ */
+export async function provisionRuntimeResident(adapter, resident) {
+  if (typeof adapter?.provisionResident === 'function') {
+    const result = await adapter.provisionResident(resident);
+    if (!result?.association || typeof result.association !== 'object') {
+      throw new Error('Runtime adapter provisionResident() must return an association');
+    }
+    return {
+      runtime_id: result.runtime_id || adapter.runtimeId || null,
+      data: result.association,
+    };
+  }
+
+  const result = await adapter.createResident(resident);
+  if (!result?.agentId || !result?.conversationId) {
+    throw new Error('Runtime did not return a valid resident session mapping');
+  }
+  return {
+    runtime_id: result.runtimeId || adapter.runtimeId || null,
+    data: { agent_id: result.agentId, conversation_id: result.conversationId },
+  };
+}
+
+export async function restoreRuntimeResident(adapter, residentId, association) {
+  if (typeof adapter?.restoreResident === 'function') {
+    return adapter.restoreResident(residentId, association);
+  }
+  if (typeof association?.data?.agent_id !== 'string') {
+    throw new Error('Legacy runtime adapter requires an agent_id association');
+  }
+  return adapter.resumeResident(
+    residentId,
+    association.data.agent_id,
+    association.data.conversation_id || null
+  );
+}
+
+export async function configureRuntimeResident(adapter, residentId, association, configuration) {
+  if (typeof adapter?.configureResident === 'function') {
+    return adapter.configureResident(residentId, association, configuration);
+  }
+  if (typeof association?.data?.agent_id !== 'string') {
+    throw new Error('Legacy runtime adapter requires an agent_id association');
+  }
+  return adapter.updateResidentConfiguration(
+    residentId,
+    association.data.agent_id,
+    configuration
+  );
+}
