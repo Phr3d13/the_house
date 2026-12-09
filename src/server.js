@@ -1137,6 +1137,15 @@ export class HouseServer {
         }
       }
 
+      // Read-only native capability execution journal for a turn in this conversation.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls$/);
+        if (match && method === 'GET') {
+          const result = this.api.listConversationTurnToolCalls(match[1], match[2]);
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+      }
+
       // Owner cancellation is scoped to a durable House turn inside its conversation.
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/cancel$/);
