@@ -113,3 +113,26 @@ test('Letta adapter reports content only when House supplies the lifecycle event
   assert.equal(result.content, 'Hello from adapter');
   assert.deepEqual(events.map(event => event.type), ['assistant.content.delta']);
 });
+
+
+test('House event emitters identify House-owned lifecycle provenance', async () => {
+  const events = [];
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-house',
+    residentId: 'resident-house',
+    adapterId: 'test-adapter',
+    sourceKind: 'house',
+    sink: event => events.push(event),
+  });
+  await emit('turn.started');
+  assert.deepEqual(events[0].source, {
+    kind: 'house',
+    adapter_id: 'test-adapter',
+  });
+  assert.throws(() => createRuntimeEventEmitter({
+    turnId: 'turn-house',
+    residentId: 'resident-house',
+    adapterId: 'test-adapter',
+    sourceKind: 'provider',
+  }), /source kind/);
+});
