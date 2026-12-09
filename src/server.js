@@ -65,6 +65,9 @@ export class HouseServer {
     this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
+    // Whole-turn inference admission limit; default remains conservative until
+    // resource measurements justify allowing multiple resident turns at once.
+    this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
@@ -105,6 +108,7 @@ export class HouseServer {
         storage: this.storage,
         dataDir: this.dataDir,
         toolExecutor: this.toolExecutor,
+        maxConcurrentInference: this.maxConcurrentInference,
       });
       // Validate before claiming ownership. An invalid adapter has never
       // been initialized and cannot own runtime resources that need stopping.
