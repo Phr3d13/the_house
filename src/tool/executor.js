@@ -376,6 +376,7 @@ export class ToolExecutor {
         });
         if (!approval.approved) throw new Error(approval.message || 'Owner denied this tool invocation.');
       }
+      if (signal?.aborted) throw new Error('Tool execution cancelled');
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       let data;
