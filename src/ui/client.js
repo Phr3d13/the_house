@@ -85,7 +85,7 @@ async function loadModels() {
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Runtime model catalog unavailable");
         const data = result.data || {};
-        const handles = data.availableHandles || data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
+        const handles = data.availableHandles?.length ? data.availableHandles : data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
         for (const handle of handles) discovered.set(handle, { handle, source: "runtime" });
     } catch (error) {
         console.warn("Runtime model catalog unavailable:", error.message);
@@ -133,7 +133,7 @@ async function loadModels() {
                     detail.loaded ? "Currently loaded" : "Not currently loaded",
                     detail.advertisedContext ? `Advertised context: ${detail.advertisedContext.toLocaleString()}` : null,
                     detail.allocatedContext ? `Allocated context: ${detail.allocatedContext.toLocaleString()}` : null,
-                    detail.thinking ? `Thinking: ${(detail.thinking.values || []).join(", ")} (default: ${detail.thinking.default})` : null,
+                    detail.thinking ? `Thinking: ${(Array.isArray(detail.thinking.values) ? detail.thinking.values : []).join(", ")} (default: ${detail.thinking.default ?? "unspecified"})` : null,
                     detail.inspectionError ? `Metadata inspection: ${detail.inspectionError}` : null,
                 ].filter(Boolean);
                 option.title = facts.join(" · ");
