@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+
+test('resident autonomy settings are owner-controlled, durable, bounded, and OFF by default', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-settings-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-autonomy', name: 'Autonomy', system_prompt: 'Test', state: {} });
+  const api = new HouseAPI(storage);
+
+  const defaults = api.getResidentAutonomy('resident-autonomy');
+  assert.equal(defaults.success, true);
+  assert.equal(defaults.data.enabled, false);
+  assert.equal(defaults.data.interval_minutes, 60);
+  assert.equal(defaults.data.next_wake_at, null);
+
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 5 }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
+
+  const enabled = api.updateResidentAutonomy('resident-autonomy', {
+    enabled: true, interval_minutes: 30, timeout_ms: 45000,
+  });
+  assert.equal(enabled.success, true);
+  assert.equal(enabled.data.enabled, true);
+  assert.equal(enabled.data.interval_minutes, 30);
+  assert.equal(enabled.data.timeout_ms, 45000);
+  assert.ok(Date.parse(enabled.data.next_wake_at) > Date.now());
+
+  const reopened = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.close();
+  await reopened.initialize();
+  assert.deepEqual(reopened.getResidentAutonomySettings('resident-autonomy'), enabled.data);
+  const reopenedApi = new HouseAPI(reopened);
+  const disabled = reopenedApi.updateResidentAutonomy('resident-autonomy', { enabled: false });
+  assert.equal(disabled.data.enabled, false);
+  assert.equal(disabled.data.next_wake_at, null);
+  await reopened.close();
+});
+
+function fakeClock(iso) {
+  let current = new Date(iso);
+  return {
+    now: () => new Date(current),
+    advance(ms) { current = new Date(current.getTime() + ms); },
+  };
+}
+
+test('autonomy scheduler dispatches only enabled, active residents whose durable wake is due', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const residents = [
+    { id: 'due', status: 'active' },
+    { id: 'future', status: 'active' },
+    { id: 'disabled', status: 'active' },
+    { id: 'inactive', status: 'deactivated' },
+  ];
+  const settings = new Map([
+    ['due', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:59:00.000Z' }],
+    ['future', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T12:01:00.000Z' }],
+    ['disabled', { enabled: false, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
+    ['inactive', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
+  ]);
+  const storage = {
+    listResidents: () => residents,
+    getResidentAutonomySettings: id => ({ ...settings.get(id) }),
+    updateResidentAutonomySettings: (id, value) => { settings.set(id, { ...value }); },
+  };
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push({ id, body, options });
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].id, 'due');
+  assert.equal(calls[0].body.timeout, 60000);
+  assert.equal(calls[0].options.source, 'autonomy');
+  assert.equal(calls[0].options.wake_reason, 'scheduled');
+  assert.equal(settings.get('due').last_status, 'completed');
+  assert.equal(settings.get('due').last_error, null);
+  assert.equal(Date.parse(settings.get('due').next_wake_at), Date.parse('2026-12-09T13:00:00.000Z'));
+});
+
+test('autonomy scheduler records failures and does not retry before the next interval', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const resident = { id: 'resident-fail', status: 'active' };
+  let settings = {
+    enabled: true, interval_minutes: 15, timeout_ms: 30000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  let calls = 0;
+  const storage = {
+    listResidents: () => [resident],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: false, error: 'runtime unavailable' };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls, 1);
+  assert.equal(settings.last_status, 'failed');
+  assert.equal(settings.last_error, 'runtime unavailable');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:15:00.000Z'));
+});
+
+test('autonomy scheduler serializes ticks and drains an accepted cycle on stop', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let release;
+  let started;
+  const startedPromise = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const storage = {
+    listResidents: () => [{ id: 'resident-blocked', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      started();
+      await gate;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await startedPromise;
+  const concurrentTick = scheduler.tick();
+  const stopping = scheduler.stop();
+  release();
+  await Promise.all([concurrentTick, stopping]);
+
+  assert.equal(calls, 1);
+  assert.equal(scheduler.getStats().running, false);
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
