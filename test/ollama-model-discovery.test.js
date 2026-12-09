@@ -118,3 +118,26 @@ test('reports malformed running-model inventory while preserving installed model
   assert.equal(result.models[0].loaded, false);
   assert.match(result.running_models_error, /invalid models list/);
 });
+
+
+test('rejects malformed installed model entries and tolerates malformed running entries', async () => {
+  const invalidTagsFetch = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [null] });
+    if (url.endsWith('/api/ps')) return response({ models: [] });
+    throw new Error('Unexpected metadata request');
+  };
+  await assert.rejects(
+    new OllamaModelDiscovery({ fetchImpl: invalidTagsFetch }).discover(),
+    /invalid models list/,
+  );
+
+  const invalidPsFetch = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'valid:model' }] });
+    if (url.endsWith('/api/ps')) return response({ models: [null] });
+    return response({ capabilities: ['completion'], model_info: {} });
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl: invalidPsFetch }).discover();
+  assert.equal(result.models.length, 1);
+  assert.equal(result.models[0].loaded, false);
+  assert.match(result.running_models_error, /invalid models list/);
+});
