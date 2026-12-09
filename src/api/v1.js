@@ -32,11 +32,36 @@ export class HouseAPI {
     this.storage = storage;
     this.runtime = options.runtime || null;
     this.eventBus = options.eventBus || null;
+    this.turnEventEmitters = new Map();
     this.runtimeProvisioning = new Map();
     this.runtimeStopping = new Map();
     this.runtimeStopFailures = new Map();
     this.agencyCyclesInFlight = new Set();
     this.activeAgencyCycleKeys = new Map();
+  }
+
+
+  async #emitRegisteredTurnEvent(turnId, type, data = {}) {
+    const emit = this.turnEventEmitters.get(turnId);
+    if (!emit) return false;
+    await emit(type, data);
+    this.turnEventEmitters.delete(turnId);
+    return true;
+  }
+
+  async #emitTurnCancellationEvent(turn, residentId) {
+    let emit = this.turnEventEmitters.get(turn.id);
+    if (!emit) {
+      emit = createRuntimeEventEmitter({
+        turnId: turn.id,
+        residentId,
+        adapterId: this.runtime?.adapterId || 'unspecified',
+        sourceKind: 'house',
+        sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
+      });
+    }
+    await emit('turn.cancelled');
+    this.turnEventEmitters.delete(turn.id);
   }
 
   async #ensureResidentRuntime(resident, runtime) {
@@ -1584,6 +1609,7 @@ export class HouseAPI {
         sourceKind: 'house',
         sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
       });
+      this.turnEventEmitters.set(turn.id, emitRuntimeEvent);
       await emitRuntimeEvent('turn.started');
 
       // Runtime execution is deliberately after the durable pending/running
@@ -1643,7 +1669,7 @@ export class HouseAPI {
         },
       });
 
-      await emitRuntimeEvent('turn.completed');
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed');
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -1660,7 +1686,7 @@ export class HouseAPI {
       console.error('[House conversation] Resident turn failed:', runtimeError);
       if (runtimeError?.houseRuntimeCancelled === true) {
         const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
-        if (emitRuntimeEvent) await emitRuntimeEvent('turn.cancelled');
+        await this.#emitRegisteredTurnEvent(turn.id, 'turn.cancelled');
         return ApiResponseSchema.parse({
           success: true,
           data: {
@@ -1696,7 +1722,7 @@ export class HouseAPI {
         });
       }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
-      if (emitRuntimeEvent) await emitRuntimeEvent('turn.failed', {
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
       });
       return ApiResponseSchema.parse({
@@ -1860,6 +1886,7 @@ export class HouseAPI {
           timestamp: new Date().toISOString(),
         };
       }
+      await this.#emitTurnCancellationEvent(cancelledTurn, conversation.resident_id);
       return {
         success: true,
         data: { turn: cancelledTurn, status: 'cancelled' },
@@ -1892,6 +1919,7 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       };
     }
+    await this.#emitTurnCancellationEvent(cancelledTurn, conversation.resident_id);
     return {
       success: true,
       data: { turn: cancelledTurn, status: 'cancelled' },
