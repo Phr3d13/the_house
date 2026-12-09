@@ -430,8 +430,12 @@ export class LettaRuntime {
     const houseAdmission = options.houseAdmission === true;
     const requestId = options.requestId || `untracked-${Date.now()}-${Math.random()}`;
     const executionSignal = options.executionContext?.signal || null;
-    if (houseAdmission && !executionSignal) {
-      throw new Error('House-admitted runtime turns require the coordinator execution signal');
+    if (houseAdmission && (
+      !executionSignal ||
+      typeof options.executionContext?.markDispatched !== 'function' ||
+      typeof options.executionContext?.cancelBeforeDispatch !== 'function'
+    )) {
+      throw new Error('House-admitted runtime turns require the coordinator signal and dispatch/cancellation callbacks');
     }
     let requests = this.pendingTurnRequests.get(residentId);
     if (!requests) { requests = new Map(); this.pendingTurnRequests.set(residentId, requests); }
@@ -1103,6 +1107,13 @@ export class LettaRuntime {
         typeof resident_id !== 'string' || !resident_id ||
         input?.role !== 'user' || typeof input?.content !== 'string') {
       throw new TypeError('House turn request requires turn_id, resident_id, and user input');
+    }
+    if (request.execution_context?.inferenceAdmitted === true && (
+      !request.execution_context.signal ||
+      typeof request.execution_context.markDispatched !== 'function' ||
+      typeof request.execution_context.cancelBeforeDispatch !== 'function'
+    )) {
+      throw new TypeError('House execution context is missing its signal or dispatch/cancellation callbacks');
     }
     const houseOwnsLifecycle = typeof request.event_reporter === 'function';
     const emit = houseOwnsLifecycle
