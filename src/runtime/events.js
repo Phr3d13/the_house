@@ -20,6 +20,7 @@ export function createRuntimeEventEmitter({
   residentId,
   adapterId,
   sink,
+  sourceKind = 'runtime_adapter',
   now = () => new Date(),
 } = {}) {
   if (typeof turnId !== 'string' || !turnId.trim()) {
@@ -30,6 +31,9 @@ export function createRuntimeEventEmitter({
   }
   if (typeof adapterId !== 'string' || !adapterId.trim()) {
     throw new TypeError('Runtime events require an adapter ID');
+  }
+  if (!['house', 'runtime_adapter'].includes(sourceKind)) {
+    throw new TypeError('Runtime event source kind must be house or runtime_adapter');
   }
   if (sink !== undefined && typeof sink !== 'function') {
     throw new TypeError('Runtime event sink must be a function');
@@ -48,7 +52,7 @@ export function createRuntimeEventEmitter({
       sequence,
       type,
       occurred_at: now().toISOString(),
-      source: { kind: 'runtime_adapter', adapter_id: adapterId },
+      source: { kind: sourceKind, adapter_id: adapterId },
       data: Object.freeze({ ...data }),
     });
     if (sink) await sink(event);
