@@ -1,0 +1,58 @@
+/**
+ * House capability retry/idempotency contract.
+ *
+ * This module describes the safety class of each House-owned capability. It
+ * does not implement retries or make mutations idempotent. The canonical
+ * execution identity is the existing (turn_id, call_id) pair in the durable
+ * capability journal.
+ */
+
+const REPEATABLE_READ = Object.freeze({
+  effect_class: 'read_only',
+  repeatability: 'safe_to_repeat',
+  retry_requires_owner_review: false,
+  automatic_retry: false,
+  rationale: 'Reads House state or runtime metadata without changing it.',
+});
+
+const HOUSE_MUTATION = Object.freeze({
+  effect_class: 'house_mutation',
+  repeatability: 'not_assumed',
+  retry_requires_owner_review: true,
+  idempotency_key_required_for_future_retry: true,
+  automatic_retry: false,
+  rationale: 'Changes House-owned state; duplicate execution may create or overwrite records.',
+});
+
+export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
+  house_datetime: REPEATABLE_READ,
+  house_system_info: REPEATABLE_READ,
+  house_list_goals: REPEATABLE_READ,
+  house_list_tasks: REPEATABLE_READ,
+  house_list_checkpoints: REPEATABLE_READ,
+  house_list_capabilities: REPEATABLE_READ,
+
+  house_create_goal: HOUSE_MUTATION,
+  house_create_task: HOUSE_MUTATION,
+  house_update_task: HOUSE_MUTATION,
+  house_create_checkpoint: HOUSE_MUTATION,
+  house_update_checkpoint: HOUSE_MUTATION,
+  house_propose_tool: HOUSE_MUTATION,
+});
+
+export function getCapabilityExecutionPolicy(capability) {
+  return RESIDENT_CAPABILITY_EXECUTION_POLICIES[capability] || null;
+}
+
+/**
+ * Return the canonical journal identity for one capability attempt.
+ * Reusing this pair identifies the same attempt; it does not authorize
+ * re-execution or prove that an earlier uncertain attempt had no effect.
+ */
+export function getCapabilityExecutionIdentity({ turn_id, call_id } = {}) {
+  if (typeof turn_id !== 'string' || !turn_id.trim() ||
+      typeof call_id !== 'string' || !call_id.trim()) {
+    throw new Error('House turn ID and capability call ID are required');
+  }
+  return Object.freeze({ turn_id, call_id });
+}
