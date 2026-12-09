@@ -222,18 +222,58 @@ export class HouseTextResidentRuntime {
         if (call.name !== 'house_datetime' || Object.keys(call.arguments).length !== 0) {
           throw new Error(`House native runtime refused unsupported capability call: ${call.name}`);
         }
+
+        // Persist the model's request before any authorization or execution.
+        // House storage is the recovery record; this is not a provider transcript.
+        const reportToolStep = async step => {
+          if (typeof request.tool_step_reporter === 'function') {
+            await request.tool_step_reporter({
+              turn_id: turnId,
+              call_id: call.id,
+              capability: call.name,
+              arguments: call.arguments,
+              ...step,
+            });
+          }
+        };
+        await reportToolStep({ status: 'requested' });
         if (typeof capabilityExecutor !== 'function' ||
             !availableCapabilities.includes('house_datetime')) {
+          await reportToolStep({ status: 'not_executed', error: 'House date/time capability is not available to this resident' });
           throw new Error('House date/time capability is not available to this resident');
         }
         if (executionContext.signal.aborted) {
+          await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before capability execution' });
           throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
         }
 
-        // This is the House authorization boundary. The model's request is
-        // data only; the executor performs authorization and its execution-time
-        // revocation check immediately before invoking the capability.
-        const capabilityResult = await capabilityExecutor('house_datetime', {});
+        // Commit the execution boundary before invoking the capability. If the
+        // process dies after this point, recovery marks the call uncertain and
+        // will not invoke it again automatically.
+        await reportToolStep({ status: 'executing' });
+        let capabilityResult;
+        try {
+          capabilityResult = await capabilityExecutor('house_datetime', {});
+        } catch (error) {
+          try {
+            await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
+          } catch (journalError) {
+            error.message = `Capability executor failed and its journal could not be updated: ${journalError.message}`;
+          }
+          error.houseRuntimeOutcomeUncertain = true;
+          throw error;
+        }
+        try {
+          await reportToolStep({
+            status: capabilityResult?.success === true ? 'succeeded' : 'failed',
+            result: capabilityResult,
+            error: capabilityResult?.success === true ? null : capabilityResult?.error || 'execution was denied',
+          });
+        } catch (error) {
+          error.houseRuntimeOutcomeUncertain = true;
+          error.message = `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
+          throw error;
+        }
         messages.push({
           role: 'assistant',
           content,
