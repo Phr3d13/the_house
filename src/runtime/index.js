@@ -1052,9 +1052,9 @@ export class LettaRuntime {
         input?.role !== 'user' || typeof input?.content !== 'string') {
       throw new TypeError('House turn request requires turn_id, resident_id, and user input');
     }
-    const houseOwnsLifecycle = typeof request.event_emitter === 'function';
+    const houseOwnsLifecycle = typeof request.event_reporter === 'function';
     const emit = houseOwnsLifecycle
-      ? request.event_emitter
+      ? request.event_reporter
       : createRuntimeEventEmitter({
         turnId: turn_id,
         residentId: resident_id,
@@ -1062,7 +1062,7 @@ export class LettaRuntime {
         sink: request.event_sink,
       });
     if (!houseOwnsLifecycle) await emit('turn.started');
-    const reportProgress = (type, data = {}) => emit(type, data, { sourceKind: 'runtime_adapter' });
+    const reportProgress = (type, data = {}) => emit(type, data);
     try {
       const result = await this.generateResponse(
         resident_id,
