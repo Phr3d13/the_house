@@ -746,6 +746,13 @@ export class HouseServer {
         typeof requestId === 'string' && requestId.length > 0,
       );
       const outcomes = await Promise.all(entries.map(async ([residentId, requestId]) => {
+        const dispatchPhase = this.turnCoordinator?.getTurnExecutionPhase?.(requestId);
+        if (dispatchPhase && dispatchPhase !== 'dispatched') {
+          // close() already aborted this House lease before provider dispatch.
+          // Do not send a conversation-scoped provider abort during preflight:
+          // the conversation may contain an unrelated pre-existing run.
+          return { cancelled: true, requestId, dispatched: false };
+        }
         if (typeof this.runtime?.cancelResidentTurn !== 'function') {
           throw new Error('Runtime adapter cannot cancel an active House turn');
         }
