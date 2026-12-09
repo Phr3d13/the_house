@@ -670,3 +670,27 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
     'runtime-message-followup',
   ]);
 });
+
+
+test('resident autonomy cycle fails closed when the model returns its instructions verbatim three times', async () => {
+  const prompt = 'SCHEDULED AUTONOMY CYCLE: inspect your own goals. DECISION: state act or wait.';
+  const echoed = [prompt, prompt, prompt].join('\\n\\n');
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield { type: 'assistant', content: echoed, uuid: 'runtime-echoed-instructions' };
+      yield { type: 'result', success: true, result: echoed };
+    },
+    close() {},
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse(
+      'resident-house-1',
+      prompt,
+      'user',
+      { agencyCycle: true, requestId: 'house-autonomy-echo-test' },
+    ),
+    /instruction echo instead of a resident decision/,
+  );
+});
