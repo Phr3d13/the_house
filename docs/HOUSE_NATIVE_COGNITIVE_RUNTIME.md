@@ -1,6 +1,6 @@
 # House-Native Cognitive Runtime
 
-**Status:** Architectural direction approved for exploration; implementation not yet started.  
+**Status:** Architectural direction approved. Phase 0 boundary extraction has begun; the native inference broker and resident runtime are not implemented.  
 **Date:** 2026-12-09  
 **Scope:** Gradually replace Letta's resident-orchestration role and Ollama's inference-server role with House-owned services and stable adapters. This is a migration strategy, not authorization for a wholesale rewrite.
 
@@ -241,6 +241,10 @@ It should be a dependency map and contract-test suite around the current LettaRu
 3. Define the smallest House-native inference request/event contract.
 4. Add tests proving House Core only sees House-owned data types and events.
 5. Keep current behavior unchanged while creating this seam.
+
+**First seam started:** HouseServer now obtains its default runtime through a House-owned lazy adapter factory. The server module no longer imports LettaRuntime or the Letta SDK implementation directly; the SDK implementation is loaded only when the default adapter is actually selected. A source-boundary regression test was added to the test suite, but it has not yet been executed locally. This is a dependency-isolation step, not a native runtime implementation.
+
+Next, complete the dependency map and expand the contract tests beyond import boundaries to cover House-owned turn requests, normalized events, timeout/retry provenance, and cancellation outcomes.
 
 Once this boundary is real, we can implement the Ollama adapter and a minimal direct-inference proof without destabilizing the residents.
 
