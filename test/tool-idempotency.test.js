@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  RESIDENT_CAPABILITY_EXECUTION_POLICIES,
+  getCapabilityExecutionIdentity,
+  getCapabilityExecutionPolicy,
+} from '../src/tool/idempotency.js';
+import { RESIDENT_CAPABILITIES } from '../src/security/resident-capabilities.js';
+
+test('every resident capability has an explicit conservative idempotency policy', () => {
+  assert.deepEqual(
+    Object.keys(RESIDENT_CAPABILITY_EXECUTION_POLICIES).sort(),
+    [...RESIDENT_CAPABILITIES].sort(),
+  );
+
+  for (const capability of RESIDENT_CAPABILITIES) {
+    const policy = getCapabilityExecutionPolicy(capability);
+    assert.ok(policy, `missing policy for ${capability}`);
+    assert.equal(policy.automatic_retry, false);
+    assert.ok(['read_only', 'house_mutation'].includes(policy.effect_class));
+  }
+});
+
+test('read-only capabilities are classified as repeatable without enabling automatic retry', () => {
+  for (const capability of [
+    'house_datetime',
+    'house_system_info',
+    'house_list_goals',
+    'house_list_tasks',
+    'house_list_checkpoints',
+    'house_list_capabilities',
+  ]) {
+    assert.equal(getCapabilityExecutionPolicy(capability).effect_class, 'read_only');
+    assert.equal(getCapabilityExecutionPolicy(capability).repeatability, 'safe_to_repeat');
+    assert.equal(getCapabilityExecutionPolicy(capability).retry_requires_owner_review, false);
+    assert.equal(getCapabilityExecutionPolicy(capability).automatic_retry, false);
+  }
+});
+
+test('House mutations require future idempotency support and owner review before retry', () => {
+  for (const capability of [
+    'house_create_goal',
+    'house_create_task',
+    'house_update_task',
+    'house_create_checkpoint',
+    'house_update_checkpoint',
+    'house_propose_tool',
+  ]) {
+    const policy = getCapabilityExecutionPolicy(capability);
+    assert.equal(policy.effect_class, 'house_mutation');
+    assert.equal(policy.repeatability, 'not_assumed');
+    assert.equal(policy.idempotency_key_required_for_future_retry, true);
+    assert.equal(policy.retry_requires_owner_review, true);
+    assert.equal(policy.automatic_retry, false);
+  }
+});
+
+test('unknown capabilities have no retry policy', () => {
+  assert.equal(getCapabilityExecutionPolicy('house_unknown'), null);
+  assert.equal(getCapabilityExecutionPolicy(null), null);
+});
+
+test('capability execution identity is the canonical turn and call pair', () => {
+  const first = getCapabilityExecutionIdentity({
+    turn_id: 'turn-123',
+    call_id: 'call-456',
+  });
+  const repeated = getCapabilityExecutionIdentity({
+    turn_id: 'turn-123',
+    call_id: 'call-456',
+  });
+  assert.deepEqual(first, { turn_id: 'turn-123', call_id: 'call-456' });
+  assert.deepEqual(repeated, first);
+  assert.ok(Object.isFrozen(first));
+  assert.throws(() => getCapabilityExecutionIdentity({ turn_id: 'turn-123' }), /required/);
+  assert.throws(() => getCapabilityExecutionIdentity({ turn_id: ' ', call_id: 'call-456' }), /required/);
+});
