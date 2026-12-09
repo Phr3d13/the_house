@@ -97,7 +97,7 @@ Letta remains an optional runtime adapter during migration. It is not a required
 
 ## Stable House contracts
 
-The existing src/runtime/contract.js is a useful starting point, but its current turn method is still a coarse generateResponse(residentId, text, role, options) call. Evolve the contract deliberately rather than exposing Letta types or copying its session model.
+The existing src/runtime/contract.js now accepts adapter-neutral lifecycle methods (provisionResident, restoreResident) and an adapter-neutral executeTurn(request) method. Legacy createResident, resumeResident, and generateResponse remain supported as compatibility fallbacks. House Core prefers the neutral turn method and persists only normalized content plus opaque adapter metadata; provider-specific identifiers are no longer top-level canonical runtime metadata. Streaming events and House-owned orchestration remain future work.
 
 ### Resident runtime contract (direction)
 
@@ -168,7 +168,7 @@ The broker, not an individual provider adapter, owns scheduling and policy. An a
 
 ### Phase 1 — Strengthen the House runtime boundary
 
-- Refine the adapter contract around House turn requests and normalized events.
+- Refine the adapter contract around House turn requests and normalized events. (In progress: neutral lifecycle and executeTurn entry points now coexist with legacy fallbacks.)
 - Move turn lifecycle semantics, event sequencing, and timeout/retry policy into House-owned orchestration.
 - Keep the Letta adapter translating its protocol into the House contract.
 - Keep canonical persistence and capability authorization in House.
