@@ -601,6 +601,10 @@ export class LettaRuntime {
             throw new Error('Runtime client does not support isolated resident conversations');
           }
           providerSession = await this.client.createSession(sessionData.agentId, sessionOptions);
+          // Own the session before awaiting readiness so a failed handshake is
+          // still closed by this turn's finally block.
+          session = new LettaExecutionHandle(providerSession);
+          pending.session = session;
           await providerSession.ready?.();
           conversationId = providerSession.conversationId;
           if (typeof conversationId !== 'string' || !conversationId) {
@@ -625,6 +629,11 @@ export class LettaRuntime {
             },
           });
           this.storage.updateResident(residentId, { runtime_info: updatedRuntimeInfo });
+          const persistedResident = this.storage.getResident(residentId);
+          const persistedAssociation = getRuntimeAssociation(persistedResident?.runtime_info, this.adapterId);
+          if (persistedAssociation?.data?.conversations?.[houseConversationId] !== conversationId) {
+            throw new Error('House failed to persist the isolated runtime conversation mapping');
+          }
         }
       } else {
         if (!conversationId) {
@@ -635,8 +644,10 @@ export class LettaRuntime {
       // The Letta SDK session is wrapped immediately. House/runtime lifecycle
       // code holds a provider-neutral execution handle; only this adapter
       // constructs and interprets the Letta-specific protocol.
-      session = new LettaExecutionHandle(providerSession);
-      pending.session = session;
+      if (!session) {
+        session = new LettaExecutionHandle(providerSession);
+        pending.session = session;
+      }
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
       console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}; at=${turnStartedAtIso}`);
