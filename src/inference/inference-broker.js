@@ -1,0 +1,197 @@
+import {
+  assertInferenceAdapter,
+  assertInferenceExecutionHandle,
+  cancelInferenceConfirmed,
+  createInferenceEventValidator,
+  normalizeInferenceRequest,
+} from './contract.js';
+
+/**
+ * House-owned admission and execution boundary for provider inference.
+ *
+ * This first broker is intentionally small: it selects an already-registered
+ * adapter, obtains a permit from the existing House InferenceScheduler,
+ * enforces an absolute deadline, validates/forwards normalized events, and
+ * closes the backend handle on every exit. It does not assemble context,
+ * manage resident sessions, or authorize tools.
+ */
+export class HouseInferenceBroker {
+  constructor({ scheduler, adapters = [] } = {}) {
+    if (!scheduler || typeof scheduler.acquire !== 'function') {
+      throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
+    }
+    this.scheduler = scheduler;
+    this.adapters = new Map();
+    this.closed = false;
+    for (const adapter of adapters) this.registerAdapter(adapter);
+  }
+
+  registerAdapter(adapter) {
+    assertInferenceAdapter(adapter);
+    const providerId = adapter.providerId;
+    if (typeof providerId !== 'string' || !providerId.trim()) {
+      throw new TypeError('Inference adapter providerId must be a non-empty string');
+    }
+    if (this.adapters.has(providerId)) {
+      throw new Error(`Inference adapter already registered for provider: ${providerId}`);
+    }
+    if (this.closed) throw new Error('House inference broker is closed');
+    this.adapters.set(providerId, adapter);
+    return adapter;
+  }
+
+  async execute(request, { onEvent } = {}) {
+    if (this.closed) throw new Error('House inference broker is closed');
+    if (onEvent !== undefined && typeof onEvent !== 'function') {
+      throw new TypeError('Inference onEvent must be a function');
+    }
+
+    const normalized = normalizeInferenceRequest(request);
+    const adapter = this.adapters.get(normalized.model.provider_id);
+    if (!adapter) throw new Error(`No inference adapter registered for provider: ${normalized.model.provider_id}`);
+
+    const controller = new AbortController();
+    const externalSignal = normalized.signal;
+    const abortFromExternal = () => controller.abort(
+      externalSignal.reason ?? new Error('Inference cancelled by caller'),
+    );
+    if (externalSignal?.aborted) abortFromExternal();
+    else externalSignal?.addEventListener('abort', abortFromExternal, { once: true });
+
+    let deadlineTimer = null;
+    if (normalized.deadline_at) {
+      const remaining = Date.parse(normalized.deadline_at) - Date.now();
+      if (remaining <= 0) controller.abort(new Error('Inference deadline exceeded before admission'));
+      else deadlineTimer = setTimeout(
+        () => controller.abort(new Error('Inference deadline exceeded')),
+        remaining,
+      );
+    }
+
+    let release = null;
+    let handle = null;
+    let iterator = null;
+    let terminal = null;
+    let dispatched = false;
+    const emitted = [];
+    const validate = createInferenceEventValidator(normalized.request_id);
+
+    try {
+      if (controller.signal.aborted) {
+        throw this.#abortError(controller.signal, false);
+      }
+      release = await this.scheduler.acquire({ signal: controller.signal });
+      if (controller.signal.aborted) {
+        throw this.#abortError(controller.signal, false);
+      }
+
+      const adapterRequest = normalizeInferenceRequest({
+        ...normalized,
+        signal: controller.signal,
+      });
+      handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
+      dispatched = true;
+      iterator = handle.events[Symbol.asyncIterator]();
+
+      while (true) {
+        const next = await iterator.next();
+        if (next.done) break;
+        const event = validate(next.value);
+        emitted.push(event);
+        if (onEvent) await onEvent(event);
+        if (['completed', 'failed', 'cancelled'].includes(event.type)) {
+          terminal = event;
+          break;
+        }
+      }
+
+      if (!terminal) {
+        throw new Error('Inference adapter stream ended without a terminal event');
+      }
+      if (terminal.type === 'failed') {
+        const error = new Error(terminal.data.message);
+        error.code = terminal.data.code;
+        error.retryable = terminal.data.retryable;
+        error.inferenceResult = Object.freeze({ status: 'failed', terminal, events: Object.freeze(emitted) });
+        throw error;
+      }
+      if (terminal.type === 'cancelled' && !terminal.data.confirmed) {
+        const error = new Error('Inference adapter reported cancellation without backend confirmation');
+        error.cancellationConfirmed = false;
+        error.inferenceResult = Object.freeze({ status: 'cancellation_unconfirmed', terminal, events: Object.freeze(emitted) });
+        throw error;
+      }
+
+      return Object.freeze({
+        status: terminal.type === 'cancelled' ? 'cancelled' : 'completed',
+        request_id: normalized.request_id,
+        terminal,
+        events: Object.freeze(emitted),
+      });
+    } catch (error) {
+      if (controller.signal.aborted && dispatched && handle) {
+        const confirmed = await cancelInferenceConfirmed(handle, {
+          reason: controller.signal.reason?.message ?? 'Inference cancelled',
+        });
+        if (!confirmed) {
+          const uncertain = new Error('Inference was interrupted, but backend cancellation could not be confirmed');
+          uncertain.code = 'inference_cancellation_unconfirmed';
+          uncertain.cancellationConfirmed = false;
+          uncertain.cause = error;
+          throw uncertain;
+        }
+        const cancelled = Object.freeze({
+          schema_version: 1,
+          request_id: normalized.request_id,
+          sequence: emitted.length + 1,
+          type: 'cancelled',
+          occurred_at: new Date().toISOString(),
+          data: Object.freeze({
+            confirmed: true,
+            reason: controller.signal.reason?.message ?? 'Inference cancelled',
+          }),
+        });
+        emitted.push(cancelled);
+        if (onEvent) await onEvent(cancelled);
+        return Object.freeze({
+          status: 'cancelled',
+          request_id: normalized.request_id,
+          terminal: cancelled,
+          events: Object.freeze(emitted),
+        });
+      }
+      throw error;
+    } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      externalSignal?.removeEventListener('abort', abortFromExternal);
+      if (iterator && !terminal && typeof iterator.return === 'function') {
+        try { await iterator.return(); } catch { /* preserve the primary outcome */ }
+      }
+      if (handle) {
+        try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
+      }
+      release?.();
+    }
+  }
+
+  #abortError(signal, dispatched) {
+    const error = new Error(signal.reason?.message ?? 'Inference cancelled');
+    error.code = 'inference_cancelled_before_dispatch';
+    error.cancellationConfirmed = !dispatched;
+    error.cause = signal.reason;
+    return error;
+  }
+
+  close() {
+    this.closed = true;
+    this.adapters.clear();
+  }
+
+  getStats() {
+    return Object.freeze({
+      closed: this.closed,
+      registered_providers: this.adapters.size,
+      scheduler: this.scheduler.getStats?.() ?? null,
+    });
+  }
+}
