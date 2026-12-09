@@ -406,11 +406,15 @@ export class LettaRuntime {
     let timedOut = false;
     let timeoutMs = 0;
     const turnStartedAt = Date.now();
+    const turnStartedAtIso = new Date(turnStartedAt).toISOString();
     const turnId = requestId;
     let sendStarted = false;
     let sendStartedAt = null;
+    let sendStartedAtIso = null;
     let sendCompletedAt = null;
+    let sendCompletedAtIso = null;
     let firstStreamEventAt = null;
+    let firstStreamEventAtIso = null;
     let firstStreamEventType = null;
     let firstNonContentEventAt = null;
     let firstNonContentEventType = null;
@@ -432,6 +436,12 @@ export class LettaRuntime {
         }]),
       ),
       stream_event_subtypes: { ...streamEventSubtypes },
+      turn_started_at: turnStartedAtIso,
+      send_started_at: sendStartedAtIso,
+      send_accepted_at: sendCompletedAtIso,
+      first_stream_event_at: firstStreamEventAtIso,
+      first_assistant_content_at: firstAssistantAtIso,
+      diagnostics_captured_at: new Date().toISOString(),
       first_event_type: firstStreamEventType,
       first_event_after_turn_ms: firstStreamEventAt === null ? null : firstStreamEventAt - turnStartedAt,
       first_event_after_send_ms: firstStreamEventAt === null || sendCompletedAt === null ? null : firstStreamEventAt - sendCompletedAt,
@@ -448,6 +458,7 @@ export class LettaRuntime {
     let timeoutPromise = null;
     let rejectTimeout = null;
     let firstAssistantAt = null;
+    let firstAssistantAtIso = null;
     let firstAssistantContentSource = null;
     const streamEventTextDeltaCounts = { assistant: 0, reasoning: 0 };
     const seenStreamDeltaSequences = new Set();
@@ -507,7 +518,7 @@ export class LettaRuntime {
       pending.session = session;
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
-      console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}`);
+      console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}; at=${turnStartedAtIso}`);
 
       // A resumed conversation may still be processing work that this House
       // turn did not start (for example, a prior disconnected session or an
@@ -601,10 +612,12 @@ export class LettaRuntime {
       // channel and yields assistant text plus the terminal result/error.
       sendStarted = true;
       sendStartedAt = Date.now();
+      sendStartedAtIso = new Date(sendStartedAt).toISOString();
       const sendOperation = session.send(message, options.requestId ? { otid: options.requestId } : undefined);
       await (timeoutPromise ? Promise.race([sendOperation, timeoutPromise]) : sendOperation);
       sendCompletedAt = Date.now();
-      console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - sendStartedAt}ms ( ${sendCompletedAt - turnStartedAt}ms into turn ); awaiting streamed response`);
+      sendCompletedAtIso = new Date(sendCompletedAt).toISOString();
+      console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - sendStartedAt}ms ( ${sendCompletedAt - turnStartedAt}ms into turn ); at=${sendCompletedAtIso}; awaiting streamed response`);
 
       let content = '';
       let streamError = null;
@@ -654,9 +667,10 @@ export class LettaRuntime {
           lastStreamEventAt = eventAt;
           if (firstStreamEventAt === null) {
             firstStreamEventAt = eventAt;
+            firstStreamEventAtIso = new Date(eventAt).toISOString();
             firstStreamEventType = eventType;
             console.log(
-              `[House runtime] Turn ${turnId} first stream event (${firstStreamEventType}) after ${firstStreamEventAt - turnStartedAt}ms (${sendCompletedAt === null ? 'before send accepted' : `${firstStreamEventAt - sendCompletedAt}ms after send accepted`})`
+              `[House runtime] Turn ${turnId} first stream event (${firstStreamEventType}) after ${firstStreamEventAt - turnStartedAt}ms (${sendCompletedAt === null ? 'before send accepted' : `${firstStreamEventAt - sendCompletedAt}ms after send accepted`}); at=${firstStreamEventAtIso}`
             );
           }
           if (firstNonContentEventAt === null &&
@@ -744,8 +758,9 @@ export class LettaRuntime {
               if (textDelta.kind === 'assistant') {
                 if (firstAssistantAt === null) {
                   firstAssistantAt = Date.now();
+                  firstAssistantAtIso = new Date(firstAssistantAt).toISOString();
                   firstAssistantContentSource = 'stream_event';
-                  console.log(`[House runtime] Turn ${turnId} first assistant content (raw stream_event delta) after ${firstAssistantAt - turnStartedAt}ms`);
+                  console.log(`[House runtime] Turn ${turnId} first assistant content (raw stream_event delta) after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
                 }
                 content += textDelta.text;
                 if (typeof event.uuid === 'string' && !runtimeMessageIds.includes(event.uuid)) {
@@ -764,8 +779,9 @@ export class LettaRuntime {
             }
             if (!firstAssistantAt && event.content.length > 0) {
               firstAssistantAt = Date.now();
+              firstAssistantAtIso = new Date(firstAssistantAt).toISOString();
               firstAssistantContentSource = 'assistant';
-              console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms`);
+              console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
             }
             content += event.content;
             if (recoveringApproval && event.content.length > 0) recoverySawActivity = true;
@@ -817,7 +833,8 @@ export class LettaRuntime {
       }
 
       console.log(`[House runtime] Turn ${turnId} stream diagnostics: ${JSON.stringify(getStreamDiagnostics())}`);
-      console.log(`[House runtime] Turn ${turnId} completed in ${Date.now() - turnStartedAt}ms`);
+      const completedAt = Date.now();
+      console.log(`[House runtime] Turn ${turnId} completed in ${completedAt - turnStartedAt}ms; at=${new Date(completedAt).toISOString()}`);
       return {
         type: 'assistant',
         content,
