@@ -1733,6 +1733,15 @@ export class HouseAPI {
               );
             },
           } : {}),
+          ...(this.runtime?.adapterId === 'house-text' ? {
+            tool_step_reporter: step => {
+              if (step?.turn_id !== turn.id || typeof step.call_id !== 'string' ||
+                  step.capability !== 'house_datetime') {
+                throw new Error('House rejected an invalid native tool journal record');
+              }
+              return this.storage.recordConversationTurnToolCall(step);
+            },
+          } : {}),
           event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
         };
         if (typeof this.runtime.executeTurn === 'function') {
