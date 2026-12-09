@@ -531,7 +531,10 @@ export class LettaRuntime {
       // Each turn owns a short-lived SDK session. The shared client/app-server
       // remains alive; only this session transport is released.
       try {
-        session?.close();
+        // Session transports are asynchronous resources. Await close before
+        // releasing the resident queue so shutdown/deactivation cannot race
+        // ahead of an unfinished SDK session cleanup.
+        await session?.close();
       } catch (closeError) {
         console.warn('[House runtime] Session close warning:', closeError.message);
       }
