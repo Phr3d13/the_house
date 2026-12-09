@@ -23,7 +23,11 @@ export class OllamaModelDiscovery {
         headers: { 'Content-Type': 'application/json', ...options.headers },
       });
       if (!response.ok) throw new Error(`Ollama request ${path} failed with HTTP ${response.status}`);
-      return await response.json();
+      const payload = await response.json();
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error(`Ollama request ${path} returned an invalid JSON object`);
+      }
+      return payload;
     } finally {
       clearTimeout(timer);
     }
@@ -35,6 +39,9 @@ export class OllamaModelDiscovery {
         method: 'POST',
         body: JSON.stringify({ model: model.name }),
       });
+      if (details.model_info != null && (typeof details.model_info !== 'object' || Array.isArray(details.model_info))) {
+        throw new Error('Ollama /api/show returned invalid model_info metadata');
+      }
       const contextLengths = Object.entries(details.model_info || {})
         .filter(([key, value]) => /\.context_length$/.test(key) && Number.isFinite(Number(value)))
         .map(([, value]) => Number(value));
@@ -73,11 +80,19 @@ export class OllamaModelDiscovery {
   async discover() {
     const [tags, running] = await Promise.all([
       this.#request('/api/tags'),
-      this.#request('/api/ps').catch(error => ({ models: [], error: error.message })),
+      this.#request('/api/ps')
+        .then(payload => {
+          if (!Array.isArray(payload.models)) throw new Error('Ollama /api/ps returned an invalid models list');
+          return payload;
+        })
+        .catch(error => ({ models: [], error: error.message })),
     ]);
-    const loadedByName = new Map((running.models || []).map(model => [model.name, model]));
+    if (!Array.isArray(tags.models)) {
+      throw new Error('Ollama /api/tags returned an invalid models list');
+    }
+    const loadedByName = new Map(running.models.map(model => [model.name, model]));
     const models = [];
-    const installed = Array.isArray(tags.models) ? tags.models : [];
+    const installed = tags.models;
     // Bound concurrent metadata requests so a large library cannot create
     // a burst of requests against the local inference daemon.
     for (let index = 0; index < installed.length; index += 3) {
