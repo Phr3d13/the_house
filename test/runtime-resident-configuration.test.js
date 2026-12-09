@@ -145,20 +145,30 @@ test('Letta adapter translates the neutral House turn request inside its boundar
     };
   };
 
+  const events = [];
   const result = await runtime.executeTurn({
     turn_id: 'house-turn-id',
     resident_id: 'house-resident-id',
     conversation_id: 'house-conversation-id',
     input: { role: 'user', content: 'Hello' },
     options: { timeout: 30000 },
+    event_sink: event => events.push(event),
   });
 
-  assert.deepEqual(received, [
-    'house-resident-id',
-    'Hello',
-    'user',
-    { timeout: 30000, requestId: 'house-turn-id' },
+  assert.equal(received[0], 'house-resident-id');
+  assert.equal(received[1], 'Hello');
+  assert.equal(received[2], 'user');
+  assert.equal(received[3].timeout, 30000);
+  assert.equal(received[3].requestId, 'house-turn-id');
+  assert.equal(typeof received[3].onHouseEvent, 'function');
+  assert.deepEqual(events.map(event => event.type), [
+    'turn.started',
+    'turn.completed',
   ]);
+  assert.ok(events.every(event =>
+    event.turn_id === 'house-turn-id' &&
+    event.resident_id === 'house-resident-id'
+  ));
   assert.equal(result.content, 'Translated response');
   assert.deepEqual(result.adapter_metadata, {
     agent_id: 'private-agent-id',
