@@ -301,7 +301,7 @@ test('native capability execution rechecks House revocation after inference disp
 
 test('native tool journal preserves executed capability when continuation fails', async t => {
   const harness = await createNativeToolHarness(t, { failContinuation: true });
-  const { storage, resident, conversation, api } = harness;
+  const { storage, resident, conversation, adapter, api } = harness;
   const result = await api.addConversationMessage(conversation.id, {
     role: 'user',
     content: 'What time is it?',
@@ -315,6 +315,16 @@ test('native tool journal preserves executed capability when continuation fails'
   assert.equal(journal[0].result.success, true);
   assert.equal(storage.listAgencyActivity(resident.id)
     .some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
+
+  const retry = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'What time is it?',
+  }, { idempotency_key: 'native-datetime-continuation-failed' });
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.status, 'failed');
+  assert.equal(adapter.requests.length, 2);
+  assert.equal(storage.listAgencyActivity(resident.id)
+    .filter(item => item.activity_type === 'tool_invocation' && item.status === 'started').length, 1);
 });
 
 test('native tool journal reconciles crash boundaries without replaying capability calls', async t => {
