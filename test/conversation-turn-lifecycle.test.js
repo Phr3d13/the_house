@@ -119,3 +119,21 @@ test('uncertain running turns retain their evidence and record restart reconcili
   assert.match(recovered.error, /run-123/);
   assert.match(recovered.error, /server restarted before runtime outcome was reconciled/i);
 });
+
+
+test('resident-scoped active turn lookup includes uncertain running turns', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'resident-active-uncertain',
+    user_message: { id: 'resident-active-uncertain-message', content: 'Keep resident history' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.markConversationTurnUncertain(created.turn.id, 'Backend cancellation was not confirmed');
+  const active = storage.listActiveConversationTurnsForResident('resident-turn-test');
+  assert.equal(active.length, 1);
+  assert.equal(active[0].id, created.turn.id);
+  assert.equal(active[0].status, 'running');
+  assert.match(active[0].error, /not confirmed/);
+});
