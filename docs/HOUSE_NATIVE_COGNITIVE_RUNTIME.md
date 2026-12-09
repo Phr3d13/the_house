@@ -655,3 +655,32 @@ resolution transition, no automatic reconciliation, and no external-system
 verification integration. Any future retry workflow requires a separate
 design for capability-specific idempotency, duplicate-effect prevention,
 explicit authorization, and evidence requirements.
+
+
+### Capability-specific retry and idempotency policy (contract only)
+
+`src/tool/idempotency.js` assigns every currently registered resident
+capability an explicit conservative effect class:
+
+- Read-only observations (`house_datetime`, system information, and list
+  capabilities) are classified as safe to repeat because they do not mutate
+  House state.
+- House mutations (goal/task/checkpoint create or update, and tool proposals)
+  are not assumed repeatable. Any future retry design must provide a stable
+  idempotency key and require explicit owner review.
+- Automatic retry remains disabled for every class. A read-only classification
+  is not permission for the runtime to replay a journaled call, and an unknown
+  capability has no retry policy.
+
+The canonical identity for one attempt is the existing durable
+`(turn_id, call_id)` pair. Reusing that identity refers to the same attempt;
+it does not prove an uncertain operation had no effect and does not authorize
+a second execution. The journal's unique turn/call constraint prevents
+duplicate records, not duplicate external effects.
+
+This slice is policy metadata and a tested identity helper only. It does not
+change capability execution, journal transitions, owner review records, or
+retry behavior. There is still no retry endpoint or replay path. Before
+introducing any mutating capability retry, House must define atomic
+idempotency-key reservation and result reuse at the execution boundary,
+including crash behavior and capability-specific semantics.
