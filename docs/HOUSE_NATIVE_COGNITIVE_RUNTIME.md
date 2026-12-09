@@ -1,6 +1,6 @@
 # House-Native Cognitive Runtime
 
-**Status:** Architectural direction approved. Phase 0 boundary extraction has begun; the native inference broker and resident runtime are not implemented.  
+**Status:** Architectural direction approved. The provider-neutral inference broker, local Ollama adapter, and first isolated House-native text resident runtime now exist behind testable contracts. They are not wired into production House turns; Letta remains the default runtime.  
 **Date:** 2026-12-09  
 **Scope:** Gradually replace Letta's resident-orchestration role and Ollama's inference-server role with House-owned services and stable adapters. This is a migration strategy, not authorization for a wholesale rewrite.
 
@@ -439,3 +439,14 @@ This first implementation is deliberately not wired into production turns and ha
 `src/inference/ollama-adapter.js` implements the provider-neutral adapter contract over Ollama's local `POST /api/chat` streaming NDJSON endpoint. It maps House generation options to Ollama options, converts content chunks and token counts into normalized events, and turns HTTP/transport errors into normalized failures. It rejects remote endpoints and tool-role messages. It creates no Ollama/Letta resident sessions and is not wired into production turns.
 
 Cancellation is deliberately conservative: aborting the HTTP stream interrupts the client transport, but Ollama's response protocol provides no explicit backend cancellation acknowledgement. The adapter therefore returns `false` from `cancel()`; the broker reports cancellation as unconfirmed rather than claiming the model stopped. A future backend-specific confirmation mechanism would need independent evidence and tests before changing this behavior.
+
+
+## First isolated House-native text runtime
+
+`src/runtime/house-text-runtime.js` is the first deliberately small implementation of the House runtime contract. It accepts one House turn containing one user text input, reads the resident's House-owned system prompt, and sends a bounded two-message request (system prompt + current user input) through `HouseInferenceBroker`. It emits normalized assistant text deltas through the House event reporter and returns the assembled text for House Core to persist.
+
+This is an isolated implementation, not a production runtime selection. It is not wired into `HouseServer`'s default factory, and it does not alter Jarvis or Dum-E. It has no provider session, no Letta dependency, no tools, no multi-step loop, no memory/context retrieval, and no conversation-history assembly yet. The absence of history is intentional for this first contract test: the next design step must provide a House-owned, permission-filtered context package rather than letting this runtime reach into arbitrary storage tables or provider sessions.
+
+The runtime's provisioning/restoration methods create only an ephemeral resident-ready marker; its persisted adapter association is empty because there is no backend session identifier to persist. House remains the source of resident identity and system prompt. Unconfirmed post-dispatch cancellation is translated into the House uncertain-outcome signal rather than being marked as a confirmed cancellation.
+
+Validation is pending owner execution of the local test suite. The tests use a fake broker; they do not contact Ollama or exercise a live resident.
