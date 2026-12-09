@@ -78,6 +78,77 @@ let isCancellingTurn = false;
 let runtimeRecoveryStatus = 'none';
 const reportedUncertainTurnErrors = new Set();
 
+// Browser/client lifecycle: compare this page's embedded source fingerprint
+// with the server's current fingerprint and reload only when no resident turn
+// or meaningful UI interaction would be interrupted.
+const HOUSE_CLIENT_VERSION = document.querySelector('meta[name="house-client-version"]')?.content || null;
+let clientUpdatePending = false;
+let clientReloadScheduled = false;
+let clientUpdateBanner = null;
+
+function hasActiveUiWork() {
+    const modalOpen = Boolean(document.querySelector(".modal:not(.hidden)"));
+    return sendingResidentIds.size > 0 ||
+        Boolean(activeTurnId) ||
+        activeTurnOutcomeUncertain ||
+        isCancellingTurn ||
+        modalOpen;
+}
+
+function showClientUpdateNotice() {
+    if (clientUpdateBanner) return;
+    const banner = document.createElement("div");
+    banner.id = "house-client-update-notice";
+    banner.setAttribute("role", "status");
+    banner.style.cssText = "position:fixed;z-index:2000;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(680px,calc(100vw - 32px));padding:12px 16px;background:#26384b;border:1px solid #5b83aa;border-radius:8px;box-shadow:0 4px 24px #0009;color:#fff;display:flex;align-items:center;gap:14px;font:14px/1.4 system-ui,sans-serif";
+    const message = document.createElement("span");
+    message.textContent = "A House interface update is available. The page will reload when current activity is safe.";
+    const reload = document.createElement("button");
+    reload.type = "button";
+    reload.textContent = "Reload now";
+    reload.style.cssText = "flex:none;padding:7px 11px;border:0;border-radius:5px;background:#4a90d9;color:white;cursor:pointer";
+    reload.addEventListener("click", () => window.location.reload());
+    banner.append(message, reload);
+    document.body.appendChild(banner);
+    clientUpdateBanner = banner;
+}
+
+function maybeReloadForClientUpdate() {
+    if (!clientUpdatePending || clientReloadScheduled || document.hidden || hasActiveUiWork()) return;
+    clientReloadScheduled = true;
+    window.setTimeout(() => {
+        if (!clientUpdatePending) {
+            clientReloadScheduled = false;
+            return;
+        }
+        if (document.hidden || hasActiveUiWork()) {
+            clientReloadScheduled = false;
+            return;
+        }
+        window.location.reload();
+    }, 1500);
+}
+
+async function checkClientVersion() {
+    if (!HOUSE_CLIENT_VERSION) return;
+    try {
+        const response = await fetch("/client-version", {
+            cache: "no-store",
+            credentials: "same-origin",
+            headers: { "Cache-Control": "no-cache" },
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (typeof result.version !== "string" || result.version === HOUSE_CLIENT_VERSION) return;
+        clientUpdatePending = true;
+        showClientUpdateNotice();
+        maybeReloadForClientUpdate();
+    } catch (error) {
+        // A transient version-check failure must never disrupt a working UI.
+        console.debug("House UI version check unavailable:", error.message);
+    }
+}
+
 // DOM Elements
 const residentList = document.getElementById("residentList");
 const chatContainer = document.getElementById("chatContainer");
@@ -902,6 +973,7 @@ async function sendMessage() {
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
         sendingResidentIds.delete(targetResidentId);
+        maybeReloadForClientUpdate();
         if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
         updateSendButton();
         await syncRuntimeRecovery(targetResidentId);
@@ -958,6 +1030,7 @@ async function cancelActiveTurn() {
         }
         activeTurnId = null;
         updateTurnControls();
+        maybeReloadForClientUpdate();
         await syncConversationState();
     } catch (error) {
         console.error("Could not cancel resident turn:", error);
@@ -1287,13 +1360,19 @@ async function init() {
     // reconciliation remains as a recovery safety net.
     connectHouseEventStream();
     window.setInterval(syncConversationState, 15_000);
+    void checkClientVersion();
+    window.setInterval(() => { void checkClientVersion(); maybeReloadForClientUpdate(); }, 30_000);
     // Lifecycle state is separate from conversation activity and is not yet
     // published as a resident-specific event, so refresh the sidebar quietly.
     window.setInterval(() => {
         if (!document.hidden) void fetchResidents({ quiet: true });
     }, 30_000);
     document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) syncConversationState();
+        if (!document.hidden) {
+            syncConversationState();
+            void checkClientVersion();
+            maybeReloadForClientUpdate();
+        }
     });
 
     // Load conversation history for the first resident if available
