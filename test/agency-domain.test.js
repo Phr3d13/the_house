@@ -649,3 +649,67 @@ test('storage rejects cross-resident goal, task, checkpoint, conversation, and a
   assert.equal(storage.getWorkCheckpoint(checkpointA.id).resident_id, 'owner-a');
   assert.equal(storage.getTask(taskA.id).resident_id, 'owner-a');
 });
+
+
+test('House turn reports when a resident prompt crosses the runtime dispatch boundary', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-runtime-dispatch-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-dispatch', name: 'Dispatch Resident', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-dispatch',
+    summary: 'Dispatch lifecycle test',
+  });
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map([['resident-dispatch', { conversationId: 'runtime-conversation' }]]),
+    async generateResponse(_residentId, _prompt, _role, options) {
+      options.onRuntimeDispatchStarted?.({ turnId: options.requestId, residentId: 'resident-dispatch' });
+      options.onRuntimeDispatchAccepted?.({ turnId: options.requestId, residentId: 'resident-dispatch' });
+      return { content: 'I received the prompt.', runtimeMessageIds: [] };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Please review your work.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.dispatch_state, 'accepted');
+});
+
+test('House turn distinguishes a persisted prompt that failed before runtime dispatch', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-runtime-undispatched-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-undispatched', name: 'Undispatched Resident', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-undispatched',
+    summary: 'Undispatched lifecycle test',
+  });
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map([['resident-undispatched', { conversationId: 'runtime-conversation' }]]),
+    async generateResponse() {
+      throw new Error('Runtime was busy before dispatch');
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Please review your work.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'failed');
+  assert.equal(result.data.dispatch_state, 'not_dispatched');
+  assert.equal(storage.listConversationMessages(conversation.id).length, 1);
+});
