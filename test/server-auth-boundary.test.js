@@ -269,6 +269,18 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
     turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
     arguments: {}, status: 'succeeded', result: { success: true, data: '2026-12-09T12:00:00.000Z' },
   });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-requested', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-executing', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-executing', capability: 'house_datetime',
+    arguments: {}, status: 'executing',
+  });
   for (const [callId, finalStatus] of [
     ['journal-call-not-executed', 'not_executed'],
     ['journal-call-uncertain', 'uncertain'],
@@ -305,6 +317,9 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
   const byId = Object.fromEntries(result.data.calls.map(call => [call.call_id, call]));
   assert.equal(byId['journal-call-1'].reconciliation.classification, 'execution_confirmed');
   assert.equal(byId['journal-call-1'].reconciliation.automatic_resolution, false);
+  assert.equal(byId['journal-call-requested'].reconciliation.classification, 'not_started');
+  assert.equal(byId['journal-call-executing'].reconciliation.classification, 'in_progress_or_interrupted');
+  assert.equal(byId['journal-call-executing'].reconciliation.owner_review_required, true);
   assert.equal(byId['journal-call-not-executed'].reconciliation.classification, 'execution_not_started');
   assert.equal(byId['journal-call-not-executed'].reconciliation.owner_review_required, false);
   assert.equal(byId['journal-call-uncertain'].reconciliation.classification, 'outcome_unknown');
