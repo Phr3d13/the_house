@@ -28,19 +28,18 @@ export class LettaExecutionHandle {
     return this.#session.agentId || null;
   }
 
-  async getDeviceStatus(options) {
+  async getStatus(options) {
     if (typeof this.#session.getDeviceStatus !== 'function') {
-      return { isProcessing: null, raw: null };
+      return { busy: null, operationIds: [] };
     }
     const status = await this.#session.getDeviceStatus(options);
     return {
-      isProcessing: status?.isProcessing === true
+      busy: status?.isProcessing === true
         ? true
         : status?.isProcessing === false
           ? false
           : null,
-      activeRunIds: readActiveRunIds(status?.raw),
-      raw: status?.raw && typeof status.raw === 'object' ? status.raw : null,
+      operationIds: readActiveRunIds(status?.raw),
     };
   }
 
@@ -60,7 +59,7 @@ export class LettaExecutionHandle {
     return this.#session.stream();
   }
 
-  async abortConfirmed(timeoutMs = 5000) {
+  async cancel({ timeoutMs = 5000 } = {}) {
     if (this.#closed || typeof this.#session.sendCommand !== 'function' ||
         typeof this.#session.conversationId !== 'string') return false;
     let timer;
@@ -93,7 +92,7 @@ export class LettaExecutionHandle {
 
   // Best-effort local SDK transport interruption. Never use this as proof
   // that the provider stopped executing the backend run.
-  async abort() {
+  async interrupt() {
     if (this.#closed || typeof this.#session.abort !== 'function') return false;
     try {
       await this.#session.abort();
