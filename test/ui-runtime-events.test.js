@@ -103,3 +103,10 @@ test('resident lifecycle labels refresh quietly without relying on activity even
   assert.match(source, /if \(!quiet\) showSystemMessage/);
   assert.match(source, /window\.setInterval\(\(\) => \{[\s\S]*?fetchResidents\(\{ quiet: true \}\)[\s\S]*?\}, 30_000\)/);
 });
+
+test('deactivated residents cannot receive new messages from the browser composer', () => {
+  assert.match(source, /function isResidentActive\(residentId\)/);
+  assert.match(source, /resident\.status === "active"/);
+  assert.match(source, /const inactive = Boolean\(selectedResidentId\) && !isResidentActive\(selectedResidentId\)/);
+  assert.match(source, /!isResidentActive\(selectedResidentId\)/);
+});
