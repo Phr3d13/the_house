@@ -247,3 +247,41 @@ test('owner can cancel a pending turn without calling the runtime', async (t) =>
   assert.equal(runtimeCalled, false);
   assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
 });
+
+
+test('House API owns canonical turn lifecycle events around adapter execution', async (t) => {
+  const storage = await createFixture(t);
+  const events = [];
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn(request) {
+        await request.event_emitter('assistant.content.delta', { text: 'Hello back' });
+        return { content: 'Hello back', adapter_metadata: { opaque: true } };
+      },
+    },
+    eventBus: {
+      async publish(event) { events.push(event); },
+    },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Hello',
+  }, { idempotency_key: 'house-event-lifecycle' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.deepEqual(events.map(event => event.type), [
+    'turn.started',
+    'assistant.content.delta',
+    'turn.completed',
+  ]);
+  assert.deepEqual(events.map(event => event.sequence), [1, 2, 3]);
+  assert.ok(events.every(event =>
+    event.turn_id === result.data.turn.id &&
+    event.resident_id === 'resident-turn-test' &&
+    event.source.kind === 'house'
+  ));
+});
