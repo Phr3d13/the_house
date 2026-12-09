@@ -26,6 +26,9 @@ test('read-only capabilities are classified as repeatable without enabling autom
   for (const capability of [
     'house_datetime',
     'house_system_info',
+    'house_system_resources',
+    'house_model_inventory',
+    'house_process_snapshot',
     'house_list_goals',
     'house_list_tasks',
     'house_list_checkpoints',
