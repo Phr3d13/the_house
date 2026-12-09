@@ -798,8 +798,14 @@ export class HouseAPI {
         resident_id: residentId,
         activity_type: 'decision',
         status: 'failed',
-        summary: 'Owner-triggered agency planning cycle failed',
-        details: { error: error.message },
+        summary: ownerTriggered
+          ? 'Owner-triggered agency planning cycle failed'
+          : 'Resident autonomy cycle failed',
+        details: {
+          error: error.message,
+          source: metadata.source,
+          wake_reason: metadata.wake_reason,
+        },
       });
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
     } finally {
