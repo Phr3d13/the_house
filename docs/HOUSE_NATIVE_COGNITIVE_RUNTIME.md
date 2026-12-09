@@ -565,3 +565,36 @@ broker and adapter contracts. The real Ollama smoke test remains a separate
 happy-path check of one function call and one continuation. The native runtime
 is still not selected by the production server and no existing resident has
 been migrated.
+
+
+## Native capability-call durability and recovery
+
+The bounded native runtime journals each House capability interaction against its
+canonical House conversation turn. The journal is separate from provider
+transcripts and records the model-requested capability, arguments, execution
+boundary, outcome, and returned result.
+
+A call moves through these states:
+
+- `requested`: the model requested the call; House has not begun execution.
+- `executing`: House durably crossed the execution boundary immediately before
+  invoking the authorized capability.
+- `succeeded` / `failed`: the executor returned a known result, which House
+  persisted before starting model continuation.
+- `not_executed`: the request was rejected or cancelled before execution.
+- `uncertain`: execution may have occurred, but House could not establish a
+  durable result.
+
+On restart, a still-`requested` call becomes `not_executed`; a still-`executing`
+call becomes `uncertain`. Neither state is automatically replayed. A capability
+that returned successfully remains recorded as succeeded even if the subsequent
+model continuation fails. A retry using the same conversation idempotency key
+returns the existing interrupted/failed turn instead of invoking its capability
+again.
+
+This is an audit/recovery boundary, not a general resumable tool workflow. The
+native runtime still permits only the single read-only `house_datetime`
+capability and one continuation. It does not make external side effects
+transactional, and an `uncertain` outcome requires explicit reconciliation.
+The native runtime remains opt-in/test-only and is not selected for existing
+residents.
