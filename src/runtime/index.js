@@ -12,6 +12,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
 import { normalizeLettaStreamEvent } from './letta-stream-normalizer.js';
+import { createLettaAssistantTextCollector } from './letta-assistant-text-collector.js';
 import { createLettaApprovalRecoveryState } from './letta-approval-recovery.js';
 import { createLettaToolApprovalCallback } from './letta-tool-approval.js';
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
@@ -529,7 +530,6 @@ export class LettaRuntime {
     let firstAssistantAtIso = null;
     let firstAssistantContentSource = null;
     const streamEventTextDeltaCounts = { assistant: 0, reasoning: 0 };
-    const seenStreamDeltaSequences = new Set();
     let terminalResult = null;
     const runtimeRunIds = new Set();
     let preserveRecoverySession = false;
@@ -770,10 +770,10 @@ export class LettaRuntime {
       let content = '';
       let streamError = null;
       const runtimeMessageIds = [];
-      // SDK stream recovery/replay can surface the same assistant message event
-      // more than once. Ignore only byte-identical repeats with the same UUID;
-      // distinct chunks/messages must still be concatenated in order.
-      const seenAssistantEvents = new Map();
+      // Reconcile typed assistant slices and run-scoped replay positions using
+      // the SDK's transcript identity rules. UUID/content equality alone is not
+      // sufficient: one Letta message can contain multiple distinct text slices.
+      const assistantTextCollector = createLettaAssistantTextCollector();
       const approvalRecovery = createLettaApprovalRecoveryState();
 
       // The Letta App Server can end one SDK stream round with a failed
@@ -851,59 +851,43 @@ export class LettaRuntime {
             continue;
           }
 
-          if (normalizedEvent.kind === 'provider_stream') {
-            // The SDK can pass through raw headless content-block deltas as
-            // stream_event instead of normalizing them to assistant/reasoning
-            // messages. Extract those deltas so House does not hide streamed
-            // assistant text until a later normalized message arrives.
-            const textDelta = normalizedEvent.textDelta;
-            if (textDelta) {
-              streamEventTextDeltaCounts[textDelta.kind] += 1;
-              const sequenceKey = normalizedEvent.sequenceKey;
-              if (sequenceKey !== null && seenStreamDeltaSequences.has(sequenceKey)) {
-                continue;
-              }
-              if (sequenceKey !== null) seenStreamDeltaSequences.add(sequenceKey);
-              if (textDelta.kind === 'assistant') {
-                if (firstAssistantAt === null) {
-                  firstAssistantAt = Date.now();
-                  firstAssistantAtIso = new Date(firstAssistantAt).toISOString();
-                  firstAssistantContentSource = 'stream_event';
-                  console.log(`[House runtime] Turn ${turnId} first assistant content (raw stream_event delta) after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
-                }
-                content += textDelta.text;
-                if (typeof options.onHouseEvent === 'function') {
-                  await options.onHouseEvent('assistant.content.delta', { text: textDelta.text });
-                }
-                if (normalizedEvent.messageId && !runtimeMessageIds.includes(normalizedEvent.messageId)) {
-                  runtimeMessageIds.push(normalizedEvent.messageId);
-                }
-              }
-            }
-          } else if (normalizedEvent.kind === 'assistant_content' && typeof normalizedEvent.assistantContent === 'string') {
-            const eventId = normalizedEvent.messageId;
-            if (eventId && seenAssistantEvents.get(eventId) === normalizedEvent.assistantContent) {
-              continue;
-            }
-            if (eventId) {
-              seenAssistantEvents.set(eventId, normalizedEvent.assistantContent);
-              if (!runtimeMessageIds.includes(eventId)) runtimeMessageIds.push(eventId);
-            }
-            if (!firstAssistantAt && normalizedEvent.assistantContent.length > 0) {
+          // Apply every normalized text-bearing SDK event to one transcript
+          // accumulator so raw deltas and cooked messages share the same
+          // run/sequence replay cursor and typed-slice identity.
+          const assistantTextDelta = assistantTextCollector.apply(normalizedEvent);
+          if (assistantTextDelta) {
+            if (firstAssistantAt === null) {
               firstAssistantAt = Date.now();
               firstAssistantAtIso = new Date(firstAssistantAt).toISOString();
-              firstAssistantContentSource = 'assistant';
-              console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
+              firstAssistantContentSource = normalizedEvent.kind === 'provider_stream'
+                ? 'stream_event'
+                : 'assistant';
+              console.log(
+                `[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`
+              );
             }
-            content += normalizedEvent.assistantContent;
-            if (typeof options.onHouseEvent === 'function' && normalizedEvent.assistantContent.length > 0) {
-              await options.onHouseEvent('assistant.content.delta', { text: normalizedEvent.assistantContent });
+            content += assistantTextDelta;
+            if (typeof options.onHouseEvent === 'function') {
+              await options.onHouseEvent('assistant.content.delta', { text: assistantTextDelta });
             }
-            if (approvalRecovery.recovering && normalizedEvent.assistantContent.length > 0) {
+            if (normalizedEvent.messageId && !runtimeMessageIds.includes(normalizedEvent.messageId)) {
+              runtimeMessageIds.push(normalizedEvent.messageId);
+            }
+            if (approvalRecovery.recovering) {
               approvalRecovery.observeEvent({ type: 'assistant', hasAssistantContent: true });
             }
+          }
+
+          if (normalizedEvent.kind === 'provider_stream') {
+            if (normalizedEvent.textDelta) {
+              streamEventTextDeltaCounts[normalizedEvent.textDelta.kind] += 1;
+            }
+            if (approvalRecovery.recovering) approvalRecovery.observeEvent({ type: eventType });
+          } else if (normalizedEvent.kind === 'assistant_content') {
+            // Assistant text was reconciled above by the SDK transcript
+            // accumulator; do not append the cooked event a second time.
           } else if (normalizedEvent.kind === 'reasoning' || normalizedEvent.kind === 'capability_call' ||
-                     normalizedEvent.kind === 'capability_result' || normalizedEvent.kind === 'provider_stream') {
+                     normalizedEvent.kind === 'capability_result') {
             if (approvalRecovery.recovering) approvalRecovery.observeEvent({ type: eventType });
           } else if (normalizedEvent.kind === 'error') {
             streamError = new Error(normalizedEvent.errorMessage || 'Runtime reported an error');
