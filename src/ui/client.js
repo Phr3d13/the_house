@@ -40,7 +40,7 @@ async function apiFetch(input, init = {}) {
     }
     // The key is not persisted in browser storage or sent with ordinary API
     // requests. The server retains it only as an HttpOnly session cookie.
-    const retriedResponse = await fetch(input, options);\n    startToolApprovalWatch();\n    return retriedResponse;
+    return fetch(input, options);
 }
 
 // State
@@ -1418,50 +1418,15 @@ async function loadToolApprovals() {
 toolApprovalsBtn?.addEventListener("click", async () => {
     toolApprovalsModal.classList.remove("hidden");
     await loadToolApprovals();
-    startToolApprovalWatch();
+    if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
+    toolApprovalRefreshTimer = setInterval(loadToolApprovals, 2000);
 });
 function closeToolApprovals() {
     toolApprovalsModal?.classList.add("hidden");
+    if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
+    toolApprovalRefreshTimer = null;
 }
 closeToolApprovalsBtn?.addEventListener("click", closeToolApprovals);
 toolApprovalsModal?.addEventListener("click", event => {
     if (event.target === toolApprovalsModal) closeToolApprovals();
 });
-
-
-// Once the owner has authenticated this browser, keep the pending-approval
-// queue visible without prompting for credentials from background polling.
-async function pollToolApprovalQueue() {
-    try {
-        const response = await fetch(`${API_BASE_URL}/tool-approvals`, {
-            credentials: "same-origin", cache: "no-store"
-        });
-        if (response.status === 401) {
-            if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
-            toolApprovalRefreshTimer = null;
-            return;
-        }
-        if (!response.ok) return;
-        const result = await response.json();
-        const pending = Array.isArray(result.data) ? result.data : [];
-        if (toolApprovalsBtn) toolApprovalsBtn.textContent = pending.length
-            ? `Tool Approvals (${pending.length})` : "Tool Approvals";
-        if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
-            toolApprovalsModal.classList.remove("hidden");
-        }
-        if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
-    } catch {
-        // A transient browser/network failure does not affect server-side fail-closed behavior.
-    }
-}
-
-function startToolApprovalWatch() {
-    if (toolApprovalRefreshTimer) return;
-    void pollToolApprovalQueue();
-    toolApprovalRefreshTimer = setInterval(pollToolApprovalQueue, 2000);
-}
-
-fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
-    .then(response => response.ok ? response.json() : null)
-    .then(result => { if (result?.data?.authenticated) startToolApprovalWatch(); })
-    .catch(() => {});

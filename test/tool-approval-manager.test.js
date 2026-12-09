@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolApprovalManager } from '../src/tool/tool-approval-manager.js';
+import { createOwnerPrincipal } from '../src/security/authorization.js';
 
 test('tool approval is one-shot and returns an immutable invocation decision', async () => {
   const manager = new ToolApprovalManager({ timeoutMs: 5000 });
@@ -12,7 +13,7 @@ test('tool approval is one-shot and returns an immutable invocation decision', a
   assert.equal(pending.resident_id, 'resident-a');
   assert.deepEqual(pending.arguments, { scope: 'default' });
   assert.equal(manager.decide(pending.id, { decision: 'approve' }, { kind: 'resident' }).success, false);
-  assert.equal(manager.decide(pending.id, { decision: 'approve' }, { kind: 'owner' }).success, true);
+  assert.equal(manager.decide(pending.id, { decision: 'approve' }, createOwnerPrincipal()).success, true);
   assert.equal((await request).approved, true);
   assert.equal(manager.listPending().length, 0);
   assert.equal(manager.decide(pending.id, { decision: 'approve' }, { kind: 'owner' }).success, false);

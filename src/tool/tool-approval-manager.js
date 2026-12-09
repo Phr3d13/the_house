@@ -3,6 +3,7 @@
  * Decisions are one-shot, bound to an immutable argument snapshot, and fail closed.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { isHousePrincipal } from '../security/authorization.js';
 
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
@@ -101,7 +102,7 @@ export class ToolApprovalManager {
   }
 
   decide(id, input = {}, ownerPrincipal = null) {
-    if (ownerPrincipal?.kind !== 'owner') {
+    if (!isHousePrincipal(ownerPrincipal) || ownerPrincipal.kind !== 'owner') {
       return { success: false, error: 'An authenticated House owner must decide tool approvals.' };
     }
     if (!['approve', 'deny'].includes(input.decision)) {
