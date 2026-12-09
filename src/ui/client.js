@@ -521,7 +521,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         const result = await response.json();
         if (revision !== residentSelectionRevision) return;
         const state = result.data || {};
-        const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
+        const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
         updateTurnControls();
@@ -585,7 +585,7 @@ async function syncConversationState() {
             activeConversationId !== latestConversation.id) return;
         const state = stateResult.data || {};
         (state.messages || []).forEach(renderMessage);
-        const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
+        const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
         updateTurnControls();
@@ -646,14 +646,17 @@ function renderMessage(message) {
 function updateTurnControls() {
     if (stopBtn) {
         const recoveryPending = !activeTurnId && ['busy', 'unknown', 'cancelling'].includes(runtimeRecoveryStatus);
+        const recoveryCancelling = recoveryPending && runtimeRecoveryStatus === 'cancelling';
         stopBtn.hidden = !activeTurnId && !recoveryPending;
-        stopBtn.disabled = isCancellingTurn || (!activeTurnId && !recoveryPending);
-        stopBtn.textContent = isCancellingTurn
-            ? (recoveryPending && runtimeRecoveryStatus === 'cancelling' ? "Cancelling…" : (recoveryPending ? "Checking…" : "Stopping…"))
-            : (recoveryPending ? "Cancel prior run" : "Stop");
-        stopBtn.title = recoveryPending
-            ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
-            : "Stop the active House conversation turn.";
+        stopBtn.disabled = isCancellingTurn || recoveryCancelling || (!activeTurnId && !recoveryPending);
+        stopBtn.textContent = recoveryCancelling
+            ? "Cancelling…"
+            : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop"));
+        stopBtn.title = recoveryCancelling
+            ? "A runtime recovery cancellation is already in progress."
+            : (recoveryPending
+                ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
+                : "Stop the active House conversation turn.");
     }
 }
 
@@ -1052,7 +1055,7 @@ function reconcileLiveStreamWithMessage(message) {
  */
 function reconcileResidentRuntimeStatus(residentId, activeTurn) {
     if (residentId !== selectedResidentId) return;
-    if (activeTurn?.status === "running") {
+    if (activeTurn && ["pending", "running"].includes(activeTurn.status)) {
         activeTurnId = activeTurn.id;
         if (!liveResidentActivity.has(residentId)) liveResidentActivity.set(residentId, "thinking");
         return;
