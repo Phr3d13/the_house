@@ -416,7 +416,7 @@ The first standalone inference seam is defined in `src/inference/contract.js`. O
 
 Backend adapters implement `startInference(request)` and return an execution handle with an asynchronous normalized event stream plus `cancel()` and `close()`. The stream vocabulary is limited to `content.delta`, `usage`, `completed`, `failed`, and `cancelled`; sequence and request correlation are validated. Provider payloads are discarded at the boundary. Cancellation events distinguish interruption from confirmed backend cancellation.
 
-This is a contract and fake-adapter test seam only. It is not yet an Inference Broker, does not perform admission/routing/deadline enforcement, and is not connected to Ollama or any resident. The next step is to implement a fake-backed broker that owns admission and deadlines, then an isolated direct Ollama adapter.
+This is a contract and fake-adapter test seam only. It is not yet an Inference Broker, does not perform admission/routing/deadline enforcement, and is not connected to Ollama or any resident. The fake-backed broker now exists. Before production wiring, reconcile permit ownership with HouseTurnCoordinator so a turn and its inference request cannot acquire the same global scheduler twice; then implement an isolated direct Ollama adapter.
 
 
 ### House Inference Broker (fake-backed first implementation)
@@ -424,3 +424,6 @@ This is a contract and fake-adapter test seam only. It is not yet an Inference B
 `src/inference/inference-broker.js` adds a provider-neutral broker that selects a registered adapter, obtains a permit from the existing `InferenceScheduler`, passes a broker-owned cancellation signal to the adapter, enforces the request's absolute deadline, validates contiguous normalized events and terminal outcomes, forwards events to the caller, and closes the execution handle/releases the permit in `finally`. It does not assemble resident context, own sessions, or authorize tools.
 
 This first implementation is deliberately not wired into production turns and has no Ollama adapter. Its fake-backed tests exercise scheduler admission/serialization, pre-dispatch cancellation and expired deadlines, normalized event forwarding, terminal/failure handling, and cleanup. Dispatched cancellation is accepted only after explicit adapter confirmation; an unconfirmed cancellation is surfaced as uncertain rather than reported as stopped.
+
+
+**Admission integration constraint:** HouseTurnCoordinator currently acquires the shared InferenceScheduler for canonical House turns. The broker independently acquires that same scheduler when used as a standalone invocation boundary. Do not simply call the broker from the currently admitted turn path: that would double-queue and could deadlock at concurrency one. A future integration must transfer/borrow the existing admission lease or move the single global permit acquisition into one authoritative layer, with tests proving FIFO and cancellation semantics.
