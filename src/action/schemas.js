@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { isValidCronExpression } from './cron.js';
 
 /**
  * Action Schedule Schema
@@ -91,6 +92,13 @@ export const ActionScheduleSchema = z.object({
    * Optional timezone (IANA timezone name)
    */
   timezone: z.string().optional()
+}).superRefine((schedule, context) => {
+  if (schedule.triggerType === 'recurring' && !isValidCronExpression(schedule.trigger)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trigger'], message: 'Recurring schedules require a valid five-field UTC cron expression' });
+  }
+  if (schedule.triggerType === 'once' && Number.isNaN(Date.parse(schedule.trigger))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trigger'], message: 'One-time schedules require a valid date/time' });
+  }
 });
 
 /**
