@@ -650,13 +650,13 @@ export class LettaRuntime {
         // A busy preflight retained this session as the explicit recovery handle.
         // Do not close it until recovery confirms the runtime is idle.
         if (!preserveRecoverySession) {
-        // Session transports are asynchronous resources. Await close before
-        // releasing the resident queue so shutdown/deactivation cannot race
-        // ahead of an unfinished SDK session cleanup.
-        await session?.close();
+          // Session transports are asynchronous resources. Await close before
+          // releasing the resident queue so shutdown/deactivation cannot race
+          // ahead of an unfinished SDK session cleanup.
+          await session?.close();
+        }
       } catch (closeError) {
         console.warn('[House runtime] Session close warning:', closeError.message);
-        }
       }
       if (this.activeTurnSessions.get(residentId) === session) {
         this.activeTurnSessions.delete(residentId);
