@@ -117,8 +117,10 @@ The test uses one disposable in-memory House-shaped resident, the real
 House to record successful execution. It does not open the House database,
 start Letta, or touch Jarvis, Dum-E, or any other live resident.
 
-This validates a single real provider function call and House-authorized
-read-only execution. It does not test a second inference/continuation after
-tool execution, multi-step workflows, production runtime selection, or
-migration.
+This validates one real provider function call, House-authorized read-only
+execution, and one bounded continuation request. The smoke test requires the
+second model invocation to receive the assistant tool-call record and House
+tool-result message, with no further tools offered, and to produce the final
+resident response. It does not test repeated/multiple tool calls, mutating
+capabilities, production runtime selection, or migration.
 
