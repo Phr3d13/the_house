@@ -46,6 +46,56 @@ function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true
   };
 }
 
+test('broker invokes the House dispatch marker exactly once after validation and before provider start', async () => {
+  const scheduler = new InferenceScheduler();
+  let marked = false;
+  let starts = 0;
+  const adapter = fakeAdapter({
+    onStart: () => {
+      starts++;
+      assert.equal(marked, true, 'House dispatch marker must precede provider start');
+    },
+  });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const result = await broker.execute(request(), {
+    onDispatch() {
+      assert.equal(marked, false);
+      marked = true;
+    },
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(marked, true);
+  assert.equal(starts, 1);
+});
+
+test('broker does not mark dispatch when validation or the dispatch gate fails', async () => {
+  const scheduler = new InferenceScheduler();
+  let starts = 0;
+  let dispatches = 0;
+  const broker = new HouseInferenceBroker({
+    scheduler,
+    adapters: [fakeAdapter({ onStart: () => starts++ })],
+  });
+  await assert.rejects(
+    broker.execute(request({ model: { provider_id: 'missing', model_id: 'x' } }), {
+      onDispatch() { dispatches++; },
+    }),
+    /No inference adapter/,
+  );
+  await assert.rejects(
+    broker.execute(request(), {
+      onDispatch() {
+        dispatches++;
+        throw new Error('House dispatch gate rejected the turn');
+      },
+    }),
+    /House dispatch gate rejected/,
+  );
+  assert.equal(dispatches, 1);
+  assert.equal(starts, 0);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
 test('broker admits through the shared scheduler and forwards normalized fake events', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter()] });
