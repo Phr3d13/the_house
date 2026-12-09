@@ -1273,6 +1273,50 @@ export class DatabaseStorage {
     }));
   }
 
+  listConversationTurnToolCallReviews(turnId, callId) {
+    return this.db.prepare(`
+      SELECT id, turn_id, call_id, decision, evidence_note, external_reference,
+             reviewed_by, created_at
+      FROM conversation_turn_tool_call_reviews
+      WHERE turn_id = :turn_id AND call_id = :call_id
+      ORDER BY created_at ASC, rowid ASC
+    `).all({ ':turn_id': turnId, ':call_id': callId });
+  }
+
+  recordConversationTurnToolCallReview({
+    turn_id, call_id, decision, evidence_note, external_reference = null,
+  }) {
+    const allowedDecisions = new Set([
+      'confirmed_applied', 'confirmed_not_applied',
+      'unable_to_determine', 'deferred',
+    ]);
+    if (!turn_id || !call_id || !allowedDecisions.has(decision)) {
+      throw new TypeError('A turn, call ID, and supported owner reconciliation decision are required');
+    }
+    if (typeof evidence_note !== 'string' || !evidence_note.trim() || evidence_note.length > 4000) {
+      throw new TypeError('Owner reconciliation requires a non-empty evidence note of at most 4000 characters');
+    }
+    if (external_reference !== null &&
+        (typeof external_reference !== 'string' || external_reference.length > 1000)) {
+      throw new TypeError('External reference must be a string of at most 1000 characters');
+    }
+    const call = this.getConversationTurnToolCall(turn_id, call_id);
+    if (!call) throw new Error('Native tool journal call not found');
+    this.db.prepare(`
+      INSERT INTO conversation_turn_tool_call_reviews
+        (id, turn_id, call_id, decision, evidence_note, external_reference, reviewed_by)
+      VALUES (:id, :turn_id, :call_id, :decision, :evidence_note, :external_reference, 'owner')
+    `).run({
+      ':id': createId(),
+      ':turn_id': turn_id,
+      ':call_id': call_id,
+      ':decision': decision,
+      ':evidence_note': evidence_note.trim(),
+      ':external_reference': external_reference,
+    });
+    return this.listConversationTurnToolCallReviews(turn_id, call_id).at(-1);
+  }
+
   recordConversationTurnToolCall({ turn_id, call_id, capability, arguments: callArguments = {}, status, result = null, error = null }) {
     if (!turn_id || !call_id || !capability || !status) {
       throw new TypeError('A turn, call ID, capability, and journal status are required');
