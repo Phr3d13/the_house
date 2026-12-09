@@ -7,6 +7,12 @@ import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import { ToolRegistry } from '../src/tool/registry.js';
 
+function parseSDKToolResult(result) {
+  assert.ok(result && Array.isArray(result.content), 'SDK tools must return AgentToolResult.content');
+  const text = result.content.filter(part => part.type === 'text').map(part => part.text || '').join('\n');
+  return JSON.parse(text);
+}
+
 const residentStorage = {
   getResident: (id) => id ? { id } : null,
   isResidentCapabilityEnabled: () => true,
@@ -26,18 +32,39 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
 });
 
+test('House tools return the AgentToolResult envelope required by the Letta SDK', async () => {
+  const executor = new ToolExecutor({
+    storage: {
+      ...residentStorage,
+      createGoal: (input) => ({ id: 'goal-created', ...input }),
+    },
+  });
+  const tools = executor.getSDKTools('resident-alpha');
+  const dateResult = await tools.find(tool => tool.name === 'house_datetime').execute('sdk-date', {});
+  assert.equal(Array.isArray(dateResult.content), true);
+  assert.equal(dateResult.content[0].type, 'text');
+  assert.equal(parseSDKToolResult(dateResult).success, true);
+  assert.equal(dateResult.isError, undefined);
+
+  const invalid = await tools.find(tool => tool.name === 'house_create_goal').execute(
+    'sdk-invalid-goal', { title: 'Invalid priority', priority: 99 },
+  );
+  assert.equal(invalid.isError, true);
+  assert.match(parseSDKToolResult(invalid).error, /Priority must be an integer/);
+});
+
 test('resident SDK tool calls execute through the House executor', async () => {
   const executor = new ToolExecutor({ storage: residentStorage });
   const [dateTool, infoTool] = executor.getSDKTools('resident-alpha');
 
-  const dateResult = JSON.parse(await dateTool.execute(
+  const dateResult = parseSDKToolResult(await dateTool.execute(
     'call-date', {}, undefined, undefined,
     { agentId: 'runtime-agent-a', conversationId: 'conversation-a' },
   ));
   assert.equal(dateResult.success, true);
   assert.match(dateResult.data, /^\d{4}-\d{2}-\d{2}T/);
 
-  const infoResult = JSON.parse(await infoTool.execute(
+  const infoResult = parseSDKToolResult(await infoTool.execute(
     'call-info', {}, undefined, undefined,
     { agentId: 'runtime-agent-a', conversationId: 'conversation-a' },
   ));
@@ -83,13 +110,13 @@ test('resident capabilities enforce House ownership across resident boundaries',
   const createTask = tools.find((tool) => tool.name === 'house_create_task');
   const updateTask = tools.find((tool) => tool.name === 'house_update_task');
 
-  const crossResidentGoal = JSON.parse(await createTask.execute('call-1', {
+  const crossResidentGoal = parseSDKToolResult(await createTask.execute('call-1', {
     title: 'Should not attach', goal_id: 'goal-owned-by-beta',
   }));
   assert.equal(crossResidentGoal.success, false);
   assert.match(crossResidentGoal.error, /Goal not found for this resident/);
 
-  const crossResidentTask = JSON.parse(await updateTask.execute('call-2', {
+  const crossResidentTask = parseSDKToolResult(await updateTask.execute('call-2', {
     task_id: 'task-owned-by-beta', status: 'completed',
   }));
   assert.equal(crossResidentTask.success, false);
@@ -109,16 +136,16 @@ test('agency planning tools enforce the one-mutation budget and cannot complete 
   const createGoal = tools.find((tool) => tool.name === 'house_create_goal');
   const updateTask = tools.find((tool) => tool.name === 'house_update_task');
 
-  const first = JSON.parse(await createGoal.execute('call-1', { title: 'One bounded goal' }));
+  const first = parseSDKToolResult(await createGoal.execute('call-1', { title: 'One bounded goal' }));
   created += Number(first.success);
-  const second = JSON.parse(await createGoal.execute('call-2', { title: 'A second goal' }));
+  const second = parseSDKToolResult(await createGoal.execute('call-2', { title: 'A second goal' }));
 
   assert.equal(first.success, true);
   assert.equal(second.success, false);
   assert.match(second.error, /action limit/);
   assert.equal(created, 1);
 
-  const completion = JSON.parse(await updateTask.execute('call-3', {
+  const completion = parseSDKToolResult(await updateTask.execute('call-3', {
     task_id: 'task-alpha', status: 'completed',
   }));
   assert.equal(completion.success, false);
@@ -208,19 +235,19 @@ test('resident capabilities validate model-supplied values before storage writes
   const createTask = tools.find(tool => tool.name === 'house_create_task');
   const createCheckpoint = tools.find(tool => tool.name === 'house_create_checkpoint');
 
-  const badPriority = JSON.parse(await createGoal.execute('bad-priority', {
+  const badPriority = parseSDKToolResult(await createGoal.execute('bad-priority', {
     title: 'Invalid priority', priority: 99,
   }));
   assert.equal(badPriority.success, false);
   assert.match(badPriority.error, /Priority must be an integer/);
 
-  const badTask = JSON.parse(await createTask.execute('bad-task', {
+  const badTask = parseSDKToolResult(await createTask.execute('bad-task', {
     title: 'Invalid task', priority: 'urgent',
   }));
   assert.equal(badTask.success, false);
   assert.match(badTask.error, /Priority must be an integer/);
 
-  const badCheckpoint = JSON.parse(await createCheckpoint.execute('bad-checkpoint', {
+  const badCheckpoint = parseSDKToolResult(await createCheckpoint.execute('bad-checkpoint', {
     intent: 'Invalid checkpoint', completed_steps: 'not-an-array',
   }));
   assert.equal(badCheckpoint.success, false);
@@ -301,13 +328,13 @@ test('agency planning cycle charges its mutation budget for prohibited closure a
   const updateTask = tools.find(tool => tool.name === 'house_update_task');
   const createGoal = tools.find(tool => tool.name === 'house_create_goal');
 
-  const prohibited = JSON.parse(await updateTask.execute('close-attempt', {
+  const prohibited = parseSDKToolResult(await updateTask.execute('close-attempt', {
     task_id: 'task-alpha', status: 'completed',
   }));
   assert.equal(prohibited.success, false);
   assert.match(prohibited.error, /cannot mark work completed/i);
 
-  const laterMutation = JSON.parse(await createGoal.execute('goal-attempt', {
+  const laterMutation = parseSDKToolResult(await createGoal.execute('goal-attempt', {
     title: 'Must not be created',
   }));
   assert.equal(laterMutation.success, false);
@@ -426,7 +453,7 @@ test('custom tool updates cannot change registry identity or creation timestamp'
   assert.equal(registry.getTool(created.id).id, created.id);
   assert.equal(registry.getTool('tool-deadbeef'), null);
 
-  const persisted = JSON.parse(await readFile(path.join(dataDir, 'tools', `${created.id}.json`), 'utf8'));
+  const persisted = parseSDKToolResult(await readFile(path.join(dataDir, 'tools', `${created.id}.json`), 'utf8'));
   assert.equal(persisted.id, created.id);
   assert.equal(persisted.createdAt, created.createdAt);
 });
@@ -470,7 +497,7 @@ test('resident can submit a durable tool proposal but approval does not make it 
   assert.ok(activity.some(entry => entry.activity_type === 'tool_result' && entry.status === 'succeeded'));
 
   proposalCapabilityEnabled = false;
-  const revoked = JSON.parse(await propose.execute('proposal-call-revoked', {
+  const revoked = parseSDKToolResult(await propose.execute('proposal-call-revoked', {
     name: 'another_tool',
     description: 'This proposal must be blocked after capability revocation.',
     rationale: 'Verify that owner revocation applies to proposal submission.',
