@@ -64,6 +64,16 @@ The response includes:
 - `last_status`
 - `last_error`
 
+## Conversation isolation
+
+Autonomy uses a dedicated House conversation per resident, persisted in that resident's autonomy settings and excluded from ordinary chat listings. It does not append autonomy prompts or responses to the owner's active chat.
+
+The Letta adapter also maps that House autonomy conversation to its own Letta conversation. This second boundary matters because the provider's message history is separate from House's canonical transcript. The isolated Letta conversation belongs to the same resident agent, so the resident's identity and shared memory blocks remain available, but the autonomy prompt history is not part of the owner's ordinary chat context. The mapping is stored in the resident's Letta runtime association and survives House restarts.
+
+Owner-triggered planning cycles use the same isolation. They are planning operations, not ordinary chat messages.
+
+Existing autonomy messages written before this separation was introduced remain in their original House/Letta conversation history; this change prevents new cycles from adding more of them to owner chat. Historical records are retained rather than silently rewritten.
+
 ## Prompt delivery versus message history
 
 A durable House user message is not, by itself, evidence that the resident runtime received the prompt. House now tracks the provider dispatch boundary separately on the completed/failed turn response and in the autonomy activity details:
