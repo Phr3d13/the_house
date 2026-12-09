@@ -17,6 +17,7 @@ export function normalizeLettaStreamEvent(event) {
       status: null,
       textDelta: null,
       sequenceKey: null,
+      terminalOutcome: null,
     });
   }
 
@@ -52,6 +53,22 @@ export function normalizeLettaStreamEvent(event) {
     }
   }
 
+  let terminalOutcome = null;
+  if (type === 'result') {
+    if (event.success === false && event.errorCode === 'approval_conflict') {
+      terminalOutcome = Object.freeze({ kind: 'approval_recovery' });
+    } else {
+      terminalOutcome = Object.freeze({
+        kind: event.success === false ? 'failed' : 'completed',
+        errorCode: typeof event.errorCode === 'string' ? event.errorCode : null,
+        errorDetail: typeof event.errorDetail === 'string' ? event.errorDetail : null,
+        error: typeof event.error === 'string' ? event.error : null,
+        stopReason: typeof event.stopReason === 'string' ? event.stopReason : null,
+        result: typeof event.result === 'string' ? event.result : null,
+      });
+    }
+  }
+
   return Object.freeze({
     type,
     subtype,
@@ -60,6 +77,7 @@ export function normalizeLettaStreamEvent(event) {
     status: typeof event.status === 'string' ? event.status : null,
     textDelta,
     sequenceKey,
+    terminalOutcome,
   });
 }
 
