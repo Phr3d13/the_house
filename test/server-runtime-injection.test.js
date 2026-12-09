@@ -34,6 +34,8 @@ test('HouseServer initializes through an injected runtime adapter without spawni
       assert.equal(options.maxConcurrentInference, 2);
       assert.ok(options.inferenceScheduler instanceof InferenceScheduler);
       assert.equal(options.inferenceScheduler, server.inferenceScheduler);
+      assert.equal(server.turnCoordinator.inferenceScheduler, server.inferenceScheduler);
+      assert.equal(server.api.turnCoordinator, server.turnCoordinator);
       return adapter;
     },
   });
@@ -196,6 +198,7 @@ test('HouseServer shutdown closes storage and resets lifecycle state', async (t)
   assert.equal(server.isRunning, true);
   assert.notEqual(server.inferenceScheduler, firstScheduler, 'reinitialization receives a fresh House scheduler');
   assert.equal(server.inferenceScheduler.closed, false);
+  assert.equal(server.turnCoordinator.inferenceScheduler, server.inferenceScheduler, 'turn coordinator is rebound to the fresh scheduler');
   assert.equal(adapter.isInitialized, true);
   await server.stop();
   assert.equal(server.storage.db, null);
