@@ -19,25 +19,22 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *
  * Required methods:
  * - initialize(): connect/start the implementation and establish runtimeId.
- * - createResident(resident): legacy v1 provisioning method.
- * - resumeResident(residentId, agentId, conversationId?): legacy v1 restore method.
- * - Optional adapter-neutral lifecycle methods:
- *   - provisionResident(resident): return { runtime_id?, association }.
- *   - restoreResident(residentId, association): restore using opaque adapter-owned data.
- *   - configureResident(residentId, association, configuration): apply resident configuration.
- *   House persists the opaque association under runtime_info.adapters[adapterId].
- *   The Letta adapter implements these methods while keeping its identifiers
- *   inside its own association payload. Legacy methods remain supported during
- *   the transition and are never required of a future native adapter.
- * - executeTurn(request): optional adapter-neutral turn entry point. Request fields are
- *   { turn_id, resident_id, conversation_id, input: { role, content }, options }.
- *   It returns { content, adapter_metadata? }; adapter_metadata is opaque to House.
- * - generateResponse(residentId, text, 'user', options): legacy v1 turn entry point.
- *   If execution may still be active and backend cancellation cannot be confirmed,
- *   reject with an Error carrying houseRuntimeOutcomeUncertain = true. House must
- *   preserve the durable turn as running rather than falsely marking it failed.
  * - deleteResident(residentId): remove only this resident's runtime state.
  * - stop(): stop only resources owned by this adapter instance.
+ * - One provisioning method: provisionResident(resident) (neutral), or the
+ *   legacy createResident(resident).
+ * - One restoration method: restoreResident(residentId, association) (neutral),
+ *   or the legacy resumeResident(residentId, adapter-specific IDs).
+ * - One turn method: executeTurn(request) (neutral), or legacy
+ *   generateResponse(residentId, text, 'user', options).
+ * - executeTurn(request) receives { turn_id, resident_id, conversation_id,
+ *   input: { role, content }, options } and returns { content,
+ *   adapter_metadata? }. The metadata is opaque to House.
+ * - House persists opaque resident associations under
+ *   runtime_info.adapters[adapterId]. configureResident is optional.
+ * - If execution may still be active and backend cancellation cannot be
+ *   confirmed, reject with houseRuntimeOutcomeUncertain = true. House preserves
+ *   the durable turn as running rather than falsely marking it failed.
  *
  * Optional:
  * - cancelResidentTurn(residentId, houseTurnId): abort only the matching active turn.
