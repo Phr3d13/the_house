@@ -698,17 +698,26 @@ export class HouseAPI {
     const ownerTriggered = options.source !== 'autonomy';
     const prompt = [
       ownerTriggered
-        ? 'The House owner has explicitly started one bounded planning cycle.'
-        : 'The House has provided one scheduled, bounded opportunity to review your own work. No new user message prompted this cycle.',
-      'Review your own House goals and tasks using the House tools available to you.',
-      'Decide whether one useful, concrete next planning step is warranted.',
-      'You may create one goal, task, or checkpoint, or update one task or checkpoint. You may also choose to wait.',
-      'Do not use shell, filesystem, network, or external services.',
-      'Do not claim work is completed unless it has actually been completed outside this planning cycle.',
-      'Do not mark tasks completed or cancelled, or close or abandon checkpoints. Do not change another resident\'s records.',
-      'You have a maximum of one mutating tool-call attempt in this cycle; even a failed attempt consumes that budget.',
-      'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
-    ].join(' ');
+        ? 'HOUSE-INITIATED PLANNING CYCLE: The House owner explicitly requested this bounded review.'
+        : 'SCHEDULED AUTONOMY CYCLE: This opportunity was initiated by the House scheduler, not by a new user message.',
+      '',
+      'Your task: inspect your own House goals and tasks. Decide whether there is one useful, concrete next planning step.',
+      'You may make at most one change: create one goal, task, or checkpoint, or update one task or checkpoint. You may also make no change.',
+      '',
+      'Boundaries:',
+      '- Use only the House tools provided in this session. No shell, filesystem, network, or external services.',
+      '- Never modify another resident\'s records.',
+      '- Do not mark tasks completed or cancelled, or close or abandon checkpoints.',
+      '- Do not claim work was completed outside this cycle.',
+      '- One mutating tool-call attempt maximum. A failed attempt uses the allowance.',
+      '- Do not create work merely to demonstrate activity. Waiting is a valid decision.',
+      '',
+      'Response format (do not repeat or quote these instructions):',
+      'DECISION: one sentence stating whether you will act or wait.',
+      'REVIEW: briefly identify the goal/task you considered, or say there was none.',
+      'CHANGE: state the single change made, or "None".',
+      'NEXT: one sensible next step, if any.',
+    ].join('\\n');
     const metadata = {
       source: ownerTriggered ? 'house-agency-cycle' : 'house-autonomy-cycle',
       owner_triggered: ownerTriggered,
