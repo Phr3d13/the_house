@@ -537,3 +537,48 @@ test('Ollama model discovery is owner-authenticated and uses the injected House 
   assert.equal(typeof body.timestamp, 'string');
   assert.equal(discoveryCalls, 1);
 });
+
+
+test('House runtime event stream is owner-authenticated and closes during shutdown', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+
+  const unauthorized = await fetch(`${baseUrl}/api/v1/events`);
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(`${baseUrl}/api/v1/events`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+  assert.equal(server.eventBus.subscriberCount, 1);
+
+  const reader = response.body.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  assert.match(new TextDecoder().decode(first.value), /house-event-stream/);
+
+  await server.eventBus.publish({
+    schema_version: 1,
+    event_id: 'sse-http-turn:1',
+    turn_id: 'sse-http-turn',
+    resident_id: 'sse-http-resident',
+    sequence: 1,
+    type: 'turn.started',
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'runtime_adapter', adapter_id: 'test-adapter' },
+    data: {},
+  });
+
+  let received = '';
+  while (!received.includes('event: turn.started')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += new TextDecoder().decode(chunk.value);
+  }
+  assert.match(received, /sse-http-turn:1/);
+
+  await server.stop();
+  assert.equal(server.eventBus.subscriberCount, 0);
+  assert.equal(server.eventStreams.size, 0);
+  await reader.cancel();
+});
