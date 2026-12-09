@@ -703,7 +703,14 @@ export class HouseServer {
       }
       if (path === 'models' && method === 'GET') return { statusCode: 200, body: await this.api.listAvailableModels() };
       if (path === 'providers/ollama/models' && method === 'GET') {
-        return { statusCode: 200, body: await this.ollamaDiscovery.discover() };
+        return {
+          statusCode: 200,
+          body: {
+            success: true,
+            data: await this.ollamaDiscovery.discover(),
+            timestamp: new Date().toISOString(),
+          },
+        };
       }
 
       // Residents
