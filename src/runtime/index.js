@@ -353,7 +353,7 @@ export class LettaRuntime {
     if (!requests) { requests = new Map(); this.pendingTurnRequests.set(residentId, requests); }
     if (requests.has(requestId)) throw new Error(`Duplicate active House turn request ID: ${requestId}`);
     const controller = new AbortController();
-    const pending = { requestId, controller, phase: 'resident_queue' };
+    const pending = { requestId, controller, phase: 'resident_queue', dispatched: false };
     requests.set(requestId, pending);
 
     const previous = this.turnQueues.get(residentId) || Promise.resolve();
@@ -535,6 +535,15 @@ export class LettaRuntime {
         }, timeoutMs);
       }
 
+      // Cancellation can arrive while the SDK session is being prepared or
+      // its device status is checked. Do not report dispatch until this exact
+      // boundary; a pre-dispatch cancellation must never issue abort_message.
+      if (controller.signal.aborted) {
+        const cancelled = new Error('Turn cancelled before runtime dispatch');
+        cancelled.houseRuntimeCancelled = true;
+        throw cancelled;
+      }
+      pending.dispatched = true;
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
       sendStarted = true;
@@ -820,7 +829,7 @@ export class LettaRuntime {
    */
   async cancelResidentTurn(residentId, requestId) {
     const queued = this.pendingTurnRequests.get(residentId)?.get(requestId);
-    if (queued && queued.phase !== 'active') {
+    if (queued && !queued.dispatched) {
       if (!queued.controller.signal.aborted) {
         const cancellation = new Error('Turn cancelled by House owner before runtime dispatch');
         cancellation.houseRuntimeCancelled = true;
@@ -1029,7 +1038,7 @@ export class LettaRuntime {
     const queuedRequests = this.pendingTurnRequests.get(residentId);
     if (queuedRequests) {
       for (const request of queuedRequests.values()) {
-        if (request.phase !== 'active' && !request.controller.signal.aborted) {
+        if (!request.dispatched && !request.controller.signal.aborted) {
           const cancellation = new Error('Resident deactivated before runtime dispatch');
           cancellation.houseRuntimeCancelled = true;
           request.controller.abort(cancellation);
@@ -1208,7 +1217,7 @@ export class LettaRuntime {
     this.shutdownInProgress = true;
     for (const requests of this.pendingTurnRequests.values()) {
       for (const request of requests.values()) {
-        if (request.phase !== 'active' && !request.controller.signal.aborted) {
+        if (!request.dispatched && !request.controller.signal.aborted) {
           const cancellation = new Error('House runtime is shutting down');
           cancellation.houseRuntimeCancelled = true;
           request.controller.abort(cancellation);
