@@ -6,6 +6,7 @@
  * already-admitted execution context and must not enqueue or acquire again.
  */
 import { HouseTurnExecutionLease } from './execution-lease.js';
+import { HouseInferenceAdmissionLease } from '../inference/admission-lease.js';
 
 export class HouseTurnCoordinator {
   constructor({ inferenceScheduler } = {}) {
@@ -46,19 +47,24 @@ export class HouseTurnCoordinator {
     const tail = previous.then(() => residentGate);
     this.residentTails.set(residentId, tail);
 
-    let releaseInference = null;
+    let inferenceAdmission = null;
     try {
       await this.#waitForPrevious(previous, lease.signal);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
       request.phase = 'inference_queue';
-      releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal });
+      const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal });
+      inferenceAdmission = new HouseInferenceAdmissionLease(releaseInference);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
       request.phase = 'active';
       request.admitted = true;
       lease.markAdmitted();
       this.activeByResident.set(residentId, turnId);
-      return await operation(lease.context);
+      const executionContext = Object.freeze({
+        ...lease.context,
+        inferenceAdmission,
+      });
+      return await operation(executionContext);
     } catch (error) {
       if (lease.signal.aborted) {
         const cancelled = new Error('Turn cancelled before runtime dispatch');
@@ -69,7 +75,7 @@ export class HouseTurnCoordinator {
       throw error;
     } finally {
       lease.markSettled();
-      releaseInference?.();
+      inferenceAdmission?.release();
       releaseResident();
       if (tail) {
         // A cancelled queued entry must remain in the resident's FIFO chain
