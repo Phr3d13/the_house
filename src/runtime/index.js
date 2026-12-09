@@ -647,6 +647,26 @@ export class LettaRuntime {
         // to retry cleanup and must not reactivate this resident prematurely.
         throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
       }
+      const queueTail = this.turnQueues.get(residentId);
+      if (queueTail) {
+        let timeout;
+        try {
+          await Promise.race([
+            queueTail,
+            new Promise((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error(`Resident ${residentId} turn queue did not drain after confirmed cancellation`)),
+                10000,
+              );
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      if (this.activeTurnSessions.has(residentId)) {
+        throw new Error(`Resident ${residentId} runtime session remains active after confirmed cancellation`);
+      }
     }
 
     // A stream can disappear after dispatch and its SDK session can be closed
