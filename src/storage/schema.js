@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.6.0';
+export const SCHEMA_VERSION = '1.7.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -369,6 +369,81 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
   {
+    version: '1.7.0',
+    up: `
+      -- Owner-cancelled turns are a distinct terminal House outcome.
+      CREATE TABLE conversation_turns_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','completed','failed','interrupted','cancelled')),
+        error TEXT,
+        assistant_message_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(resident_id, idempotency_key),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (assistant_message_id) REFERENCES conversation_messages(id) ON DELETE SET NULL
+      );
+      INSERT INTO conversation_turns_new
+        (id, resident_id, conversation_id, user_message_id, idempotency_key,
+         status, error, assistant_message_id, created_at, started_at, finished_at, updated_at)
+      SELECT id, resident_id, conversation_id, user_message_id, idempotency_key,
+             status, error, assistant_message_id, created_at, started_at, finished_at, updated_at
+      FROM conversation_turns;
+      DROP TABLE conversation_turns;
+      ALTER TABLE conversation_turns_new RENAME TO conversation_turns;
+      CREATE INDEX idx_conversation_turns_resident_status
+        ON conversation_turns(resident_id, status, created_at);
+      CREATE INDEX idx_conversation_turns_conversation
+        ON conversation_turns(conversation_id, created_at);
+    `,
+    down: `
+      UPDATE conversation_turns SET status = 'failed',
+        error = COALESCE(error, 'Cancelled turn converted during schema downgrade')
+        WHERE status = 'cancelled';
+      CREATE TABLE conversation_turns_old (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','completed','failed','interrupted')),
+        error TEXT,
+        assistant_message_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(resident_id, idempotency_key),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (assistant_message_id) REFERENCES conversation_messages(id) ON DELETE SET NULL
+      );
+      INSERT INTO conversation_turns_old
+        (id, resident_id, conversation_id, user_message_id, idempotency_key,
+         status, error, assistant_message_id, created_at, started_at, finished_at, updated_at)
+      SELECT id, resident_id, conversation_id, user_message_id, idempotency_key,
+             status, error, assistant_message_id, created_at, started_at, finished_at, updated_at
+      FROM conversation_turns;
+      DROP TABLE conversation_turns;
+      ALTER TABLE conversation_turns_old RENAME TO conversation_turns;
+      CREATE INDEX idx_conversation_turns_resident_status
+        ON conversation_turns(resident_id, status, created_at);
+      CREATE INDEX idx_conversation_turns_conversation
+        ON conversation_turns(conversation_id, created_at);
+    `,
+  },
+  {
     version: '1.6.0',
     up: `
       CREATE TABLE IF NOT EXISTS resident_capability_controls (
@@ -392,7 +467,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.6.0',
+      version: '1.7.0',
     },
   },
 ];
