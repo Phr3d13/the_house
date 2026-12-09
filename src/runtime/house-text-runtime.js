@@ -202,6 +202,9 @@ export class HouseTextResidentRuntime {
               await request.event_reporter('assistant.content.delta', { text: event.data.text });
             }
           } else if (event.type === 'tool.call') {
+            if (toolCalls.length >= 1) {
+              throw new Error('House native runtime permits at most one capability call per turn');
+            }
             toolCalls.push(event.data);
           }
         },
