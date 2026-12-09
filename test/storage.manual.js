@@ -9,7 +9,7 @@ import { rm, mkdir } from 'fs/promises';
 import { resolve, join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
-const TEST_DATA_DIR = resolve('./test/data/storage');
+const TEST_DATA_DIR = resolve('./test/data/storage', `run-${uuidv4()}`);
 
 // Generate unique database path for each test run
 const TEST_DB_PATH = resolve(join(TEST_DATA_DIR, `house-test-${uuidv4()}.db`));
