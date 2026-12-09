@@ -76,6 +76,8 @@ export class HouseServer {
     // House contract has been validated during initialize().
     this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
+    this.runtimeProfile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'letta';
+    this.nativeModel = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? 'ollama/qwen3:4b-instruct';
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     // Whole-turn inference admission limit; default remains conservative until
     // resource measurements justify allowing multiple resident turns at once.
@@ -125,6 +127,24 @@ export class HouseServer {
       }
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
+      if (this.runtimeProfile === 'house-text') {
+        const database = this.storage.getDatabase();
+        const tables = database.prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).all().map(row => row.name)
+          .filter(name => !['schema_version', 'house_instance_lease', 'shutdown_state', 'server_instance'].includes(name));
+        const populated = tables.filter(name => {
+          const safeName = name.replace(/"/g, '""');
+          return Number(database.prepare(`SELECT COUNT(*) AS count FROM "${safeName}"`).get()?.count || 0) > 0;
+        });
+        if (populated.length) {
+          throw new Error(
+            `HOUSE_RUNTIME=house-text requires a fresh, empty House database; populated tables: ${populated.join(', ')}. Use a separate --data-dir. Existing residents and conversations were not modified.`
+          );
+        }
+      } else if (this.runtimeProfile !== 'letta' && !this.runtimeAdapter && !this.runtime) {
+        throw new Error(`Unsupported House runtime profile: ${this.runtimeProfile}`);
+      }
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
 
       // Set server instance reference for runtime access.
@@ -133,6 +153,8 @@ export class HouseServer {
       // Initialize the replaceable runtime integration (only once).
       const runtime = this.runtime || this.runtimeAdapter || await this.runtimeFactory({
         model: this.runtimeModel,
+        nativeModel: this.nativeModel,
+        runtimeProfile: this.runtimeProfile,
         storage: this.storage,
         dataDir: this.dataDir,
         toolExecutor: this.toolExecutor,
