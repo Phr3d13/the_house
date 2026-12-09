@@ -1052,13 +1052,16 @@ export class LettaRuntime {
         input?.role !== 'user' || typeof input?.content !== 'string') {
       throw new TypeError('House turn request requires turn_id, resident_id, and user input');
     }
-    const emit = createRuntimeEventEmitter({
-      turnId: turn_id,
-      residentId: resident_id,
-      adapterId: this.adapterId,
-      sink: request.event_sink,
-    });
-    await emit('turn.started');
+    const houseOwnsLifecycle = typeof request.event_emitter === 'function';
+    const emit = houseOwnsLifecycle
+      ? request.event_emitter
+      : createRuntimeEventEmitter({
+        turnId: turn_id,
+        residentId: resident_id,
+        adapterId: this.adapterId,
+        sink: request.event_sink,
+      });
+    if (!houseOwnsLifecycle) await emit('turn.started');
     try {
       const result = await this.generateResponse(
         resident_id,
@@ -1066,7 +1069,7 @@ export class LettaRuntime {
         input.role,
         { ...options, requestId: turn_id, onHouseEvent: emit },
       );
-      await emit('turn.completed');
+      if (!houseOwnsLifecycle) await emit('turn.completed');
       return {
         content: result.content,
         adapter_metadata: {
@@ -1077,9 +1080,11 @@ export class LettaRuntime {
         },
       };
     } catch (error) {
-      await emit(error?.houseRuntimeCancelled === true ? 'turn.cancelled' : 'turn.failed', {
-        error: error?.message || 'Runtime turn failed',
-      });
+      if (!houseOwnsLifecycle) {
+        await emit(error?.houseRuntimeCancelled === true ? 'turn.cancelled' : 'turn.failed', {
+          error: error?.message || 'Runtime turn failed',
+        });
+      }
       throw error;
     }
   }
