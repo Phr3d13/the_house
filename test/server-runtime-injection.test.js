@@ -98,6 +98,24 @@ test('HouseServer releases the database lease and stops a partially initialized 
 });
 
 
+test('HouseServer serves the shared browser model catalog module', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-ui-module-'));
+  const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: makeLifecycleAdapter() });
+  t.after(async () => {
+    if (server.isRunning || server.storage.db) await server.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.start();
+  const address = server.server.address();
+  const response = await fetch(`http://127.0.0.1:${address.port}/src/ui/model-catalog.js`);
+  const script = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/javascript/);
+  assert.match(script, /export function mergeModelCatalogs/);
+});
+
 function makeLifecycleAdapter({ stopError = null } = {}) {
   return {
     contractVersion: 1,
