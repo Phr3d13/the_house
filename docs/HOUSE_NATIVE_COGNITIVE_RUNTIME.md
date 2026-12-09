@@ -390,3 +390,14 @@ Raw Letta SDK content-block deltas and stream envelopes are normalized through `
 
 
 The Letta SDK approval callback protocol is now isolated in `src/runtime/letta-tool-approval.js`. This module only maps House authorization decisions to Letta's allow/deny response shape. Capability discovery, owner-grant checks, and execution-time revocation checks remain House-owned; the native runtime must use those same House services without reproducing the Letta callback protocol.
+
+
+### Normalized Letta event semantics
+
+The Letta stream normalizer now translates provider envelopes into adapter-level
+semantic kinds and extracts assistant content and safe error details. The
+runtime turn loop consumes those normalized fields instead of reading raw SDK
+assistant content, message UUIDs, or error payload fields. Provider event names
+remain confined to adapter-local diagnostics and the Letta approval-recovery
+protocol. House event publication remains governed by the separate versioned
+House event contract; provider event names are never exposed as House events.
