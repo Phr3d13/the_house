@@ -6,6 +6,28 @@ import {
   normalizeInferenceRequest,
 } from './contract.js';
 
+
+function nextOrAbort(iterator, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Inference cancelled'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.reason ?? new Error('Inference cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve().then(() => iterator.next()).then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * House-owned admission and execution boundary for provider inference.
  *
@@ -94,7 +116,7 @@ export class HouseInferenceBroker {
       iterator = handle.events[Symbol.asyncIterator]();
 
       while (true) {
-        const next = await iterator.next();
+        const next = await nextOrAbort(iterator, controller.signal);
         if (next.done) break;
         const event = validate(next.value);
         emitted.push(event);
@@ -165,7 +187,7 @@ export class HouseInferenceBroker {
       if (deadlineTimer) clearTimeout(deadlineTimer);
       externalSignal?.removeEventListener('abort', abortFromExternal);
       if (iterator && !terminal && typeof iterator.return === 'function') {
-        try { await iterator.return(); } catch { /* preserve the primary outcome */ }
+        try { void Promise.resolve(iterator.return()).catch(() => {}); } catch { /* preserve the primary outcome */ }
       }
       if (handle) {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
