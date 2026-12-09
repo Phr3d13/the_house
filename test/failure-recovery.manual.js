@@ -4,7 +4,7 @@
  */
 
 import { HouseServer, houseFetch } from './helpers/server.js';
-import { isHouseOwnedProcess, isLettaAppServer } from './helpers/processVerification.js';
+import { isHouseOwnedProcess } from './helpers/processVerification.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -14,15 +14,6 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 async function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function killProcess(pid) {
-  try {
-    process.kill(pid, 'SIGKILL');
-    await sleep(500);
-  } catch (err) {
-    if (err.code !== 'ESRCH') throw err;
-  }
 }
 
 async function testFailureRecovery() {
@@ -126,15 +117,21 @@ async function testFailureRecovery() {
     const pidData = JSON.parse(pidContent);
     const appServerPid = pidData.pid;
     const runtimeId = server.runtime?.runtimeId;
-    if (!Number.isInteger(appServerPid) || appServerPid <= 0 || !runtimeId) {
-      throw new Error('Refusing to kill app-server: PID or House runtime identity is missing');
+    const processHandle = server.runtime?.serverProcessInfo?.process;
+    if (!Number.isInteger(appServerPid) || appServerPid <= 0 || !runtimeId ||
+        !processHandle || processHandle.pid !== appServerPid) {
+      throw new Error('Refusing to simulate a crash: retained app-server process handle or identity is missing');
     }
-    if (!(await isLettaAppServer(appServerPid)) || !(await isHouseOwnedProcess(appServerPid, runtimeId, dataDir))) {
-      throw new Error(`Refusing to kill PID ${appServerPid}: it is not verified as this test server's House-owned Letta app-server`);
+    if (!(await isHouseOwnedProcess(appServerPid, runtimeId, dataDir))) {
+      throw new Error(`Refusing to signal PID ${appServerPid}: it is not verified as this test server's House-owned Letta app-server`);
     }
     
-    console.log(`Killing verified House-owned app-server PID ${appServerPid}...`);
-    await killProcess(appServerPid);
+    console.log(`Simulating crash of verified House-owned app-server PID ${appServerPid} via its retained ChildProcess handle...`);
+    const processExited = new Promise(resolve => processHandle.once('exit', resolve));
+    if (!processHandle.kill('SIGKILL')) {
+      throw new Error('Could not signal the retained app-server ChildProcess handle');
+    }
+    await processExited;
     console.log('✓ App-server killed');
     
     // Wait a moment
