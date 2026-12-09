@@ -641,7 +641,48 @@ export class LettaRuntime {
       }
 
       const errorMessage = error instanceof Error ? error.message : String(error);
-      const isBusyConflict = /already has an active run|busy with another active run|currently being processed|already processing for this conversation/i.test(errorMessage);
+      const isBusyConflict = /already has an active run|busy with another active run|currently being processed|already processing(?: for this conversation)?|conversation .* is already processing/i.test(errorMessage);
+
+// The preflight status check and send() are not atomic. Letta can accept
+// the preflight as idle, then reject send() because another client started
+// work in the same conversation in the meantime. Preserve this session as
+// an explicit recovery handle instead of closing it and losing owner access.
+if (sendStarted && isBusyConflict && session &&
+    typeof session.getDeviceStatus === 'function') {
+  let recoveryStatus = null;
+  try {
+    recoveryStatus = await session.getDeviceStatus({ timeoutMs: 5000 });
+  } catch {
+    // The Letta busy response is still evidence that the conversation may
+    // be occupied. Keep the handle, but require a fresh status check before
+    // any owner cancellation can be attempted.
+  }
+  const rawStatus = recoveryStatus?.raw && typeof recoveryStatus.raw === 'object'
+    ? recoveryStatus.raw
+    : {};
+  const activeRunIds = Array.isArray(rawStatus.active_run_ids)
+    ? rawStatus.active_run_ids.filter(id => typeof id === 'string')
+    : Array.isArray(rawStatus.activeRunIds)
+      ? rawStatus.activeRunIds.filter(id => typeof id === 'string')
+      : [];
+  const priorRecovery = this.runtimeRecoverySessions.get(residentId);
+  let canRetain = true;
+  if (priorRecovery?.session && priorRecovery.session !== session) {
+    canRetain = await closeSessionSafely(priorRecovery.session);
+  }
+  if (canRetain) {
+    this.runtimeRecoverySessions.set(residentId, {
+      session,
+      conversationId: session.conversationId || sessionData.conversationId,
+      activeRunIds,
+      observedAt: new Date().toISOString(),
+      status: recoveryStatus?.isProcessing === true ? 'busy' : 'unknown',
+    });
+    preserveRecoverySession = true;
+  } else {
+    console.warn('[House runtime] Could not replace the prior recovery handle; retaining its ownership record');
+  }
+}
       // Only abort when the stream supplied a run ID that correlates the
       // backend work to this House turn. Without that evidence, an abort by
       // conversation ID could cancel an unrelated external client's run.
