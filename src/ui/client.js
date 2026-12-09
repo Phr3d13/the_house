@@ -393,9 +393,13 @@ const residentPromptInput = document.getElementById("residentSystemPrompt");
 /**
  * Fetch residents from the API
  */
-async function fetchResidents() {
+let residentsRefreshInFlight = false;
+
+async function fetchResidents({ quiet = false } = {}) {
+    if (residentsRefreshInFlight) return;
+    residentsRefreshInFlight = true;
     try {
-        const response = await apiFetch(`${API_BASE_URL}/residents`);
+        const response = await apiFetch(`${API_BASE_URL}/residents`, { cache: "no-store" });
         if (!response.ok) throw new Error(`Failed to fetch residents: ${response.status}`);
         const result = await response.json();
         // API returns {success: true, data: {data: [...], pagination: {...}}}
@@ -403,7 +407,9 @@ async function fetchResidents() {
         renderResidentList();
     } catch (error) {
         console.error("Error fetching residents:", error);
-        showSystemMessage(`Error loading residents: ${error.message}`);
+        if (!quiet) showSystemMessage(`Error loading residents: ${error.message}`);
+    } finally {
+        residentsRefreshInFlight = false;
     }
 }
 
@@ -429,11 +435,11 @@ function renderResidentList() {
             residentItem.classList.add("active");
         }
         const lifecycleLabel = resident.status === "active"
-            ? "Enabled"
+            ? "Active"
             : (resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown"));
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
-            <div class="resident-status" title="House lifecycle state, not live runtime health">Lifecycle: ${escapeHtml(lifecycleLabel)}</div>
+            <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Lifecycle: ${escapeHtml(lifecycleLabel)}</div>
         `;
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
@@ -1204,6 +1210,11 @@ async function init() {
     // reconciliation remains as a recovery safety net.
     connectHouseEventStream();
     window.setInterval(syncConversationState, 15_000);
+    // Lifecycle state is separate from conversation activity and is not yet
+    // published as a resident-specific event, so refresh the sidebar quietly.
+    window.setInterval(() => {
+        if (!document.hidden) void fetchResidents({ quiet: true });
+    }, 30_000);
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) syncConversationState();
     });
