@@ -386,15 +386,6 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS resident_capability_controls;
     `,
   },
-];
-
-export const INITIAL_DATA = [
-  {
-    table: 'schema_version',
-    data: {
-      version: '1.7.0',
-    },
-  },
   {
     version: '1.7.0',
     up: `
@@ -469,5 +460,14 @@ export const INITIAL_DATA = [
       CREATE INDEX idx_conversation_turns_conversation
         ON conversation_turns(conversation_id, created_at);
     `,
+  },
+];
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.7.0',
+    },
   },
 ];
