@@ -2023,7 +2023,7 @@ export class HouseAPI {
    * @param {string} resident_id - Resident ID
    * @returns {Object} Success or error
    */
-  detachRuntime(resident_id) {
+  async detachRuntime(resident_id) {
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
@@ -2052,8 +2052,17 @@ export class HouseAPI {
       });
     }
 
-    // Delete resident from runtime
-    server.runtime.deleteResident(resident_id);
+    // Delete resident from runtime and retain the House association if cleanup
+    // cannot be confirmed. Never fire-and-forget lifecycle operations.
+    try {
+      await server.runtime.deleteResident(resident_id);
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error.message || 'Runtime could not be detached safely',
+        timestamp: new Date().toISOString(),
+      });
+    }
 
     // Remove runtime info from resident
     this.storage.updateResident(resident_id, {
