@@ -96,12 +96,88 @@ async function openSettings() {
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
     defaultModelSelect.value = model; settingsModal.classList.remove("hidden");
 }
+const capabilityDescriptions = {
+    house_datetime: "Read the current House date and time.",
+    house_system_info: "Read basic House system information.",
+    house_list_goals: "View goals belonging to this resident.",
+    house_create_goal: "Create goals for this resident.",
+    house_list_tasks: "View tasks belonging to this resident.",
+    house_create_task: "Create tasks for this resident.",
+    house_update_task: "Update this resident's tasks.",
+    house_list_checkpoints: "View this resident's saved work checkpoints.",
+    house_create_checkpoint: "Save a durable work checkpoint.",
+    house_update_checkpoint: "Update this resident's saved work checkpoint.",
+    house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code."
+};
+
+const capabilityList = document.getElementById("residentCapabilityList");
+const capabilityStatus = document.getElementById("residentCapabilityStatus");
+
+async function loadResidentCapabilities(residentId) {
+    capabilityList.replaceChildren();
+    capabilityStatus.textContent = "Discovering available House tools…";
+    const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/capabilities`, { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not discover resident tools");
+    capabilityList.replaceChildren();
+    for (const capability of result.data || []) {
+        const row = document.createElement("div");
+        row.className = "capability-row";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.id = `resident-capability-${capability.capability}`;
+        checkbox.checked = capability.enabled === true;
+        checkbox.dataset.capability = capability.capability;
+        const label = document.createElement("label");
+        label.htmlFor = checkbox.id;
+        const name = document.createElement("span");
+        name.className = "capability-name";
+        name.textContent = capability.capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+        const description = document.createElement("span");
+        description.className = "capability-description";
+        description.textContent = capabilityDescriptions[capability.capability] || "House-provided resident capability.";
+        label.append(name, description);
+        row.append(checkbox, label);
+        capabilityList.appendChild(row);
+        checkbox.addEventListener("change", () => updateResidentCapability(residentId, checkbox));
+    }
+    capabilityStatus.textContent = result.data?.length ? "Permission changes are saved immediately." : "No resident tools are currently available.";
+}
+
+async function updateResidentCapability(residentId, checkbox) {
+    const previous = !checkbox.checked;
+    checkbox.disabled = true;
+    capabilityStatus.textContent = `Saving ${checkbox.dataset.capability.replaceAll("_", " ")}…`;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/capabilities/${encodeURIComponent(checkbox.dataset.capability)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: checkbox.checked })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not update tool permission");
+        capabilityStatus.textContent = `${checkbox.dataset.capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
+    } catch (error) {
+        checkbox.checked = previous;
+        capabilityStatus.textContent = `Permission change failed: ${error.message}`;
+    } finally {
+        checkbox.disabled = false;
+    }
+}
+
 async function openResidentEditor() {
     const resident = residents.find(item => item.id === selectedResidentId); if (!resident) return;
     await loadModels(); editNameInput.value = resident.name || ""; editPromptInput.value = resident.system_prompt || "";
     const model = resident.state?.configuration?.model || "ollama/qwen3:0.6b";
     if (![...editModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; editModelSelect.appendChild(o); }
-    editModelSelect.value = model; editModal.classList.remove("hidden");
+    editModelSelect.value = model;
+    editModal.classList.remove("hidden");
+    try {
+        await loadResidentCapabilities(resident.id);
+    } catch (error) {
+        capabilityList.textContent = "Tool discovery failed.";
+        capabilityStatus.textContent = error.message;
+    }
 }
 async function saveSettings() {
     const response = await apiFetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
