@@ -205,12 +205,9 @@ export class DatabaseStorage {
         for (const resident of staleResidents) this.setCrashRecovery(resident.id, true);
       }
 
-      // The exclusive database lease is already held. Pending/running turns
-      // therefore belong to a prior owner, not another live House process.
-      const interruptedTurns = this.recoverInterruptedConversationTurns();
-      if (interruptedTurns > 0) {
-        console.warn(`Marked ${interruptedTurns} unfinished conversation turn(s) as interrupted after restart`);
-      }
+      // Conversation-turn recovery is coordinated by HouseServer only after
+      // the runtime adapter has initialized successfully. Acquiring a DB lease
+      // alone does not prove that a prior backend run is no longer executing.
       this.initialized = true;
     } catch (error) {
       try { await this.releaseInstanceLease(); } catch {}
