@@ -7,6 +7,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { validateSchedule, createSchedule } from './schemas.js';
+import { cronMatchesDate } from './cron.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -226,11 +227,13 @@ export class ScheduleRegistry {
     }
 
     if (schedule.triggerType === 'recurring') {
-      // For cron-based recurring schedules
-      const lastTrigger = schedule.lastTriggeredAt ? new Date(schedule.lastTriggeredAt) : null;
-      // This is a simplified check - a full implementation would use a cron library
-      // For now, we assume the scheduler engine handles the actual timing
-      return true;
+      // Evaluate the documented five-field UTC cron expression. A schedule
+      // may fire at most once in a matching UTC minute, including after a
+      // restart or a delayed scheduler tick.
+      const minuteStart = Math.floor(now.getTime() / 60000) * 60000;
+      const lastTrigger = schedule.lastTriggeredAt ? Date.parse(schedule.lastTriggeredAt) : NaN;
+      if (Number.isFinite(lastTrigger) && lastTrigger >= minuteStart) return false;
+      return cronMatchesDate(schedule.trigger, now);
     }
 
     return false;
