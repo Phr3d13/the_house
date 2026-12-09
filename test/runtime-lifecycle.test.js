@@ -81,7 +81,21 @@ test('runtime shutdown can be retried after an unresolved turn later confirms ca
   const runtime = new LettaRuntime();
   runtime.client = { async close() { closeCalls += 1; } };
   runtime.isInitialized = true;
-  const session = { async send() {}, async close() {} };
+  let abortAttempts = 0;
+  const session = {
+    agentId: 'agent-retry',
+    conversationId: 'conversation-retry',
+    async send() {},
+    async sendCommand() {
+      abortAttempts += 1;
+      if (abortAttempts === 1) {
+        return { type: 'abort_message_response', success: true, aborted: false };
+      }
+      runtime.activeTurnSessions.delete('resident-retry');
+      return { type: 'abort_message_response', success: true, aborted: true };
+    },
+    async close() {},
+  };
   runtime.activeTurnSessions.set('resident-retry', session);
   runtime.activeSessions.set('resident-retry', { agentId: 'agent-retry' });
   runtime.turnQueues.set('resident-retry', Promise.resolve());
@@ -91,10 +105,8 @@ test('runtime shutdown can be retried after an unresolved turn later confirms ca
   assert.equal(runtime.activeSessions.has('resident-retry'), true);
   assert.equal(closeCalls, 0);
 
-  session.abort = async () => {
-    runtime.activeTurnSessions.delete('resident-retry');
-  };
   await runtime.stop();
+  assert.equal(abortAttempts, 2, 'shutdown retry must request and verify cancellation again');
 
   assert.equal(closeCalls, 1);
   assert.equal(runtime.client, null);
