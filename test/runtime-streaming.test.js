@@ -142,6 +142,89 @@ test('resident turn collects streamed assistant text and closes its SDK session'
   assert.equal(closed, true);
 });
 
+test('resident turn recovers from approval_conflict and consumes the resumed stream', async () => {
+  let streamCalls = 0;
+  let abortCalls = 0;
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async abort() { abortCalls += 1; },
+    async *stream() {
+      streamCalls += 1;
+      if (streamCalls === 1) {
+        yield {
+          type: 'result',
+          success: false,
+          errorCode: 'approval_conflict',
+          error: 'approval_conflict',
+          runIds: ['local-run-awaiting-approval'],
+        };
+        return;
+      }
+      yield {
+        type: 'tool_result',
+        toolCallId: 'approved-tool-call',
+        content: 'Approval granted; tool completed.',
+        runId: 'local-run-awaiting-approval',
+      };
+      yield {
+        type: 'assistant',
+        content: 'The approved action is complete.',
+        uuid: 'runtime-msg-after-approval',
+        runId: 'local-run-awaiting-approval',
+      };
+      yield {
+        type: 'loop_status',
+        status: 'WAITING_ON_INPUT',
+        activeRunIds: [],
+      };
+    },
+    close() { closed = true; },
+  }));
+
+  const reply = await runtime.generateResponse(
+    'resident-house-1',
+    'Please perform the approved action',
+    'user',
+    { requestId: 'house-approval-recovery-1' },
+  );
+
+  assert.equal(streamCalls, 2, 'House must resume consuming the SDK stream after approval_conflict');
+  assert.equal(reply.content, 'The approved action is complete.');
+  assert.deepEqual(reply.runtimeMessageIds, ['runtime-msg-after-approval']);
+  assert.deepEqual(reply.runtimeRunIds, ['local-run-awaiting-approval']);
+  assert.equal(abortCalls, 0, 'a recoverable approval conflict must not trigger cancellation');
+  assert.equal(closed, true);
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false);
+});
+
+test('resident turn propagates genuine failures after approval recovery', async () => {
+  let streamCalls = 0;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      streamCalls += 1;
+      if (streamCalls === 1) {
+        yield { type: 'result', success: false, errorCode: 'approval_conflict', error: 'approval_conflict' };
+        return;
+      }
+      yield {
+        type: 'result',
+        success: false,
+        errorCode: 'llm_api_error',
+        errorDetail: 'Ollama failed after approval',
+      };
+    },
+    close() {},
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Run the approved action'),
+    /Ollama failed after approval/,
+  );
+  assert.equal(streamCalls, 2);
+});
+
 test('resident turn aborts its correlated Letta run when the stream fails before a terminal result', async () => {
   let abortCalls = 0;
   let closed = false;
