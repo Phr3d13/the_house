@@ -1,6 +1,6 @@
 # House-Native Cognitive Runtime
 
-**Status:** Architectural direction approved. The provider-neutral inference broker, local Ollama adapter, and first isolated House-native text resident runtime now exist behind testable contracts. They are not wired into production House turns; Letta remains the default runtime.  
+**Status:** Architectural direction approved. The provider-neutral inference broker, local Ollama adapter, and first isolated House-native text resident runtime now exist behind testable contracts. An opt-in real-Ollama smoke harness is available at `scripts/ollama-native-smoke.js`; it has not yet been run against the user's Ollama instance. These components are not wired into production House turns; Letta remains the default runtime.  
 **Date:** 2026-12-09  
 **Scope:** Gradually replace Letta's resident-orchestration role and Ollama's inference-server role with House-owned services and stable adapters. This is a migration strategy, not authorization for a wholesale rewrite.
 
@@ -237,6 +237,8 @@ The broker, not an individual provider adapter, owns scheduling and policy. An a
 - Add a second adapter only when it proves the interface is genuinely provider-neutral.
 
 **Exit criteria:** A House-managed inference request can be executed, streamed, cancelled, and diagnosed without Letta Code making the provider call.
+
+An isolated manual smoke harness now exercises the assembled House context through `HouseTextResidentRuntime`, `HouseInferenceBroker`, and the real local Ollama `/api/chat` endpoint. See `docs/OLLAMA_NATIVE_SMOKE_TEST.md`. It uses only disposable in-memory data, refuses to run while `/api/ps` reports loaded models, and does not touch the House server or existing residents. A successful run is the next real-provider proof, not production migration.
 
 ### Phase 3 — Minimal House Resident Runtime
 
