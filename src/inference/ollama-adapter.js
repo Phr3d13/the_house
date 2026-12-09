@@ -66,11 +66,15 @@ async function* readNdjson(response, signal) {
  * public response does not provide a cancellation acknowledgement.
  */
 export class OllamaInferenceAdapter {
-  constructor({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ baseUrl = DEFAULT_BASE_URL, think, fetchImpl = globalThis.fetch } = {}) {
     if (typeof fetchImpl !== 'function') throw new TypeError('Ollama adapter requires fetch');
+    if (think !== undefined && typeof think !== 'boolean') {
+      throw new TypeError('Ollama think option must be a boolean when provided');
+    }
     this.providerId = 'ollama';
     this.contractVersion = INFERENCE_ADAPTER_CONTRACT_VERSION;
     this.baseUrl = normalizeBaseUrl(baseUrl);
+    this.think = think;
     this.fetch = fetchImpl;
   }
 
@@ -93,21 +97,25 @@ export class OllamaInferenceAdapter {
     let terminal = false;
     // Start the HTTP request at startInference(), which is the broker's
     // explicit dispatch boundary. The async event stream consumes this promise.
+    const body = {
+      model: request.model.model_id,
+      messages: request.messages,
+      stream: true,
+      options: mapOptions(request.options),
+    };
+    if (this.think !== undefined) body.think = this.think;
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
       signal: controller.signal,
-      body: JSON.stringify({
-        model: request.model.model_id,
-        messages: request.messages,
-        stream: true,
-        options: mapOptions(request.options),
-      }),
+      body: JSON.stringify(body),
     });
     // The stream below will observe and normalize any rejection.
     responsePromise.catch(() => {});
     const events = (async function* () {
       let sequence = 1;
+      let sawThinking = false;
+      let sawContent = false;
       const emit = (type, data) => event(request.request_id, sequence++, type, data);
       try {
         const response = await responsePromise;
@@ -133,9 +141,26 @@ export class OllamaInferenceAdapter {
             yield emit('failed', { code: 'ollama_stream_error', message: chunk.error, retryable: false });
             return;
           }
+          if (typeof chunk.message?.thinking === 'string' && chunk.message.thinking.length) {
+            sawThinking = true;
+          }
           const text = chunk.message?.content;
-          if (typeof text === 'string' && text.length) yield emit('content.delta', { text });
+          if (typeof text === 'string' && text.length) {
+            sawContent = true;
+            yield emit('content.delta', { text });
+          }
           if (chunk.done === true) {
+            if (!sawContent) {
+              terminal = true;
+              yield emit('failed', {
+                code: 'ollama_empty_response',
+                message: sawThinking
+                  ? 'Ollama completed with thinking output but no assistant content. For thinking models, consider disabling think mode or increasing the output budget.'
+                  : 'Ollama completed without assistant content.',
+                retryable: false,
+              });
+              return;
+            }
             const usage = {};
             if (Number.isSafeInteger(chunk.prompt_eval_count) && chunk.prompt_eval_count >= 0) usage.input_tokens = chunk.prompt_eval_count;
             if (Number.isSafeInteger(chunk.eval_count) && chunk.eval_count >= 0) usage.output_tokens = chunk.eval_count;
