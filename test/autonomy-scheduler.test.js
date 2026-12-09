@@ -164,6 +164,26 @@ test('autonomy scheduler preserves nested conversation-turn errors', async () =>
   assert.equal(settings.last_error, 'Runtime completed without producing assistant text');
 });
 
+test('agency activity history hydrates existing conversation-turn failure details', () => {
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    listAgencyActivity: () => [{
+      id: 'activity-old-failure',
+      resident_id: 'resident-old-failure',
+      details: { conversation_id: 'conversation-old', turn_id: 'turn-old-failure' },
+    }],
+    getConversationTurn: id => id === 'turn-old-failure'
+      ? { id, status: 'failed', error: 'Resident runtime is already processing work' }
+      : null,
+  };
+  const api = new HouseAPI(storage);
+  const result = api.listAgencyActivity('resident-old-failure');
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].details.turn_status, 'failed');
+  assert.equal(result.data[0].details.turn_error, 'Resident runtime is already processing work');
+});
+
 test('agency activity retains the underlying failed conversation-turn error', async () => {
   const activities = [];
   const storage = {
