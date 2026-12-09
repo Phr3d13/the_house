@@ -10,7 +10,8 @@
 
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { LettaAgentClient, extractStreamTextDelta } from '@letta-ai/letta-agent-sdk';
+import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
+import { extractLettaStreamTextDelta } from './letta-stream-normalizer.js';
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
@@ -795,7 +796,7 @@ export class LettaRuntime {
             // stream_event instead of normalizing them to assistant/reasoning
             // messages. Extract those deltas so House does not hide streamed
             // assistant text until a later normalized message arrives.
-            const textDelta = extractStreamTextDelta(event.event);
+            const textDelta = extractLettaStreamTextDelta(event.event);
             if (textDelta) {
               streamEventTextDeltaCounts[textDelta.kind] += 1;
               const rawEvent = event.event && typeof event.event === 'object'
