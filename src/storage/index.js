@@ -1011,7 +1011,7 @@ export class DatabaseStorage {
 
   listActiveConversationTurns(conversation_id) {
     return this.db.prepare(
-      `SELECT id, resident_id, conversation_id, user_message_id, status
+      `SELECT id, resident_id, conversation_id, user_message_id, status, error
        FROM conversation_turns
        WHERE conversation_id = :conversation_id AND status IN ('pending', 'running')
        ORDER BY created_at ASC, rowid ASC`
@@ -1160,7 +1160,10 @@ export class DatabaseStorage {
     const result = this.db.prepare(`
       UPDATE conversation_turns
       SET status = 'interrupted',
-          error = COALESCE(error, 'Server restarted before the turn reached a terminal state'),
+          error = CASE
+            WHEN error IS NULL OR error = '' THEN 'Server restarted before the turn reached a terminal state'
+            ELSE error || ' (server restarted before runtime outcome was reconciled)'
+          END,
           finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
       WHERE status IN ('pending','running')
     `).run();
