@@ -162,23 +162,40 @@ function createDatetimeToolAdapter({ beforeToolCall = null } = {}) {
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
     async startInference(request) {
       requests.push(request);
+      if (request.messages.some(message => message.role === 'tool')) {
+        const toolMessage = [...request.messages].reverse().find(message => message.role === 'tool');
+        const outcome = JSON.parse(toolMessage.content);
+        const responseText = outcome.success
+          ? `The current date and time is ${outcome.data}.`
+          : `I couldn't access the House date/time capability: ${outcome.error || 'execution was denied'}.`;
+        return {
+          events: (async function* () {
+            yield {
+              schema_version: 1, request_id: request.request_id, sequence: 1,
+              type: 'content.delta', occurred_at: new Date().toISOString(),
+              data: { text: responseText },
+            };
+            yield {
+              schema_version: 1, request_id: request.request_id, sequence: 2,
+              type: 'completed', occurred_at: new Date().toISOString(),
+              data: { finish_reason: 'stop' },
+            };
+          })(),
+          async cancel() { return false; },
+          async close() { return true; },
+        };
+      }
       await beforeToolCall?.();
       return {
         events: (async function* () {
           yield {
-            schema_version: 1,
-            request_id: request.request_id,
-            sequence: 1,
-            type: 'tool.call',
-            occurred_at: new Date().toISOString(),
+            schema_version: 1, request_id: request.request_id, sequence: 1,
+            type: 'tool.call', occurred_at: new Date().toISOString(),
             data: { id: 'fake-call-1', name: 'house_datetime', arguments: {} },
           };
           yield {
-            schema_version: 1,
-            request_id: request.request_id,
-            sequence: 2,
-            type: 'completed',
-            occurred_at: new Date().toISOString(),
+            schema_version: 1, request_id: request.request_id, sequence: 2,
+            type: 'completed', occurred_at: new Date().toISOString(),
             data: { finish_reason: 'tool_calls' },
           };
         })(),
@@ -241,6 +258,8 @@ test('native resident tool call executes a read-only House capability through th
   assert.equal(result.data.status, 'completed');
   assert.match(result.data.assistant_message.content, /^The current date and time is \d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(adapter.requests[0].tools.map(tool => tool.function.name), ['house_datetime']);
+  assert.deepEqual(adapter.requests[1].tools, []);
+  assert.equal(adapter.requests[1].messages.at(-1).role, 'tool');
   const activity = storage.listAgencyActivity(resident.id);
   assert.equal(activity.some(item => item.activity_type === 'tool_invocation' && item.status === 'started'), true);
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
