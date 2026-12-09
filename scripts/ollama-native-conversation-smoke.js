@@ -65,7 +65,7 @@ function createSeededStorage(residentId, conversationId) {
     getResident(id) {
       return id === residentId ? {
         id, name: 'Tester',
-        system_prompt: 'You are Tester, a resident of The House. Continue your existing conversation naturally. Use the supplied conversation history as your own history. Do not invent memories.',
+        system_prompt: 'You are Tester, a resident of The House. Continue the conversation naturally. Use the supplied conversation history as your history and do not invent memories. Reply directly in one or two natural sentences. Do not narrate analysis, describe your reasoning process, restate the prompt, or write a plan. Only provide the answer you would say aloud.',
       } : null;
     },
     getConversation(id) { return id === conversationId ? { id, resident_id: residentId, summary: null } : null; },
