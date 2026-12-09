@@ -154,7 +154,7 @@ test('House API persists multi-turn conversations through the native runtime and
 });
 
 
-function createDatetimeToolAdapter({ beforeToolCall = null } = {}) {
+function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = false } = {}) {
   const requests = [];
   return {
     requests,
@@ -163,6 +163,7 @@ function createDatetimeToolAdapter({ beforeToolCall = null } = {}) {
     async startInference(request) {
       requests.push(request);
       if (request.messages.some(message => message.role === 'tool')) {
+        if (failContinuation) throw new Error('simulated continuation failure after capability execution');
         const toolMessage = [...request.messages].reverse().find(message => message.role === 'tool');
         const outcome = JSON.parse(toolMessage.content);
         const responseText = outcome.success
@@ -206,7 +207,7 @@ function createDatetimeToolAdapter({ beforeToolCall = null } = {}) {
   };
 }
 
-async function createNativeToolHarness(t, { beforeToolCall } = {}) {
+async function createNativeToolHarness(t, { beforeToolCall, failContinuation = false } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-native-tool-'));
   const storage = new DatabaseStorage(join(dataDir, 'house.db'));
   await storage.initialize();
@@ -224,6 +225,7 @@ async function createNativeToolHarness(t, { beforeToolCall } = {}) {
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
   const adapter = createDatetimeToolAdapter({
     beforeToolCall: beforeToolCall ? () => beforeToolCall(storage, resident.id) : null,
+    failContinuation,
   });
   const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
@@ -263,6 +265,12 @@ test('native resident tool call executes a read-only House capability through th
   const activity = storage.listAgencyActivity(resident.id);
   assert.equal(activity.some(item => item.activity_type === 'tool_invocation' && item.status === 'started'), true);
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
+  const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
+  assert.equal(journal.length, 1);
+  assert.equal(journal[0].status, 'succeeded');
+  assert.equal(journal[0].capability, 'house_datetime');
+  assert.deepEqual(journal[0].arguments, {});
+  assert.equal(journal[0].result.success, true);
 });
 
 test('native capability execution rechecks House revocation after inference dispatch', async t => {
@@ -284,4 +292,64 @@ test('native capability execution rechecks House revocation after inference disp
   const activity = storage.listAgencyActivity(resident.id);
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), false);
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'failed'), true);
+  const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
+  assert.equal(journal.length, 1);
+  assert.equal(journal[0].status, 'failed');
+  assert.equal(journal[0].result.success, false);
+  assert.match(journal[0].error, /capability has been revoked/);
+});
+
+test('native tool journal preserves executed capability when continuation fails', async t => {
+  const harness = await createNativeToolHarness(t, { failContinuation: true });
+  const { storage, resident, conversation, api } = harness;
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'What time is it?',
+  }, { idempotency_key: 'native-datetime-continuation-failed' });
+
+  assert.equal(result.data.status, 'failed');
+  assert.match(result.data.error, /simulated continuation failure/);
+  const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
+  assert.equal(journal.length, 1);
+  assert.equal(journal[0].status, 'succeeded');
+  assert.equal(journal[0].result.success, true);
+  assert.equal(storage.listAgencyActivity(resident.id)
+    .some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
+});
+
+test('native tool journal reconciles crash boundaries without replaying capability calls', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, conversation, api, adapter } = harness;
+  const pending = storage.createConversationTurn({
+    resident_id: conversation.resident_id,
+    conversation_id: conversation.id,
+    idempotency_key: 'native-journal-crash',
+    user_message: { id: 'native-journal-crash-user', content: 'Recover this turn', metadata: {} },
+  });
+  assert.equal(storage.startConversationTurn(pending.turn.id).started, true);
+  storage.recordConversationTurnToolCall({
+    turn_id: pending.turn.id, call_id: 'call-not-started',
+    capability: 'house_datetime', arguments: {}, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: pending.turn.id, call_id: 'call-may-have-run',
+    capability: 'house_datetime', arguments: {}, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: pending.turn.id, call_id: 'call-may-have-run',
+    capability: 'house_datetime', arguments: {}, status: 'executing',
+  });
+
+  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
+  assert.equal(storage.getConversationTurn(pending.turn.id).status, 'interrupted');
+  const calls = storage.listConversationTurnToolCalls(pending.turn.id);
+  assert.equal(calls.find(call => call.call_id === 'call-not-started').status, 'not_executed');
+  assert.equal(calls.find(call => call.call_id === 'call-may-have-run').status, 'uncertain');
+
+  const replay = await api.addConversationMessage(conversation.id, {
+    role: 'user', content: 'Recover this turn',
+  }, { idempotency_key: 'native-journal-crash' });
+  assert.equal(replay.data.status, 'interrupted');
+  assert.equal(replay.data.duplicate, true);
+  assert.equal(adapter.requests.length, 0);
 });
