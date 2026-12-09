@@ -854,18 +854,44 @@ export class HouseAPI {
     this.agencyCyclesInFlight.add(residentId);
     this.activeAgencyCycleKeys.set(residentId, idempotencyKey);
     try {
-      const conversations = this.storage.listConversations(residentId);
-      const conversation = conversations[0] || this.storage.createConversation({
-        resident_id: residentId,
-        summary: 'Resident agency planning session',
-      });
+      // Autonomy must never run inside an owner-facing chat thread. Keep
+      // one durable, House-owned planning conversation per resident and hide
+      // it from normal chat listings. The Letta adapter maps this House
+      // conversation to its own provider conversation as a second isolation
+      // boundary.
+      const autonomySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+      let conversation = autonomySettings.conversation_id
+        ? this.storage.getConversation?.(autonomySettings.conversation_id)
+        : null;
+      if (!conversation && typeof this.storage.getResidentAutonomySettings !== 'function') {
+        // Compatibility for lightweight adapters predating autonomy storage.
+        conversation = this.storage.listConversations(residentId)[0] || null;
+      }
+      if (!conversation || conversation.resident_id !== residentId || conversation.kind !== 'autonomy') {
+        conversation = this.storage.createConversation({
+          resident_id: residentId,
+          summary: 'Resident autonomy planning (internal)',
+          kind: 'autonomy',
+        });
+        if (typeof this.storage.updateResidentAutonomySettings === 'function') {
+          this.storage.updateResidentAutonomySettings(residentId, {
+            ...autonomySettings,
+            conversation_id: conversation.id,
+          });
+        }
+      }
 
       const result = await this.addConversationMessage(
         conversation.id,
         { role: 'user', content: prompt, metadata },
         {
           idempotency_key: idempotencyKey,
-          runtime_options: { maxToolMutations: 1, agencyCycle: true, timeout },
+          runtime_options: {
+            maxToolMutations: 1,
+            agencyCycle: true,
+            isolatedConversation: true,
+            timeout,
+          },
         },
       );
       const turn = result.data?.turn;
@@ -1617,14 +1643,18 @@ export class HouseAPI {
     // Track the provider dispatch boundary separately from the durable House
     // message. A transcript entry is not proof that the resident runtime saw it.
     let runtimeDispatchState = 'not_reported';
+    const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
+      ? options.runtime_options : {};
     const dispatchRuntimeOptions = {
-      ...((options.runtime_options && typeof options.runtime_options === 'object')
-        ? options.runtime_options : {}),
-      onRuntimeDispatchStarted: () => {
+      ...suppliedRuntimeOptions,
+      houseConversationId: conversation_id,
+      onRuntimeDispatchStarted: event => {
         runtimeDispatchState = 'dispatching';
+        suppliedRuntimeOptions.onRuntimeDispatchStarted?.(event);
       },
-      onRuntimeDispatchAccepted: () => {
+      onRuntimeDispatchAccepted: event => {
         runtimeDispatchState = 'accepted';
+        suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event);
       },
     };
     if (!persisted.created) {
