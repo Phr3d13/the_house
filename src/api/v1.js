@@ -994,7 +994,7 @@ export class HouseAPI {
     if (!result?.cancelled) {
       // The turn may have completed naturally while backend cancellation was
       // being confirmed. Re-read its durable state before declaring failure.
-      const latest = this.storage.getConversationTurn(turn.id);
+      const latest = this.storage.getConversationTurn?.(turn.id);
       if (latest && ['completed', 'failed', 'cancelled', 'interrupted'].includes(latest.status)) {
         return {
           success: true,
