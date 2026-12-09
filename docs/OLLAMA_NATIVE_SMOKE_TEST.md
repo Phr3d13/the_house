@@ -96,3 +96,29 @@ multi-turn smoke test remains the evidence for the specific local
 `qwen3:4b-instruct` configuration: it recalled Tester’s name/preference and
 the earlier blue-sky exchange across two separate inference requests. That
 result is an observed test, not a permanent model guarantee.
+
+### Real Ollama native capability smoke test
+
+After pulling the native capability implementation, an optional isolated test
+can check whether an installed local model actually requests and completes the
+House date/time capability:
+
+```bash
+HOUSE_SMOKE_MODEL=qwen3:4b-instruct npm run smoke:ollama-native-capability
+```
+
+Use an installed model that supports function calling. The script checks
+`/api/tags` and `/api/ps` first and refuses to send inference if any Ollama
+model is already loaded. Retry during a quiet House window if it refuses.
+
+The test uses one disposable in-memory House-shaped resident, the real
+`OllamaInferenceAdapter`, `HouseInferenceBroker`, native runtime, and
+`ToolExecutor`. It requires the model to call `house_datetime` and requires
+House to record successful execution. It does not open the House database,
+start Letta, or touch Jarvis, Dum-E, or any other live resident.
+
+This validates a single real provider function call and House-authorized
+read-only execution. It does not test a second inference/continuation after
+tool execution, multi-step workflows, production runtime selection, or
+migration.
+
