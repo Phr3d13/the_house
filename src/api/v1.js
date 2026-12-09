@@ -30,6 +30,7 @@ export class HouseAPI {
   constructor(storage, options = {}) {
     this.storage = storage;
     this.runtime = options.runtime || null;
+    this.eventBus = options.eventBus || null;
     this.runtimeProvisioning = new Map();
     this.runtimeStopping = new Map();
     this.runtimeStopFailures = new Map();
@@ -1585,6 +1586,9 @@ export class HouseAPI {
         conversation_id,
         input: { role: 'user', content },
         options: runtimeOptions,
+        ...(this.eventBus ? {
+          event_sink: event => this.eventBus.publish(event),
+        } : {}),
       };
       let runtimeReply;
       if (typeof this.runtime.executeTurn === 'function') {
