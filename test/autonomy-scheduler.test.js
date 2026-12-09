@@ -182,7 +182,7 @@ test('agency activity retains the underlying failed conversation-turn error', as
   const storage = {
     getResident: id => ({ id, status: 'active' }),
     getConversationTurnByIdempotencyKey: () => null,
-    listConversations: () => [{ id: 'conversation-failed' }],
+    listConversations: () => [{ id: 'conversation-failed', resident_id: 'resident-failed' }],
     addAgencyActivity: value => activities.push(value),
   };
   const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
