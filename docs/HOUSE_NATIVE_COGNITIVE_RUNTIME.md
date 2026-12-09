@@ -242,9 +242,9 @@ It should be a dependency map and contract-test suite around the current LettaRu
 4. Add tests proving House Core only sees House-owned data types and events.
 5. Keep current behavior unchanged while creating this seam.
 
-**First seam started:** HouseServer now obtains its default runtime through a House-owned lazy adapter factory. The server module no longer imports LettaRuntime or the Letta SDK implementation directly; the SDK implementation is loaded only when the default adapter is actually selected. A source-boundary regression test was added to the test suite, but it has not yet been executed locally. This is a dependency-isolation step, not a native runtime implementation.
+**First seam started:** HouseServer now obtains its default runtime through a House-owned lazy adapter factory. The server module no longer imports LettaRuntime or the Letta SDK implementation directly; the SDK implementation is loaded only when the default adapter is actually selected. A source-boundary regression test was added to the test suite. The owner subsequently reported that the full local test suite passes. This is user-reported validation, not an independently executed test run. This is a dependency-isolation step, not a native runtime implementation.
 
-Next, complete the dependency map and expand the contract tests beyond import boundaries to cover House-owned turn requests, normalized events, timeout/retry provenance, and cancellation outcomes.
+The initial source dependency map is now documented in [Current Runtime Dependency Map](RUNTIME_DEPENDENCY_MAP.md). It identifies a concrete first cleanup: remove the hard-coded Letta adapter label from House conversation metadata and replace Letta-shaped runtime associations with opaque adapter-owned metadata. Expand contract tests beyond import boundaries to cover House-owned turn requests, normalized events, timeout/retry provenance, and cancellation outcomes.
 
 Once this boundary is real, we can implement the Ollama adapter and a minimal direct-inference proof without destabilizing the residents.
 
