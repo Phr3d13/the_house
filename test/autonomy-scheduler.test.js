@@ -246,15 +246,19 @@ test('autonomy scheduler serializes ticks and drains an accepted cycle on stop',
 
 test('agency-cycle cancellation preserves the shutdown reason through runtime and House state', async () => {
   const calls = [];
+  let storedCancellationReason = null;
   const turn = { id: 'turn-shutdown-reason', status: 'running' };
   const storage = {
     getConversationTurnByIdempotencyKey: () => turn,
-    cancelConversationTurn: (turnId, reason) => ({
-      ...turn,
-      id: turnId,
-      status: 'cancelled',
-      error: reason,
-    }),
+    cancelConversationTurn: (turnId, reason) => {
+      storedCancellationReason = reason;
+      return {
+        ...turn,
+        id: turnId,
+        status: 'cancelled',
+        error: reason,
+      };
+    },
   };
   const runtime = {
     async cancelResidentTurn(residentId, turnId, reason) {
@@ -277,6 +281,7 @@ test('agency-cycle cancellation preserves the shutdown reason through runtime an
   }]);
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'cancelled');
+  assert.equal(storedCancellationReason, 'House server shutdown');
 });
 
 test('autonomy scheduler cancels an active cycle before draining on shutdown', async () => {
