@@ -279,3 +279,8 @@ This is deliberately not yet a client transport or durable event log. Server-sen
 The owner-authenticated `GET /api/v1/events` endpoint now exposes normalized runtime events as Server-Sent Events. It uses the House event bus, sends event IDs and event types, and emits periodic keep-alive comments. Each connection has a bounded queue; if a client cannot keep up, House closes that stream rather than blocking resident execution or silently dropping an unbounded backlog. Clients must reconnect and refresh canonical conversation state after disconnect. Streams are closed during orderly server shutdown.
 
 This first transport is owner-only because the current public HTTP principal model is owner-only. It does not yet provide per-resident authorization, durable event replay, `Last-Event-ID` recovery, or browser-client integration. Do not treat connection or event delivery as durable message delivery/read receipts.
+
+
+### Browser event-stream integration
+
+The House browser client now opens the owner-authenticated SSE stream and uses normalized events to update activity: `turn.started` displays the generic thinking state; `assistant.content.delta` changes it to forming a response only after actual assistant content; terminal events trigger prompt canonical conversation-state reconciliation. The client retains a 15-second read-only state refresh as a recovery fallback rather than polling every 1.5 seconds. Response activity is retained across fallback refreshes until a terminal event arrives. The browser does not render raw provider events or treat event delivery as canonical message persistence.
