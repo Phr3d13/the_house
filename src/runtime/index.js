@@ -37,6 +37,17 @@ async function closeSessionSafely(session) {
   }
 }
 
+async function* iterateWithTimeout(iterable, timeoutPromise) {
+  const iterator = iterable[Symbol.asyncIterator]();
+  while (true) {
+    const next = timeoutPromise
+      ? await Promise.race([iterator.next(), timeoutPromise])
+      : await iterator.next();
+    if (next.done) return;
+    yield next.value;
+  }
+}
+
 async function abortSessionWithin(session, timeoutMs = 5000) {
   if (typeof session?.sendCommand !== 'function' &&
       typeof session?.abort !== 'function') return false;
@@ -342,6 +353,9 @@ export class LettaRuntime {
     let sendStarted = false;
     let sendCompletedAt = null;
     let timeoutAbortPromise = null;
+    let timeoutTransportAbortPromise = null;
+    let timeoutPromise = null;
+    let rejectTimeout = null;
     let firstAssistantAt = null;
     let terminalResult = null;
     const runtimeRunIds = new Set();
@@ -453,25 +467,26 @@ export class LettaRuntime {
         ? Math.min(Math.max(Math.floor(options.timeout), 1000), 300000)
         : 0;
       if (timeoutMs > 0) {
+        // Race both send() and stream iteration against the House deadline.
+        // An SDK transport that ignores abort must not hold the resident queue
+        // indefinitely after the bounded turn has expired.
+        timeoutPromise = new Promise((_, reject) => { rejectTimeout = reject; });
+        timeoutPromise.catch(() => {});
         timeoutHandle = setTimeout(() => {
           timedOut = true;
+          rejectTimeout(new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`));
           timeoutAbortPromise = abortSessionWithin(session, 5000);
-          void timeoutAbortPromise.then(async aborted => {
+          timeoutTransportAbortPromise = timeoutAbortPromise.then(async aborted => {
             if (!aborted) {
               console.warn(
                 `[House runtime] Timed-out turn ${turnId} did not receive backend cancellation confirmation`
               );
-              // The verified App Server command is the only cancellation
-              // acknowledgement House trusts. If it is unavailable or
-              // declines, still interrupt the local SDK operation so a
-              // timed-out send/stream cannot pin the resident queue forever.
-              // This is transport cleanup only; it does NOT change the
-              // durable turn to cancelled or imply that backend work stopped.
+              // This is only a best-effort local SDK transport interruption.
+              // It is NOT evidence that the backend run stopped.
               try {
                 await session?.abort?.();
               } catch {
-                // The durable turn remains uncertain; shutdown/recovery guards
-                // must continue to treat it as unresolved.
+                // The durable House turn remains uncertain.
               }
             }
           });
@@ -481,7 +496,8 @@ export class LettaRuntime {
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
       sendStarted = true;
-      await session.send(message, options.requestId ? { otid: options.requestId } : undefined);
+      const sendOperation = session.send(message, options.requestId ? { otid: options.requestId } : undefined);
+      await (timeoutPromise ? Promise.race([sendOperation, timeoutPromise]) : sendOperation);
       sendCompletedAt = Date.now();
       console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - turnStartedAt}ms; awaiting streamed response`);
 
@@ -502,7 +518,7 @@ export class LettaRuntime {
       // reports WAITING_ON_INPUT (or the recovery stream ends).
       while (!recoveryComplete && terminalResult === null) {
         let approvalConflictSeenThisRound = false;
-        for await (const event of session.stream()) {
+        for await (const event of iterateWithTimeout(session.stream(), timeoutPromise)) {
           const eventRunId = typeof event?.runId === 'string'
             ? event.runId
             : event?.type === 'stream_event' && typeof event.event?.run_id === 'string'
