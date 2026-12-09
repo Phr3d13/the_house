@@ -1,0 +1,186 @@
+import { INFERENCE_ADAPTER_CONTRACT_VERSION } from './contract.js';
+
+const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
+
+function normalizeBaseUrl(value) {
+  const url = new URL(value ?? DEFAULT_BASE_URL);
+  const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+  if (url.protocol !== 'http:' || !localHosts.has(url.hostname)) {
+    throw new TypeError('Ollama adapter only permits a local HTTP endpoint (127.0.0.1, localhost, or ::1)');
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
+function event(requestId, sequence, type, data) {
+  return {
+    schema_version: 1,
+    request_id: requestId,
+    sequence,
+    type,
+    occurred_at: new Date().toISOString(),
+    data,
+  };
+}
+
+function mapOptions(options = {}) {
+  const mapped = {};
+  if (options.temperature !== undefined) mapped.temperature = options.temperature;
+  if (options.top_p !== undefined) mapped.top_p = options.top_p;
+  if (options.max_output_tokens !== undefined) mapped.num_predict = options.max_output_tokens;
+  if (options.stop !== undefined) mapped.stop = options.stop;
+  return mapped;
+}
+
+async function* readNdjson(response, signal) {
+  if (!response.body) throw new Error('Ollama response did not include a streaming body');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      if (signal.aborted) throw signal.reason ?? new Error('Ollama inference cancelled');
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) yield JSON.parse(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) yield JSON.parse(buffer.trim());
+  } finally {
+    try { await reader.cancel(); } catch { /* stream may already be closed */ }
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Direct local Ollama /api/chat adapter.
+ *
+ * The adapter only performs one text-generation request. It does not create
+ * resident sessions, execute tools, or claim backend-confirmed cancellation:
+ * aborting the HTTP stream interrupts the client transport, but Ollama's
+ * public response does not provide a cancellation acknowledgement.
+ */
+export class OllamaInferenceAdapter {
+  constructor({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.fetch } = {}) {
+    if (typeof fetchImpl !== 'function') throw new TypeError('Ollama adapter requires fetch');
+    this.providerId = 'ollama';
+    this.contractVersion = INFERENCE_ADAPTER_CONTRACT_VERSION;
+    this.baseUrl = normalizeBaseUrl(baseUrl);
+    this.fetch = fetchImpl;
+  }
+
+  async startInference(request) {
+    if (request.model.provider_id !== this.providerId) {
+      throw new TypeError('Ollama adapter received a request for another provider');
+    }
+    if (request.messages.some(message => message.role === 'tool')) {
+      throw new TypeError('Initial Ollama text adapter does not support tool-role messages');
+    }
+
+    const controller = new AbortController();
+    const abortFromRequest = () => controller.abort(
+      request.signal.reason ?? new Error('Inference cancelled by House'),
+    );
+    if (request.signal?.aborted) abortFromRequest();
+    else request.signal?.addEventListener('abort', abortFromRequest, { once: true });
+
+    let closed = false;
+    let terminal = false;
+    const events = (async function* (adapter) {
+      let sequence = 1;
+      const emit = (type, data) => event(request.request_id, sequence++, type, data);
+      try {
+        const response = await adapter.fetch(`${adapter.baseUrl}/api/chat`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: request.model.model_id,
+            messages: request.messages,
+            stream: true,
+            options: mapOptions(request.options),
+          }),
+        });
+
+        if (!response.ok) {
+          let detail = `Ollama returned HTTP ${response.status}`;
+          try {
+            const body = await response.json();
+            if (typeof body.error === 'string') detail = body.error;
+          } catch { /* keep status-derived detail */ }
+          terminal = true;
+          yield emit('failed', {
+            code: `ollama_http_${response.status}`,
+            message: detail,
+            retryable: response.status === 429 || response.status >= 500,
+          });
+          return;
+        }
+
+        for await (const chunk of readNdjson(response, controller.signal)) {
+          if (typeof chunk.error === 'string') {
+            terminal = true;
+            yield emit('failed', { code: 'ollama_stream_error', message: chunk.error, retryable: false });
+            return;
+          }
+          const text = chunk.message?.content;
+          if (typeof text === 'string' && text.length) yield emit('content.delta', { text });
+          if (chunk.done === true) {
+            const usage = {};
+            if (Number.isSafeInteger(chunk.prompt_eval_count) && chunk.prompt_eval_count >= 0) usage.input_tokens = chunk.prompt_eval_count;
+            if (Number.isSafeInteger(chunk.eval_count) && chunk.eval_count >= 0) usage.output_tokens = chunk.eval_count;
+            if (usage.input_tokens !== undefined && usage.output_tokens !== undefined) {
+              usage.total_tokens = usage.input_tokens + usage.output_tokens;
+            }
+            if (Object.keys(usage).length) yield emit('usage', usage);
+            terminal = true;
+            yield emit('completed', { finish_reason: typeof chunk.done_reason === 'string' ? chunk.done_reason : 'stop' });
+            return;
+          }
+        }
+
+        if (!terminal) {
+          terminal = true;
+          yield emit('failed', {
+            code: 'ollama_stream_ended',
+            message: 'Ollama stream ended without a terminal completion event',
+            retryable: true,
+          });
+        }
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        terminal = true;
+        yield emit('failed', {
+          code: 'ollama_transport_error',
+          message: error instanceof Error ? error.message : String(error),
+          retryable: true,
+        });
+      } finally {
+        request.signal?.removeEventListener('abort', abortFromRequest);
+      }
+    })(this);
+
+    return {
+      events,
+      async cancel() {
+        if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
+        // There is no backend acknowledgement in this API; do not claim success.
+        return false;
+      },
+      async close() {
+        if (closed) return false;
+        closed = true;
+        if (!terminal && !controller.signal.aborted) controller.abort(new Error('Ollama stream closed'));
+        request.signal?.removeEventListener('abort', abortFromRequest);
+        return true;
+      },
+    };
+  }
+}
+
+export { mapOptions as mapOllamaInferenceOptions };
