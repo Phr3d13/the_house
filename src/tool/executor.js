@@ -5,7 +5,7 @@
 
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
-import { isResidentCapability } from '../security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -510,6 +510,9 @@ export class ToolExecutor {
     let mutationCount = 0;
     const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool']);
     const definitions = [
+      ['house_list_capabilities', 'List the House capabilities registered and exposed to your session, including which ones the owner has enabled. This reports authorization state, not proof that a tool has successfully run.', {
+        type: 'object', properties: {},
+      }],
       ['house_list_goals', 'List this resident\'s House goals.', {
         type: 'object', properties: { status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] } },
       }],
