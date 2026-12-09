@@ -53,12 +53,18 @@ test('House turn coordinator cancels a queued resident turn without dispatch', a
   const second = coordinator.runTurn({ turnId: 'resident-a-2', residentId: 'resident-a' }, () => {
     secondDispatched = true;
   });
+  let thirdDispatched = false;
+  const third = coordinator.runTurn({ turnId: 'resident-a-3', residentId: 'resident-a' }, () => {
+    thirdDispatched = true;
+  });
   assert.equal(coordinator.cancelQueuedTurn('resident-a-2'), true);
   await assert.rejects(second, error => error.houseRuntimeCancelled === true);
   assert.equal(secondDispatched, false);
+  assert.equal(thirdDispatched, false, 'a later turn must not overtake the still-running predecessor');
   gate.resolve();
-  await first;
+  await Promise.all([first, third]);
   await coordinator.waitForResidentIdle('resident-a');
+  assert.equal(thirdDispatched, true);
   assert.deepEqual(coordinator.getResidentStats('resident-a'), { active: 0, queued: 0, turn_ids: [] });
 });
 
