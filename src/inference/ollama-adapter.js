@@ -82,10 +82,6 @@ export class OllamaInferenceAdapter {
     if (request.model.provider_id !== this.providerId) {
       throw new TypeError('Ollama adapter received a request for another provider');
     }
-    if (request.messages.some(message => message.role === 'tool')) {
-      throw new TypeError('Initial Ollama text adapter does not support tool-role messages');
-    }
-
     const controller = new AbortController();
     const abortFromRequest = () => controller.abort(
       request.signal.reason ?? new Error('Inference cancelled by House'),
@@ -97,9 +93,26 @@ export class OllamaInferenceAdapter {
     let terminal = false;
     // Start the HTTP request at startInference(), which is the broker's
     // explicit dispatch boundary. The async event stream consumes this promise.
+    const messages = request.messages.map(message => {
+      if (message.role === 'assistant' && message.tool_calls) {
+        return {
+          role: 'assistant',
+          content: message.content,
+          tool_calls: message.tool_calls.map(call => ({
+            id: call.id,
+            type: 'function',
+            function: { name: call.name, arguments: call.arguments },
+          })),
+        };
+      }
+      if (message.role === 'tool') {
+        return { role: 'tool', content: message.content, tool_name: message.name };
+      }
+      return { role: message.role, content: message.content };
+    });
     const body = {
       model: request.model.model_id,
-      messages: request.messages,
+      messages,
       stream: true,
       options: mapOptions(request.options),
     };
