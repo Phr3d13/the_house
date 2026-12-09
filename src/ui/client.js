@@ -197,7 +197,7 @@ async function selectResident(residentId) {
  */
 async function loadConversations(residentId, revision = residentSelectionRevision) {
     try {
-        const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
+        const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`, { cache: "no-store" });
         if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
         const result = await response.json();
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
@@ -230,7 +230,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     }
 
     try {
-        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/state?limit=100`);
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/state?limit=100`, { cache: "no-store" });
         if (!response.ok) throw new Error(`Failed to fetch conversation state: ${response.status}`);
         const result = await response.json();
         if (revision !== residentSelectionRevision) return;
@@ -279,7 +279,7 @@ async function syncConversationState() {
             activeConversationId = latestConversation.id;
             chatContainer.innerHTML = "";
         }
-        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100`);
+        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100`, { cache: "no-store" });
         if (!stateResponse.ok) throw new Error(`Conversation state refresh failed: ${stateResponse.status}`);
         const stateResult = await stateResponse.json();
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
