@@ -25,6 +25,9 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  * - createResident(resident): provision runtime state; return agentId and conversationId.
  * - resumeResident(residentId, agentId, conversationId?): restore the exact persisted runtime conversation when House supplies one; older records may omit it.
  * - generateResponse(residentId, text, 'user', options): execute one turn and return assistant text.
+ *   If execution may still be active and backend cancellation cannot be confirmed,
+ *   reject with an Error carrying houseRuntimeOutcomeUncertain = true. House must
+ *   preserve the durable turn as running rather than falsely marking it failed.
  * - deleteResident(residentId): remove only this resident's runtime state.
  * - stop(): stop only resources owned by this adapter instance.
  *
