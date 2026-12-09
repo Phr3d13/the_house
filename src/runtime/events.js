@@ -1,0 +1,57 @@
+/**
+ * House-owned runtime event envelope.
+ *
+ * Adapters may report progress through this boundary, but may not expose
+ * provider protocol objects or private reasoning/tool payloads.
+ */
+
+export const HOUSE_RUNTIME_EVENT_SCHEMA_VERSION = 1;
+
+const ALLOWED_EVENT_TYPES = new Set([
+  'turn.started',
+  'assistant.content.delta',
+  'turn.completed',
+  'turn.failed',
+  'turn.cancelled',
+]);
+
+export function createRuntimeEventEmitter({
+  turnId,
+  residentId,
+  adapterId,
+  sink,
+  now = () => new Date(),
+} = {}) {
+  if (typeof turnId !== 'string' || !turnId.trim()) {
+    throw new TypeError('Runtime events require a House turn ID');
+  }
+  if (typeof residentId !== 'string' || !residentId.trim()) {
+    throw new TypeError('Runtime events require a House resident ID');
+  }
+  if (typeof adapterId !== 'string' || !adapterId.trim()) {
+    throw new TypeError('Runtime events require an adapter ID');
+  }
+  if (sink !== undefined && typeof sink !== 'function') {
+    throw new TypeError('Runtime event sink must be a function');
+  }
+
+  let sequence = 0;
+  return async (type, data = {}) => {
+    if (!ALLOWED_EVENT_TYPES.has(type)) {
+      throw new TypeError(`Unsupported House runtime event type: ${type}`);
+    }
+    const event = Object.freeze({
+      schema_version: HOUSE_RUNTIME_EVENT_SCHEMA_VERSION,
+      event_id: `${turnId}:${++sequence}`,
+      turn_id: turnId,
+      resident_id: residentId,
+      sequence,
+      type,
+      occurred_at: now().toISOString(),
+      source: { kind: 'runtime_adapter', adapter_id: adapterId },
+      data: Object.freeze({ ...data }),
+    });
+    if (sink) await sink(event);
+    return event;
+  };
+}
