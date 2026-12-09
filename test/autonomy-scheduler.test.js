@@ -351,6 +351,10 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
     resident_id: 'resident-legacy',
     summary: 'Existing owner chat',
   });
+  const separateOwnerConversation = storage.createConversation({
+    resident_id: 'resident-legacy',
+    summary: 'Another owner chat',
+  });
   storage.createConversationMessage({
     id: 'owner-before-cycle',
     conversation_id: conversation.id,
@@ -426,5 +430,16 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   assert.equal(capturedTurns[1].options.isolatedConversation, true);
   assert.equal(capturedTurns[1].options.conversationContext, undefined,
     'the historical context bootstrap must not be repeated after accepted dispatch');
+
+  const third = await api.addConversationMessage(separateOwnerConversation.id, {
+    role: 'user',
+    content: 'This is a separate House chat.',
+  });
+  assert.equal(third.success, true);
+  assert.equal(capturedTurns.length, 3);
+  assert.equal(capturedTurns[2].options.isolatedConversation, true,
+    'other owner chats must also avoid the contaminated legacy Letta thread');
+  assert.ok(capturedTurns[2].options.conversationContext,
+    'each House chat receives its own bounded context bootstrap');
 });
 
