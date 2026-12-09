@@ -118,3 +118,9 @@ test('uncertain running turns are labelled unresolved instead of offering an uns
   assert.match(source, /stopBtn\.textContent = unresolvedTurn[\s\S]*?"Unresolved"/);
   assert.match(source, /runtime cancellation was not confirmed\. Do not resend the message/);
 });
+
+test('remote clients receive failure and cancellation status without false terminal claims', () => {
+  assert.match(source, /if \(!sendingResidentIds\.has\(payload\.resident_id\)\)/);
+  assert.match(source, /The resident runtime reported an issue: \\?\$\{detail\}\\?\. House is checking the turn outcome\./);
+  assert.match(source, /The resident's response was stopped in another House window\./);
+});
