@@ -1074,6 +1074,7 @@ function reconcileResidentRuntimeStatus(residentId, activeTurn) {
  */
 let houseEventSource = null;
 const liveResidentActivity = new Map();
+let eventStreamHasOpened = false;
 let eventAuthProbeInFlight = false;
 let lastEventAuthProbeAt = 0;
 let terminalSyncTimer = null;
@@ -1151,6 +1152,15 @@ function connectHouseEventStream() {
 
     source.onopen = () => {
         // EventSource does not replay the bounded in-memory event history.
+        // After a reconnect, a partial transient bubble cannot be safely
+        // continued because one or more deltas may have been missed.
+        if (eventStreamHasOpened) {
+            for (const [turnId, stream] of liveTurnStreams) {
+                liveResidentActivity.set(stream.residentId, "thinking");
+                removeLiveStream(turnId);
+            }
+        }
+        eventStreamHasOpened = true;
         // Reconcile canonical state after initial connect and every reconnect.
         void syncConversationState();
         if (selectedResidentId) void syncRuntimeRecovery(selectedResidentId);
