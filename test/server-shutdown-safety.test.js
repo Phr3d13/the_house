@@ -248,3 +248,30 @@ test('server closes House turn admission and cancels active provider turns befor
   assert.equal(server.isInitialized, false);
   assert.equal(server.shutdownIncomplete, false);
 });
+
+test('Ctrl+C during startup waits for initialization and never opens the HTTP listener', async () => {
+  let finishInitialization;
+  const initializationGate = new Promise(resolve => { finishInitialization = resolve; });
+  let finishStop;
+  const stopFinished = new Promise(resolve => { finishStop = resolve; });
+  const server = new HouseServer({ dataDir: '/tmp/house-startup-sigint-test' });
+  server.initialize = async () => initializationGate;
+  server.stop = async () => { finishStop(); };
+
+  const startup = server.start();
+  assert.ok(server.signalHandlers, 'signal handlers are installed before initialization');
+  server.signalHandlers.SIGINT();
+  assert.equal(server.shutdownRequested, true);
+
+  finishInitialization();
+  await startup;
+  await stopFinished;
+
+  assert.equal(server.server, null, 'shutdown requested during initialization must not open a listener');
+  assert.equal(server.isRunning, false);
+  if (server.signalHandlers) {
+    process.off('SIGTERM', server.signalHandlers.SIGTERM);
+    process.off('SIGINT', server.signalHandlers.SIGINT);
+    server.signalHandlers = null;
+  }
+});
