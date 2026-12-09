@@ -527,6 +527,9 @@ async function loadConversations(residentId, revision = residentSelectionRevisio
  */
 async function loadConversationHistory(conversationId, revision = residentSelectionRevision) {
     if (revision !== residentSelectionRevision) return;
+    // Capture the resident associated with this selection. The history request
+    // is asynchronous, so do not rely on an undeclared/global residentId.
+    const residentId = selectedResidentId;
     activeConversationId = conversationId;
     chatContainer.innerHTML = "";
 
