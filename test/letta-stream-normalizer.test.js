@@ -56,3 +56,56 @@ test('Letta stream envelope collects loop and terminal run identifiers', () => {
   });
   assert.deepEqual(terminal.runIds, ['finished-run']);
 });
+
+test('Letta stream normalizer classifies approval conflicts as recoverable control outcomes', () => {
+  const result = normalizeLettaStreamEvent({
+    type: 'result',
+    success: false,
+    errorCode: 'approval_conflict',
+    privatePayload: 'must stay inside adapter',
+  });
+  assert.deepEqual(result.terminalOutcome, { kind: 'approval_recovery' });
+  assert.equal(Object.isFrozen(result.terminalOutcome), true);
+  assert.equal('privatePayload' in result, false);
+});
+
+test('Letta stream normalizer exposes only normalized terminal failure details', () => {
+  const result = normalizeLettaStreamEvent({
+    type: 'result',
+    success: false,
+    errorCode: 'llm_api_error',
+    errorDetail: 'The model request failed',
+    error: 'provider error',
+    stopReason: 'error',
+    result: { private: 'object payload' },
+  });
+  assert.deepEqual(result.terminalOutcome, {
+    kind: 'failed',
+    errorCode: 'llm_api_error',
+    errorDetail: 'The model request failed',
+    error: 'provider error',
+    stopReason: 'error',
+    result: null,
+  });
+  assert.equal('result' in result, false);
+});
+
+test('Letta stream normalizer classifies successful terminal text without provider envelope leakage', () => {
+  const result = normalizeLettaStreamEvent({
+    type: 'result',
+    success: true,
+    result: 'Completed response',
+    runIds: ['finished-run'],
+    internalMetadata: { private: true },
+  });
+  assert.deepEqual(result.terminalOutcome, {
+    kind: 'completed',
+    errorCode: null,
+    errorDetail: null,
+    error: null,
+    stopReason: null,
+    result: 'Completed response',
+  });
+  assert.deepEqual(result.runIds, ['finished-run']);
+  assert.equal('internalMetadata' in result, false);
+});
