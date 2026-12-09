@@ -634,36 +634,35 @@ export class LettaRuntime {
       // belong to this House request.
       const deviceStatus = await readExecutionStatus(session, { timeoutMs: 10000 });
       if (deviceStatus.busy === true) {
-          const activeRunIds = deviceStatus.operationIds;
-          // Keep this SDK session alive as a House-owned recovery handle.
-          // The run predates this turn, so it is not safe to classify it as
-          // this turn or to abort it automatically.
-          preserveRecoverySession = true;
-          const priorRecovery = this.runtimeRecoverySessions.get(residentId);
-          if (priorRecovery?.session && priorRecovery.session !== session) {
-            const priorClosed = await closeExecutionHandle(priorRecovery.session);
-            if (!priorClosed) {
-              await closeExecutionHandle(session);
-              preserveRecoverySession = false;
-              throw new Error('Existing runtime recovery session could not be safely replaced; the previous recovery handle was retained');
-            }
+        const activeRunIds = deviceStatus.operationIds;
+        // Keep this SDK session alive as a House-owned recovery handle.
+        // The run predates this turn, so it is not safe to classify it as
+        // this turn or to abort it automatically.
+        preserveRecoverySession = true;
+        const priorRecovery = this.runtimeRecoverySessions.get(residentId);
+        if (priorRecovery?.session && priorRecovery.session !== session) {
+          const priorClosed = await closeExecutionHandle(priorRecovery.session);
+          if (!priorClosed) {
+            await closeExecutionHandle(session);
+            preserveRecoverySession = false;
+            throw new Error('Existing runtime recovery session could not be safely replaced; the previous recovery handle was retained');
           }
-          this.runtimeRecoverySessions.set(residentId, {
-            session,
-            conversationId,
-            activeRunIds,
-            observedAt: new Date().toISOString(),
-            status: 'busy',
-          });
-          const runDetail = activeRunIds.length
-            ? ` (active run: ${activeRunIds.join(', ')})`
-            : '';
-          const busyError = new Error(
-            `Resident runtime is already processing work${runDetail}; House did not dispatch turn ${turnId}. An owner recovery action is available.`
-          );
-          busyError.houseRuntimeBusyRecovery = true;
-          throw busyError;
         }
+        this.runtimeRecoverySessions.set(residentId, {
+          session,
+          conversationId,
+          activeRunIds,
+          observedAt: new Date().toISOString(),
+          status: 'busy',
+        });
+        const runDetail = activeRunIds.length
+          ? ` (active run: ${activeRunIds.join(', ')})`
+          : '';
+        const busyError = new Error(
+          `Resident runtime is already processing work${runDetail}; House did not dispatch turn ${turnId}. An owner recovery action is available.`
+        );
+        busyError.houseRuntimeBusyRecovery = true;
+        throw busyError;
       }
 
       // A caller may impose a bounded turn duration (agency cycles do). Abort
