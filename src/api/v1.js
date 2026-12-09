@@ -1504,8 +1504,12 @@ export class HouseAPI {
       // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
       if (runtimeError?.houseRuntimeOutcomeUncertain === true) {
+        const observedRuns = Array.isArray(runtimeError.runtimeRunIds) && runtimeError.runtimeRunIds.length
+          ? ` Observed runtime run IDs: ${runtimeError.runtimeRunIds.join(', ')}.`
+          : '';
+        const uncertaintyReason = `${runtimeError.message || 'Runtime outcome uncertain; cancellation was not confirmed'}${observedRuns}`;
         const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
-          ? this.storage.markConversationTurnUncertain(turn.id, runtimeError.message || 'Runtime outcome uncertain; cancellation was not confirmed')
+          ? this.storage.markConversationTurnUncertain(turn.id, uncertaintyReason)
           : this.storage.getConversationTurn(turn.id);
         return ApiResponseSchema.parse({
           success: true,
@@ -1640,6 +1644,8 @@ export class HouseAPI {
       status: turn.status,
       user_message_id: turn.user_message_id,
       conversation_id: turn.conversation_id,
+      error: turn.error || null,
+      outcome_uncertain: Boolean(turn.error),
     }));
 
     return ApiResponseSchema.parse({
