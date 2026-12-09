@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LettaRuntime } from '../src/runtime/index.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+
+test('runtime denies Letta Code and arbitrary tools not supplied by the House adapter', async () => {
+  const residentId = 'resident-tool-boundary';
+  const storage = {
+    getResident: id => id === residentId ? { id, status: 'active' } : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === residentId && capability === 'house_datetime',
+    addAgencyActivity: () => {},
+  };
+  const toolExecutor = new ToolExecutor({ storage });
+  let sessionOptions;
+  const session = {
+    async getDeviceStatus() {
+      return { isProcessing: false, raw: { active_run_ids: [] } };
+    },
+    async send() {},
+    async close() {},
+    async *stream() {
+      yield { type: 'assistant', content: 'Tool boundary test complete.' };
+      yield { type: 'result', success: true };
+    },
+  };
+
+  const runtime = new LettaRuntime({ storage, toolExecutor });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession(conversationId, options) {
+      assert.equal(conversationId, 'conversation-tool-boundary');
+      sessionOptions = options;
+      return session;
+    },
+  };
+  runtime.activeSessions.set(residentId, {
+    agentId: 'agent-tool-boundary',
+    conversationId: 'conversation-tool-boundary',
+  });
+
+  const result = await runtime.generateResponse(
+    residentId,
+    'Check the runtime tool boundary.',
+    'user',
+    { requestId: 'house-turn-tool-boundary' },
+  );
+  assert.equal(result.content, 'Tool boundary test complete.');
+  assert.ok(sessionOptions);
+  assert.equal(typeof sessionOptions.canUseTool, 'function');
+
+  const houseAllowed = await sessionOptions.canUseTool('house_datetime');
+  assert.deepEqual(houseAllowed, { behavior: 'allow' });
+
+  for (const name of [
+    'Bash', 'Read', 'Write', 'Edit', 'Agent', 'TaskCreate',
+    'TaskGet', 'TaskList', 'TaskUpdate', 'Memory', 'Skill',
+    'Monitor', 'Wake', 'Workflow', 'CodeMode', 'Handoff',
+    'WatchPR', 'SetWorkingDirectory', 'EnterWorktree',
+    'ExitWorktree', 'arbitrary_unregistered_tool',
+  ]) {
+    const decision = await sessionOptions.canUseTool(name);
+    assert.equal(decision.behavior, 'deny', name);
+    assert.match(decision.message, /not registered.*House resident capability/i, name);
+  }
+});
+
+test('runtime denies a House tool when its owner-controlled capability is disabled', async () => {
+  const residentId = 'resident-tool-revoked';
+  const storage = {
+    getResident: id => id === residentId ? { id, status: 'active' } : null,
+    isResidentCapabilityEnabled: () => false,
+    addAgencyActivity: () => {},
+  };
+  const toolExecutor = new ToolExecutor({ storage });
+  let sessionOptions;
+  const session = {
+    async getDeviceStatus() {
+      return { isProcessing: false, raw: { active_run_ids: [] } };
+    },
+    async send() {},
+    async close() {},
+    async *stream() {
+      yield { type: 'assistant', content: 'Permission test complete.' };
+      yield { type: 'result', success: true };
+    },
+  };
+  const runtime = new LettaRuntime({ storage, toolExecutor });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession(_conversationId, options) {
+      sessionOptions = options;
+      return session;
+    },
+  };
+  runtime.activeSessions.set(residentId, {
+    agentId: 'agent-tool-revoked',
+    conversationId: 'conversation-tool-revoked',
+  });
+
+  await runtime.generateResponse(residentId, 'Check revoked capability.', 'user', {
+    requestId: 'house-turn-tool-revoked',
+  });
+  const decision = await sessionOptions.canUseTool('house_datetime');
+  assert.equal(decision.behavior, 'deny');
+  assert.match(decision.message, /owner has not enabled resident capability/);
+});
