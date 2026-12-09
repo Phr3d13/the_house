@@ -338,7 +338,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -360,7 +360,9 @@ export class ToolExecutor {
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       let data;
-      if (capability === 'house_list_capabilities') {
+      if (capability === 'house_datetime') {
+        data = new Date().toISOString();
+      } else if (capability === 'house_list_capabilities') {
         // This is a live House-owned snapshot, not a claim that every
         // authorized capability has been successfully exercised.
         data = RESIDENT_CAPABILITIES.map((registeredCapability) => ({
