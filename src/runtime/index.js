@@ -521,7 +521,7 @@ export class LettaRuntime {
       // A caller may impose a bounded turn duration (agency cycles do). Abort
       // the SDK session on expiry so the per-resident queue is not held forever.
       timeoutMs = Number.isFinite(options.timeout)
-        ? Math.min(Math.max(Math.floor(options.timeout), 1000), 300000)
+        ? Math.min(Math.max(Math.floor(options.timeout), 1000), 600000)
         : 0;
       if (timeoutMs > 0) {
         // Race both send() and stream iteration against the House deadline.
