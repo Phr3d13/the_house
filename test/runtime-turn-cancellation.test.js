@@ -425,3 +425,23 @@ test('a pre-existing run that finishes naturally is released and the next House 
   assert.equal(runtime.runtimeRecoverySessions.has('resident-natural-finish'), false);
   assert.equal(closeCalls, 2);
 });
+
+test('recovery ownership is retained when synchronous session cleanup fails', async () => {
+  const session = {
+    async getDeviceStatus() { return { isProcessing: false, raw: { active_run_ids: [] } }; },
+    close() { throw new Error('session close failed'); },
+  };
+  const runtime = new LettaRuntime();
+  runtime.runtimeRecoverySessions.set('resident-close-failure', {
+    session,
+    conversationId: 'conversation-close-failure',
+    activeRunIds: ['finished-run'],
+    observedAt: new Date().toISOString(),
+    status: 'busy',
+  });
+
+  const result = await runtime.getResidentRuntimeRecovery('resident-close-failure');
+  assert.equal(result.available, true);
+  assert.equal(result.status, 'unknown');
+  assert.equal(runtime.runtimeRecoverySessions.get('resident-close-failure').session, session);
+});
