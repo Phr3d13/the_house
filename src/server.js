@@ -84,6 +84,7 @@ export class HouseServer {
       eventBus: this.eventBus,
     }); // Runtime will be set in initialize()
     this.server = null;
+    this.listenerClosePromise = null;
     this.isInitialized = false;
     this.isRunning = false;
     this.activeRequests = 0;
@@ -672,7 +673,7 @@ export class HouseServer {
     // shutdown itself must cancel. SSE streams were closed above; idle keep-
     // alive sockets can be closed without interrupting active requests.
     const closingServer = this.server;
-    let listenerClosePromise = null;
+    let listenerClosePromise = this.listenerClosePromise || null;
     if (closingServer?.listening) {
       listenerClosePromise = new Promise((resolve, reject) => {
         try {
@@ -681,6 +682,7 @@ export class HouseServer {
           reject(error);
         }
       });
+      this.listenerClosePromise = listenerClosePromise;
       // Attach a rejection observer immediately; the original promise remains
       // available for the awaited result after accepted handlers have drained.
       void listenerClosePromise.catch(() => {});
@@ -692,6 +694,7 @@ export class HouseServer {
         // The callback may still be pending; observe a later rejection without
         // blocking shutdown forever on a listener that failed to stop.
         void listenerClosePromise.catch(() => {});
+        this.listenerClosePromise = null;
         const closeError = new Error('HTTP listener remained active after close()');
         failures.push(new Error('HTTP listener shutdown: ' + closeError.message, { cause: closeError }));
         this.shuttingDown = false;
@@ -832,6 +835,7 @@ export class HouseServer {
       }
     }
     this.server = null;
+    this.listenerClosePromise = null;
 
     // Only after accepted requests and scheduled work have drained may the runtime be stopped.
     let runtimeStopped = !this.runtime;
