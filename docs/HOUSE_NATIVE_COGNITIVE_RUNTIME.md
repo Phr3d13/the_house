@@ -265,3 +265,10 @@ Once this boundary is real, we can implement the Ollama adapter and a minimal di
 The House is moving from "Letta is the runtime and Ollama is the model server behind it" toward "House owns resident execution and inference orchestration; Letta and Ollama are optional backends."
 
 This direction supersedes earlier planning documents that describe Letta as the intended long-term runtime foundation. Existing Letta integration remains supported during the migration. No immediate runtime replacement or live resident migration is implied by this decision.
+
+
+### House event distribution boundary
+
+`src/events/house-event-bus.js` provides a server-owned in-process event bus. House Server owns the bus and injects it into HouseAPI; the conversation pipeline supplies its publish function as the adapter's optional `event_sink`. The bus accepts only normalized House runtime event envelopes, fans them out to current subscribers, and isolates subscriber failures so an observer cannot fail a resident turn.
+
+This is deliberately not yet a client transport or durable event log. Server-sent events/WebSocket delivery, authorization-scoped subscriptions, replay/resume, backpressure, and cross-process delivery remain separate work. Runtime events are transient progress signals; canonical messages and turn status remain in House storage.
