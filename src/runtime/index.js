@@ -650,6 +650,18 @@ export class LettaRuntime {
       }
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
+      // Isolated conversation creation adds an asynchronous setup boundary.
+      // Revalidate lifecycle and cancellation after registering the session so
+      // deactivation can either cancel it or prevent dispatch.
+      const latestResident = this.storage?.getResident(residentId);
+      if (!latestResident || (latestResident.status && latestResident.status !== 'active')) {
+        throw new Error('Resident is not active');
+      }
+      if (signal.aborted) {
+        const cancelled = new Error('Turn cancelled before runtime dispatch');
+        cancelled.houseRuntimeCancelled = true;
+        throw cancelled;
+      }
       console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}; at=${turnStartedAtIso}`);
 
       // A resumed conversation may still be processing work that this House
