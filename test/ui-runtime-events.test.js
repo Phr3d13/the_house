@@ -124,3 +124,10 @@ test('remote clients receive failure and cancellation status without false termi
   assert.ok(source.includes("The resident runtime reported an issue: ${detail}. House is checking the turn outcome."));
   assert.match(source, /The resident's response was stopped in another House window\./);
 });
+
+test('conversation history reconciles runtime status for the selected resident', () => {
+  const historyLoader = source.match(/async function loadConversationHistory\([\s\S]*?\n}\n\n\/\*\*/)?.[0] || '';
+  assert.match(historyLoader, /const residentId = selectedResidentId/);
+  assert.match(historyLoader, /reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
+  assert.doesNotMatch(historyLoader, /reconcileResidentRuntimeStatus\(selectedResidentId, activeTurn\)/);
+});
