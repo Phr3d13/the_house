@@ -28,8 +28,11 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  * - One turn method: executeTurn(request) (neutral), or legacy
  *   generateResponse(residentId, text, 'user', options).
  * - executeTurn(request) receives { turn_id, resident_id, conversation_id,
- *   input: { role, content }, options } and returns { content,
- *   adapter_metadata? }. The metadata is opaque to House.
+ *   input: { role, content }, options, event_sink? } and returns { content,
+ *   adapter_metadata? }. The metadata is opaque to House. When supplied,
+ *   event_sink receives versioned House event envelopes from events.js;
+ *   adapters must not forward raw provider events, private reasoning, or
+ *   tool payloads.
  * - House persists opaque resident associations under
  *   runtime_info.adapters[adapterId]. configureResident is optional.
  * - If execution may still be active and backend cancellation cannot be
