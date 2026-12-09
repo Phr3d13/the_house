@@ -218,3 +218,10 @@ These boundaries imply that the future Inference Broker should not inherit a res
 ### Direct Ollama adapter (implemented; isolated from live residents)
 
 `src/inference/ollama-adapter.js` implements the provider-neutral contract over local Ollama `/api/chat` NDJSON streaming. It maps normalized messages/options, emits normalized text/usage/terminal events, and translates HTTP/transport failures. It is restricted to loopback HTTP, rejects tool-role messages, and creates no resident/session state. It is tested through injected fake fetch responses and is not connected to House production turns or Jarvis/Dum-E. Cancellation only interrupts the client transport; because the API does not explicitly acknowledge backend stop, the adapter reports cancellation unconfirmed.
+
+
+## First House-native resident runtime (isolated)
+
+`src/runtime/house-text-runtime.js` implements the v1 House runtime adapter contract without Letta. It receives a House turn request, reads the canonical resident system prompt from House storage, and sends a system + current-user-message request to `HouseInferenceBroker`. It forwards only normalized assistant text deltas to the House event reporter and returns final text for House Core persistence. It has no backend session IDs; its adapter association is intentionally empty.
+
+This is a test-only/isolated milestone. `HouseServer` still defaults to the Letta adapter, and no existing resident is routed through this implementation. The runtime currently has no history/context assembly, memory retrieval, tool loop, multi-step continuation, or resident-specific model routing. The tests use a fake broker and do not call Ollama.
