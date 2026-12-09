@@ -129,7 +129,7 @@ async function testFailureRecovery() {
     if (!Number.isInteger(appServerPid) || appServerPid <= 0 || !runtimeId) {
       throw new Error('Refusing to kill app-server: PID or House runtime identity is missing');
     }
-    if (!(await isLettaAppServer(appServerPid)) || !(await isHouseOwnedProcess(appServerPid, runtimeId))) {
+    if (!(await isLettaAppServer(appServerPid)) || !(await isHouseOwnedProcess(appServerPid, runtimeId, dataDir))) {
       throw new Error(`Refusing to kill PID ${appServerPid}: it is not verified as this test server's House-owned Letta app-server`);
     }
     
