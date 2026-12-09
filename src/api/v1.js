@@ -79,7 +79,6 @@ export class HouseAPI {
         throw new Error('Resident is not active');
       }
 
-      const adapterId = runtime.adapterId || 'letta';
       this.storage.updateResident(residentId, {
         runtime_info: {
           ...setRuntimeAssociation(afterStart.runtime_info, adapterId, {
