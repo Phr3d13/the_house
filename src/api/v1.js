@@ -13,6 +13,7 @@ import {
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { createResidentPrincipal } from '../security/authorization.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import {
@@ -34,6 +35,7 @@ export class HouseAPI {
     this.runtime = options.runtime || null;
     this.eventBus = options.eventBus || null;
     this.turnCoordinator = options.turnCoordinator || null;
+    this.toolExecutor = options.toolExecutor || null;
     this.turnEventEmitters = new Map();
     this.runtimeProvisioning = new Map();
     this.runtimeStopping = new Map();
@@ -1716,6 +1718,19 @@ export class HouseAPI {
           options: runtimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
+          ...(this.toolExecutor ? {
+            capability_executor: async (capability, args = {}) => {
+              if (capability !== 'house_datetime') {
+                return { success: false, error: `Native capability is not exposed by this runtime: ${capability}` };
+              }
+              return this.toolExecutor.executeResidentCapability(
+                residentId,
+                capability,
+                args,
+                createResidentPrincipal(residentId),
+              );
+            },
+          } : {}),
           event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
         };
         if (typeof this.runtime.executeTurn === 'function') {
