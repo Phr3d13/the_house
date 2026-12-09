@@ -35,6 +35,10 @@ test('discovers installed model metadata and separates advertised from allocated
   assert.equal(result.models.length, 1);
   assert.deepEqual(result.models[0].capabilities, ['completion', 'tools', 'thinking']);
   assert.deepEqual(result.models[0].thinking, { values: [false, true], default: false });
+  assert.deepEqual(result.models[0].thinking_control, {
+    supported: true, values: [false, true], configurable: true,
+    can_disable: true, can_enable: true, default: false,
+  });
   assert.deepEqual(result.models[0].model_metadata, {
     basename: 'Qwen3',
     finetune: 'Thinking',
@@ -69,6 +73,28 @@ test('distinguishes declared Instruct tuning from advertised thinking support an
   assert.equal(model.model_metadata.finetune, 'Instruct');
   assert.deepEqual(model.capabilities, ['completion', 'tools', 'thinking']);
   assert.deepEqual(model.thinking, { values: [false, true], default: false });
+  assert.deepEqual(model.thinking_control, {
+    supported: true, values: [false, true], configurable: true,
+    can_disable: true, can_enable: true, default: false,
+  });
+});
+
+test('normalizes a default-on thinking mode that can explicitly be disabled', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'qwen3:0.6b' }] });
+    if (url.endsWith('/api/ps')) return response({ models: [] });
+    return response({
+      capabilities: ['completion', 'tools', 'thinking'],
+      thinking: { values: [false, true], default: true },
+      model_info: {},
+    });
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+  assert.deepEqual(result.models[0].thinking_control, {
+    supported: true, values: [false, true], configurable: true,
+    can_disable: true, can_enable: true, default: true,
+  });
+  assert.equal(result.models[0].declared_tuning, null);
 });
 
 test('does not infer a declared tuning profile from the model name', async () => {
@@ -79,6 +105,10 @@ test('does not infer a declared tuning profile from the model name', async () =>
   };
   const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
   assert.equal(result.models[0].declared_tuning, null);
+  assert.deepEqual(result.models[0].thinking_control, {
+    supported: true, values: null, configurable: null,
+    can_disable: null, can_enable: null, default: null,
+  });
   assert.equal(result.models[0].model_metadata.finetune, null);
 });
 
@@ -107,6 +137,7 @@ test('retains installed models when individual metadata inspection fails', async
     basename: null, finetune: null, version: null, license: null,
   });
   assert.equal(result.models[0].declared_tuning, null);
+  assert.equal(result.models[0].thinking_control, null);
   assert.match(result.models[0].inspection_error, /HTTP 404/);
 });
 
