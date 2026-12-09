@@ -320,5 +320,6 @@ test('House keeps a turn running when the runtime outcome cannot be confirmed', 
     content: 'Do not duplicate this while the runtime may still be working.',
   });
   assert.equal(retry.data.status, 'running');
+  assert.equal(retry.data.outcome_uncertain, true);
   assert.equal(retry.data.duplicate, true);
 });
