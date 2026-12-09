@@ -22,8 +22,16 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *
  * Required methods:
  * - initialize(): connect/start the implementation and establish runtimeId.
- * - createResident(resident): provision runtime state; return agentId and conversationId.
- * - resumeResident(residentId, agentId, conversationId?): restore the exact persisted runtime conversation when House supplies one; older records may omit it.
+ * - createResident(resident): legacy v1 provisioning method.
+ * - resumeResident(residentId, agentId, conversationId?): legacy v1 restore method.
+ * - Optional adapter-neutral lifecycle methods:
+ *   - provisionResident(resident): return { runtime_id?, association }.
+ *   - restoreResident(residentId, association): restore using opaque adapter-owned data.
+ *   - configureResident(residentId, association, configuration): apply resident configuration.
+ *   House persists the opaque association under runtime_info.adapters[adapterId].
+ *   The Letta adapter implements these methods while keeping its identifiers
+ *   inside its own association payload. Legacy methods remain supported during
+ *   the transition and are never required of a future native adapter.
  * - generateResponse(residentId, text, 'user', options): execute one turn and return assistant text.
  *   If execution may still be active and backend cancellation cannot be confirmed,
  *   reject with an Error carrying houseRuntimeOutcomeUncertain = true. House must
