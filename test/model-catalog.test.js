@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeModelCatalogs } from "../src/providers/model-catalog.js";
+import { mergeModelCatalogs } from "../src/ui/model-catalog.js";
 
 test("keeps runtime availability distinct from Ollama-advertised capabilities", () => {
   const models = mergeModelCatalogs(
@@ -40,4 +40,14 @@ test("falls back to runtime entries and ignores malformed provider entries", () 
       },
     },
   ]);
+});
+
+test("accepts the runtime models.list array response shape", () => {
+  const models = mergeModelCatalogs(
+    [{ handle: "ollama/qwen3:4b" }, { name: "cloud/model" }, "ollama/gemma3:4b"],
+    { models: [{ name: "qwen3:4b", capabilities: ["completion"] }] },
+  );
+  assert.equal(models.find(model => model.handle === "ollama/qwen3:4b").runtimeAvailable, true);
+  assert.equal(models.find(model => model.handle === "cloud/model").runtimeAvailable, true);
+  assert.equal(models.find(model => model.handle === "ollama/gemma3:4b").runtimeAvailable, true);
 });
