@@ -815,7 +815,7 @@ export class HouseServer {
       try {
         const html = await readFile(resolve(SERVER_SOURCE_DIR, '..', 'index.html'), 'utf-8');
         const version = await getUiClientVersion();
-        const versionedHtml = html.replace('<head>', `<head>\\n    <meta name="house-client-version" content="${version}">`);
+        const versionedHtml = html.replace('<head>', `<head>\n    <meta name="house-client-version" content="${version}">`);
         return {
           statusCode: 200,
           headers: {
