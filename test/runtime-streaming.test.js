@@ -5,7 +5,10 @@ import { LettaRuntime } from '../src/runtime/index.js';
 function createRuntimeWithSession(sessionFactory) {
   const runtime = new LettaRuntime();
   runtime.isInitialized = true;
-  runtime.storage = { getResident: (id) => ({ id, status: 'active' }) };
+  runtime.storage = {
+    getResident: (id) => ({ id, status: 'active' }),
+    isResidentCapabilityEnabled: () => true,
+  };
   runtime.activeSessions.set('resident-house-1', {
     residentId: 'resident-house-1',
     agentId: 'agent-local-test',
@@ -20,6 +23,61 @@ function createRuntimeWithSession(sessionFactory) {
   };
   return runtime;
 }
+
+test('resident session approval callback allows enabled House tools and denies revoked or unknown tools', async () => {
+  let capturedOptions;
+  const enabled = new Set(['house_datetime']);
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield { type: 'result', success: true, result: 'done' };
+    },
+    close() {},
+  }));
+  runtime.storage.isResidentCapabilityEnabled = (residentId, capability) =>
+    residentId === 'resident-house-1' && enabled.has(capability);
+  runtime.toolExecutor = {
+    getSDKTools: () => [{ name: 'house_datetime', execute: async () => 'date' }],
+  };
+  const originalResume = runtime.client.resumeSession;
+  runtime.client.resumeSession = (conversationId, options) => {
+    capturedOptions = options;
+    return originalResume(conversationId, options);
+  };
+
+  await runtime.generateResponse('resident-house-1', 'What time is it?');
+  assert.deepEqual(await capturedOptions.canUseTool('house_datetime', {}), { behavior: 'allow' });
+
+  enabled.delete('house_datetime');
+  const revoked = await capturedOptions.canUseTool('house_datetime', {});
+  assert.equal(revoked.behavior, 'deny');
+  assert.match(revoked.message, /has not enabled/);
+
+  const unknown = await capturedOptions.canUseTool('Bash', { command: 'id' });
+  assert.equal(unknown.behavior, 'deny');
+  assert.match(unknown.message, /not registered/);
+});
+
+test('resident session approval callback fails closed when House capability storage is unavailable', async () => {
+  let capturedOptions;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() { yield { type: 'result', success: true, result: 'done' }; },
+    close() {},
+  }));
+  runtime.storage.isResidentCapabilityEnabled = undefined;
+  runtime.toolExecutor = { getSDKTools: () => [{ name: 'house_datetime' }] };
+  const originalResume = runtime.client.resumeSession;
+  runtime.client.resumeSession = (conversationId, options) => {
+    capturedOptions = options;
+    return originalResume(conversationId, options);
+  };
+
+  await runtime.generateResponse('resident-house-1', 'What time is it?');
+  const decision = await capturedOptions.canUseTool('house_datetime', {});
+  assert.equal(decision.behavior, 'deny');
+  assert.match(decision.message, /controls are unavailable/);
+});
 
 test('resident turn refuses to dispatch when Letta reports an already-processing conversation', async () => {
   let sendCalls = 0;
@@ -133,7 +191,9 @@ test('resident turn collects streamed assistant text and closes its SDK session'
   );
 
   assert.equal(sentMessage, 'Hello Jarvis');
-  assert.deepEqual(runtime.lastSessionOptions, { tools: [{ name: 'tool-for-resident-house-1' }] });
+  assert.deepEqual(runtime.lastSessionOptions.tools, [{ name: 'tool-for-resident-house-1' }]);
+  assert.equal(runtime.lastSessionOptions.permissionMode, 'standard');
+  assert.equal(typeof runtime.lastSessionOptions.canUseTool, 'function');
   assert.deepEqual(sentOptions, { otid: 'house-message-1' });
   assert.equal(reply.content, 'Hello from Jarvis.');
   assert.deepEqual(reply.runtimeMessageIds, ['runtime-msg-1', 'runtime-msg-2']);
