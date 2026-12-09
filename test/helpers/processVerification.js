@@ -151,7 +151,9 @@ export async function terminateProcess(pid) {
  */
 export async function getProcessInfo(pid) {
   try {
-    const { stdout } = await execAsync(`ps -p ${pid} -o pid,ppid,user,etime,stat,args --no-headers 2>/dev/null`, {
+    const numericPid = Number(pid);
+    if (!Number.isSafeInteger(numericPid) || numericPid <= 0) return null;
+    const { stdout } = await execAsync(`ps -p ${numericPid} -o pid,ppid,user,etime,stat,args --no-headers 2>/dev/null`, {
       timeout: 2000
     });
     
@@ -175,22 +177,6 @@ export async function getProcessInfo(pid) {
   }
 }
 
-/**
- * Cleanup stale processes from previous test runs
- * 
- * SAFE VERSION: Only terminates processes that:
- * 1. Are House-owned (have valid House identity file)
- * 2. Match current House runtime ID (orphan from our session)
- * 3. Pass 3-level ownership verification
- * 
- * Does NOT terminate:
- * - Processes from parallel House instances (different runtime ID)
- * - Processes without House identity verification
- * - Non-House processes
- * 
- * @param {string|null} currentRuntimeId - Current runtime ID to preserve (null = try to get from House data dir)
- * @returns {Promise<number>} Number of processes terminated
- */
 /**
  * Legacy diagnostic helper. It deliberately does not terminate processes.
  * Process discovery and identity checks are diagnostic only; only a runtime's
