@@ -27,7 +27,7 @@ test('runtime-instance identity changes while retaining the House identity prefi
   const first = getHouseRuntimeId(houseIdentity);
   const second = getHouseRuntimeId(houseIdentity);
   assert.notEqual(first, second);
-  assert.match(first, /^house-runtime-\d+-[0-9a-f-]{36}-house-12345678$/i);
+  assert.match(first, /^house-runtime-\d+-[0-9a-f-]{36}-house-12$/i);
 });
 
 test('House identity rejects an invalid data directory', async () => {
