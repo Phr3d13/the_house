@@ -301,3 +301,5 @@ The browser keeps distinct status domains separate:
 - **Presence and availability** (Available, Busy, Do Not Disturb, Invisible) are a separate planned system and are not yet represented by the current lifecycle/activity indicators.
 
 SSE reconnects do not replay the in-memory event stream. The browser therefore discards incomplete transient text on reconnect and reconciles activity and turn controls from House snapshots rather than appending potentially incomplete deltas.
+
+The owner UI distinguishes an unresolved running turn (runtime outcome/cancellation not confirmed) from a normally cancellable active turn; it does not present an unsafe Stop action for an unresolved turn. The resident composer is disabled for deactivated residents, while their existing conversations remain viewable. The lifecycle sidebar label is refreshed independently of live activity.
