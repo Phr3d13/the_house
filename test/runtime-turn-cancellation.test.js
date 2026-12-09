@@ -337,3 +337,23 @@ test('shutdown preflight preserves owner recovery access while a pre-existing ru
   assert.equal(runtime.runtimeRecoverySessions.has('resident-shutdown-preflight'), false);
   assert.equal(closeCalls, 1, 'an already-idle recovery session can be safely released');
 });
+
+test('SDK abort without an App Server acknowledgement is not treated as confirmed cancellation', async () => {
+  let sdkAbortCalls = 0;
+  const runtime = new LettaRuntime();
+  const session = {
+    async abort() { sdkAbortCalls += 1; },
+    async close() {},
+  };
+  runtime.activeTurnSessions.set('resident-unconfirmed-abort', session);
+  runtime.activeTurnRequestIds.set('resident-unconfirmed-abort', 'house-turn-unconfirmed-abort');
+
+  const result = await runtime.cancelResidentTurn(
+    'resident-unconfirmed-abort',
+    'house-turn-unconfirmed-abort',
+  );
+  assert.equal(result.cancelled, false);
+  assert.match(result.reason, /did not confirm backend cancellation/i);
+  assert.equal(sdkAbortCalls, 0, 'void-returning SDK abort must not be mistaken for backend confirmation');
+  assert.equal(runtime.cancelledTurns.has('resident-unconfirmed-abort'), false);
+});
