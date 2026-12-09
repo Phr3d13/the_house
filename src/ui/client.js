@@ -69,6 +69,7 @@ function endResidentLoad(residentId) {
 }
 let conversationSyncInFlight = false;
 let activeTurnId = null;
+let activeTurnOutcomeUncertain = false;
 let isCancellingTurn = false;
 let runtimeRecoveryStatus = 'none';
 const reportedUncertainTurnErrors = new Set();
@@ -466,6 +467,7 @@ async function selectResident(residentId) {
     selectedResidentId = residentId;
     activeConversationId = null;
     activeTurnId = null;
+    activeTurnOutcomeUncertain = false;
     isCancellingTurn = false;
     runtimeRecoveryStatus = 'none';
     updateTurnControls();
@@ -665,16 +667,21 @@ function updateTurnControls() {
     if (stopBtn) {
         const recoveryPending = !activeTurnId && ['busy', 'unknown', 'cancelling'].includes(runtimeRecoveryStatus);
         const recoveryCancelling = recoveryPending && runtimeRecoveryStatus === 'cancelling';
+        const unresolvedTurn = Boolean(activeTurnId && activeTurnOutcomeUncertain);
         stopBtn.hidden = !activeTurnId && !recoveryPending;
-        stopBtn.disabled = isCancellingTurn || recoveryCancelling || (!activeTurnId && !recoveryPending);
-        stopBtn.textContent = recoveryCancelling
-            ? "Cancelling…"
-            : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop"));
-        stopBtn.title = recoveryCancelling
-            ? "A runtime recovery cancellation is already in progress."
-            : (recoveryPending
-                ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
-                : "Stop the active House conversation turn.");
+        stopBtn.disabled = isCancellingTurn || recoveryCancelling || unresolvedTurn || (!activeTurnId && !recoveryPending);
+        stopBtn.textContent = unresolvedTurn
+            ? "Unresolved"
+            : (recoveryCancelling
+                ? "Cancelling…"
+                : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop")));
+        stopBtn.title = unresolvedTurn
+            ? "The House turn is still unresolved, but runtime cancellation was not confirmed. Do not resend the message; refresh/check the runtime before retrying."
+            : (recoveryCancelling
+                ? "A runtime recovery cancellation is already in progress."
+                : (recoveryPending
+                    ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
+                    : "Stop the active House conversation turn."));
     }
 }
 
@@ -825,6 +832,7 @@ async function sendMessage() {
         activeTurnId = turnStatus === "running"
             ? (canonicalTurn?.id || turn.id || optimisticMessage.id)
             : null;
+        activeTurnOutcomeUncertain = Boolean(activeTurnId && (turn.outcome_uncertain || turn.error || canonicalTurn?.error));
         updateTurnControls();
         setResidentThinking(
             turnStatus === "running",
@@ -1076,10 +1084,12 @@ function reconcileResidentRuntimeStatus(residentId, activeTurn) {
     if (residentId !== selectedResidentId) return;
     if (activeTurn && ["pending", "running"].includes(activeTurn.status)) {
         activeTurnId = activeTurn.id;
+        activeTurnOutcomeUncertain = Boolean(activeTurn.error || activeTurn.outcome_uncertain);
         if (!liveResidentActivity.has(residentId)) liveResidentActivity.set(residentId, "thinking");
         return;
     }
     activeTurnId = null;
+    activeTurnOutcomeUncertain = false;
     liveResidentActivity.delete(residentId);
     for (const [turnId, stream] of liveTurnStreams) {
         if (stream.residentId === residentId) removeLiveStream(turnId);
@@ -1109,6 +1119,7 @@ function connectHouseEventStream() {
         if (!payload?.resident_id || !payload?.turn_id) return;
         liveResidentActivity.set(payload.resident_id, "thinking");
         if (payload.resident_id !== selectedResidentId) return;
+        activeTurnOutcomeUncertain = false;
         // Resolve the turn ID and conversation from canonical House state.
         // Event IDs identify turns, but the selected chat may not be that turn's
         // conversation (for example, a scheduled autonomy turn).
@@ -1141,6 +1152,7 @@ function connectHouseEventStream() {
             liveResidentActivity.delete(payload.resident_id);
             if (payload.resident_id === selectedResidentId && activeTurnId === payload.turn_id) {
                 activeTurnId = null;
+                activeTurnOutcomeUncertain = false;
                 updateTurnControls();
                 setResidentThinking(false);
             }
