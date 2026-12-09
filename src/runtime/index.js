@@ -497,12 +497,12 @@ export class LettaRuntime {
 
       const errorMessage = error instanceof Error ? error.message : String(error);
       const isBusyConflict = /already has an active run|busy with another active run|currently being processed|already processing for this conversation/i.test(errorMessage);
-      // Once send() has been entered, a transport failure without a terminal
-      // result is ambiguous even when no run ID reached the client. Ask the
-      // same session to abort, but never abort a known busy-conflict blocker
-      // that may belong to an earlier or external client turn.
+      // Only abort when the stream supplied a run ID that correlates the
+      // backend work to this House turn. Without that evidence, an abort by
+      // conversation ID could cancel an unrelated external client's run.
       let cancellationConfirmed = false;
-      if (sendStarted && terminalResult === null && !isBusyConflict && !this.shutdownInProgress) {
+      if (sendStarted && terminalResult === null && runtimeRunIds.size > 0 &&
+          !isBusyConflict && !this.shutdownInProgress) {
         cancellationConfirmed = await abortSessionWithin(session, 5000);
       }
       const outcomeError = error instanceof Error ? error : new Error(String(error));
