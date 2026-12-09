@@ -1416,6 +1416,7 @@ export class HouseAPI {
           assistant_message: assistantMessage,
           status: turn.status,
           ...(turn.error ? { error: turn.error } : {}),
+          outcome_uncertain: turn.status === 'running' && Boolean(turn.error),
           duplicate: true,
         },
         timestamp: new Date().toISOString(),
