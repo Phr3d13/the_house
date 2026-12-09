@@ -258,3 +258,45 @@ test('runtime recovery refuses cancellation when the active run identity changed
   assert.equal(abortCalls, 0);
   assert.equal(runtime.runtimeRecoverySessions.has('resident-run-changed'), true);
 });
+
+
+test('concurrent owner recovery requests share one backend abort', async () => {
+  let abortCalls = 0;
+  let processing = true;
+  let releaseAbort;
+  const abortGate = new Promise(resolve => { releaseAbort = resolve; });
+  const session = {
+    agentId: 'agent-recovery-single-flight',
+    conversationId: 'conversation-recovery-single-flight',
+    async getDeviceStatus() {
+      return { isProcessing: processing, raw: { active_run_ids: ['single-flight-run'] } };
+    },
+    async sendCommand(command) {
+      assert.equal(command.type, 'abort_message');
+      abortCalls += 1;
+      await abortGate;
+      processing = false;
+      return { success: true, aborted: true };
+    },
+    async close() {},
+  };
+  const runtime = new LettaRuntime();
+  runtime.runtimeRecoverySessions.set('resident-recovery-single-flight', {
+    session,
+    conversationId: 'conversation-recovery-single-flight',
+    activeRunIds: ['single-flight-run'],
+    observedAt: new Date().toISOString(),
+    status: 'busy',
+  });
+
+  const first = runtime.cancelResidentRuntimeRecovery('resident-recovery-single-flight');
+  const second = runtime.cancelResidentRuntimeRecovery('resident-recovery-single-flight');
+  assert.equal(runtime.runtimeRecoveryCancellationPromises.has('resident-recovery-single-flight'), true);
+  releaseAbort();
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  assert.deepEqual(firstResult, { cancelled: true, status: 'recovered' });
+  assert.deepEqual(secondResult, firstResult);
+  assert.equal(abortCalls, 1);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-recovery-single-flight'), false);
+  assert.equal(runtime.runtimeRecoveryCancellationPromises.has('resident-recovery-single-flight'), false);
+});
