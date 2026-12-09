@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('shutdown-slow.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Test: Verify graceful shutdown with slow endpoint
