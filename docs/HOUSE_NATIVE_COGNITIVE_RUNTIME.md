@@ -432,3 +432,10 @@ This first implementation is deliberately not wired into production turns and ha
 ### Coordinator-to-broker admission lease handoff
 
 `HouseTurnCoordinator` remains the sole scheduler admission authority for canonical House turns. It now passes a House-owned, one-shot `inferenceAdmission` lease to the runtime operation. `HouseInferenceBroker.execute()` may claim that lease and release the already-held scheduler permit; the coordinator retains an idempotent fallback release for legacy adapters or paths that do not invoke the broker. Standalone broker calls still acquire the scheduler normally. This prevents nested acquisition/deadlock while preserving resident FIFO and a single global inference limit. The lease is single-use; subsequent inference calls in the same turn must acquire their own permit rather than reuse the transferred one.
+
+
+### Direct local Ollama inference adapter (text-only proof)
+
+`src/inference/ollama-adapter.js` implements the provider-neutral adapter contract over Ollama's local `POST /api/chat` streaming NDJSON endpoint. It maps House generation options to Ollama options, converts content chunks and token counts into normalized events, and turns HTTP/transport errors into normalized failures. It rejects remote endpoints and tool-role messages. It creates no Ollama/Letta resident sessions and is not wired into production turns.
+
+Cancellation is deliberately conservative: aborting the HTTP stream interrupts the client transport, but Ollama's response protocol provides no explicit backend cancellation acknowledgement. The adapter therefore returns `false` from `cancel()`; the broker reports cancellation as unconfirmed rather than claiming the model stopped. A future backend-specific confirmation mechanism would need independent evidence and tests before changing this behavior.
