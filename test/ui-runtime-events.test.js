@@ -110,3 +110,11 @@ test('deactivated residents cannot receive new messages from the browser compose
   assert.match(source, /const inactive = Boolean\(selectedResidentId\) && !isResidentActive\(selectedResidentId\)/);
   assert.match(source, /!isResidentActive\(selectedResidentId\)/);
 });
+
+test('uncertain running turns are labelled unresolved instead of offering an unsafe Stop action', () => {
+  assert.match(source, /let activeTurnOutcomeUncertain = false/);
+  assert.match(source, /const unresolvedTurn = Boolean\(activeTurnId && activeTurnOutcomeUncertain\)/);
+  assert.match(source, /stopBtn\.disabled = isCancellingTurn \|\| recoveryCancelling \|\| unresolvedTurn/);
+  assert.match(source, /stopBtn\.textContent = unresolvedTurn[\s\S]*?"Unresolved"/);
+  assert.match(source, /runtime cancellation was not confirmed\. Do not resend the message/);
+});
