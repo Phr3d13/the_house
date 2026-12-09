@@ -48,6 +48,17 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
   assert.equal(result.content, 'Tool boundary test complete.');
   assert.ok(sessionOptions);
   assert.equal(typeof sessionOptions.canUseTool, 'function');
+  assert.deepEqual(
+    sessionOptions.tools.map(tool => tool.name),
+    [
+      'house_datetime', 'house_system_info', 'house_list_goals',
+      'house_create_goal', 'house_list_tasks', 'house_create_task',
+      'house_update_task', 'house_list_checkpoints',
+      'house_create_checkpoint', 'house_update_checkpoint',
+      'house_propose_tool',
+    ],
+  );
+  assert.ok(sessionOptions.tools.every(tool => typeof tool.execute === 'function'));
 
   const houseAllowed = await sessionOptions.canUseTool('house_datetime');
   assert.deepEqual(houseAllowed, { behavior: 'allow' });
