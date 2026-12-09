@@ -159,3 +159,44 @@ test('server retains storage ownership when database close fails, then retries c
   assert.equal(server.api.runtime, null);
   assert.equal(server.isInitialized, false);
 });
+
+test('server closes House turn admission and cancels active provider turns before draining requests', async () => {
+  const order = [];
+  const server = new HouseServer({ dataDir: '/tmp/house-active-turn-shutdown-test' });
+  server.storage = {
+    db: {},
+    async close() { order.push('storage-close'); this.db = null; },
+    markAllShutdownReady() { order.push('mark-shutdown'); return { marked: 0 }; },
+    recordShutdownStep() {},
+    setServerInstance() {},
+  };
+  const activeTurnRequestIds = new Map([['resident-active', 'turn-active']]);
+  server.runtime = {
+    activeTurnRequestIds,
+    async cancelResidentTurn(residentId, requestId) {
+      order.push(`cancel:${residentId}:${requestId}`);
+      activeTurnRequestIds.delete(residentId);
+      server.activeRequests = 0;
+      return { cancelled: true, requestId };
+    },
+    async stop() { order.push('runtime-stop'); },
+  };
+  server.api.runtime = server.runtime;
+  server.turnCoordinator = {
+    close() { order.push('coordinator-close'); },
+  };
+  server.isInitialized = true;
+  server.activeRequests = 1;
+
+  await server.stop();
+
+  assert.deepEqual(order, [
+    'coordinator-close',
+    'cancel:resident-active:turn-active',
+    'runtime-stop',
+    'mark-shutdown',
+    'storage-close',
+  ]);
+  assert.equal(server.runtime, null);
+  assert.equal(server.isInitialized, false);
+});
