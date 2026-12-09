@@ -17,7 +17,7 @@ test('admission lease rejects forged objects and release before claim is safe', 
   assert.throws(() => {
     const fake = Object.create(HouseInferenceAdmissionLease.prototype);
     fake.claim();
-  }, /Invalid House-owned/);
+  }, /Invalid House inference admission lease/);
   let releases = 0;
   const lease = new HouseInferenceAdmissionLease(() => releases++);
   assert.equal(lease.release(), true);
