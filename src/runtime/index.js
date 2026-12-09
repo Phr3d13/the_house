@@ -15,6 +15,12 @@ import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
 import { LettaExecutionHandle } from './letta-execution-handle.js';
+import {
+  readExecutionStatus,
+  cancelExecutionConfirmed,
+  interruptExecution,
+  closeExecutionHandle,
+} from './provider-execution-handle.js';
 import { 
   getHouseIdentity, 
   getHouseRuntimeId, 
@@ -25,21 +31,6 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-// SDK abort() discards the app-server's { success, aborted } response.
-// Use sendCommand() when available so House distinguishes a completed request
-// from a backend-confirmed cancellation.
-async function closeSessionSafely(session) {
-  try {
-    // The SDK currently documents close() as void; await also handles
-    // adapters that return a promise without assuming .catch() exists.
-    if (typeof session?.close !== 'function') return false;
-    const result = await session.close();
-    return result !== false;
-  } catch {
-    return false;
-  }
-}
 
 function normalizeForEchoCheck(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
@@ -65,7 +56,7 @@ async function* iterateWithTimeout(iterable, timeoutPromise) {
   }
 }
 
-async function abortSessionWithin(session, timeoutMs = 5000) {
+async function cancelExecutionConfirmed(session, timeoutMs = 5000) {
   if (typeof session?.abortConfirmed === 'function') {
     return session.abortConfirmed(timeoutMs);
   }
@@ -641,26 +632,18 @@ export class LettaRuntime {
       // external Letta client). Check the server's authoritative device state
       // before dispatching. Never abort such a run automatically: it may not
       // belong to this House request.
-      if (typeof session.getDeviceStatus === 'function') {
-        const deviceStatus = await session.getDeviceStatus({ timeoutMs: 10000 });
-        if (deviceStatus?.isProcessing === true) {
-          const rawStatus = deviceStatus.raw && typeof deviceStatus.raw === 'object'
-            ? deviceStatus.raw
-            : {};
-          const activeRunIds = Array.isArray(rawStatus.active_run_ids)
-            ? rawStatus.active_run_ids.filter(id => typeof id === 'string')
-            : Array.isArray(rawStatus.activeRunIds)
-              ? rawStatus.activeRunIds.filter(id => typeof id === 'string')
-              : [];
+      const deviceStatus = await readExecutionStatus(session, { timeoutMs: 10000 });
+      if (deviceStatus.busy === true) {
+          const activeRunIds = deviceStatus.operationIds;
           // Keep this SDK session alive as a House-owned recovery handle.
           // The run predates this turn, so it is not safe to classify it as
           // this turn or to abort it automatically.
           preserveRecoverySession = true;
           const priorRecovery = this.runtimeRecoverySessions.get(residentId);
           if (priorRecovery?.session && priorRecovery.session !== session) {
-            const priorClosed = await closeSessionSafely(priorRecovery.session);
+            const priorClosed = await closeExecutionHandle(priorRecovery.session);
             if (!priorClosed) {
-              await closeSessionSafely(session);
+              await closeExecutionHandle(session);
               preserveRecoverySession = false;
               throw new Error('Existing runtime recovery session could not be safely replaced; the previous recovery handle was retained');
             }
@@ -697,7 +680,7 @@ export class LettaRuntime {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
           rejectTimeout(new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`));
-          timeoutAbortPromise = abortSessionWithin(session, 5000);
+          timeoutAbortPromise = cancelExecutionConfirmed(session, 5000);
           void timeoutAbortPromise.then(async aborted => {
             if (!aborted) {
               console.warn(
@@ -706,7 +689,7 @@ export class LettaRuntime {
               // This is only a best-effort local SDK transport interruption.
               // It is NOT evidence that the backend run stopped.
               try {
-                await session?.abort?.();
+                await interruptExecution(session);
               } catch {
                 // The durable House turn remains uncertain.
               }
@@ -816,7 +799,7 @@ export class LettaRuntime {
           }
 
           if (this.shutdownInProgress) {
-            await session.abort().catch(() => {});
+            await interruptExecution(session);
             throw new Error('House runtime is shutting down');
           }
 
@@ -1017,28 +1000,20 @@ export class LettaRuntime {
       // the preflight as idle, then reject send() because another client started
       // work in the same conversation in the meantime. Preserve this session as
       // an explicit recovery handle instead of closing it and losing owner access.
-      if (sendStarted && isBusyConflict && session &&
-          typeof session.getDeviceStatus === 'function') {
+      if (sendStarted && isBusyConflict && session) {
         let recoveryStatus = null;
         try {
-          recoveryStatus = await session.getDeviceStatus({ timeoutMs: 5000 });
+          recoveryStatus = await readExecutionStatus(session, { timeoutMs: 5000 });
         } catch {
           // The Letta busy response is still evidence that the conversation may
           // be occupied. Keep the handle, but require a fresh status check before
           // any owner cancellation can be attempted.
         }
-        const rawStatus = recoveryStatus?.raw && typeof recoveryStatus.raw === 'object'
-          ? recoveryStatus.raw
-          : {};
-        const activeRunIds = Array.isArray(rawStatus.active_run_ids)
-          ? rawStatus.active_run_ids.filter(id => typeof id === 'string')
-          : Array.isArray(rawStatus.activeRunIds)
-            ? rawStatus.activeRunIds.filter(id => typeof id === 'string')
-            : [];
+        const activeRunIds = recoveryStatus?.operationIds || [];
         const priorRecovery = this.runtimeRecoverySessions.get(residentId);
         let canRetain = true;
         if (priorRecovery?.session && priorRecovery.session !== session) {
-          canRetain = await closeSessionSafely(priorRecovery.session);
+          canRetain = await closeExecutionHandle(priorRecovery.session);
         }
         if (canRetain) {
           this.runtimeRecoverySessions.set(residentId, {
@@ -1046,7 +1021,7 @@ export class LettaRuntime {
             conversationId: session.conversationId || sessionData.conversationId,
             activeRunIds,
             observedAt: new Date().toISOString(),
-            status: recoveryStatus?.isProcessing === true ? 'busy' : 'unknown',
+            status: recoveryStatus?.busy === true ? 'busy' : 'unknown',
           });
           preserveRecoverySession = true;
         } else {
@@ -1061,7 +1036,7 @@ export class LettaRuntime {
         cancellationAttempt?.requestId === options.requestId;
       if (sendStarted && terminalResult === null && runtimeRunIds.size > 0 &&
           !isBusyConflict && !this.shutdownInProgress && !cancellationAlreadyAttempted) {
-        cancellationConfirmed = await abortSessionWithin(session, 5000);
+        cancellationConfirmed = await cancelExecutionConfirmed(session, 5000);
       }
       const outcomeError = error instanceof Error ? error : new Error(String(error));
       if (sendStarted && terminalResult === null && !isBusyConflict && !cancellationConfirmed) {
@@ -1085,7 +1060,7 @@ export class LettaRuntime {
           // Session transports are asynchronous resources. Await close before
           // releasing the resident queue so shutdown/deactivation cannot race
           // ahead of an unfinished SDK session cleanup.
-          const closed = await closeSessionSafely(session);
+          const closed = await closeExecutionHandle(session);
           if (!closed) {
             console.warn('[House runtime] Session close warning: provider execution handle did not confirm cleanup');
           }
@@ -1213,7 +1188,7 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'A different turn cancellation is already in progress' };
     }
     if (!attempt) {
-      attempt = { requestId, promise: abortSessionWithin(session, 5000) };
+      attempt = { requestId, promise: cancelExecutionConfirmed(session, 5000) };
       this.turnCancellationAttempts.set(residentId, attempt);
     }
     const aborted = await attempt.promise.catch(() => false);
@@ -1249,9 +1224,9 @@ export class LettaRuntime {
       return { available: true, status: 'cancelling', observedAt: recovery.observedAt };
     }
     try {
-      const status = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
-      if (status?.isProcessing === false) {
-        const closed = await closeSessionSafely(recovery.session);
+      const status = await readExecutionStatus(recovery.session, { timeoutMs: 5000 });
+      if (status?.busy === false) {
+        const closed = await closeExecutionHandle(recovery.session);
         if (!closed) {
           recovery.status = 'unknown';
           return { available: true, status: 'unknown', observedAt: recovery.observedAt };
@@ -1259,7 +1234,7 @@ export class LettaRuntime {
         this.runtimeRecoverySessions.delete(residentId);
         return { available: false, status: 'recovered', observedAt: recovery.observedAt };
       }
-      if (status?.isProcessing === true) {
+      if (status?.busy === true) {
         recovery.status = 'busy';
         return { available: true, status: 'busy', observedAt: recovery.observedAt };
       }
@@ -1303,8 +1278,8 @@ export class LettaRuntime {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Could not verify the current runtime operation; no cancellation was attempted' };
     }
-    if (fresh?.isProcessing === false) {
-      const closed = await closeSessionSafely(recovery.session);
+    if (fresh?.busy === false) {
+      const closed = await closeExecutionHandle(recovery.session);
       if (!closed) {
         recovery.status = 'unknown';
         return { cancelled: false, recovered: true, reason: 'The runtime operation had already finished, but session cleanup could not be confirmed' };
@@ -1312,16 +1287,11 @@ export class LettaRuntime {
       this.runtimeRecoverySessions.delete(residentId);
       return { cancelled: false, recovered: true, reason: 'The runtime operation had already finished' };
     }
-    if (fresh?.isProcessing !== true) {
+    if (fresh?.busy !== true) {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Runtime processing state is unknown; no cancellation was attempted' };
     }
-    const raw = fresh.raw && typeof fresh.raw === 'object' ? fresh.raw : {};
-    const currentIds = Array.isArray(raw.active_run_ids)
-      ? raw.active_run_ids.filter(id => typeof id === 'string')
-      : Array.isArray(raw.activeRunIds)
-        ? raw.activeRunIds.filter(id => typeof id === 'string')
-        : [];
+    const currentIds = fresh.operationIds || [];
     const originalIds = recovery.activeRunIds || [];
     // Prefer exact run correlation whenever Letta provides IDs. Some
     // App Server status responses omit them; in that case the explicit owner
@@ -1336,22 +1306,22 @@ export class LettaRuntime {
     }
 
     recovery.status = 'cancelling';
-    const aborted = await abortSessionWithin(recovery.session, 5000);
+    const aborted = await cancelExecutionConfirmed(recovery.session, 5000);
     if (!aborted) {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Letta did not confirm cancellation' };
     }
     try {
       const after = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
-      if (after?.isProcessing !== false) {
-        recovery.status = after?.isProcessing === true ? 'busy' : 'unknown';
+      if (after?.busy !== false) {
+        recovery.status = after?.busy === true ? 'busy' : 'unknown';
         return { cancelled: false, reason: 'Letta acknowledged the abort, but the runtime has not confirmed an idle state' };
       }
     } catch {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Letta acknowledged the abort, but House could not verify that the runtime is idle' };
     }
-    const closed = await closeSessionSafely(recovery.session);
+    const closed = await closeExecutionHandle(recovery.session);
     if (!closed) {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'The runtime is idle, but session cleanup could not be confirmed' };
@@ -1418,7 +1388,7 @@ export class LettaRuntime {
       const activeRequestId = this.activeTurnRequestIds.get(residentId);
       const cancellation = activeRequestId
         ? await this.cancelResidentTurn(residentId, activeRequestId)
-        : { cancelled: await abortSessionWithin(activeTurn) };
+        : { cancelled: await cancelExecutionConfirmed(activeTurn) };
       if (!cancellation.cancelled) {
         throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
       }
@@ -1634,7 +1604,7 @@ export class LettaRuntime {
         return !pending || pending.dispatched;
       })
       .map(([, session]) => session);
-    const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
+    const abortResults = await Promise.all(activeTurns.map(session => cancelExecutionConfirmed(session)));
     if (abortResults.some(result => !result)) {
       // Keep every session, queue, client, and process handle intact. House
       // must be able to retry shutdown without losing ownership evidence for
