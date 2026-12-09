@@ -32,7 +32,10 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *   The Letta adapter implements these methods while keeping its identifiers
  *   inside its own association payload. Legacy methods remain supported during
  *   the transition and are never required of a future native adapter.
- * - generateResponse(residentId, text, 'user', options): execute one turn and return assistant text.
+ * - executeTurn(request): optional adapter-neutral turn entry point. Request fields are
+ *   { turn_id, resident_id, conversation_id, input: { role, content }, options }.
+ *   It returns { content, adapter_metadata? }; adapter_metadata is opaque to House.
+ * - generateResponse(residentId, text, 'user', options): legacy v1 turn entry point.
  *   If execution may still be active and backend cancellation cannot be confirmed,
  *   reject with an Error carrying houseRuntimeOutcomeUncertain = true. House must
  *   preserve the durable turn as running rather than falsely marking it failed.
