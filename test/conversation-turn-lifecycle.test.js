@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
 
 async function createFixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'house-turns-'));
@@ -340,4 +342,37 @@ test('House emits a failed lifecycle when no runtime is attached', async (t) => 
   assert.deepEqual(events.map(event => event.type), ['turn.started', 'turn.failed']);
   assert.equal(events[1].data.error, 'No runtime is currently attached');
   assert.ok(events.every(event => event.source.kind === 'house'));
+});
+
+
+test('House API executes adapter turns through House-owned resident and inference admission', async (t) => {
+  const storage = await createFixture(t);
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let received;
+  const api = new HouseAPI(storage, {
+    turnCoordinator: coordinator,
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn(request) {
+        received = request;
+        request.execution_context.markDispatched();
+        return { content: 'Coordinated response' };
+      },
+    },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Use House turn coordination',
+  }, { idempotency_key: 'house-coordinator-integration' });
+
+  assert.equal(result.data.status, 'completed');
+  assert.equal(received.turn_id, result.data.turn.id);
+  assert.equal(received.execution_context.inferenceAdmitted, true);
+  assert.equal(typeof received.execution_context.signal?.aborted, 'boolean');
+  assert.equal(typeof received.execution_context.markDispatched, 'function');
+  assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
+  assert.equal(scheduler.getStats().active, 0);
 });
