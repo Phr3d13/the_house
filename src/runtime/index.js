@@ -25,12 +25,11 @@ import {
   closeExecutionHandle,
 } from './provider-execution-handle.js';
 import { 
-  getHouseIdentity, 
-  getHouseRuntimeId, 
   startLettaAppServer, 
   stopLettaAppServer,
   getLettaAppServerPIDs
 } from './processManager.js';
+import { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
