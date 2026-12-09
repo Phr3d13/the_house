@@ -53,6 +53,14 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *   before initialize(). Adapters that use local inference admission must
  *   consume that shared scheduler and must not close or replace it. The Letta
  *   adapter retains a private fallback only for direct compatibility use.
+ * - Provider execution handles are adapter-internal and implement the
+ *   House-owned operations in provider-execution-handle.js: getStatus()
+ *   returns { busy, operationIds }, cancel({ timeoutMs }) returns true only
+ *   on explicit backend confirmation, interrupt() is best-effort local
+ *   transport interruption, and close() awaits cleanup. Full handles also
+ *   implement send()/stream(); recovery-only handles may omit those methods.
+ *   Provider-specific status payloads, session objects, and identifiers must
+ *   not cross this boundary.
  * - If execution may still be active and backend cancellation cannot be
  *   confirmed, reject with houseRuntimeOutcomeUncertain = true. House preserves
  *   the durable turn as running rather than falsely marking it failed.
