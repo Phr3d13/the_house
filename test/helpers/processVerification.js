@@ -9,7 +9,7 @@
 import { exec } from 'child_process';
 import fs from 'fs/promises';
 import { promisify } from 'util';
-import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup, getHouseIdentity, getHouseRuntimeId } from '../../src/runtime/processManager.js';
+import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup, getHouseIdentity, getHouseRuntimeId, getProcessStartTime } from '../../src/runtime/processManager.js';
 
 const execAsync = promisify(exec);
 
@@ -61,11 +61,11 @@ export async function getLettaAppServerPIDs() {
  * @param {number} pid - Process ID
  * @returns {Promise<string|null>}
  */
-export async function getProcessRuntimeId(pid) {
+export async function getProcessRuntimeId(pid, dataDir = './data') {
   try {
     // First try House identity file (most reliable)
     try {
-      const identityData = await readProcessIdentityFile(pid);
+      const identityData = await readProcessIdentityFile(pid, dataDir);
       if (identityData && identityData.runtimeId) {
         return identityData.runtimeId;
       }
@@ -88,7 +88,7 @@ export async function getProcessRuntimeId(pid) {
  * @param {string|null} expectedRuntimeId - Expected runtime ID (null to check any House-owned)
  * @returns {Promise<boolean>}
  */
-export async function isHouseOwnedProcess(pid, expectedRuntimeId = null) {
+export async function isHouseOwnedProcess(pid, expectedRuntimeId = null, dataDir = './data') {
   console.log(`isHouseOwnedProcess(${pid}): checking...`);
   try {
     process.kill(pid, 0);
@@ -97,23 +97,36 @@ export async function isHouseOwnedProcess(pid, expectedRuntimeId = null) {
     return false;
   }
 
-  const runtimeId = await getProcessRuntimeId(pid);
-  
-  if (!runtimeId) {
-    console.log(`isHouseOwnedProcess(${pid}): No runtime ID file, not House-owned`);
-    return false; // No runtime ID file, not House-owned
+  if (!(await isLettaAppServer(pid))) {
+    console.log(`isHouseOwnedProcess(${pid}): not a Letta app-server`);
+    return false;
   }
 
-  console.log(`isHouseOwnedProcess(${pid}): runtimeId=${runtimeId}, expected=${expectedRuntimeId}`);
-
-  if (expectedRuntimeId === null) {
-    console.log(`isHouseOwnedProcess(${pid}): returning true (any House-owned)`);
-    return true; // Any House-owned process
+  const identityData = await readProcessIdentityFile(pid, dataDir);
+  if (!identityData?.runtimeId || !identityData?.houseIdentity || !identityData?.startTime) {
+    console.log(`isHouseOwnedProcess(${pid}): incomplete House process identity`);
+    return false;
   }
 
-  const match = runtimeId === expectedRuntimeId;
-  console.log(`isHouseOwnedProcess(${pid}): runtimeId=${runtimeId}, expected=${expectedRuntimeId}, match=${match}`);
-  return match;
+  const expectedHouseIdentity = await getHouseIdentity(dataDir);
+  if (identityData.houseIdentity !== expectedHouseIdentity) {
+    console.log(`isHouseOwnedProcess(${pid}): House identity mismatch`);
+    return false;
+  }
+
+  const actualStartTime = await getProcessStartTime(pid);
+  if (!actualStartTime || Math.abs(actualStartTime - identityData.startTime) > 1000) {
+    console.log(`isHouseOwnedProcess(${pid}): process start-time mismatch`);
+    return false;
+  }
+
+  if (expectedRuntimeId !== null && identityData.runtimeId !== expectedRuntimeId) {
+    console.log(`isHouseOwnedProcess(${pid}): runtime identity mismatch`);
+    return false;
+  }
+
+  console.log(`isHouseOwnedProcess(${pid}): verified House-owned Letta process`);
+  return true;
 }
 
 /**
