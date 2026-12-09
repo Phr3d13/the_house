@@ -86,6 +86,10 @@ const settingsModal = document.getElementById("houseSettingsModal");
 const editModal = document.getElementById("editResidentModal");
 const houseSettingsBtn = document.getElementById("houseSettingsBtn");
 const editResidentBtn = document.getElementById("editResidentBtn");
+const toolProposalsBtn = document.getElementById("toolProposalsBtn");
+const toolProposalsModal = document.getElementById("toolProposalsModal");
+const toolProposalsList = document.getElementById("toolProposalsList");
+const toolProposalsStatus = document.getElementById("toolProposalsStatus");
 const defaultModelSelect = document.getElementById("defaultModel");
 const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
@@ -231,6 +235,123 @@ async function updateResidentCapability(residentId, checkbox) {
         capabilityStatus.textContent = `Permission change failed: ${error.message}`;
     } finally {
         checkbox.disabled = false;
+    }
+}
+
+async function loadToolProposals() {
+    toolProposalsList.replaceChildren();
+    toolProposalsStatus.textContent = "Loading resident proposals…";
+    const response = await apiFetch("/api/tools/proposals", { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load tool proposals");
+    const proposals = Array.isArray(result.proposals) ? result.proposals : [];
+    if (!proposals.length) {
+        toolProposalsList.textContent = "No resident tool proposals have been submitted.";
+        toolProposalsStatus.textContent = "";
+        return;
+    }
+
+    // Newest first for review; the registry retains the complete durable history.
+    for (const proposal of [...proposals].reverse()) {
+        const card = document.createElement("section");
+        card.className = "capability-row";
+        card.style.display = "block";
+
+        const heading = document.createElement("div");
+        heading.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:center";
+        const title = document.createElement("strong");
+        title.textContent = proposal.name || "Unnamed proposal";
+        const status = document.createElement("span");
+        status.textContent = (proposal.status || "unknown").toUpperCase();
+        status.style.cssText = "font-size:0.75rem;color:" + (proposal.status === "pending" ? "#e6c36a" : "#9ab7d4");
+        heading.append(title, status);
+
+        const metadata = document.createElement("p");
+        metadata.className = "capability-description";
+        metadata.textContent = `Proposed by ${proposal.proposedByResidentId || "unknown resident"} · ${proposal.createdAt ? new Date(proposal.createdAt).toLocaleString() : "date unavailable"}`;
+
+        const description = document.createElement("p");
+        description.style.cssText = "margin-top:10px;line-height:1.45";
+        description.textContent = proposal.description || "No description supplied.";
+
+        const rationale = document.createElement("p");
+        rationale.className = "capability-description";
+        rationale.textContent = `Rationale: ${proposal.rationale || "Not supplied"}`;
+
+        const schema = document.createElement("pre");
+        schema.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;margin-top:10px;color:#aaa;font-size:0.75rem";
+        schema.textContent = JSON.stringify(proposal.parameters || { type: "object", properties: {} }, null, 2);
+
+        card.append(heading, metadata, description, rationale, schema);
+
+        if (proposal.reviewNote) {
+            const note = document.createElement("p");
+            note.className = "capability-description";
+            note.textContent = `Owner review note: ${proposal.reviewNote}`;
+            card.appendChild(note);
+        }
+        if (proposal.reviewedAt) {
+            const reviewed = document.createElement("p");
+            reviewed.className = "capability-description";
+            reviewed.textContent = `Reviewed ${new Date(proposal.reviewedAt).toLocaleString()} by ${proposal.reviewedByOwnerId || "unknown owner"}`;
+            card.appendChild(reviewed);
+        }
+
+        if (proposal.status === "pending") {
+            const noteInput = document.createElement("textarea");
+            noteInput.className = "form-input";
+            noteInput.rows = 2;
+            noteInput.maxLength = 4000;
+            noteInput.placeholder = "Optional review note";
+            noteInput.style.marginTop = "12px";
+
+            const actions = document.createElement("div");
+            actions.className = "form-actions";
+            actions.style.marginTop = "10px";
+            const reject = document.createElement("button");
+            reject.className = "btn btn-secondary";
+            reject.textContent = "Reject";
+            const approve = document.createElement("button");
+            approve.className = "btn btn-primary";
+            approve.textContent = "Approve for implementation review";
+            const decide = async (decision) => {
+                approve.disabled = true;
+                reject.disabled = true;
+                try {
+                    const reviewResponse = await apiFetch(`/api/tools/proposals/${encodeURIComponent(proposal.id)}/review`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ decision, reviewNote: noteInput.value.trim() || null })
+                    });
+                    const reviewResult = await reviewResponse.json();
+                    if (!reviewResponse.ok || !reviewResult.proposal) {
+                        throw new Error(reviewResult.error || "Could not record proposal decision");
+                    }
+                    toolProposalsStatus.textContent = `Proposal ${decision}. No code was installed or enabled.`;
+                    await loadToolProposals();
+                } catch (error) {
+                    approve.disabled = false;
+                    reject.disabled = false;
+                    toolProposalsStatus.textContent = error.message;
+                }
+            };
+            reject.addEventListener("click", () => decide("rejected"));
+            approve.addEventListener("click", () => decide("approved"));
+            actions.append(reject, approve);
+            card.append(noteInput, actions);
+        }
+        toolProposalsList.appendChild(card);
+    }
+    toolProposalsStatus.textContent = `${proposals.length} proposal(s). Decisions are recorded as metadata only.`;
+}
+
+async function openToolProposals() {
+    toolProposalsModal.classList.remove("hidden");
+    try {
+        await loadToolProposals();
+    } catch (error) {
+        toolProposalsList.textContent = "Could not load proposals.";
+        toolProposalsStatus.textContent = error.message;
     }
 }
 
@@ -809,6 +930,11 @@ function closeModal() {
 async function init() {
     await fetchResidents();
     houseSettingsBtn.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    toolProposalsBtn.addEventListener("click", openToolProposals);
+    document.getElementById("closeToolProposalsBtn").addEventListener("click", () => toolProposalsModal.classList.add("hidden"));
+    toolProposalsModal.addEventListener("click", (event) => {
+        if (event.target === toolProposalsModal) toolProposalsModal.classList.add("hidden");
+    });
     editResidentBtn.addEventListener('click', () => openResidentEditor().catch(e => alert(e.message)));
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
