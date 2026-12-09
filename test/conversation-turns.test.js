@@ -135,13 +135,21 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
-  assert.deepEqual(received, {
+  assert.deepEqual({
+    turn_id: received.turn_id,
+    resident_id: received.resident_id,
+    conversation_id: received.conversation_id,
+    input: received.input,
+    options: received.options,
+  }, {
     turn_id: 'house-neutral-turn-1',
     resident_id: 'house-resident-1',
     conversation_id: 'house-conversation-1',
     input: { role: 'user', content: 'Use the neutral turn contract.' },
     options: {},
   });
+  assert.equal(typeof received.event_reporter, 'function',
+    'House supplies the adapter with a normalized progress reporter');
   const runtimeMetadata = messages[1].metadata.runtime;
   assert.equal(runtimeMetadata.adapter, 'native-test-adapter');
   assert.deepEqual(runtimeMetadata.adapter_metadata, { internal_handle: 'opaque-runtime-handle' });
