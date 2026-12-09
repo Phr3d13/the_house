@@ -132,7 +132,8 @@ test('House execution lease enforces the admitted-to-dispatched boundary', () =>
   assert.equal(lease.getSnapshot().phase, 'queued');
   assert.equal(lease.cancelBeforeDispatch(), true);
   assert.equal(lease.signal.aborted, true);
-  assert.throws(() => lease.markAdmitted(), /cancelled before runtime admission/);
+  assert.throws(() => lease.markAdmitted(), /Turn cancelled by House owner before runtime dispatch/);
+  assert.equal(lease.signal.reason.houseRuntimeCancelled, true);
   assert.equal(lease.getSnapshot().phase, 'queued');
 });
 
