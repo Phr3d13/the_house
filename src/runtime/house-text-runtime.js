@@ -2,9 +2,9 @@
  * Minimal House-owned text resident runtime.
  *
  * This first native runtime deliberately handles one bounded text inference
- * request per House turn. It owns no durable resident identity, conversation
- * history, memory, tools, or autonomy. Those remain House Core responsibilities
- * and are intentionally not simulated here.
+ * request per House turn. House Core supplies a bounded context package;
+ * this runtime owns no durable identity, persistence, memory retrieval, tools,
+ * or autonomy.
  */
 import { randomUUID } from 'node:crypto';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
@@ -119,7 +119,10 @@ export class HouseTextResidentRuntime {
         !Array.isArray(houseContext.conversation_history) ||
         !Array.isArray(houseContext.memories) ||
         !Array.isArray(houseContext.goals) ||
-        !Array.isArray(houseContext.tasks)) {
+        !Array.isArray(houseContext.tasks) ||
+        houseContext.conversation_history.some(message =>
+          !message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string'
+        )) {
       throw new TypeError('House text runtime requires a valid House-assembled resident context package');
     }
     const contextPayload = {
