@@ -175,7 +175,8 @@ const capabilityDescriptions = {
     house_list_checkpoints: "View this resident's saved work checkpoints.",
     house_create_checkpoint: "Save a durable work checkpoint.",
     house_update_checkpoint: "Update this resident's saved work checkpoint.",
-    house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code."
+    house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
+    house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
 
 const capabilityList = document.getElementById("residentCapabilityList");
