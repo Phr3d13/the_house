@@ -52,6 +52,36 @@ test('HouseServer initializes through an injected runtime adapter without spawni
   assert.equal(initializeCalls, 1);
 });
 
+test('HouseServer defaults runtime inference concurrency to one', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-concurrency-default-'));
+  let received;
+  const adapter = {
+    contractVersion: 1,
+    isInitialized: false,
+    runtimeId: 'mock-default-concurrency',
+    async initialize() { this.isInitialized = true; },
+    async createResident() {},
+    async resumeResident() {},
+    async generateResponse() {},
+    async deleteResident() {},
+    async stop() {},
+  };
+  const server = new HouseServer({
+    dataDir,
+    runtimeFactory(options) {
+      received = options.maxConcurrentInference;
+      return adapter;
+    },
+  });
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  assert.equal(received, 1);
+});
+
 test('HouseServer rejects an invalid injected runtime adapter', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-invalid-runtime-'));
   const server = new HouseServer({
