@@ -165,3 +165,35 @@ test('runtime detach awaits cleanup and retains the persisted association when c
   assert.equal(detached.success, true);
   assert.equal(runtimeInfo, null);
 });
+
+test('runtime shutdown preserves the backend when a durable turn remains uncertain after session cleanup', async () => {
+  let closeCalls = 0;
+  const processInfo = { process: {}, pid: 4321 };
+  const runtime = new LettaRuntime();
+  runtime.client = { async close() { closeCalls += 1; } };
+  runtime.serverProcessInfo = processInfo;
+  runtime.isInitialized = true;
+  runtime.activeSessions.set('resident-uncertain-shutdown', {
+    residentId: 'resident-uncertain-shutdown',
+    agentId: 'agent-uncertain-shutdown',
+    conversationId: 'conversation-uncertain-shutdown',
+  });
+  runtime.storage = {
+    listActiveConversationTurnsForResident(residentId) {
+      assert.equal(residentId, 'resident-uncertain-shutdown');
+      return [{
+        id: 'house-turn-outcome-uncertain',
+        status: 'running',
+        error: 'backend cancellation was not confirmed',
+      }];
+    },
+  };
+
+  await assert.rejects(runtime.stop(), /unresolved House conversation turn.*house-turn-outcome-uncertain/i);
+  assert.equal(closeCalls, 0, 'do not close the shared SDK client');
+  assert.equal(runtime.client !== null, true);
+  assert.equal(runtime.serverProcessInfo, processInfo, 'retain the owned app-server process handle');
+  assert.equal(runtime.activeSessions.has('resident-uncertain-shutdown'), true);
+  assert.equal(runtime.isInitialized, true);
+  assert.equal(runtime.shutdownInProgress, true);
+});
