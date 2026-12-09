@@ -399,47 +399,98 @@ export class LettaRuntime {
       let content = '';
       let streamError = null;
       const runtimeMessageIds = [];
+      let recoveringApproval = false;
+      let recoverySawActivity = false;
+      let recoveryIdleStatusCount = 0;
+      let recoveryComplete = false;
 
-      for await (const event of session.stream()) {
-        const eventRunId = typeof event?.runId === 'string'
-          ? event.runId
-          : event?.type === 'stream_event' && typeof event.event?.run_id === 'string'
-            ? event.event.run_id
-            : null;
-        if (eventRunId) runtimeRunIds.add(eventRunId);
-        // The SDK also projects App Server update_loop_status messages as
-        // loop_status events. Their activeRunIds are the run correlation
-        // evidence available before a failed stream can deliver result.runIds.
-        if (event?.type === 'loop_status' && Array.isArray(event.activeRunIds)) {
-          for (const runId of event.activeRunIds) {
-            if (typeof runId === 'string') runtimeRunIds.add(runId);
+      // The Letta App Server can end one SDK stream round with a failed
+      // approval_conflict result even though the underlying agent turn is
+      // waiting for an approval response. The approval control request is
+      // resolved independently; the resumed run then emits events through a
+      // subsequent stream() round, without a second terminal result.
+      // Keep the House turn and resident queue open until the resumed loop
+      // reports WAITING_ON_INPUT (or the recovery stream ends).
+      while (!recoveryComplete && terminalResult === null) {
+        for await (const event of session.stream()) {
+          const eventRunId = typeof event?.runId === 'string'
+            ? event.runId
+            : event?.type === 'stream_event' && typeof event.event?.run_id === 'string'
+              ? event.event.run_id
+              : null;
+          if (eventRunId) runtimeRunIds.add(eventRunId);
+          // The SDK also projects App Server update_loop_status messages as
+          // loop_status events. Their activeRunIds are the run correlation
+          // evidence available before a failed stream can deliver result.runIds.
+          if (event?.type === 'loop_status' && Array.isArray(event.activeRunIds)) {
+            for (const runId of event.activeRunIds) {
+              if (typeof runId === 'string') runtimeRunIds.add(runId);
+            }
+          }
+          if (event?.type === 'result' && Array.isArray(event.runIds)) {
+            for (const runId of event.runIds) {
+              if (typeof runId === 'string') runtimeRunIds.add(runId);
+            }
+          }
+
+          if (this.shutdownInProgress) {
+            await session.abort().catch(() => {});
+            throw new Error('House runtime is shutting down');
+          }
+
+          if (event.type === 'result') {
+            if (!event.success && event.errorCode === 'approval_conflict') {
+              recoveringApproval = true;
+              recoveryIdleStatusCount = 0;
+              console.log(
+                `[House runtime] Turn ${turnId} received recoverable approval_conflict; continuing to consume the resumed run`
+              );
+              break;
+            }
+            terminalResult = event;
+            recoveryComplete = true;
+            break;
+          }
+
+          if (recoveringApproval && event.type === 'loop_status' &&
+              event.status === 'WAITING_ON_INPUT') {
+            recoveryIdleStatusCount += 1;
+            // The first idle status may have been queued before the approval
+            // response resumed the run. Trust it after real activity or when
+            // the idle state is reported twice.
+            if (recoverySawActivity || recoveryIdleStatusCount >= 2) {
+              recoveryComplete = true;
+              break;
+            }
+            continue;
+          }
+
+          if (event.type === 'assistant' && typeof event.content === 'string') {
+            if (!firstAssistantAt && event.content.length > 0) {
+              firstAssistantAt = Date.now();
+              console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms`);
+            }
+            content += event.content;
+            if (event.uuid) runtimeMessageIds.push(event.uuid);
+            if (recoveringApproval && event.content.length > 0) recoverySawActivity = true;
+          } else if (event.type === 'reasoning' || event.type === 'tool_call' ||
+                     event.type === 'tool_result' || event.type === 'stream_event') {
+            if (recoveringApproval) recoverySawActivity = true;
+          } else if (event.type === 'error') {
+            streamError = new Error(
+              event.message || event.errorDetail || event.error || 'Runtime reported an error'
+            );
           }
         }
-        if (event?.type === 'result' && Array.isArray(event.runIds)) {
-          for (const runId of event.runIds) {
-            if (typeof runId === 'string') runtimeRunIds.add(runId);
-          }
-        }
 
-        if (this.shutdownInProgress) {
-          await session.abort().catch(() => {});
-          throw new Error('House runtime is shutting down');
-        }
-
-        if (event.type === 'assistant' && typeof event.content === 'string') {
-          if (!firstAssistantAt && event.content.length > 0) {
-            firstAssistantAt = Date.now();
-            console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms`);
-          }
-          content += event.content;
-          if (event.uuid) runtimeMessageIds.push(event.uuid);
-        } else if (event.type === 'error') {
-          streamError = new Error(
-            event.message || event.errorDetail || event.error || 'Runtime reported an error'
-          );
-        } else if (event.type === 'result') {
-          terminalResult = event;
-        }
+        if (terminalResult || recoveryComplete) break;
+        if (!recoveringApproval) break;
+        // Approval recovery intentionally has no short polling timeout: the
+        // permission response can arrive asynchronously while stream() waits.
+        // If the SDK ends this recovery stream without another result/status,
+        // it has no more turn events to deliver, matching the SDK adapter
+        // recovery contract.
+        recoveryComplete = true;
       }
 
       if (timedOut) throw new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
