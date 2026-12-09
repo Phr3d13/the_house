@@ -79,3 +79,33 @@ test('Letta execution handle closes idempotently and refuses use after close', a
   assert.throws(() => handle.send('after close'), /closed/);
   assert.equal(await handle.abortConfirmed(), false);
 });
+
+test('Letta execution handle supports recovery-only partial SDK sessions', async () => {
+  let abortCalls = 0;
+  let closeCalls = 0;
+  let processing = true;
+  const handle = new LettaExecutionHandle({
+    conversationId: 'recovery-only-conversation',
+    async getDeviceStatus() {
+      return { isProcessing: processing, raw: { active_run_ids: ['existing-run'] } };
+    },
+    async sendCommand() {
+      abortCalls += 1;
+      processing = false;
+      return { success: true, aborted: true };
+    },
+    async close() { closeCalls += 1; },
+  });
+
+  assert.deepEqual(await handle.getDeviceStatus(), {
+    isProcessing: true,
+    activeRunIds: ['existing-run'],
+    raw: { active_run_ids: ['existing-run'] },
+  });
+  assert.equal(await handle.abortConfirmed(), true);
+  assert.equal(abortCalls, 1);
+  assert.equal(await handle.close(), true);
+  assert.equal(closeCalls, 1);
+  assert.throws(() => handle.send('not a recovery operation'), /does not support turn sending/);
+  assert.throws(() => handle.stream(), /does not support turn streaming/);
+});
