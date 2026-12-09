@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.8.0';
+export const SCHEMA_VERSION = '1.9.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -490,6 +490,33 @@ export const DATABASE_MIGRATIONS = [
     `,
     down: `
       DROP TABLE IF EXISTS conversation_turn_tool_calls;
+    `,
+  },
+  {
+    version: '1.9.0',
+    up: `
+      -- Owner reconciliation is an append-only assertion, not a journal-state
+      -- transition and never an instruction to replay a capability.
+      CREATE TABLE conversation_turn_tool_call_reviews (
+        id TEXT PRIMARY KEY NOT NULL,
+        turn_id TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN (
+          'confirmed_applied', 'confirmed_not_applied',
+          'unable_to_determine', 'deferred'
+        )),
+        evidence_note TEXT NOT NULL CHECK(length(trim(evidence_note)) BETWEEN 1 AND 4000),
+        external_reference TEXT CHECK(external_reference IS NULL OR length(external_reference) <= 1000),
+        reviewed_by TEXT NOT NULL DEFAULT 'owner' CHECK(reviewed_by = 'owner'),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (turn_id, call_id)
+          REFERENCES conversation_turn_tool_calls(turn_id, call_id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_tool_call_reviews_turn_call
+        ON conversation_turn_tool_call_reviews(turn_id, call_id, created_at);
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turn_tool_call_reviews;
     `,
   },
 ];
