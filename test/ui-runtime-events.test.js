@@ -86,3 +86,20 @@ test('a recovery cancellation already in progress is visible and cannot be start
   assert.match(source, /stopBtn\.disabled = isCancellingTurn \|\| recoveryCancelling/);
   assert.match(source, /"A runtime recovery cancellation is already in progress\."/);
 });
+
+test('SSE reconnect discards incomplete transient deltas before canonical reconciliation', () => {
+  assert.match(source, /let eventStreamHasOpened = false/);
+  assert.match(source, /if \(eventStreamHasOpened\) \{[\s\S]*?removeLiveStream\(turnId\)/);
+  assert.match(source, /liveResidentActivity\.set\(stream\.residentId, "thinking"\)/);
+});
+
+test('resident sidebar labels lifecycle separately from presence and runtime health', () => {
+  assert.match(source, /\? "Active"[\s\S]*?\? "Deactivated"/);
+  assert.match(source, /House participation state, not online presence, live activity, autonomy, or runtime health/);
+});
+
+test('resident lifecycle labels refresh quietly without relying on activity events', () => {
+  assert.match(source, /async function fetchResidents\(\{ quiet = false \} = \{\}\)/);
+  assert.match(source, /if \(!quiet\) showSystemMessage/);
+  assert.match(source, /window\.setInterval\(\(\) => \{[\s\S]*?fetchResidents\(\{ quiet: true \}\)[\s\S]*?\}, 30_000\)/);
+});
