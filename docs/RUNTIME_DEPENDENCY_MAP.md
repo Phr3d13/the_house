@@ -88,7 +88,7 @@ Once direct inference is stable, build a minimal House Resident Runtime that ass
 - LettaRuntime no longer writes House-owned `runtime_info` during its internal `createResident()` path; House Core is the sole persistence owner.
 - House provisioning, lazy resume, server startup resume, configuration updates, and the legacy attach endpoint now use the namespaced association helper.
 - The Letta adapter still dual-writes legacy top-level fields so existing residents and older compatibility paths continue to work. Non-Letta adapters do not receive Letta-specific top-level fields.
-- Tests cover namespaced association behavior, legacy Letta fallback, and non-Letta provisioning. The owner reported 232 passing tests after the preceding association migration. The lifecycle-contract extension and its new tests were added afterward and still need local execution.
+- Tests cover namespaced association behavior, legacy Letta fallback, and non-Letta provisioning. The owner reported 232 passing tests after the preceding association migration. The lifecycle-contract extension initially exposed two regressions: legacy restore results did not refresh the dual-written conversation ID, and an adapter test still expected LettaRuntime to persist House-owned records. Both were corrected; local execution is pending.
 
 ## Source locations inspected
 
