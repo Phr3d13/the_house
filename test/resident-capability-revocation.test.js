@@ -54,7 +54,9 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.match(denied.error, /revoked/);
 
   api.setResidentCapability(residentId, 'house_datetime', { enabled: false });
-  await assert.rejects(dateTool.execute('revoked-date', {}), /revoked/);
+  const deniedDate = parseSDKToolResult(await dateTool.execute('revoked-date', {}));
+  assert.equal(deniedDate.success, false);
+  assert.match(deniedDate.error, /disabled or unavailable.*house_datetime/);
 
   await storage.close();
   storage = new DatabaseStorage(databasePath);
