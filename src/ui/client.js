@@ -1168,6 +1168,20 @@ function connectHouseEventStream() {
                 stream.cleanupTimer = setTimeout(() => removeLiveStream(payload.turn_id), 10_000);
             }
             if (payload.resident_id !== selectedResidentId) return;
+            // The originating browser receives the final POST result and owns
+            // its detailed notice. Other open clients still need a truthful
+            // terminal-status signal without treating provider failure as proof
+            // that the House turn itself is terminal.
+            if (!sendingResidentIds.has(payload.resident_id)) {
+                if (type === "turn.failed") {
+                    const detail = payload.data?.error;
+                    showSystemMessage(detail
+                        ? `The resident runtime reported an issue: ${detail}. House is checking the turn outcome.`
+                        : "The resident runtime reported an issue. House is checking the turn outcome.");
+                } else if (type === "turn.cancelled") {
+                    showSystemMessage("The resident's response was stopped in another House window.");
+                }
+            }
             if (terminalSyncTimer) clearTimeout(terminalSyncTimer);
             terminalSyncTimer = setTimeout(() => {
                 terminalSyncTimer = null;
