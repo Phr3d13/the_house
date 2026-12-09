@@ -1,11 +1,32 @@
 /**
- * Lazily constructs the default Letta-backed runtime adapter.
- *
- * House Core depends on the House runtime contract and this factory, not on
- * Letta SDK modules being loaded at server startup. Alternate adapters can be
- * injected without importing the Letta implementation.
+ * Selects the House runtime profile. Letta remains the default; native mode is
+ * an explicit deployment opt-in and uses only local Ollama inference.
  */
 export async function createDefaultRuntimeAdapter(options = {}) {
-  const { LettaRuntime } = await import('./index.js');
-  return new LettaRuntime(options);
+  const profile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'letta';
+  if (profile === 'letta') {
+    const { LettaRuntime } = await import('./index.js');
+    return new LettaRuntime(options);
+  }
+  if (profile === 'house-text') {
+    const [{ HouseTextResidentRuntime }, { HouseInferenceBroker }, { OllamaInferenceAdapter }] =
+      await Promise.all([
+        import('./house-text-runtime.js'),
+        import('../inference/inference-broker.js'),
+        import('../inference/ollama-adapter.js'),
+      ]);
+    const model = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? options.model ?? 'ollama/qwen3:4b-instruct';
+    const broker = new HouseInferenceBroker({
+      scheduler: options.inferenceScheduler,
+      adapters: [new OllamaInferenceAdapter({ baseUrl: process.env.OLLAMA_HOST || 'http://127.0.0.1:11434' })],
+    });
+    const runtime = new HouseTextResidentRuntime({ broker, model });
+    const stop = runtime.stop.bind(runtime);
+    runtime.stop = async () => {
+      await stop();
+      broker.close();
+    };
+    return runtime;
+  }
+  throw new Error(`Unsupported HOUSE_RUNTIME profile: ${profile}. Expected "letta" or "house-text".`);
 }
