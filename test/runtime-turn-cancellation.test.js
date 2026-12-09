@@ -52,6 +52,7 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
   const outcome = await turn;
   assert.ok(outcome.error);
   assert.match(outcome.error.message, /cancelled by owner/i);
+  assert.equal(outcome.error.houseRuntimeCancelled, true);
   assert.equal(runtime.activeTurnSessions.has('resident-cancel-test'), false);
   assert.equal(runtime.activeTurnRequestIds.has('resident-cancel-test'), false);
 });
