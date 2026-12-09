@@ -5,6 +5,8 @@
  * global inference permits for House API turns. Runtime adapters receive an
  * already-admitted execution context and must not enqueue or acquire again.
  */
+import { HouseTurnExecutionLease } from './execution-lease.js';
+
 export class HouseTurnCoordinator {
   constructor({ inferenceScheduler } = {}) {
     if (!inferenceScheduler || typeof inferenceScheduler.acquire !== 'function') {
@@ -27,15 +29,14 @@ export class HouseTurnCoordinator {
     }
     if (this.requests.has(turnId)) throw new Error(`Duplicate House turn request ID: ${turnId}`);
 
-    const controller = new AbortController();
+    const lease = new HouseTurnExecutionLease({ turnId, residentId });
     const request = {
       turnId,
       residentId,
-      controller,
-      signal: controller.signal,
+      lease,
+      signal: lease.signal,
       phase: 'resident_queue',
       admitted: false,
-      runtimeDispatched: false,
     };
     this.requests.set(turnId, request);
 
@@ -47,30 +48,19 @@ export class HouseTurnCoordinator {
 
     let releaseInference = null;
     try {
-      await this.#waitForPrevious(previous, controller.signal);
+      await this.#waitForPrevious(previous, lease.signal);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
       request.phase = 'inference_queue';
-      releaseInference = await this.inferenceScheduler.acquire({ signal: controller.signal });
+      releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal });
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
       request.phase = 'active';
       request.admitted = true;
+      lease.markAdmitted();
       this.activeByResident.set(residentId, turnId);
-      return await operation({
-        signal: controller.signal,
-        turnId,
-        residentId,
-        inferenceAdmitted: true,
-        markDispatched: () => {
-          if (controller.signal.aborted) {
-            throw controller.signal.reason || new Error('Turn cancelled before runtime dispatch');
-          }
-          request.runtimeDispatched = true;
-        },
-        cancelBeforeDispatch: () => this.cancelBeforeDispatch(turnId),
-      });
+      return await operation(lease.context);
     } catch (error) {
-      if (controller.signal.aborted) {
+      if (lease.signal.aborted) {
         const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
         cancelled.cause = error;
@@ -78,6 +68,7 @@ export class HouseTurnCoordinator {
       }
       throw error;
     } finally {
+      lease.markSettled();
       releaseInference?.();
       releaseResident();
       if (tail) {
@@ -123,25 +114,15 @@ export class HouseTurnCoordinator {
 
   cancelBeforeDispatch(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
     const request = this.requests.get(turnId);
-    if (!request || request.runtimeDispatched) return false;
-    if (!request.signal.aborted) {
-      const error = new Error(reason);
-      error.houseRuntimeCancelled = true;
-      request.controller.abort(error);
-    }
-    return true;
+    if (!request) return false;
+    return request.lease.cancelBeforeDispatch(reason);
   }
 
   cancelQueuedForResident(residentId, reason = 'Resident deactivated before runtime dispatch') {
     let cancelled = 0;
     for (const request of this.requests.values()) {
-      if (request.residentId !== residentId || request.runtimeDispatched) continue;
-      if (!request.signal.aborted) {
-        const error = new Error(reason);
-        error.houseRuntimeCancelled = true;
-        request.controller.abort(error);
-      }
-      cancelled += 1;
+      if (request.residentId !== residentId) continue;
+      if (request.lease.cancelBeforeDispatch(reason)) cancelled += 1;
     }
     return cancelled;
   }
@@ -184,7 +165,7 @@ export class HouseTurnCoordinator {
     if (this.closed) return;
     this.closed = true;
     for (const request of this.requests.values()) {
-      if (!request.runtimeDispatched && !request.signal.aborted) request.controller.abort(reason);
+      request.lease.cancelBeforeDispatch(reason);
     }
   }
 
