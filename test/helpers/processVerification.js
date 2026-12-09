@@ -137,12 +137,6 @@ export async function isHouseOwnedProcess(pid, expectedRuntimeId = null, dataDir
 }
 
 /**
- * Terminate a process safely
- * @param {number} pid - Process ID
- * @param {number} timeout - Timeout in ms before SIGKILL
- * @returns {Promise<boolean>} - True if process was terminated
- */
-/**
  * PID-only termination is intentionally disabled in test helpers.
  * Tests must signal only a ChildProcess handle they created and retained.
  */
@@ -207,7 +201,8 @@ export async function getProcessInfo(pid) {
 export async function cleanupStaleProcesses(currentRuntimeId = null) {
   let houseIdentity;
   try {
-    houseIdentity = await getHouseIdentity();
+    houseIdentity = (await fs.readFile(path.resolve('./data/.house-identity'), 'utf8')).trim();
+    if (!houseIdentity) return 0;
   } catch (error) {
     console.log(`cleanupStaleProcesses: cannot inspect House identity: ${error.message}`);
     return 0;
