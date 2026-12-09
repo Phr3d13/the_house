@@ -486,6 +486,8 @@ test('owner can inspect and review resident tool proposals without installing ex
   assert.equal(reviewed.status, 200);
   const body = await reviewed.json();
   assert.equal(body.proposal.status, 'approved');
+  assert.equal(body.proposal.reviewedByOwnerId, 'house-owner');
+  assert.ok(body.proposal.reviewedAt);
   assert.equal(server.toolRegistry.getTool(proposal.id), null);
   assert.equal(server.toolExecutor.getTool(proposal.id), null);
 });
