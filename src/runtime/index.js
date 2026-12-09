@@ -603,11 +603,27 @@ export class LettaRuntime {
 
     // Deactivation must stop any in-flight turn as well as prevent queued
     // turns from starting. The House record and runtime agent remain intact.
-    if (activeTurn && !(await abortSessionWithin(activeTurn))) {
-      // Do not report a successful stop or discard the runtime mapping while
-      // the SDK may still be executing. House lifecycle callers must be able
-      // to retry cleanup and must not reactivate this resident prematurely.
-      throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
+    if (activeTurn) {
+      const activeRequestId = this.activeTurnRequestIds.get(residentId);
+      // Let the in-flight generateResponse call know that this abort was
+      // intentional and confirmed. Otherwise its catch path may issue a
+      // second abort, interpret the already-stopped run as unconfirmed, and
+      // incorrectly leave the durable House turn marked running.
+      if (activeRequestId) this.cancelledTurns.set(residentId, activeRequestId);
+      const aborted = await abortSessionWithin(activeTurn);
+      if (!aborted) {
+        if (activeRequestId && this.cancelledTurns.get(residentId) === activeRequestId) {
+          this.cancelledTurns.delete(residentId);
+        }
+        // Do not report a successful stop or discard the runtime mapping while
+        // the SDK may still be executing. House lifecycle callers must be able
+        // to retry cleanup and must not reactivate this resident prematurely.
+        throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
+      }
+      if (activeRequestId && this.activeTurnRequestIds.get(residentId) !== activeRequestId &&
+          this.cancelledTurns.get(residentId) === activeRequestId) {
+        this.cancelledTurns.delete(residentId);
+      }
     }
 
     // A stream can disappear after dispatch and its SDK session can be closed
