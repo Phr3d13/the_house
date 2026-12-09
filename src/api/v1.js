@@ -14,6 +14,7 @@ import {
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
+import { buildHouseResidentContext } from '../context/resident-context.js';
 import {
   getRuntimeAssociation,
   setRuntimeAssociation,
@@ -1695,6 +1696,17 @@ export class HouseAPI {
       const runtimePreparationStarted = Date.now();
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
+      // Context is assembled by House Core before inference admission. The
+      // runtime receives a bounded, resident-scoped package and never queries
+      // conversation, memory, goal, or task storage directly.
+      const houseContext = this.runtime?.requiresHouseContext === true
+        ? buildHouseResidentContext({
+            storage: this.storage,
+            residentId,
+            conversationId,
+            currentMessageId: userMessage.id,
+          })
+        : null;
       const executeAdmittedTurn = async (executionContext = {}) => {
         const turnRequest = {
           turn_id: turn.id,
@@ -1702,6 +1714,7 @@ export class HouseAPI {
           conversation_id,
           input: { role: 'user', content },
           options: runtimeOptions,
+          ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
           event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
         };
