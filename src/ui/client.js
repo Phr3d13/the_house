@@ -551,7 +551,7 @@ async function sendMessage() {
 
         // The backend routes by the canonical conversation owner. Only update
         // this visible pane if the user is still viewing the originating resident.
-        setResidentThinking(false);
+        if (selectionRevision === residentSelectionRevision) setResidentThinking(false);
         if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
         optimisticElement?.remove();
@@ -568,13 +568,13 @@ async function sendMessage() {
         }
         if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
     } catch (error) {
-        setResidentThinking(false);
+        if (selectionRevision === residentSelectionRevision) setResidentThinking(false);
         if (selectionRevision !== residentSelectionRevision) return;
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
         sendingResidentIds.delete(targetResidentId);
-        setResidentThinking(false);
+        if (selectionRevision === residentSelectionRevision) setResidentThinking(false);
         updateSendButton();
         await syncRuntimeRecovery(targetResidentId);
         updateTurnControls();
