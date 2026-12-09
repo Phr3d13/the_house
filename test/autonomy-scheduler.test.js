@@ -375,6 +375,52 @@ test('autonomy shutdown retries the brief gap before the durable turn is registe
   assert.deepEqual(scheduler.getStats().active_residents, []);
 });
 
+test('autonomy scheduler refuses shutdown when active-cycle cancellation is unconfirmed', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let releaseCycle;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const cycleGate = new Promise(resolve => { releaseCycle = resolve; });
+  const storage = {
+    listResidents: () => [{ id: 'resident-uncertain-shutdown', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      markStarted();
+      await cycleGate;
+      return { success: true, data: { status: 'completed' } };
+    },
+    async cancelAgencyCycle() {
+      return {
+        success: false,
+        code: 'AGENCY_CYCLE_NOT_CANCELLED',
+        error: 'Backend cancellation was not confirmed',
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await started;
+  const pendingTick = scheduler.tickPromise;
+
+  await assert.rejects(
+    scheduler.stop(),
+    /Autonomy scheduler could not confirm cancellation/i,
+  );
+  assert.deepEqual(scheduler.getStats().active_residents, ['resident-uncertain-shutdown']);
+
+  releaseCycle();
+  await pendingTick;
+  await scheduler.stop();
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
+
 test('autonomy cycles are labeled as House-scheduled rather than owner-triggered', async () => {
   const activities = [];
   const storage = {
