@@ -14,6 +14,8 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
+import { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
+export { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
 
 async function findLettaProcessPids() {
   const run = (pattern) => new Promise((resolve, reject) => {
@@ -46,76 +48,6 @@ async function findLettaProcessPids() {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-/**
- * Resolve a House-owned data directory per runtime instance. Never store this
- * in module-global mutable state: tests and embedded House instances may host
- * multiple independent runtimes in one Node process.
- */
-function resolveHouseDataDir(dataDir = './data') {
-  if (typeof dataDir !== 'string' || !dataDir.trim()) {
-    throw new TypeError('A House data directory is required');
-  }
-  return path.resolve(dataDir);
-}
-
-/**
- * Get the stable House identity file path.
- */
-function getIdentityFilePath(dataDir = './data') {
-  return path.join(resolveHouseDataDir(dataDir), '.house-identity');
-}
-
-/**
- * Get or generate the stable House identity
- * This UUID persists across restarts to enable orphan recovery
- * @returns {Promise<string>} UUID string
- */
-export async function getHouseIdentity(dataDir = './data') {
-  const identityFile = getIdentityFilePath(dataDir);
-  await fs.mkdir(path.dirname(identityFile), { recursive: true, mode: 0o700 });
-
-  try {
-    const existingId = (await fs.readFile(identityFile, 'utf8')).trim();
-    if (existingId) return existingId;
-    throw new Error(`House identity file is empty: ${identityFile}`);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-
-  // Prepare the complete identity in a unique temporary file, then publish
-  // it with an atomic hard link. Opening the destination with 'wx' first
-  // exposes an empty file while it is being written; a concurrent caller can
-  // observe EEXIST and read that empty file before the first writer finishes.
-  // Linking a fully-written same-directory temp file makes the destination
-  // visible only after its contents are complete.
-  const newId = `house-${randomUUID()}`;
-  const tempFile = `${identityFile}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(tempFile, newId, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    try {
-      await fs.link(tempFile, identityFile);
-      return newId;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const winnerId = (await fs.readFile(identityFile, 'utf8')).trim();
-      if (!winnerId) throw new Error(`House identity file is empty: ${identityFile}`);
-      return winnerId;
-    }
-  } finally {
-    await fs.unlink(tempFile).catch(() => {});
-  }
-}
-/**
- * Get or generate the House runtime ID (per-session)
- * This changes on each startup to distinguish between sessions
- * @param {string} houseIdentity - The stable House identity
- * @returns {string} Session runtime ID
- */
-export function getHouseRuntimeId(houseIdentity = null) {
-  const identity = houseIdentity || 'unknown';
-  return `house-runtime-${Date.now()}-${randomUUID()}-${identity.substring(0, 8)}`;
-}
 
 /**
  * Get the runtime data directory path for this House installation
