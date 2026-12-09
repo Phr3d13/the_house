@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
+import { ToolRegistry } from '../src/tool/registry.js';
 
 const residentStorage = {
   getResident: (id) => id ? { id } : null,
@@ -361,4 +362,17 @@ test('resident available-tool discovery reflects capability revocation', () => {
     ['builtin-datetime'],
   );
   assert.equal(executor.getAvailableTools().length, 3, 'owner-level discovery retains all built-ins');
+});
+
+
+test('builtin registry metadata does not advertise unmapped tools to residents', () => {
+  const registry = new ToolRegistry();
+  const tools = registry.getBuiltinTools();
+  const log = tools.find(tool => tool.id === 'builtin-log');
+  const datetime = tools.find(tool => tool.id === 'builtin-datetime');
+  const systemInfo = tools.find(tool => tool.id === 'builtin-systemInfo');
+
+  assert.deepEqual(log.allowedResidentIds, []);
+  assert.equal(datetime.allowedResidentIds, null);
+  assert.equal(systemInfo.allowedResidentIds, null);
 });
