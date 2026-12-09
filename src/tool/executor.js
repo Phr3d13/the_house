@@ -596,7 +596,7 @@ export class ToolExecutor {
     return Object.entries(builtinTools)
       .filter(([name]) => {
         if (!residentId) return true;
-        const capability = RESIDENT_BUILTIN_CAPABILITIES.get(`builtin-${name}`);
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
         return Boolean(capability &&
           typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
           this.storage.isResidentCapabilityEnabled(residentId, capability));
