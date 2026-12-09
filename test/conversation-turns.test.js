@@ -90,6 +90,19 @@ test('conversation state exposes active House turns to other connected clients',
   storage.failConversationTurn(persisted.turn.id, 'test complete');
   const completedState = api.getConversationState('house-conversation-1');
   assert.equal(completedState.data.active_turns.length, 0);
+
+  for (let index = 0; index < 105; index++) {
+    storage.createConversationMessage({
+      id: `history-${index}`,
+      conversation_id: 'house-conversation-1',
+      role: 'assistant',
+      content: `Historical response ${index}`,
+    });
+  }
+  const latestState = api.getConversationState('house-conversation-1');
+  assert.equal(latestState.data.messages.length, 100);
+  assert.equal(latestState.data.messages[0].id, 'history-5');
+  assert.equal(latestState.data.messages.at(-1).id, 'history-104');
 });
 
 test('House API persists the user message and generated reply as canonical conversation rows', async () => {
