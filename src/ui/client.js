@@ -523,7 +523,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         const state = result.data || {};
         const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
-        activeTurnId = activeTurn?.id || null;
+        reconcileResidentRuntimeStatus(residentId, activeTurn);
         updateTurnControls();
         const messages = state.messages || [];
         if (messages.length === 0) {
@@ -532,7 +532,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
             messages.forEach(message => renderMessage(message));
         }
         setResidentThinking(
-            Boolean(activeTurn || liveResidentActivity.has(selectedResidentId)),
+            Boolean(activeTurn),
             liveResidentActivity.get(selectedResidentId) || "thinking"
         );
         scrollToBottom();
@@ -564,8 +564,7 @@ async function syncConversationState() {
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
         const latestConversation = (conversationsResult.data || [])[0];
         if (!latestConversation) {
-            activeTurnId = null;
-            liveResidentActivity.delete(residentId);
+            reconcileResidentRuntimeStatus(residentId, null);
             updateTurnControls();
             if (activeConversationId) {
                 activeConversationId = null;
@@ -588,10 +587,10 @@ async function syncConversationState() {
         (state.messages || []).forEach(renderMessage);
         const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
-        activeTurnId = activeTurn?.id || null;
+        reconcileResidentRuntimeStatus(residentId, activeTurn);
         updateTurnControls();
         setResidentThinking(
-            Boolean(activeTurn || liveResidentActivity.has(residentId)),
+            Boolean(activeTurn),
             liveResidentActivity.get(residentId) || "thinking"
         );
     } catch (error) {
@@ -1043,6 +1042,25 @@ function reconcileLiveStreamWithMessage(message) {
         if (stream.residentId === selectedResidentId && stream.text === message.content) {
             removeLiveStream(turnId);
         }
+    }
+}
+
+/**
+ * Canonical House snapshots repair missed/lost SSE terminal events. A running
+ * turn keeps its current activity label; absence of a running turn clears stale
+ * activity and any transient partial stream for that resident.
+ */
+function reconcileResidentRuntimeStatus(residentId, activeTurn) {
+    if (residentId !== selectedResidentId) return;
+    if (activeTurn?.status === "running") {
+        activeTurnId = activeTurn.id;
+        if (!liveResidentActivity.has(residentId)) liveResidentActivity.set(residentId, "thinking");
+        return;
+    }
+    activeTurnId = null;
+    liveResidentActivity.delete(residentId);
+    for (const [turnId, stream] of liveTurnStreams) {
+        if (stream.residentId === residentId) removeLiveStream(turnId);
     }
 }
 
