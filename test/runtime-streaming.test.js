@@ -631,3 +631,42 @@ test('resident turn does not abort an uncorrelated run when the stream fails bef
   );
   assert.equal(abortCalls, 0, 'conversation-wide abort is unsafe without run correlation');
 });
+
+
+test('resident turn ignores byte-identical replayed assistant events with the same runtime message ID', async () => {
+  const repeated = {
+    type: 'assistant',
+    content: 'DECISION: Wait.\\nREVIEW: No useful task was ready.',
+    uuid: 'runtime-message-replayed',
+  };
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield repeated;
+      yield { ...repeated };
+      yield {
+        type: 'assistant',
+        content: ' CHANGE: None.\\nNEXT: Review again at the next opportunity.',
+        uuid: 'runtime-message-followup',
+      };
+      yield { type: 'result', success: true, result: 'ignored when streamed text exists' };
+    },
+    close() {},
+  }));
+
+  const reply = await runtime.generateResponse(
+    'resident-house-1',
+    'Run one bounded autonomy review',
+    'user',
+    { agencyCycle: true, requestId: 'house-autonomy-replay-test' },
+  );
+
+  assert.equal(
+    reply.content,
+    'DECISION: Wait.\\nREVIEW: No useful task was ready. CHANGE: None.\\nNEXT: Review again at the next opportunity.',
+  );
+  assert.deepEqual(reply.runtimeMessageIds, [
+    'runtime-message-replayed',
+    'runtime-message-followup',
+  ]);
+});
