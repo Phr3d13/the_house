@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
+import { LettaExecutionHandle } from '../src/runtime/letta-execution-handle.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
@@ -324,8 +325,9 @@ test('runtime recovery refuses cancellation when the active run identity changed
     async close() {},
   };
   const runtime = new LettaRuntime();
+  const handle = new LettaExecutionHandle(session);
   runtime.runtimeRecoverySessions.set('resident-run-changed', {
-    session,
+    session: handle,
     conversationId: 'conversation-run-changed',
     activeRunIds: ['original-run'],
     observedAt: new Date().toISOString(),
@@ -361,8 +363,9 @@ test('concurrent owner recovery requests share one backend abort', async () => {
     async close() {},
   };
   const runtime = new LettaRuntime();
+  const handle = new LettaExecutionHandle(session);
   runtime.runtimeRecoverySessions.set('resident-recovery-single-flight', {
-    session,
+    session: handle,
     conversationId: 'conversation-recovery-single-flight',
     activeRunIds: ['single-flight-run'],
     observedAt: new Date().toISOString(),
@@ -393,8 +396,9 @@ test('shutdown preflight preserves owner recovery access while a pre-existing ru
     close() { closeCalls += 1; },
   };
   const runtime = new LettaRuntime();
+  const handle = new LettaExecutionHandle(session);
   runtime.runtimeRecoverySessions.set('resident-shutdown-preflight', {
-    session,
+    session: handle,
     conversationId: 'conversation-shutdown-preflight',
     activeRunIds: ['shutdown-preflight-run'],
     observedAt: new Date().toISOString(),
@@ -508,8 +512,9 @@ test('recovery ownership is retained when synchronous session cleanup fails', as
     close() { throw new Error('session close failed'); },
   };
   const runtime = new LettaRuntime();
+  const handle = new LettaExecutionHandle(session);
   runtime.runtimeRecoverySessions.set('resident-close-failure', {
-    session,
+    session: handle,
     conversationId: 'conversation-close-failure',
     activeRunIds: ['finished-run'],
     observedAt: new Date().toISOString(),
@@ -519,7 +524,7 @@ test('recovery ownership is retained when synchronous session cleanup fails', as
   const result = await runtime.getResidentRuntimeRecovery('resident-close-failure');
   assert.equal(result.available, true);
   assert.equal(result.status, 'unknown');
-  assert.equal(runtime.runtimeRecoverySessions.get('resident-close-failure').session, session);
+  assert.equal(runtime.runtimeRecoverySessions.get('resident-close-failure').session, handle);
 });
 
 
