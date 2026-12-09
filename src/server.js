@@ -4,6 +4,7 @@
  */
 
 import { createServer } from 'http';
+import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
@@ -34,6 +35,23 @@ import { parseRequestTarget } from './http/request-url.js';
 // Resolve source assets relative to this module, independently of the
 // installation's writable data directory.
 const SERVER_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
+
+// Fingerprint the exact browser-facing source served by this process. The
+// endpoint recomputes it so an updated source tree is detected without relying
+// on a manually maintained build number.
+async function getUiClientVersion() {
+  const files = [
+    resolve(SERVER_SOURCE_DIR, '..', 'index.html'),
+    resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
+  ];
+  const hash = createHash('sha256');
+  for (const file of files) {
+    hash.update(file);
+    hash.update(await readFile(file));
+  }
+  return hash.digest('hex');
+}
 
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
@@ -774,14 +792,37 @@ export class HouseServer {
       };
     }
 
+    // Public, read-only fingerprint used by the browser to detect stale UI
+    // assets. It contains no owner or resident data.
+    if (method === 'GET' && pathname === '/client-version') {
+      try {
+        return {
+          statusCode: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+          body: { version: await getUiClientVersion() },
+        };
+      } catch (error) {
+        console.error('Failed to calculate UI client version:', error);
+        return { statusCode: 500, body: { error: 'Could not determine UI version' } };
+      }
+    }
+
     // Static file serving for UI
     if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       try {
         const html = await readFile(resolve(SERVER_SOURCE_DIR, '..', 'index.html'), 'utf-8');
+        const version = await getUiClientVersion();
+        const versionedHtml = html.replace('<head>', `<head>\\n    <meta name="house-client-version" content="${version}">`);
         return {
           statusCode: 200,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
-          body: html
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+          body: versionedHtml
         };
       } catch (error) {
         console.error('Failed to serve index.html:', error);
@@ -798,7 +839,7 @@ export class HouseServer {
         const catalogScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'), 'utf-8');
         return {
           statusCode: 200,
-          headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
           body: catalogScript
         };
       } catch (error) {
@@ -815,7 +856,7 @@ export class HouseServer {
         const clientScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8');
         return {
           statusCode: 200,
-          headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
           body: clientScript
         };
       } catch (error) {
