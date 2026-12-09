@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
+import { ToolRegistry } from '../src/tool/registry.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-http-auth-'));
@@ -383,6 +384,8 @@ test('every sensitive HTTP API namespace requires owner authentication', async (
     ['GET', '/api/v1/memories/memory-a'],
     ['DELETE', '/api/v1/memories/memory-a'],
     ['GET', '/api/tools/tools'],
+    ['GET', '/api/tools/proposals'],
+    ['POST', '/api/tools/proposals/proposal-example/review'],
     ['POST', '/api/tools/tools'],
     ['POST', '/api/tools/tools/example/execute'],
     ['GET', '/api/actions/schedules'],
@@ -450,4 +453,39 @@ test('owner can inspect and revoke a resident capability through the HTTP API', 
   const after = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities`, { headers });
   const afterBody = await after.json();
   assert.equal(afterBody.data.find(item => item.capability === 'house_create_goal').enabled, false);
+});
+test('owner can inspect and review resident tool proposals without installing executable tools', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const proposalDataDir = await mkdtemp(join(tmpdir(), 'house-tool-review-route-'));
+  t.after(() => rm(proposalDataDir, { recursive: true, force: true }));
+  server.toolRegistry = new ToolRegistry();
+  await server.toolRegistry.initialize(proposalDataDir);
+
+  const proposal = await server.toolRegistry.createToolProposal('resident-route-alpha', {
+    name: 'bounded_document_lookup',
+    description: 'Look up documents in an owner-approved workspace.',
+    rationale: 'The resident needs to find project references.',
+  });
+
+  const unauthenticated = await fetch(baseUrl + '/api/tools/proposals');
+  assert.equal(unauthenticated.status, 401);
+
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const listed = await fetch(baseUrl + '/api/tools/proposals?status=pending', { headers });
+  assert.equal(listed.status, 200);
+  assert.equal((await listed.json()).proposals[0].id, proposal.id);
+
+  const reviewed = await fetch(baseUrl + '/api/tools/proposals/' + proposal.id + '/review', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      decision: 'approved',
+      reviewNote: 'Approved for a separate implementation review.',
+    }),
+  });
+  assert.equal(reviewed.status, 200);
+  const body = await reviewed.json();
+  assert.equal(body.proposal.status, 'approved');
+  assert.equal(server.toolRegistry.getTool(proposal.id), null);
+  assert.equal(server.toolExecutor.getTool(proposal.id), null);
 });
