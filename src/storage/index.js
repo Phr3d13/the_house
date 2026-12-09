@@ -981,6 +981,13 @@ export class DatabaseStorage {
     }));
   }
 
+  countConversationMessages(conversation_id) {
+    const row = this.db.prepare(
+      'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id'
+    ).get({ ':conversation_id': conversation_id });
+    return Number(row?.count || 0);
+  }
+
   /**
    * Delete a conversation
    * @param {string} id - Conversation ID
