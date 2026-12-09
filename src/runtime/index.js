@@ -820,14 +820,19 @@ export class LettaRuntime {
     // Do not mistake that transport cleanup for proof that backend work ended.
     // Keep the shared client and app-server alive until House reconciles those
     // durable turns or a later recovery establishes a safe terminal state.
-    if (typeof this.storage?.listActiveConversationTurnsForResident === 'function') {
-      const unresolved = [];
+    let unresolved = [];
+    if (typeof this.storage?.listAllActiveConversationTurns === 'function') {
+      // Query House's durable turn ledger directly. Do not rely on the
+      // in-memory runtime mapping being complete: a stale/missing mapping
+      // must never hide work that House still records as pending or running.
+      unresolved = this.storage.listAllActiveConversationTurns();
+    } else if (typeof this.storage?.listActiveConversationTurnsForResident === 'function') {
+      // Compatibility fallback for older storage adapters.
       for (const residentId of this.activeSessions.keys()) {
-        for (const turn of this.storage.listActiveConversationTurnsForResident(residentId)) {
-          unresolved.push(turn);
-        }
+        unresolved.push(...this.storage.listActiveConversationTurnsForResident(residentId));
       }
-      if (unresolved.length > 0) {
+    }
+    if (unresolved.length > 0) {
         const turnIds = unresolved.map(turn => turn.id).join(', ');
         throw new Error(
           `Runtime shutdown blocked: unresolved House conversation turn(s) remain: ${turnIds}; runtime resources remain available for safe reconciliation and retry`
