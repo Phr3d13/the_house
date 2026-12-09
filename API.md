@@ -549,3 +549,10 @@ const listMemories = async (residentId, params = {}) => {
   return response.json();
 };
 ```
+
+
+## Ollama model discovery
+
+`GET /api/v1/providers/ollama/models` queries the configured local Ollama server for its installed model inventory, inspects each model's metadata and capabilities, and joins that information with the currently loaded model list.
+
+The response distinguishes `advertised_context_length` (model metadata) from `allocated_context_length` (the live context reported for a loaded model). An unloaded model has a null allocated context. The route is owner-authenticated like the other `/api/v1` routes. Metadata inspection is read-only and does not load models. Individual inspection failures are returned per model without discarding the rest of the inventory.
