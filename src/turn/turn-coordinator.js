@@ -200,7 +200,7 @@ export class HouseTurnCoordinator {
       closed: this.closed,
       active: this.activeByResident.size,
       queued: [...this.requests.values()].filter(request => !request.admitted).length,
-      residents: this.residentTails.size,
+      residents: new Set([...this.requests.values()].map(request => request.residentId)).size,
     };
   }
 }
