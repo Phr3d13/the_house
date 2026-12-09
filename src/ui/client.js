@@ -73,22 +73,73 @@ const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
 let availableModels = [];
+let modelOptionDetails = new Map();
 
 async function loadModels() {
+    const discovered = new Map();
+    // Keep Letta's own catalog as the compatibility baseline. House's
+    // provider discovery supplements it with local Ollama inventory and
+    // capability metadata; it does not replace the runtime catalog.
     try {
         const response = await apiFetch(`${API_BASE_URL}/models`);
         const result = await response.json();
-        if (!response.ok || !result.success) throw new Error(result.error || "Model discovery failed");
+        if (!response.ok || !result.success) throw new Error(result.error || "Runtime model catalog unavailable");
         const data = result.data || {};
-        availableModels = data.availableHandles || data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
-        if (!availableModels.length) throw new Error("No model handles returned");
+        const handles = data.availableHandles || data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
+        for (const handle of handles) discovered.set(handle, { handle, source: "runtime" });
     } catch (error) {
-        console.warn("Model discovery unavailable:", error.message);
-        availableModels = ["ollama/qwen3:0.6b"];
+        console.warn("Runtime model catalog unavailable:", error.message);
     }
+
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/providers/ollama/models`);
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Ollama model discovery failed");
+        for (const model of result.data?.models || []) {
+            const handle = `ollama/${model.name}`;
+            const capabilities = Array.isArray(model.capabilities) ? model.capabilities : [];
+            discovered.set(handle, {
+                handle,
+                source: "ollama",
+                capabilities,
+                thinking: model.thinking,
+                advertisedContext: model.advertised_context_length,
+                allocatedContext: model.allocated_context_length,
+                loaded: model.loaded,
+                inspectionError: model.inspection_error,
+            });
+        }
+    } catch (error) {
+        console.warn("House Ollama model discovery unavailable:", error.message);
+    }
+
+    modelOptionDetails = discovered;
+    availableModels = [...discovered.keys()];
+    if (!availableModels.length) availableModels = ["ollama/qwen3:0.6b"];
+
     for (const select of [defaultModelSelect, editModelSelect]) {
-        const selected = select.value; select.replaceChildren();
-        for (const model of availableModels) { const option = document.createElement("option"); option.value = model; option.textContent = model; select.appendChild(option); }
+        const selected = select.value;
+        select.replaceChildren();
+        for (const model of availableModels) {
+            const option = document.createElement("option");
+            option.value = model;
+            const detail = modelOptionDetails.get(model);
+            const capabilityLabel = detail?.source === "ollama" && detail.capabilities.length
+                ? ` · ${detail.capabilities.join(", ")}`
+                : "";
+            option.textContent = `${model}${capabilityLabel}`;
+            if (detail?.source === "ollama") {
+                const facts = [
+                    detail.loaded ? "Currently loaded" : "Not currently loaded",
+                    detail.advertisedContext ? `Advertised context: ${detail.advertisedContext.toLocaleString()}` : null,
+                    detail.allocatedContext ? `Allocated context: ${detail.allocatedContext.toLocaleString()}` : null,
+                    detail.thinking ? `Thinking: ${(detail.thinking.values || []).join(", ")} (default: ${detail.thinking.default})` : null,
+                    detail.inspectionError ? `Metadata inspection: ${detail.inspectionError}` : null,
+                ].filter(Boolean);
+                option.title = facts.join(" · ");
+            }
+            select.appendChild(option);
+        }
         if (selected && availableModels.includes(selected)) select.value = selected;
     }
 }
