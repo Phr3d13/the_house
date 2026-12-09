@@ -16,7 +16,7 @@ After the test turn completes, run:
 
 ```bash
 journalctl -u ollama --since "30 minutes ago" --no-pager -o short-iso \
-  | grep -E '\\[GIN\\].*POST.*"/(api/chat|api/generate|v1/chat/completions|v1/completions)"'
+  | grep -E '\[GIN\].*POST.*"/(api/chat|api/generate|v1/chat/completions|v1/completions)"'
 ```
 
 If your journal permissions do not allow reading the service log, prefix the command with `sudo`.
