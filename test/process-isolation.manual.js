@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('process-isolation.manual.js');
+
 /**
  * Process Isolation Tests
  * Verify House only manages its own Letta runtime processes
