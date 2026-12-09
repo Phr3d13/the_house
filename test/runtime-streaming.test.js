@@ -837,3 +837,90 @@ test('resident turn surfaces raw SDK assistant text deltas carried as stream_eve
   assert.equal(reply.content, 'Hello world.');
   assert.deepEqual(reply.runtimeMessageIds, ['raw-assistant-message']);
 });
+
+test('autonomy uses a durable isolated Letta conversation while owner chat stays on its own thread', async () => {
+  const resident = {
+    id: 'resident-house-1',
+    status: 'active',
+    runtime_info: {
+      adapters: {
+        letta: {
+          runtime_id: 'runtime-test',
+          data: {
+            agent_id: 'agent-local-test',
+            conversation_id: 'conv-owner',
+          },
+        },
+      },
+    },
+  };
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  runtime.storage = {
+    getResident: () => resident,
+    updateResident: (_id, updates) => {
+      resident.runtime_info = updates.runtime_info;
+      return resident;
+    },
+    isResidentCapabilityEnabled: () => true,
+  };
+  runtime.activeSessions.set('resident-house-1', {
+    residentId: 'resident-house-1',
+    agentId: 'agent-local-test',
+    conversationId: 'conv-owner',
+  });
+
+  const resumed = [];
+  let created = 0;
+  const makeSession = conversationId => ({
+    conversationId,
+    async ready() {},
+    async send() {},
+    async *stream() {
+      yield { type: 'result', success: true, result: 'A short response.' };
+    },
+    async close() {},
+  });
+  runtime.client = {
+    async createSession(agentId) {
+      assert.equal(agentId, 'agent-local-test');
+      created += 1;
+      return makeSession('conv-autonomy');
+    },
+    resumeSession(conversationId) {
+      resumed.push(conversationId);
+      return makeSession(conversationId);
+    },
+  };
+
+  const autonomyOptions = {
+    isolatedConversation: true,
+    houseConversationId: 'house-autonomy-thread',
+    agencyCycle: true,
+    requestId: 'autonomy-turn-1',
+  };
+  const autonomyFirst = await runtime.generateResponse(
+    'resident-house-1', 'Review your House work.', 'user', autonomyOptions,
+  );
+  assert.equal(autonomyFirst.conversationId, 'conv-autonomy');
+  assert.equal(created, 1);
+  assert.equal(
+    resident.runtime_info.adapters.letta.data.conversations['house-autonomy-thread'],
+    'conv-autonomy',
+  );
+
+  const ownerReply = await runtime.generateResponse(
+    'resident-house-1', 'Please answer normally.', 'user', { requestId: 'owner-turn-1' },
+  );
+  assert.equal(ownerReply.conversationId, 'conv-owner');
+  assert.ok(resumed.includes('conv-owner'));
+
+  const autonomySecond = await runtime.generateResponse(
+    'resident-house-1', 'Review your House work again.', 'user',
+    { ...autonomyOptions, requestId: 'autonomy-turn-2' },
+  );
+  assert.equal(autonomySecond.conversationId, 'conv-autonomy');
+  assert.equal(created, 1, 'the durable House-to-runtime mapping must prevent a new thread per cycle');
+  assert.ok(resumed.includes('conv-autonomy'));
+});
+
