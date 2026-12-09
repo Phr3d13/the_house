@@ -96,7 +96,6 @@ export class OllamaModelDiscovery {
       }
     }
     return {
-      success: true,
       provider: 'ollama',
       base_url: this.baseUrl,
       discovered_at: new Date().toISOString(),
