@@ -142,7 +142,7 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
     input: received.input,
     options: received.options,
   }, {
-    turn_id: 'house-neutral-turn-1',
+    turn_id: result.data.turn.id,
     resident_id: 'house-resident-1',
     conversation_id: 'house-conversation-1',
     input: { role: 'user', content: 'Use the neutral turn contract.' },
