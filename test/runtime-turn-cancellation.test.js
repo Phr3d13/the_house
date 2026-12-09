@@ -767,7 +767,7 @@ test('the House inference scheduler admits only one resident turn at a time by d
   runtime.isInitialized = true;
   runtime.client = {
     resumeSession(conversationId) {
-      const residentId = conversationId === 'conversation-scheduler-a' ? 'resident-scheduler-a' : 'resident-scheduler-b';
+      const residentId = conversationId === 'conversation-resident-scheduler-a' ? 'resident-scheduler-a' : 'resident-scheduler-b';
       return {
         async send() { sendCalls.push(residentId); },
         async close() {},
