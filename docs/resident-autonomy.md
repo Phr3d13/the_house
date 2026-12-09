@@ -64,6 +64,18 @@ The response includes:
 - `last_status`
 - `last_error`
 
+## Prompt delivery versus message history
+
+A durable House user message is not, by itself, evidence that the resident runtime received the prompt. House now tracks the provider dispatch boundary separately on the completed/failed turn response and in the autonomy activity details:
+
+- `not_dispatched`: the runtime failed before the provider send boundary (for example, a preflight/busy rejection).
+- `dispatching`: the provider send was initiated, but acceptance has not yet been confirmed.
+- `accepted`: the Letta SDK send operation resolved successfully; the prompt was accepted for processing. This does not guarantee that the resident produced a response.
+- `uncertain`: send began but did not reach confirmed acceptance, so House cannot safely say whether the provider received it.
+- `not_reported`: an adapter did not report dispatch lifecycle callbacks; House does not infer delivery from transcript persistence alone.
+
+The dispatch callbacks are emitted by the Letta adapter at the actual send boundary. The House conversation record remains durable even when dispatch fails, so the owner can see what was attempted without mistaking it for a delivered prompt. A turn can be accepted and still fail later because of a timeout, provider error, or missing assistant response.
+
 ## Current limitations
 
 This is the first scheduling milestone, not the complete Resident Autonomy Loop.
