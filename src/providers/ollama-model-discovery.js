@@ -88,7 +88,9 @@ export class OllamaModelDiscovery {
           loaded: Boolean(loaded),
           // The current Ollama OpenAPI schema exposes context_length on
           // running-model records. Older daemon versions may omit it.
-          allocated_context_length: Number.isFinite(Number(loaded?.context_length))
+          allocated_context_length: loaded?.context_length != null
+            && Number.isFinite(Number(loaded.context_length))
+            && Number(loaded.context_length) > 0
             ? Number(loaded.context_length)
             : null,
           size_vram: loaded?.size_vram ?? null,
