@@ -20,7 +20,7 @@ test('House exposes only reviewed built-in capabilities to resident sessions', (
   assert.deepEqual(tools.map((tool) => tool.name), [
     'house_datetime', 'house_system_info', 'house_list_goals',
     'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
-    'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint',
+    'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool',
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
@@ -57,7 +57,7 @@ test('registered metadata-only tools are not exposed as executable SDK tools', (
 
   assert.ok(names.includes('house_create_goal'));
   assert.ok(names.includes('house_create_task'));
-  assert.equal(names.length, 10);
+  assert.equal(names.length, 11);
   assert.equal(executor.getTool('tool-example'), null);
   assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
@@ -429,4 +429,79 @@ test('custom tool updates cannot change registry identity or creation timestamp'
   const persisted = JSON.parse(await readFile(path.join(dataDir, 'tools', `${created.id}.json`), 'utf8'));
   assert.equal(persisted.id, created.id);
   assert.equal(persisted.createdAt, created.createdAt);
+});
+
+test('resident can submit a durable tool proposal but approval does not make it executable', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'house-tool-proposals-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const registry = new ToolRegistry();
+  await registry.initialize(dataDir);
+  const activity = [];
+  const executor = new ToolExecutor({
+    toolRegistry: registry,
+    storage: {
+      getResident: (id) => id === 'resident-alpha' ? { id, status: 'active' } : null,
+      isResidentCapabilityEnabled: () => true,
+      addAgencyActivity: (entry) => activity.push(entry),
+    },
+  });
+  const propose = executor.getSDKTools('resident-alpha')
+    .find(tool => tool.name === 'house_propose_tool');
+
+  const result = JSON.parse(await propose.execute('proposal-call', {
+    name: 'workspace_search',
+    description: 'Search an explicitly approved House workspace.',
+    rationale: 'I need a bounded way to find project documents.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    },
+  }));
+  assert.equal(result.success, true);
+  const proposal = result.data;
+  assert.equal(proposal.proposedByResidentId, 'resident-alpha');
+  assert.equal(proposal.status, 'pending');
+  assert.equal(registry.getTool(proposal.id), null);
+  assert.equal(executor.getTool(proposal.id), null);
+  assert.equal(executor.getAvailableTools('resident-alpha').some(tool => tool.id === proposal.id), false);
+  assert.ok(activity.some(entry => entry.activity_type === 'tool_invocation'));
+  assert.ok(activity.some(entry => entry.activity_type === 'tool_result' && entry.status === 'succeeded'));
+
+  const reloaded = new ToolRegistry();
+  await reloaded.initialize(dataDir);
+  assert.equal(reloaded.getToolProposal(proposal.id).status, 'pending');
+  const approved = await reloaded.reviewToolProposal(proposal.id, {
+    decision: 'approved',
+    reviewNote: 'Concept approved for a separate implementation review.',
+  });
+  assert.equal(approved.status, 'approved');
+  assert.equal(reloaded.getTool(proposal.id), null);
+
+  await assert.rejects(
+    reloaded.reviewToolProposal(proposal.id, { decision: 'rejected' }),
+    /Only pending tool proposals/,
+  );
+});
+
+test('tool proposals reject oversized parameter schemas and invalid owner decisions', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'house-tool-proposals-invalid-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const registry = new ToolRegistry();
+  await registry.initialize(dataDir);
+
+  await assert.rejects(
+    registry.createToolProposal('resident-alpha', {
+      name: 'oversized',
+      description: 'A parameter schema that is far too large.',
+      rationale: 'This should be rejected before persistence.',
+      parameters: { type: 'object', properties: { payload: 'x'.repeat(33000) } },
+    }),
+    /exceeds 32 KB/,
+  );
+  await assert.rejects(
+    registry.reviewToolProposal('proposal-deadbeef', { decision: 'install' }),
+    /must be approved or rejected/,
+  );
+  assert.equal(registry.getToolProposals().length, 0);
 });
