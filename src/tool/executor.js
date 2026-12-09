@@ -9,13 +9,13 @@ import { isResidentCapability } from '../security/resident-capabilities.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
-export const RESIDENT_BUILTIN_CAPABILITIES = new Map([
-  ['builtin-datetime', 'house_datetime'],
-  ['datetime', 'house_datetime'],
-  ['builtin-systemInfo', 'house_system_info'],
-  ['builtin-system-info', 'house_system_info'],
-  ['systemInfo', 'house_system_info'],
-]);
+export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
+  'builtin-datetime': 'house_datetime',
+  datetime: 'house_datetime',
+  'builtin-systemInfo': 'house_system_info',
+  'builtin-system-info': 'house_system_info',
+  systemInfo: 'house_system_info',
+});
 
 function optionalText(args, field, maxLength = 10000) {
   const value = args[field];
@@ -193,7 +193,7 @@ export class ToolExecutor {
           executedAt: new Date().toISOString(),
         };
       }
-      const requiredCapability = RESIDENT_BUILTIN_CAPABILITIES.get(toolId);
+      const requiredCapability = RESIDENT_BUILTIN_CAPABILITIES[toolId];
       // Built-ins are deny-by-default for resident-bound execution. Only
       // capabilities explicitly mapped to a House permission may cross this
       // boundary; owner/service calls without a resident binding remain
