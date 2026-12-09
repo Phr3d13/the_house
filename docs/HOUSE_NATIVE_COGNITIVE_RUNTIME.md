@@ -95,6 +95,29 @@ Clients (web / desktop / mobile / AR / API)
 
 Letta remains an optional runtime adapter during migration. It is not a required layer in the target architecture.
 
+## Current extraction boundary: turn admission
+
+The global inference admission scheduler now lives in the House namespace at
+`src/inference/inference-scheduler.js`. Each `HouseServer` instance owns its
+scheduler, passes it to the runtime adapter, closes it only after accepted
+requests and runtime shutdown have drained, and creates a fresh scheduler when
+that same server instance is initialized again. The Letta adapter consumes the
+injected scheduler but does not close or replace it. Directly constructed
+Letta adapters retain a private fallback for compatibility with existing
+adapter-level tests and callers.
+
+This is an intentionally transitional boundary, not the final turn
+orchestration extraction. Per-resident FIFO serialization, queued-request
+cancellation controllers, active SDK session tracking, and the call to
+`InferenceScheduler.acquire()` still live in `LettaRuntime.generateResponse()`.
+The next extraction must move those responsibilities together into a
+House-owned turn coordinator and pass an already-admitted execution lease to
+the adapter. Do not add a second queue or acquire a second inference permit:
+there must be exactly one per-resident admission decision and one global
+inference permit per House turn. Preserve FIFO fairness, queued cancellation,
+deactivation draining, backend-confirmed active cancellation, shutdown
+recovery, and uncertain-outcome protection.
+
 ## Stable House contracts
 
 The existing src/runtime/contract.js now accepts adapter-neutral lifecycle methods (provisionResident, restoreResident) and an adapter-neutral executeTurn(request) method. Legacy createResident, resumeResident, and generateResponse remain supported as compatibility fallbacks. House Core prefers the neutral turn method and persists only normalized content plus opaque adapter metadata; provider-specific identifiers are no longer top-level canonical runtime metadata. The first normalized event envelope is now defined in `src/runtime/events.js`. The House API now creates the normalized event emitter and owns canonical `turn.started`, `turn.completed`, `turn.failed`, and confirmed `turn.cancelled` events. The Letta adapter receives a House-supplied progress reporter and may report normalized assistant-content deltas only; direct adapter use retains a compatibility lifecycle-event path. Event provenance distinguishes House-owned lifecycle events from adapter-reported progress. Raw provider events and private reasoning/tool payloads are not forwarded. House now owns in-process event fan-out and an owner-authenticated SSE endpoint (`GET /api/v1/events`). The transport is transient and not yet wired into the browser client; replay, per-resident authorization, and durable delivery remain future work.
