@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('runtime-live-integration.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Runtime Integration Test
