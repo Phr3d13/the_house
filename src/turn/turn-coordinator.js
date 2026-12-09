@@ -19,10 +19,17 @@ export class HouseTurnCoordinator {
     this.activeByResident = new Map();
     this.idleWaiters = new Map();
     this.closed = false;
+    this.closeReason = null;
   }
 
   async runTurn({ turnId, residentId }, operation) {
-    if (this.closed) throw new Error('House turn coordinator is closed');
+    if (this.closed) {
+      const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
+      const error = new Error('House turn coordinator is closed');
+      error.houseRuntimeCancelled = true;
+      error.houseRuntimeCancellationReason = reason;
+      throw error;
+    }
     if (typeof turnId !== 'string' || !turnId ||
         typeof residentId !== 'string' || !residentId ||
         typeof operation !== 'function') {
@@ -172,6 +179,7 @@ export class HouseTurnCoordinator {
   close(reason = new Error('House turn coordinator is shutting down')) {
     if (this.closed) return;
     this.closed = true;
+    this.closeReason = reason instanceof Error ? reason : new Error(String(reason));
     for (const request of this.requests.values()) {
       request.lease.cancelBeforeDispatch(reason);
     }
