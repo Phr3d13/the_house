@@ -93,7 +93,7 @@ test('native text runtime sends system prompt and current user input through bro
 
 test('native text runtime refuses dispatch before House admission or after pre-dispatch cancellation', async () => {
   const broker = makeBroker();
-  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama:test' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
   await runtime.initialize();
   await runtime.provisionResident({ id: 'resident-1' });
   const execution = executionContext();
@@ -120,7 +120,7 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
   failure.code = 'inference_cancellation_unconfirmed';
   failure.cancellationConfirmed = false;
   const broker = makeBroker({ failure });
-  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama:test' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
   await runtime.initialize();
   await runtime.provisionResident({ id: 'resident-1' });
   const execution = executionContext();
@@ -136,7 +136,7 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
 test('native text runtime validates its bounded text-only contract', async () => {
   const broker = makeBroker();
   assert.throws(() => new HouseTextResidentRuntime({ broker, model: 'qwen3:4b' }), /provider\/model/);
-  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama:test' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
   await runtime.initialize();
   await runtime.provisionResident({ id: 'resident-1' });
   const execution = executionContext();
