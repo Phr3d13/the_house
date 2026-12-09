@@ -340,7 +340,44 @@ export class LettaRuntime {
         maxMutations: options.maxToolMutations,
         agencyCycle: options.agencyCycle === true,
       }) || [];
-      session = this.client.resumeSession(conversationId, { tools });
+
+      // Letta's approval callback is a separate control plane from House's
+      // execution-time capability checks. Keep it bound to this House
+      // resident and fail closed for every tool not explicitly supplied by
+      // the House adapter. The tool execute closures still re-check grants
+      // immediately before execution, so revocation takes effect mid-session.
+      const houseToolsByName = new Map(tools.map(tool => [tool.name, tool]));
+      const canUseTool = async (toolName) => {
+        const houseTool = houseToolsByName.get(toolName);
+        if (!houseTool) {
+          return {
+            behavior: 'deny',
+            message: 'This tool is not registered as an owner-authorized House resident capability.',
+          };
+        }
+
+        if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') {
+          return {
+            behavior: 'deny',
+            message: 'House resident capability controls are unavailable; refusing tool approval.',
+          };
+        }
+
+        if (!this.storage.isResidentCapabilityEnabled(residentId, toolName)) {
+          return {
+            behavior: 'deny',
+            message: `The House owner has not enabled resident capability: ${toolName}`,
+          };
+        }
+
+        return { behavior: 'allow' };
+      };
+
+      session = this.client.resumeSession(conversationId, {
+        tools,
+        permissionMode: 'standard',
+        canUseTool,
+      });
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
       console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}`);
