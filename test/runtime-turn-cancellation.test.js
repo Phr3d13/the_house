@@ -238,6 +238,73 @@ test('pre-existing busy runtime work is retained for explicit owner recovery wit
   assert.equal(closeCalls, 1);
 });
 
+test('a Letta busy race during send retains an explicit recovery handle', async () => {
+  let statusCalls = 0;
+  let sendCalls = 0;
+  let abortCalls = 0;
+  let closeCalls = 0;
+  let processing = true;
+  const session = {
+    agentId: 'agent-send-race',
+    conversationId: 'conversation-send-race',
+    async getDeviceStatus() {
+      statusCalls += 1;
+      // The preflight sees idle; another client starts work before send().
+      if (statusCalls === 1) {
+        return { isProcessing: false, raw: { active_run_ids: [] } };
+      }
+      return {
+        isProcessing: processing,
+        raw: { active_run_ids: processing ? ['raced-run'] : [] },
+      };
+    },
+    async send() {
+      sendCalls += 1;
+      throw new Error('Letta conversation conversation-send-race is already processing');
+    },
+    async sendCommand(command) {
+      assert.equal(command.type, 'abort_message');
+      abortCalls += 1;
+      processing = false;
+      return { success: true, aborted: true };
+    },
+    close() { closeCalls += 1; },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-send-race', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-send-race', {
+    agentId: 'agent-send-race',
+    conversationId: 'conversation-send-race',
+  });
+
+  await assert.rejects(
+    runtime.generateResponse('resident-send-race', 'Race the preflight', 'user', {
+      requestId: 'house-turn-send-race',
+    }),
+    error => error.houseRuntimeOutcomeUncertain === true &&
+      /already processing/i.test(error.message),
+  );
+
+  assert.equal(sendCalls, 1);
+  assert.equal(abortCalls, 0, 'busy race detection must not cancel automatically');
+  assert.equal(closeCalls, 0, 'the recovery session must remain open');
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-send-race'), true);
+  assert.equal(runtime.activeTurnSessions.has('resident-send-race'), false);
+
+  const state = await runtime.getResidentRuntimeRecovery('resident-send-race');
+  assert.equal(state.available, true);
+  assert.equal(state.status, 'busy');
+
+  const recovered = await runtime.cancelResidentRuntimeRecovery('resident-send-race');
+  assert.deepEqual(recovered, { cancelled: true, status: 'recovered' });
+  assert.equal(abortCalls, 1, 'only the explicit owner recovery action may abort');
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-send-race'), false);
+  assert.equal(closeCalls, 1);
+});
+
 test('runtime recovery refuses cancellation when the active run identity changed', async () => {
   let abortCalls = 0;
   const session = {
