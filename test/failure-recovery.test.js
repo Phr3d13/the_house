@@ -7,6 +7,7 @@ import { HouseServer, houseFetch } from './helpers/server.js';
 import { isHouseOwnedProcess } from './helpers/processVerification.js';
 import fs from 'fs/promises';
 import path from 'path';
+import { randomUUID } from 'crypto';
 
 const PORT = 9005; // Use unique port per test file per pattern
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -27,15 +28,10 @@ async function killProcess(pid) {
 async function testFailureRecovery() {
   console.log('\n=== Failure Recovery Test ===\n');
   
-  const dataDir = './data/test_failure_recovery';
+  // Give every run a private data directory so it cannot erase another
+  // test run's runtime identity files or House state.
+  const dataDir = path.resolve('./test/data/failure-recovery', `run-${randomUUID()}`);
   const runtimeDir = path.join(dataDir, 'runtime');
-  
-  // Clean up any previous test data and clear port
-  try {
-    await fs.rm(runtimeDir, { recursive: true, force: true });
-  } catch (err) {
-    // Ignore if doesn't exist
-  }
   
   // Create server with Letta runtime
   const server = new HouseServer({
