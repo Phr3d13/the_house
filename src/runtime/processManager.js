@@ -83,22 +83,27 @@ export async function getHouseIdentity(dataDir = './data') {
     if (error.code !== 'ENOENT') throw error;
   }
 
-  // Exclusive creation prevents two runtimes sharing a data directory from
-  // racing and overwriting one another's stable House identity.
+  // Prepare the complete identity in a unique temporary file, then publish
+  // it with an atomic hard link. Opening the destination with 'wx' first
+  // exposes an empty file while it is being written; a concurrent caller can
+  // observe EEXIST and read that empty file before the first writer finishes.
+  // Linking a fully-written same-directory temp file makes the destination
+  // visible only after its contents are complete.
   const newId = `house-${randomUUID()}`;
+  const tempFile = `${identityFile}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    const handle = await fs.open(identityFile, 'wx', 0o600);
+    await fs.writeFile(tempFile, newId, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     try {
-      await handle.writeFile(newId, 'utf8');
-    } finally {
-      await handle.close();
+      await fs.link(tempFile, identityFile);
+      return newId;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const winnerId = (await fs.readFile(identityFile, 'utf8')).trim();
+      if (!winnerId) throw new Error(`House identity file is empty: ${identityFile}`);
+      return winnerId;
     }
-    return newId;
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    const winnerId = (await fs.readFile(identityFile, 'utf8')).trim();
-    if (!winnerId) throw new Error(`House identity file is empty: ${identityFile}`);
-    return winnerId;
+  } finally {
+    await fs.unlink(tempFile).catch(() => {});
   }
 }
 /**
