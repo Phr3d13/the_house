@@ -676,6 +676,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the shared browser model-catalog helper as an ES module.
+    if (method === 'GET' && pathname === '/src/ui/model-catalog.js') {
+      try {
+        const catalogScript = await readFile(resolve(this.dataDir, '..', 'src/ui/model-catalog.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+          body: catalogScript
+        };
+      } catch (error) {
+        console.error('Failed to serve UI model catalog module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI model catalog' } };
+      }
+    }
+
     // Serve the browser client module. Without this route the HTML loads,
     // but its module request receives a JSON 404, so none of the UI controls
     // are initialized and the resident list is never fetched.
