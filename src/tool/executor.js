@@ -538,6 +538,15 @@ export class ToolExecutor {
     let mutationCount = 0;
     const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool']);
     const definitions = [
+      ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
+        type: 'object', properties: {},
+      }],
+      ['house_model_inventory', 'Read installed and currently loaded models from the configured local Ollama instance, including reported model and VRAM sizes. Requires owner approval for this invocation.', {
+        type: 'object', properties: {},
+      }],
+      ['house_process_snapshot', 'Read a bounded snapshot of process names/resource use and listening TCP ports. Command lines and environment variables are not exposed. Requires owner approval for this invocation.', {
+        type: 'object', properties: {},
+      }],
       ['house_list_capabilities', 'List the House capabilities registered and exposed to your session, including which ones the owner has enabled. This reports authorization state, not proof that a tool has successfully run.', {
         type: 'object', properties: {},
       }],
