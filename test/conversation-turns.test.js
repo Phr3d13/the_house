@@ -110,6 +110,47 @@ test('conversation state exposes active House turns to other connected clients',
   assert.equal(latestState.data.messages.at(-1).id, 'history-104');
 });
 
+test('House API prefers adapter-neutral turn execution and persists opaque adapter metadata', async () => {
+  let received;
+  const runtime = {
+    adapterId: 'native-test-adapter',
+    activeSessions: new Map([['house-resident-1', { conversationId: 'runtime-conversation-private' }]]),
+    async executeTurn(request) {
+      received = request;
+      return {
+        content: 'A provider-neutral response.',
+        adapter_metadata: { internal_handle: 'opaque-runtime-handle' },
+      };
+    },
+    async generateResponse() {
+      throw new Error('House should prefer executeTurn when available');
+    },
+  };
+  const { api, messages } = createApi(runtime);
+  const result = await api.addConversationMessage('house-conversation-1', {
+    id: 'house-neutral-turn-1',
+    role: 'user',
+    content: 'Use the neutral turn contract.',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.deepEqual(received, {
+    turn_id: 'house-neutral-turn-1',
+    resident_id: 'house-resident-1',
+    conversation_id: 'house-conversation-1',
+    input: { role: 'user', content: 'Use the neutral turn contract.' },
+    options: {},
+  });
+  const runtimeMetadata = messages[1].metadata.runtime;
+  assert.equal(runtimeMetadata.adapter, 'native-test-adapter');
+  assert.deepEqual(runtimeMetadata.adapter_metadata, { internal_handle: 'opaque-runtime-handle' });
+  assert.equal(Object.hasOwn(runtimeMetadata, 'agent_id'), false);
+  assert.equal(Object.hasOwn(runtimeMetadata, 'conversation_id'), false);
+  assert.equal(Object.hasOwn(runtimeMetadata, 'message_ids'), false);
+  assert.equal(Object.hasOwn(runtimeMetadata, 'run_ids'), false);
+});
+
 test('House API persists the user message and generated reply as canonical conversation rows', async () => {
   const runtime = {
     adapterId: 'test-native-adapter',
