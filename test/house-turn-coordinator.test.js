@@ -72,7 +72,10 @@ test('House turn coordinator cancellation distinguishes queued from active turns
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
   const gate = deferred();
-  const active = coordinator.runTurn({ turnId: 'active-turn', residentId: 'resident-a' }, async () => gate.promise);
+  const active = coordinator.runTurn({ turnId: 'active-turn', residentId: 'resident-a' }, async context => {
+    context.markDispatched();
+    return gate.promise;
+  });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(coordinator.isTurnActive('active-turn'), true);
   assert.equal(coordinator.cancelQueuedTurn('active-turn'), false);
