@@ -898,7 +898,7 @@ export class HouseAPI {
     if (typeof this.runtime?.cancelResidentTurn !== 'function') {
       return { success: false, code: 'RUNTIME_CANCELLATION_UNAVAILABLE', error: 'The runtime adapter does not support turn cancellation' };
     }
-    const queuedCancellation = this.turnCoordinator?.cancelQueuedTurn(turn.id);
+    const queuedCancellation = this.turnCoordinator?.cancelBeforeDispatch(turn.id);
     const result = queuedCancellation
       ? { cancelled: true, requestId: turn.id, dispatched: false }
       : await this.runtime.cancelResidentTurn(residentId, turn.id);
@@ -1656,10 +1656,10 @@ export class HouseAPI {
       const runtimeOptions = options.runtime_options && typeof options.runtime_options === 'object'
         ? options.runtime_options
         : {};
+      const runtimePreparationStarted = Date.now();
+      await this.#ensureResidentRuntime(conversationResident, this.runtime);
+      console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
       const executeAdmittedTurn = async (executionContext = {}) => {
-        const runtimePreparationStarted = Date.now();
-        await this.#ensureResidentRuntime(conversationResident, this.runtime);
-        console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
         const turnRequest = {
           turn_id: turn.id,
           resident_id: residentId,
