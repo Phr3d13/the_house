@@ -408,9 +408,30 @@ export class LettaRuntime {
     const turnStartedAt = Date.now();
     const turnId = requestId;
     let sendStarted = false;
+    let sendStartedAt = null;
     let sendCompletedAt = null;
     let firstStreamEventAt = null;
     let firstStreamEventType = null;
+    let firstNonAssistantEventAt = null;
+    let firstNonAssistantEventType = null;
+    let lastStreamEventAt = null;
+    let streamEventCount = 0;
+    let streamRoundCount = 0;
+    const streamEventCounts = Object.create(null);
+    const getStreamDiagnostics = () => ({
+      stream_rounds: streamRoundCount,
+      event_count: streamEventCount,
+      event_types: { ...streamEventCounts },
+      first_event_type: firstStreamEventType,
+      first_event_after_turn_ms: firstStreamEventAt === null ? null : firstStreamEventAt - turnStartedAt,
+      first_event_after_send_ms: firstStreamEventAt === null || sendCompletedAt === null ? null : firstStreamEventAt - sendCompletedAt,
+      first_non_assistant_event_type: firstNonAssistantEventType,
+      first_non_assistant_event_after_turn_ms: firstNonAssistantEventAt === null ? null : firstNonAssistantEventAt - turnStartedAt,
+      first_assistant_content_after_turn_ms: firstAssistantAt === null ? null : firstAssistantAt - turnStartedAt,
+      first_assistant_content_after_send_ms: firstAssistantAt === null || sendCompletedAt === null ? null : firstAssistantAt - sendCompletedAt,
+      last_event_after_turn_ms: lastStreamEventAt === null ? null : lastStreamEventAt - turnStartedAt,
+      send_duration_ms: sendStartedAt === null || sendCompletedAt === null ? null : sendCompletedAt - sendStartedAt,
+    });
     let timeoutAbortPromise = null;
     let timeoutPromise = null;
     let rejectTimeout = null;
@@ -564,10 +585,11 @@ export class LettaRuntime {
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
       sendStarted = true;
+      sendStartedAt = Date.now();
       const sendOperation = session.send(message, options.requestId ? { otid: options.requestId } : undefined);
       await (timeoutPromise ? Promise.race([sendOperation, timeoutPromise]) : sendOperation);
       sendCompletedAt = Date.now();
-      console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - turnStartedAt}ms; awaiting streamed response`);
+      console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - sendStartedAt}ms ( ${sendCompletedAt - turnStartedAt}ms into turn ); awaiting streamed response`);
 
       let content = '';
       let streamError = null;
@@ -590,13 +612,24 @@ export class LettaRuntime {
       // reports WAITING_ON_INPUT (or the recovery stream ends).
       while (!recoveryComplete && terminalResult === null) {
         let approvalConflictSeenThisRound = false;
+        streamRoundCount += 1;
         for await (const event of iterateWithTimeout(session.stream(), timeoutPromise)) {
+          const eventAt = Date.now();
+          const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
+          streamEventCount += 1;
+          streamEventCounts[eventType] = (streamEventCounts[eventType] || 0) + 1;
+          lastStreamEventAt = eventAt;
           if (firstStreamEventAt === null) {
-            firstStreamEventAt = Date.now();
-            firstStreamEventType = typeof event?.type === 'string' ? event.type : 'unknown';
+            firstStreamEventAt = eventAt;
+            firstStreamEventType = eventType;
             console.log(
-              `[House runtime] Turn ${turnId} first stream event (${firstStreamEventType}) after ${firstStreamEventAt - turnStartedAt}ms`
+              `[House runtime] Turn ${turnId} first stream event (${firstStreamEventType}) after ${firstStreamEventAt - turnStartedAt}ms (${sendCompletedAt === null ? 'before send accepted' : `${firstStreamEventAt - sendCompletedAt}ms after send accepted`})`
             );
+          }
+          if (firstNonAssistantEventAt === null &&
+              !(event.type === 'assistant' && typeof event.content === 'string' && event.content.length > 0)) {
+            firstNonAssistantEventAt = eventAt;
+            firstNonAssistantEventType = eventType;
           }
           const eventRunId = typeof event?.runId === 'string'
             ? event.runId
@@ -713,6 +746,7 @@ export class LettaRuntime {
         throw cancellationError;
       }
 
+      console.log(`[House runtime] Turn ${turnId} stream diagnostics: ${JSON.stringify(getStreamDiagnostics())}`);
       console.log(`[House runtime] Turn ${turnId} completed in ${Date.now() - turnStartedAt}ms`);
       return {
         type: 'assistant',
@@ -753,10 +787,14 @@ export class LettaRuntime {
           timeoutError.houseRuntimeOutcomeUncertain = true;
           timeoutError.runtimeCancellationConfirmed = false;
         }
-        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first stream event: ${firstStreamEventType || 'none'} at ${firstStreamEventAt === null ? 'none' : `${firstStreamEventAt - turnStartedAt}ms`}; cancellation confirmed: ${cancellationConfirmed}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
+        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; cancellation confirmed: ${cancellationConfirmed}):`, timeoutError);
+        console.error(`[House runtime] Turn ${turnId} timeout stream diagnostics: ${JSON.stringify(getStreamDiagnostics())}`);
         throw timeoutError;
       }
 
+      if (streamEventCount > 0 && !timedOut) {
+        console.warn(`[House runtime] Turn ${turnId} failed stream diagnostics: ${JSON.stringify(getStreamDiagnostics())}`);
+      }
       const errorMessage = error instanceof Error ? error.message : String(error);
       const isBusyConflict = /already has an active run|busy with another active run|currently being processed|already processing(?: for this conversation)?|conversation .* is already processing/i.test(errorMessage);
 
