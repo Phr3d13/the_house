@@ -175,7 +175,8 @@ export function createDiagnosticTools(options = {}) {
           cpu_percent: Number(match[3]), memory_percent: Number(match[4]),
         } : null;
       }).filter(Boolean);
-      const snapshot = allSnapshot.slice(0, 40);\n      const listening = listeners.available ? listeners.stdout.trim().split('\n').filter(Boolean).slice(0, 100)
+      const snapshot = allSnapshot.slice(0, 40);
+      const listening = listeners.available ? listeners.stdout.trim().split('\n').filter(Boolean).slice(0, 100)
         .map(line => {
           const fields = line.trim().split(/\s+/);
           return { local_address: fields[3] || null };
