@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import { LettaAgentClient, extractStreamTextDelta } from '@letta-ai/letta-agent-sdk';
 import { InferenceScheduler } from './inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
+import { createRuntimeEventEmitter } from './events.js';
 import { 
   getHouseIdentity, 
   getHouseRuntimeId, 
@@ -803,6 +804,9 @@ export class LettaRuntime {
                   console.log(`[House runtime] Turn ${turnId} first assistant content (raw stream_event delta) after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
                 }
                 content += textDelta.text;
+                if (typeof options.onHouseEvent === 'function') {
+                  await options.onHouseEvent('assistant.content.delta', { text: textDelta.text });
+                }
                 if (typeof event.uuid === 'string' && !runtimeMessageIds.includes(event.uuid)) {
                   runtimeMessageIds.push(event.uuid);
                 }
@@ -824,6 +828,9 @@ export class LettaRuntime {
               console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
             }
             content += event.content;
+            if (typeof options.onHouseEvent === 'function' && event.content.length > 0) {
+              await options.onHouseEvent('assistant.content.delta', { text: event.content });
+            }
             if (recoveringApproval && event.content.length > 0) recoverySawActivity = true;
           } else if (event.type === 'reasoning' || event.type === 'tool_call' ||
                      event.type === 'tool_result' || event.type === 'stream_event') {
@@ -858,6 +865,9 @@ export class LettaRuntime {
       // than emitting assistant chunks. Use it only when no chunks were sent.
       if (!content.trim() && typeof terminalResult?.result === 'string') {
         content = terminalResult.result;
+        if (typeof options.onHouseEvent === 'function' && content.length > 0) {
+          await options.onHouseEvent('assistant.content.delta', { text: content });
+        }
       }
       if (!content.trim()) {
         const reason = terminalResult?.stopReason ? ` (stop reason: ${terminalResult.stopReason})` : '';
@@ -1042,21 +1052,36 @@ export class LettaRuntime {
         input?.role !== 'user' || typeof input?.content !== 'string') {
       throw new TypeError('House turn request requires turn_id, resident_id, and user input');
     }
-    const result = await this.generateResponse(
-      resident_id,
-      input.content,
-      input.role,
-      { ...options, requestId: turn_id },
-    );
-    return {
-      content: result.content,
-      adapter_metadata: {
-        agent_id: result.agentId,
-        conversation_id: result.conversationId,
-        message_ids: result.runtimeMessageIds || [],
-        run_ids: result.runtimeRunIds || [],
-      },
-    };
+    const emit = createRuntimeEventEmitter({
+      turnId: turn_id,
+      residentId: resident_id,
+      adapterId: this.adapterId,
+      sink: request.event_sink,
+    });
+    await emit('turn.started');
+    try {
+      const result = await this.generateResponse(
+        resident_id,
+        input.content,
+        input.role,
+        { ...options, requestId: turn_id, onHouseEvent: emit },
+      );
+      await emit('turn.completed');
+      return {
+        content: result.content,
+        adapter_metadata: {
+          agent_id: result.agentId,
+          conversation_id: result.conversationId,
+          message_ids: result.runtimeMessageIds || [],
+          run_ids: result.runtimeRunIds || [],
+        },
+      };
+    } catch (error) {
+      await emit(error?.houseRuntimeCancelled === true ? 'turn.cancelled' : 'turn.failed', {
+        error: error?.message || 'Runtime turn failed',
+      });
+      throw error;
+    }
   }
 
   /**
