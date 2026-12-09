@@ -630,3 +630,28 @@ capability and one continuation. It does not make external side effects
 transactional, and an `uncertain` outcome requires explicit reconciliation.
 The native runtime remains opt-in/test-only and is not selected for existing
 residents.
+
+
+### Owner reconciliation review records
+
+The owner-authenticated native tool-call journal supports append-only review
+records for an individual call. A review captures one of four explicit owner
+assertions: `confirmed_applied`, `confirmed_not_applied`,
+`unable_to_determine`, or `deferred`. Each record requires a non-empty
+evidence note and may include an external reference (for example, a ticket or
+target-system record).
+
+Reviews are separate from the execution journal. They do not rewrite
+`succeeded`, `failed`, or `uncertain`; they do not establish external truth
+independently of the owner's evidence; and they never authorize or trigger a
+retry. Multiple reviews are retained in creation order so later investigation
+does not erase an earlier assessment. The owner-authenticated
+`POST /api/v1/conversations/{conversation_id}/turns/{turn_id}/tool-calls/{call_id}/reviews`
+endpoint appends a review, while the existing read-only journal endpoint
+returns the review history alongside each call.
+
+This is an audit annotation only. There is no retry endpoint, no journal-state
+resolution transition, no automatic reconciliation, and no external-system
+verification integration. Any future retry workflow requires a separate
+design for capability-specific idempotency, duplicate-effect prevention,
+explicit authorization, and evidence requirements.
