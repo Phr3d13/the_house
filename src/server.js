@@ -22,6 +22,7 @@ import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
 import { InferenceScheduler } from './inference/inference-scheduler.js';
+import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
@@ -80,6 +81,8 @@ export class HouseServer {
     // resource measurements justify allowing multiple resident turns at once.
     this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
     this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+    this.turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: this.inferenceScheduler });
+    this.api.turnCoordinator = this.turnCoordinator;
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
@@ -117,6 +120,7 @@ export class HouseServer {
       // a fresh scheduler; adapters may consume it but must not close it.
       if (this.inferenceScheduler.closed) {
         this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+        this.turnCoordinator.inferenceScheduler = this.inferenceScheduler;
       }
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
