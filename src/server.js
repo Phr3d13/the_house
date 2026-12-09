@@ -46,6 +46,7 @@ export class HouseServer {
     this.storage = new DatabaseStorage(databasePath);
     this.api = new HouseAPI(this.storage, { runtime: null }); // Runtime will be set in initialize()
     this.server = null;
+    this.isInitialized = false;
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
