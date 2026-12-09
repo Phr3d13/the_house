@@ -363,6 +363,7 @@ export class LettaRuntime {
     this.turnQueues.set(residentId, tail);
 
     let session;
+    let resident;
     let releasePermit = null;
     try {
       const aborted = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason || new Error('Turn cancelled')), { once: true }));
@@ -372,7 +373,7 @@ export class LettaRuntime {
       releasePermit = await this.inferenceScheduler.acquire({ signal: controller.signal });
       pending.phase = 'active';
       const currentSessionData = this.activeSessions.get(residentId);
-      const resident = this.storage?.getResident(residentId);
+      resident = this.storage?.getResident(residentId);
       if (currentSessionData !== sessionData || !resident || (resident.status && resident.status !== 'active')) throw new Error('Resident is not active');
     } catch (queueError) {
       releasePermit?.();
