@@ -181,3 +181,44 @@ test('Ollama adapter never forwards provider thinking fields as assistant conten
   assert.equal(events.some(item => JSON.stringify(item).includes('private provider reasoning')), false);
   await handle.close();
 });
+
+
+test('Ollama adapter normalizes function calls but leaves execution to House', async () => {
+  let body;
+  const tool = {
+    type: 'function',
+    function: {
+      name: 'house_datetime',
+      description: 'Read the House clock.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    },
+  };
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        {
+          message: {
+            role: 'assistant',
+            tool_calls: [{ function: { name: 'house_datetime', arguments: {} } }],
+          },
+          done: true,
+          done_reason: 'stop',
+          prompt_eval_count: 12,
+          eval_count: 4,
+        },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request({ tools: [tool] }));
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(body.tools, [tool]);
+  assert.deepEqual(events.map(item => item.type), ['tool.call', 'usage', 'completed']);
+  assert.deepEqual(events[0].data, {
+    id: 'ollama-ollama-1-tool-0',
+    name: 'house_datetime',
+    arguments: {},
+  });
+  await handle.close();
+});
