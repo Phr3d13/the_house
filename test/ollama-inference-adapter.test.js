@@ -92,9 +92,11 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   const started = new Promise(resolve => { markStarted = resolve; });
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async (_url, { signal }) => {
-      signal.addEventListener('abort', () => { abortSeen = true; });
+      signal.addEventListener('abort', () => { abortSeen = true; }, { once: true });
       markStarted();
-      return await new Promise(() => {});
+      return await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('fetch aborted')), { once: true });
+      });
     },
   });
   const handle = await adapter.startInference(request());
