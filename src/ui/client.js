@@ -523,7 +523,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         } else {
             messages.forEach(message => renderMessage(message));
         }
-        setResidentThinking((state.active_turns || []).length > 0);
+        setResidentThinking((state.active_turns || []).length > 0, liveResidentActivity.get(selectedResidentId) || "thinking");
         scrollToBottom();
     } catch (error) {
         if (revision !== residentSelectionRevision) return;
@@ -578,7 +578,7 @@ async function syncConversationState() {
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         activeTurnId = activeTurn?.id || null;
         updateTurnControls();
-        setResidentThinking(Boolean(activeTurn));
+        setResidentThinking(Boolean(activeTurn), liveResidentActivity.get(selectedResidentId) || "thinking");
     } catch (error) {
         console.warn("Conversation synchronization unavailable:", error.message);
     } finally {
@@ -953,6 +953,7 @@ function closeModal() {
  * periodic refresh as a recovery safety net.
  */
 let houseEventSource = null;
+const liveResidentActivity = new Map();
 let eventAuthProbeInFlight = false;
 let lastEventAuthProbeAt = 0;
 let terminalSyncTimer = null;
@@ -966,6 +967,7 @@ function connectHouseEventStream() {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (payload.resident_id !== selectedResidentId) return;
+        liveResidentActivity.set(payload.resident_id, "thinking");
         setResidentThinking(true, "thinking");
     });
 
@@ -973,6 +975,7 @@ function connectHouseEventStream() {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (payload.resident_id !== selectedResidentId) return;
+        liveResidentActivity.set(payload.resident_id, "responding");
         setResidentThinking(true, "responding");
     });
 
@@ -980,6 +983,7 @@ function connectHouseEventStream() {
         source.addEventListener(type, event => {
             let payload;
             try { payload = JSON.parse(event.data); } catch { return; }
+            liveResidentActivity.delete(payload.resident_id);
             if (payload.resident_id !== selectedResidentId) return;
             if (terminalSyncTimer) clearTimeout(terminalSyncTimer);
             terminalSyncTimer = setTimeout(() => {
