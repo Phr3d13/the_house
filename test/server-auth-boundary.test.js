@@ -491,3 +491,47 @@ test('owner can inspect and review resident tool proposals without installing ex
   assert.equal(server.toolRegistry.getTool(proposal.id), null);
   assert.equal(server.toolExecutor.getTool(proposal.id), null);
 });
+
+test('Ollama model discovery is owner-authenticated and uses the injected House provider service', async (t) => {
+  let discoveryCalls = 0;
+  const expected = {
+    success: true,
+    provider: 'ollama',
+    models: [{ name: 'qwen3:0.6b', capabilities: ['completion', 'tools'] }],
+  };
+  const server = new HouseServer({
+    dataDir: await mkdtemp(join(tmpdir(), 'house-ollama-route-')),
+    ownerApiKey: TEST_OWNER_API_KEY,
+    ollamaDiscovery: {
+      async discover() {
+        discoveryCalls += 1;
+        return expected;
+      },
+    },
+  });
+  server.port = 0;
+  server.initialize = async function initializeForOllamaRouteTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  const directory = server.dataDir;
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const denied = await fetch(`${baseUrl}/api/v1/providers/ollama/models`);
+  assert.equal(denied.status, 401);
+  assert.equal(discoveryCalls, 0, 'unauthenticated requests must not reach the provider');
+
+  const response = await fetch(`${baseUrl}/api/v1/providers/ollama/models`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), expected);
+  assert.equal(discoveryCalls, 1);
+});
