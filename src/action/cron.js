@@ -10,7 +10,7 @@ function parseField(source, minimum, maximum, { sundayAlias = false } = {}) {
   for (const part of source.split(',')) {
     if (!part) throw new Error('Cron list contains an empty item');
     const [base, stepText, ...extra] = part.split('/');
-    if (extra.length || (stepText !== undefined && !/^\\d+$/.test(stepText))) {
+    if (extra.length || (stepText !== undefined && !/^\d+$/.test(stepText))) {
       throw new Error('Cron step syntax is invalid');
     }
     const step = stepText === undefined ? 1 : Number(stepText);
@@ -21,12 +21,12 @@ function parseField(source, minimum, maximum, { sundayAlias = false } = {}) {
     if (base === '*') {
       start = minimum;
       end = maximum;
-    } else if (/^\\d+$/.test(base)) {
+    } else if (/^\d+$/.test(base)) {
       start = Number(base);
       // In cron, a stepped single value means that value through the field end.
       end = stepText === undefined ? start : maximum;
     } else {
-      const range = base.match(/^(\\d+)-(\\d+)$/);
+      const range = base.match(/^(\d+)-(\d+)$/);
       if (!range) throw new Error('Cron field value or range is invalid');
       start = Number(range[1]);
       end = Number(range[2]);
@@ -45,7 +45,7 @@ function parseField(source, minimum, maximum, { sundayAlias = false } = {}) {
 
 export function isValidCronExpression(expression) {
   try {
-    const fields = expression.trim().split(/\\s+/);
+    const fields = expression.trim().split(/\s+/);
     if (fields.length !== 5) return false;
     parseField(fields[0], 0, 59);
     parseField(fields[1], 0, 23);
@@ -63,7 +63,7 @@ export function cronMatchesDate(expression, date) {
     return false;
   }
 
-  const [minuteField, hourField, dayField, monthField, weekdayField] = expression.trim().split(/\\s+/);
+  const [minuteField, hourField, dayField, monthField, weekdayField] = expression.trim().split(/\s+/);
   const minute = parseField(minuteField, 0, 59);
   const hour = parseField(hourField, 0, 23);
   const day = parseField(dayField, 1, 31);
