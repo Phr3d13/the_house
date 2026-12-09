@@ -357,3 +357,70 @@ test('SDK abort without an App Server acknowledgement is not treated as confirme
   assert.equal(sdkAbortCalls, 0, 'void-returning SDK abort must not be mistaken for backend confirmation');
   assert.equal(runtime.cancelledTurns.has('resident-unconfirmed-abort'), false);
 });
+
+test('a pre-existing run that finishes naturally is released and the next House turn can proceed', async () => {
+  let processing = true;
+  let sendCalls = 0;
+  let closeCalls = 0;
+  const recoverySession = {
+    async getDeviceStatus() {
+      return { isProcessing: processing, raw: { active_run_ids: processing ? ['natural-finish-run'] : [] } };
+    },
+    async send() { sendCalls += 1; },
+    async close() { closeCalls += 1; },
+  };
+  const nextTurnSession = {
+    async getDeviceStatus() { return { isProcessing: false, raw: { active_run_ids: [] } }; },
+    async send() { sendCalls += 1; },
+    async close() { closeCalls += 1; },
+    async *stream() {
+      yield { type: 'assistant', content: 'I have finished.' };
+      yield { type: 'result', success: true };
+    },
+  };
+  let resumeCalls = 0;
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-natural-finish', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession() {
+      resumeCalls += 1;
+      return resumeCalls === 1 ? recoverySession : nextTurnSession;
+    },
+  };
+  runtime.activeSessions.set('resident-natural-finish', {
+    agentId: 'agent-natural-finish',
+    conversationId: 'conversation-natural-finish',
+  });
+
+  await assert.rejects(
+    runtime.generateResponse('resident-natural-finish', 'First attempt', 'user', {
+      requestId: 'house-turn-before-natural-finish',
+    }),
+    error => error.houseRuntimeBusyRecovery === true,
+  );
+  assert.equal(sendCalls, 0);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-natural-finish'), true);
+
+  processing = false;
+  const recovered = await runtime.getResidentRuntimeRecovery('resident-natural-finish');
+  assert.deepEqual(recovered, {
+    available: false,
+    status: 'recovered',
+    observedAt: runtime.runtimeRecoverySessions.get('resident-natural-finish')?.observedAt ?? recovered.observedAt,
+  });
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-natural-finish'), false);
+  assert.equal(closeCalls, 1);
+
+  const result = await runtime.generateResponse(
+    'resident-natural-finish',
+    'Second attempt',
+    'user',
+    { requestId: 'house-turn-after-natural-finish' },
+  );
+  assert.equal(result.content, 'I have finished.');
+  assert.equal(sendCalls, 1);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-natural-finish'), false);
+  assert.equal(closeCalls, 2);
+});
