@@ -437,3 +437,19 @@ test('resident timeout is marked uncertain when backend cancellation is not conf
     error => error.message.includes('exceeded its 1000ms timeout') && error.houseRuntimeOutcomeUncertain === true,
   );
 });
+
+
+test('resident turn does not abort an uncorrelated run when the stream fails before exposing a run ID', async () => {
+  let abortCalls = 0;
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async sendCommand() { abortCalls += 1; return { type: 'abort_message_response', success: true, aborted: true }; },
+    async *stream() { throw new Error('stream dropped before run correlation'); },
+    close() {},
+  }));
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Do not cancel an unknown run', 'user', { requestId: 'house-turn-no-run-id' }),
+    error => error.houseRuntimeOutcomeUncertain === true && error.runtimeRunIds.length === 0,
+  );
+  assert.equal(abortCalls, 0, 'conversation-wide abort is unsafe without run correlation');
+});
