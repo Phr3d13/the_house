@@ -319,7 +319,7 @@ export class HouseAPI {
       updates.state = { ...(existing.state || {}), configuration: nextConfig };
     }
     const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId || 'letta');
-    if (runtimeAssociation?.data?.agent_id && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
+    if (runtimeAssociation && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
       await configureRuntimeResident(this.runtime, id, runtimeAssociation, {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.system_prompt !== undefined ? { system_prompt: body.system_prompt } : {}),
