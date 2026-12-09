@@ -49,6 +49,7 @@ let activeConversationId = null;
 let residentSelectionRevision = 0;
 let isLoadingResident = false;
 let isSending = false;
+let conversationSyncInFlight = false;
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
@@ -248,12 +249,62 @@ async function loadConversationHistory(conversationId, revision = residentSelect
 }
 
 /**
+ * Reconcile this browser with the House-owned conversation snapshot. Polling
+ * is deliberately read-only: the server's durable turn records are the source
+ * of truth for both messages and shared resident activity.
+ */
+async function syncConversationState() {
+    if (document.hidden || isSending || isLoadingResident || !selectedResidentId || conversationSyncInFlight) return;
+    const residentId = selectedResidentId;
+    const revision = residentSelectionRevision;
+    conversationSyncInFlight = true;
+    try {
+        const conversationsResponse = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
+        if (!conversationsResponse.ok) throw new Error(`Conversation discovery failed: ${conversationsResponse.status}`);
+        const conversationsResult = await conversationsResponse.json();
+        if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
+        const latestConversation = (conversationsResult.data || [])[0];
+        if (!latestConversation) {
+            if (activeConversationId) {
+                activeConversationId = null;
+                chatContainer.innerHTML = "";
+                showEmptyState("No conversation yet. Send a message to start one.");
+            }
+            setResidentThinking(false);
+            return;
+        }
+        if (activeConversationId !== latestConversation.id) {
+            activeConversationId = latestConversation.id;
+            chatContainer.innerHTML = "";
+        }
+        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100&offset=0`);
+        if (!stateResponse.ok) throw new Error(`Conversation state refresh failed: ${stateResponse.status}`);
+        const stateResult = await stateResponse.json();
+        if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
+            activeConversationId !== latestConversation.id) return;
+        const state = stateResult.data || {};
+        (state.messages || []).forEach(renderMessage);
+        setResidentThinking((state.active_turns || []).length > 0);
+    } catch (error) {
+        console.warn("Conversation synchronization unavailable:", error.message);
+    } finally {
+        conversationSyncInFlight = false;
+    }
+}
+
+/**
  * Render a message in the chat container
  */
 function renderMessage(message) {
+    if (message.id) {
+        const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
+            .find(element => element.dataset.messageId === message.id);
+        if (existing) return;
+    }
     chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
     messageDiv.className = `message ${message.role}`;
+    if (message.id) messageDiv.dataset.messageId = message.id;
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
@@ -262,6 +313,21 @@ function renderMessage(message) {
     messageDiv.appendChild(contentDiv);
     chatContainer.appendChild(messageDiv);
     scrollToBottom();
+}
+
+function setResidentThinking(active) {
+    let indicator = chatContainer.querySelector(".resident-thinking");
+    if (active && !indicator) {
+        indicator = document.createElement("div");
+        indicator.className = "resident-thinking";
+        indicator.setAttribute("role", "status");
+        indicator.setAttribute("aria-live", "polite");
+        indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is thinking...</span>';
+        chatContainer.appendChild(indicator);
+        scrollToBottom();
+    } else if (!active && indicator && !isSending) {
+        indicator.remove();
+    }
 }
 
 /**
@@ -317,14 +383,8 @@ async function sendMessage() {
     messageInput.value = "";
     messageInput.style.height = "auto";
 
-    // UI-only activity indicator. It is never persisted as a conversation message.
-    const thinkingIndicator = document.createElement("div");
-    thinkingIndicator.className = "resident-thinking";
-    thinkingIndicator.setAttribute("role", "status");
-    thinkingIndicator.setAttribute("aria-live", "polite");
-    thinkingIndicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is thinking...</span>';
-    chatContainer.appendChild(thinkingIndicator);
-    scrollToBottom();
+    // The indicator is also driven by shared House turn state in other clients.
+    setResidentThinking(true);
 
     try {
         if (!targetConversationId) {
@@ -347,7 +407,7 @@ async function sendMessage() {
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ role: "user", content: text })
+            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text })
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -356,7 +416,7 @@ async function sendMessage() {
 
         // The backend routes by the canonical conversation owner. Only update
         // this visible pane if the user is still viewing the originating resident.
-        thinkingIndicator.remove();
+        setResidentThinking(false);
         if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
         optimisticElement?.remove();
@@ -371,12 +431,12 @@ async function sendMessage() {
         }
         if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
     } catch (error) {
-        thinkingIndicator.remove();
+        setResidentThinking(false);
         if (selectionRevision !== residentSelectionRevision) return;
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
-        thinkingIndicator.remove();
+        setResidentThinking(false);
         isSending = false;
         sendBtn.disabled = isLoadingResident || !selectedResidentId;
         messageInput.focus();
@@ -471,6 +531,12 @@ async function init() {
     document.getElementById('closeEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
     document.getElementById('cancelEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
     document.getElementById('saveEditResidentBtn').addEventListener('click', () => saveResidentConfiguration().catch(e => alert(e.message)));
+
+    // Keep every open browser synchronized with House-owned conversation state.
+    window.setInterval(syncConversationState, 1500);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) syncConversationState();
+    });
 
     // Load conversation history for the first resident if available
     if (residents.length > 0) {
