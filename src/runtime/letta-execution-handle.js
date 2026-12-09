@@ -10,11 +10,12 @@ export class LettaExecutionHandle {
   #closed = false;
 
   constructor(session) {
-    if (!session || typeof session.send !== 'function' ||
-        typeof session.stream !== 'function' ||
-        typeof session.close !== 'function') {
-      throw new TypeError('Letta execution handle requires a send/stream/close SDK session');
+    if (!session || typeof session !== 'object') {
+      throw new TypeError('Letta execution handle requires an SDK session object');
     }
+    // Recovery may retain a deliberately partial SDK session: it needs only
+    // status inspection, abort acknowledgement, and cleanup. Turn execution
+    // methods are checked at the point of use.
     this.#session = session;
     Object.freeze(this);
   }
@@ -45,11 +46,17 @@ export class LettaExecutionHandle {
 
   send(message, options) {
     if (this.#closed) throw new Error('Letta execution handle is closed');
+    if (typeof this.#session.send !== 'function') {
+      throw new Error('Letta execution handle does not support turn sending');
+    }
     return this.#session.send(message, options);
   }
 
   stream() {
     if (this.#closed) throw new Error('Letta execution handle is closed');
+    if (typeof this.#session.stream !== 'function') {
+      throw new Error('Letta execution handle does not support turn streaming');
+    }
     return this.#session.stream();
   }
 
@@ -98,6 +105,7 @@ export class LettaExecutionHandle {
 
   async close() {
     if (this.#closed) return true;
+    if (typeof this.#session.close !== 'function') return false;
     try {
       await this.#session.close();
       this.#closed = true;
