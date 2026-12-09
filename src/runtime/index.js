@@ -988,6 +988,24 @@ export class LettaRuntime {
   }
 
   /**
+   * Preflight the House server shutdown while its owner-facing API is still
+   * reachable. A retained pre-existing Letta run requires an explicit owner
+   * recovery decision; closing the HTTP listener first would strand the
+   * recovery control behind an unavailable server.
+   */
+  async assertShutdownReady() {
+    for (const residentId of this.runtimeRecoverySessions.keys()) {
+      const recovery = await this.getResidentRuntimeRecovery(residentId);
+      if (recovery.available) {
+        throw new Error(
+          'Runtime shutdown blocked: a resident has unresolved runtime recovery state; verify or cancel it through the owner recovery control first'
+        );
+      }
+    }
+    return true;
+  }
+
+  /**
    * Stop the runtime and clean up resources
    */
   async stop() {
