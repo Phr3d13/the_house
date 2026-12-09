@@ -454,7 +454,7 @@ export class LettaRuntime {
         const reason = terminalResult?.stopReason ? ` (stop reason: ${terminalResult.stopReason})` : '';
         throw new Error(`Runtime completed without producing assistant text${reason}`);
       }
-      if (this.cancelledTurns.get(residentId) === options.requestId) {
+      if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         throw new Error('Turn cancelled by owner');
       }
 
@@ -471,7 +471,7 @@ export class LettaRuntime {
       };
     } catch (error) {
       // Owner cancellation is a House-level outcome, not an SDK-specific error.
-      if (this.cancelledTurns.get(residentId) === options.requestId) {
+      if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         throw new Error('Turn cancelled by owner');
       }
       // SDK aborts commonly reject the in-flight send/stream operation. If
@@ -514,7 +514,7 @@ export class LettaRuntime {
       if (this.activeTurnRequestIds.get(residentId) === (options.requestId || null)) {
         this.activeTurnRequestIds.delete(residentId);
       }
-      if (this.cancelledTurns.get(residentId) === options.requestId) {
+      if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         this.cancelledTurns.delete(residentId);
       }
       release();
