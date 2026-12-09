@@ -10,6 +10,10 @@ test("keeps runtime availability distinct from Ollama-advertised capabilities an
         name: "qwen3:4b",
         capabilities: ["completion", "tools", "thinking"],
         thinking: { values: [false, true], default: false },
+        thinking_control: {
+          supported: true, values: [false, true], configurable: true,
+          can_disable: true, can_enable: true, default: false,
+        },
         model_metadata: { basename: "Qwen3", finetune: "Thinking", version: "2507", license: "apache-2.0" },
         declared_tuning: "thinking",
         loaded: true,
@@ -18,6 +22,10 @@ test("keeps runtime availability distinct from Ollama-advertised capabilities an
         name: "qwen3:4b-instruct",
         capabilities: ["completion", "tools", "thinking"],
         thinking: { values: [false, true], default: false },
+        thinking_control: {
+          supported: true, values: [false, true], configurable: true,
+          can_disable: true, can_enable: true, default: false,
+        },
         model_metadata: { basename: "Qwen3", finetune: "Instruct", version: "2507", license: "apache-2.0" },
         declared_tuning: "instruct",
         loaded: false,
