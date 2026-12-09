@@ -694,3 +694,44 @@ test('resident autonomy cycle fails closed when the model returns its instructio
     /instruction echo instead of a resident decision/,
   );
 });
+
+
+test('resident turn reports stream event counts and timing without logging message content', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield { type: 'reasoning', content: 'private reasoning text' };
+      yield { type: 'tool_call', name: 'house_datetime', arguments: '{}' };
+      yield { type: 'assistant', content: 'The time is noon.', uuid: 'diagnostic-assistant-message' };
+      yield { type: 'result', success: true, result: 'The time is noon.' };
+    },
+    close() {},
+  }));
+
+  const captured = [];
+  const originalLog = console.log;
+  console.log = (...args) => captured.push(args.join(' '));
+  try {
+    await runtime.generateResponse('resident-house-1', 'What time is it?');
+  } finally {
+    console.log = originalLog;
+  }
+
+  const line = captured.find(entry => entry.includes('stream diagnostics:'));
+  assert.ok(line, 'completed turns should emit a stream diagnostics summary');
+  const diagnostics = JSON.parse(line.slice(line.indexOf('stream diagnostics:') + 'stream diagnostics:'.length).trim());
+
+  assert.equal(diagnostics.stream_rounds, 1);
+  assert.equal(diagnostics.event_count, 4);
+  assert.deepEqual(diagnostics.event_types, {
+    reasoning: 1,
+    tool_call: 1,
+    assistant: 1,
+    result: 1,
+  });
+  assert.equal(diagnostics.first_event_type, 'reasoning');
+  assert.equal(diagnostics.first_non_assistant_event_type, 'reasoning');
+  assert.equal(typeof diagnostics.first_assistant_content_after_send_ms, 'number');
+  assert.equal(typeof diagnostics.send_duration_ms, 'number');
+  assert.equal(line.includes('private reasoning text'), false, 'diagnostics must not log private event content');
+});
