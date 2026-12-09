@@ -358,18 +358,27 @@ The owner UI distinguishes an unresolved running turn (runtime outcome/cancellat
 
 ### Provider execution handle extraction
 
-The Letta adapter now wraps each SDK conversation session in
-`LettaExecutionHandle` before retaining it in active-turn or recovery state.
-The wrapper provides a narrow surface for status inspection, send, stream,
-backend-confirmed cancellation, best-effort local interruption, and cleanup.
-Recovery-only partial sessions are supported; turn send/stream methods are
-validated when invoked rather than required merely to retain recovery state.
-The Letta-specific `abort_message` protocol and status normalization live
-inside that wrapper rather than being repeated through turn/recovery code.
+The Letta adapter wraps each SDK session in `LettaExecutionHandle`, which
+implements the House-owned provider execution handle contract in
+`src/runtime/provider-execution-handle.js`. Its neutral operations are:
 
-This is an incremental adapter-internal seam. It does not yet make provider
-execution interchangeable: the Letta adapter still constructs the handle and
-interprets Letta stream events. The next step is to define a House-owned
-provider execution handle contract and implement this Letta wrapper against
-that contract. No resident runtime association, model, conversation, or
-autonomy setting is changed by this extraction.
+- `getStatus()`: normalized `busy` state and opaque operation identifiers.
+- `cancel({ timeoutMs })`: true only when the backend explicitly confirms
+  cancellation.
+- `interrupt()`: best-effort local transport interruption, never proof that
+  backend work stopped.
+- `send()` / `stream()`: turn execution.
+- `close()`: awaited transport cleanup.
+
+House runtime lifecycle code consumes these neutral operations rather than
+Letta's `getDeviceStatus()`, `abort_message`, or raw SDK session shape.
+Provider status payloads are not returned through the House boundary.
+Recovery-only handles are valid and may omit `send()` and `stream()` while
+still supporting status inspection, confirmed cancellation, and cleanup.
+
+The Letta-specific wrapper still owns translation to/from the SDK protocol,
+including session identifiers and run IDs. This is not yet a standalone
+provider adapter: `LettaRuntime` still owns app-server/session creation and
+interprets Letta stream events. The next step is to separate inference request
+execution and stream normalization behind a backend adapter, leaving resident
+provisioning/session management as a replaceable integration layer.
