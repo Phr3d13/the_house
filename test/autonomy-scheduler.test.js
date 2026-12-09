@@ -336,3 +336,74 @@ test('agency cycles use a separate hidden House conversation from owner chat', a
   );
 });
 
+
+test('legacy autonomy turns are excluded when House restores a clean owner chat context', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-legacy-autonomy-recovery-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-legacy', name: 'Jarvis', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-legacy',
+    summary: 'Existing owner chat',
+  });
+  storage.createConversationMessage({
+    id: 'owner-before-cycle',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'We were discussing the House roadmap.',
+    metadata: { source: 'house_api' },
+  });
+  storage.createConversationMessage({
+    id: 'resident-before-cycle',
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'We were prioritizing reliable autonomy.',
+    metadata: { source: 'house_runtime', reply_to_message_id: 'owner-before-cycle' },
+  });
+  storage.createConversationMessage({
+    id: 'legacy-autonomy-prompt',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'SCHEDULED AUTONOMY CYCLE: respond in DECISION/REVIEW/CHANGE/NEXT format.',
+    metadata: { source: 'house-autonomy-cycle' },
+  });
+  storage.createConversationMessage({
+    id: 'legacy-autonomy-reply',
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'DECISION: Waiting. REVIEW: Reviewed goals. CHANGE: None. NEXT: Await owner.',
+    metadata: { source: 'house_runtime', reply_to_message_id: 'legacy-autonomy-prompt' },
+  });
+
+  let capturedTurn = null;
+  const runtime = {
+    adapterId: 'letta',
+    isInitialized: true,
+    activeSessions: new Map([['resident-legacy', { agentId: 'agent-legacy' }]]),
+    async executeTurn(request) {
+      capturedTurn = request;
+      return { content: 'I am here. What would you like to work on?' };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Can you reply normally now?',
+  });
+
+  assert.equal(result.success, true);
+  assert.ok(capturedTurn);
+  assert.equal(capturedTurn.input.content, 'Can you reply normally now?');
+  assert.equal(capturedTurn.options.isolatedConversation, true);
+  assert.equal(capturedTurn.options.houseConversationId, conversation.id);
+  assert.match(capturedTurn.options.conversationContext, /We were discussing the House roadmap/);
+  assert.match(capturedTurn.options.conversationContext, /We were prioritizing reliable autonomy/);
+  assert.doesNotMatch(capturedTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
+  assert.doesNotMatch(capturedTurn.options.conversationContext, /DECISION: Waiting/);
+});
+
