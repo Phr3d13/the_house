@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('api-isolation.manual.js');
+
 /**
  * API Test Isolation Tests
  * Tests for UUID-specific database paths and isolation between test runs
