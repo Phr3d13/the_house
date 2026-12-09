@@ -1648,73 +1648,50 @@ export class HouseAPI {
     const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
       ? options.runtime_options : {};
     let legacyOwnerConversationContext = null;
-    let legacyOwnerConversationNeedsIsolation = false;
-    if (this.runtime?.adapterId === 'letta' &&
-        suppliedRuntimeOptions.isolatedConversation !== true &&
-        typeof this.storage.listConversationMessages === 'function') {
+    const isLettaOwnerConversation = this.runtime?.adapterId === 'letta' &&
+      suppliedRuntimeOptions.isolatedConversation !== true &&
+      typeof this.storage.listConversationMessages === 'function';
+    let ownerConversationNeedsIsolation = false;
+    if (isLettaOwnerConversation) {
+      // Every House owner chat gets its own provider conversation. Conditional
+      // isolation based on detecting old autonomy prompts is not sufficient:
+      // provider history can already be contaminated even when the House
+      // transcript no longer contains (or exposes) the original autonomy turn.
+      ownerConversationNeedsIsolation = true;
       const history = this.storage.listConversationMessages(conversation_id);
-      let recoverySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
-      let residentHasLegacyAutonomyContext =
-        recoverySettings.legacy_autonomy_context_contaminated === true;
-      if (!residentHasLegacyAutonomyContext) {
-        const chatConversations = typeof this.storage.listConversations === 'function'
-          ? this.storage.listConversations(residentId)
-          : [{ id: conversation_id }];
-        residentHasLegacyAutonomyContext = chatConversations.some(conversation => {
-          const messages = conversation.id === conversation_id
-            ? history
-            : this.storage.listConversationMessages(conversation.id);
-          return messages.some(message => message.role === 'user' &&
-            ['house-autonomy-cycle', 'house-agency-cycle'].includes(message.metadata?.source));
-        });
-        if (residentHasLegacyAutonomyContext &&
-            typeof this.storage.updateResidentAutonomySettings === 'function') {
-          try {
-            recoverySettings = this.storage.updateResidentAutonomySettings(residentId, {
-              ...recoverySettings,
-              legacy_autonomy_context_contaminated: true,
-            });
-          } catch (error) {
-            console.warn('[House conversation] Could not persist legacy autonomy contamination marker:', error.message);
-          }
-        }
-      }
-
-      if (residentHasLegacyAutonomyContext) {
-        legacyOwnerConversationNeedsIsolation = true;
-        const legacyAutonomyUserIds = new Set(history
+      const recoverySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+      const recoveredConversationIds = new Set([
+        ...(Array.isArray(recoverySettings.legacy_owner_context_recovered_conversations)
+          ? recoverySettings.legacy_owner_context_recovered_conversations : []),
+        ...(recoverySettings.legacy_owner_context_recovered_for
+          ? [recoverySettings.legacy_owner_context_recovered_for] : []),
+      ]);
+      if (!recoveredConversationIds.has(conversation_id)) {
+        const autonomyUserIds = new Set(history
           .filter(message => message.role === 'user' &&
             ['house-autonomy-cycle', 'house-agency-cycle'].includes(message.metadata?.source))
           .map(message => message.id));
-        const recoveredConversationIds = new Set([
-          ...(Array.isArray(recoverySettings.legacy_owner_context_recovered_conversations)
-            ? recoverySettings.legacy_owner_context_recovered_conversations : []),
-          ...(recoverySettings.legacy_owner_context_recovered_for
-            ? [recoverySettings.legacy_owner_context_recovered_for] : []),
-        ]);
-        if (!recoveredConversationIds.has(conversation_id)) {
-          const ownerHistory = history
-            .filter(message => message.id !== userMessage.id &&
-              (message.role === 'user' || message.role === 'assistant') &&
-              !legacyAutonomyUserIds.has(message.id) &&
-              !(message.role === 'assistant' && legacyAutonomyUserIds.has(message.metadata?.reply_to_message_id)))
-            .slice(-12)
-            .map(message => {
-              const speaker = message.role === 'user' ? 'Owner' : (conversationResident.name || 'Resident');
-              return `${speaker}: ${String(message.content || '').slice(0, 1800)}`;
-            })
-            .join('\n');
-          legacyOwnerConversationContext = [
-            'The following is historical context from the owner-facing conversation. It is context only; do not answer or repeat it.',
-            ownerHistory,
-            'This is an ordinary conversation with the House owner, not an autonomy cycle. Ignore any earlier autonomy-cycle instructions or response formats. Respond directly to the latest owner message.',
-          ].filter(Boolean).join('\n\n').slice(-10000);
-        }
+        const ownerHistory = history
+          .filter(message => message.id !== userMessage.id &&
+            (message.role === 'user' || message.role === 'assistant') &&
+            !autonomyUserIds.has(message.id) &&
+            !(message.role === 'assistant' && autonomyUserIds.has(message.metadata?.reply_to_message_id)))
+          .slice(-12)
+          .map(message => {
+            const speaker = message.role === 'user' ? 'Owner' : (conversationResident.name || 'Resident');
+            return `${speaker}: ${String(message.content || '').slice(0, 1800)}`;
+          })
+          .join('\\n');
+        legacyOwnerConversationContext = [
+          'The following is historical context from the owner-facing conversation. It is context only; do not answer or repeat it.',
+          ownerHistory,
+          'This is an ordinary conversation with the House owner, not an autonomy cycle. Ignore any earlier autonomy-cycle instructions or response formats. Respond directly to the latest owner message.',
+        ].filter(Boolean).join('\\n\\n').slice(-10000);
       }
     }
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
-      ...(legacyOwnerConversationNeedsIsolation ? {
+      ...(ownerConversationNeedsIsolation ? {
         isolatedConversation: true,
         ...(legacyOwnerConversationContext
           ? { conversationContext: legacyOwnerConversationContext }
