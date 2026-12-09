@@ -684,3 +684,41 @@ retry behavior. There is still no retry endpoint or replay path. Before
 introducing any mutating capability retry, House must define atomic
 idempotency-key reservation and result reuse at the execution boundary,
 including crash behavior and capability-specific semantics.
+
+
+## Opt-in native runtime profile (first application integration)
+
+The normal House server remains Letta-backed by default. A separate, explicitly
+selected native profile is available for an isolated first resident:
+
+```bash
+mkdir -p "$HOME/.local/share/the-house-native-test"
+HOUSE_RUNTIME=house-text \
+HOUSE_NATIVE_MODEL=ollama/qwen3:4b-instruct \
+npm start -- --data-dir "$HOME/.local/share/the-house-native-test"
+```
+
+The profile constructs the House text runtime, House inference broker, and
+local Ollama adapter using the server's House-owned inference scheduler.
+`HOUSE_NATIVE_MODEL` accepts a provider/model handle; the first adapter in
+this profile is local Ollama. Ollama must already be running and the selected
+model must already be installed. No model is downloaded automatically.
+
+**Isolation guard:** native mode refuses to start if any application data
+table in the selected database is populated. Use a new, separate data
+directory. This prevents the initial native profile from attaching to an
+existing Letta installation or its residents. Schema and instance-lease
+infrastructure tables are excluded from this emptiness check. The guard does
+not delete, migrate, or modify existing resident records.
+
+The profile is opt-in; omitting `HOUSE_RUNTIME` continues to select Letta.
+The native profile is currently a first text runtime: it supports the existing
+House conversation API, House-assembled resident context, and the bounded
+read-only `house_datetime` capability. It does not yet provide feature parity
+with Letta, native runtime switching inside one populated House installation,
+full memory-management workflows, or autonomous multi-step work.
+
+To try it, create a fresh native data directory, start House with the profile,
+create a test resident through the normal House UI/API, and send a conversation
+message. This validates the application path, not just the isolated smoke
+script. Do not point this profile at the existing Jarvis/Dum-E data directory.
