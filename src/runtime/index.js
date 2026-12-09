@@ -321,7 +321,9 @@ export class LettaRuntime {
     let timeoutMs = 0;
     const turnStartedAt = Date.now();
     const turnId = options.requestId || 'untracked';
+    let sendStarted = false;
     let sendCompletedAt = null;
+    let timeoutAbortPromise = null;
     let firstAssistantAt = null;
     let terminalResult = null;
     const runtimeRunIds = new Set();
@@ -375,7 +377,8 @@ export class LettaRuntime {
       if (timeoutMs > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
-          void abortSessionWithin(session, 5000).then(aborted => {
+          timeoutAbortPromise = abortSessionWithin(session, 5000);
+          void timeoutAbortPromise.then(aborted => {
             if (!aborted) {
               console.warn(
                 `[House runtime] Timed-out turn ${turnId} did not receive backend cancellation confirmation`
@@ -387,6 +390,7 @@ export class LettaRuntime {
 
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
+      sendStarted = true;
       await session.send(message, options.requestId ? { otid: options.requestId } : undefined);
       sendCompletedAt = Date.now();
       console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - turnStartedAt}ms; awaiting streamed response`);
@@ -480,25 +484,38 @@ export class LettaRuntime {
       // cancellation error to the caller.
       if (timedOut) {
         const timeoutError = new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
-        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
+        const cancellationConfirmed = timeoutAbortPromise
+          ? await timeoutAbortPromise.catch(() => false)
+          : false;
+        if (sendStarted && !cancellationConfirmed) {
+          timeoutError.houseRuntimeOutcomeUncertain = true;
+          timeoutError.runtimeCancellationConfirmed = false;
+        }
+        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; cancellation confirmed: ${cancellationConfirmed}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
         throw timeoutError;
       }
 
       const errorMessage = error instanceof Error ? error.message : String(error);
       const isBusyConflict = /already has an active run|busy with another active run|currently being processed|already processing for this conversation/i.test(errorMessage);
-      // If this stream already identified a run belonging to this turn but
-      // then failed before a terminal result, ask Letta to stop that run before
-      // releasing the House queue. Do not abort a busy-conflict blocker: it
-      // may belong to an earlier or external client turn.
-      if (sendCompletedAt !== null && terminalResult === null &&
-          runtimeRunIds.size > 0 && !isBusyConflict && !this.shutdownInProgress) {
-        const aborted = await abortSessionWithin(session, 5000);
-        console.warn(
-          `[House runtime] Turn ${turnId} failed before terminal completion; observed run(s) ${[...runtimeRunIds].join(', ')}; backend cancellation confirmed=${aborted}`
-        );
+      // Once send() has been entered, a transport failure without a terminal
+      // result is ambiguous even when no run ID reached the client. Ask the
+      // same session to abort, but never abort a known busy-conflict blocker
+      // that may belong to an earlier or external client turn.
+      let cancellationConfirmed = false;
+      if (sendStarted && terminalResult === null && !isBusyConflict && !this.shutdownInProgress) {
+        cancellationConfirmed = await abortSessionWithin(session, 5000);
       }
-      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}; observed runs: ${[...runtimeRunIds].join(', ') || 'none'}):`, error);
-      throw error;
+      const outcomeError = error instanceof Error ? error : new Error(String(error));
+      if (sendStarted && terminalResult === null && !isBusyConflict && !cancellationConfirmed) {
+        outcomeError.houseRuntimeOutcomeUncertain = true;
+        outcomeError.runtimeCancellationConfirmed = false;
+        outcomeError.runtimeRunIds = [...runtimeRunIds];
+      }
+      console.warn(
+        `[House runtime] Turn ${turnId} failed before terminal completion; send started=${sendStarted}; observed run(s) ${[...runtimeRunIds].join(', ') || 'none'}; backend cancellation confirmed=${cancellationConfirmed}`
+      );
+      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}; observed runs: ${[...runtimeRunIds].join(', ') || 'none'}):`, outcomeError);
+      throw outcomeError;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
       // Each turn owns a short-lived SDK session. The shared client/app-server
