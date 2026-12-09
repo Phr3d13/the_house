@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
 import { HouseAPI } from '../src/api/v1.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
 test('runtime stop releases a partially initialized SDK client after confirmed turn cancellation', async () => {
   let closeCalls = 0;
@@ -236,4 +237,25 @@ test('runtime shutdown checks House durable turns even when a resident runtime m
   assert.equal(closeCalls, 0, 'do not close the client while any House turn remains unresolved');
   assert.notEqual(runtime.client, null);
   assert.equal(runtime.isInitialized, true);
+});
+
+
+test('Letta adapter consumes but does not close an injected House inference scheduler', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const runtime = new LettaRuntime({ inferenceScheduler: scheduler });
+  assert.equal(runtime.inferenceScheduler, scheduler);
+  assert.equal(runtime.ownsInferenceScheduler, false);
+  await runtime.stop();
+  assert.equal(scheduler.closed, false, 'only HouseServer owns scheduler shutdown');
+  scheduler.close();
+});
+
+test('Letta adapter accepts the House scheduler only before initialization', async () => {
+  const runtime = new LettaRuntime();
+  const scheduler = new InferenceScheduler({ maxConcurrent: 3 });
+  runtime.setInferenceScheduler(scheduler);
+  assert.equal(runtime.inferenceScheduler, scheduler);
+  assert.equal(runtime.maxConcurrentInference, 3);
+  runtime.isInitialized = true;
+  assert.throws(() => runtime.setInferenceScheduler(new InferenceScheduler()), /after runtime initialization/);
 });
