@@ -100,3 +100,27 @@ Once direct inference is stable, build a minimal House Resident Runtime that ass
 - `src/runtime/inference-scheduler.js`: current inference admission primitive.
 - `src/api/v1.js`: canonical message/turn pipeline, agency cycles, runtime cancellation, model/configuration endpoints.
 - `src/server.js` and `src/api/v1.js`: House-owned lifecycle and persistence integration.
+
+
+## Adapter-neutral turn boundary
+
+The House conversation API now prefers the optional adapter-neutral
+`executeTurn(request)` contract. Requests carry the House turn, resident, and
+conversation IDs plus a normalized user input and options. Results expose
+assistant content and an opaque `adapter_metadata` payload. House stores that
+payload under the selected adapter namespace; it does not interpret provider
+IDs or persist provider-specific fields at the canonical runtime metadata
+level.
+
+The Letta adapter implements this boundary by translating the normalized
+request into its existing serialized SDK execution path. Its agent,
+conversation, message, and run identifiers remain inside its opaque metadata.
+Older adapters remain supported through the `generateResponse()` compatibility
+path, which House normalizes before persistence.
+
+The contract validator now permits native adapters to implement
+`provisionResident()`, `restoreResident()`, and `executeTurn()` without also
+implementing the legacy `createResident()`, `resumeResident()`, or
+`generateResponse()` methods. Deletion and shutdown remain required lifecycle
+operations. This is an interface transition only; no live resident is migrated
+or rebound.
