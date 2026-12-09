@@ -247,13 +247,20 @@ export class DatabaseStorage {
    */
   async #runMigrations() {
     // Check current version
-    const currentVersionRow = this.db.prepare(
-      'SELECT version FROM schema_version ORDER BY applied_at DESC LIMIT 1'
-    ).get();
+    // schema_version retains one row per applied migration. Several
+    // migrations can share the same SQLite-second applied_at timestamp, so
+    // ordering by applied_at alone can select an older version and rerun DDL.
+    // Compare all recorded versions semantically instead of relying on row order.
+    const recordedVersions = this.db.prepare(
+      'SELECT version FROM schema_version'
+    ).all().map(row => row.version).filter(version => typeof version === 'string');
 
-    const currentVersion = currentVersionRow && currentVersionRow.version
-      ? currentVersionRow.version
-      : null;
+    const currentVersion = recordedVersions.reduce(
+      (latest, version) => !latest || this.#compareVersions(version, latest) > 0
+        ? version
+        : latest,
+      null
+    );
 
     const migrations = DATABASE_MIGRATIONS.filter(
       (m) => !currentVersion || this.#compareVersions(m.version, currentVersion) > 0
