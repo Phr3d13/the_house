@@ -13,6 +13,7 @@ import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { createDefaultRuntimeAdapter } from './runtime/default-adapter.js';
 import { assertRuntimeAdapter } from './runtime/contract.js';
+import { getRuntimeAssociation, setRuntimeAssociation } from './runtime/association.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -191,29 +192,28 @@ export class HouseServer {
       // runtime sessions resumed automatically.
       if (resident.status && resident.status !== 'active') continue;
 
-      // Check if resident has runtime_info with agentId
-      if (resident.runtime_info?.agentId) {
+      const adapterId = this.runtime?.adapterId || 'letta';
+      const association = getRuntimeAssociation(resident.runtime_info, adapterId);
+      if (association?.data?.agent_id) {
         try {
-          console.log(`Resuming resident ${resident.id} with agent ${resident.runtime_info.agentId}`);
+          console.log(`Resuming resident ${resident.id} through ${adapterId}`);
           
-          // Ask the runtime adapter to restore the real Letta session.
-          // Never fabricate a conversation ID: it would not identify a real
-          // Letta conversation and would make the resident appear attached.
+          // The adapter-specific identifiers remain inside its namespaced
+          // association payload; House treats that payload as opaque.
           const resumed = await this.runtime.resumeResident(
             resident.id,
-            resident.runtime_info.agentId,
-            resident.runtime_info.conversationId || null
+            association.data.agent_id,
+            association.data.conversation_id || null
           );
-          // Keep the canonical runtime association synchronized with the
-          // actual conversation selected by the adapter.
-          this.storage.updateResident(resident.id, {
-            runtime_info: {
-              ...resident.runtime_info,
-              runtimeId: this.runtime.runtimeId,
-              conversationId: resumed.conversationId
-            }
+          const nextRuntimeInfo = setRuntimeAssociation(resident.runtime_info, adapterId, {
+            runtime_id: this.runtime.runtimeId,
+            data: {
+              ...association.data,
+              conversation_id: resumed.conversationId,
+            },
           });
-          console.log(`  Resumed resident ${resident.id} with conversation ${resumed.conversationId}`);
+          this.storage.updateResident(resident.id, { runtime_info: nextRuntimeInfo });
+          console.log(`  Resumed resident ${resident.id} through ${adapterId}`);
         } catch (error) {
           console.error(`Failed to resume resident ${resident.id}:`, error.message);
         }
