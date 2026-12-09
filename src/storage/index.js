@@ -1009,6 +1009,15 @@ export class DatabaseStorage {
     ).get({ ':id': id }) || null;
   }
 
+  listActiveConversationTurns(conversation_id) {
+    return this.db.prepare(
+      `SELECT id, resident_id, conversation_id, user_message_id, status
+       FROM conversation_turns
+       WHERE conversation_id = :conversation_id AND status IN ('pending', 'running')
+       ORDER BY created_at ASC, rowid ASC`
+    ).all({ ':conversation_id': conversation_id });
+  }
+
   getConversationTurnByIdempotencyKey(residentId, key) {
     return this.db.prepare(
       'SELECT * FROM conversation_turns WHERE resident_id = :resident_id AND idempotency_key = :key'
