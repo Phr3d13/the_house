@@ -846,6 +846,11 @@ export class LettaRuntime {
       throw new Error('Runtime not initialized');
     }
 
+    const recovery = await this.getResidentRuntimeRecovery(residentId);
+    if (recovery.available) {
+      throw new Error('Could not detach resident while a pre-existing runtime operation remains unresolved; recover or verify the runtime first');
+    }
+
     const sessionData = this.activeSessions.get(residentId);
     const activeTurn = this.activeTurnSessions.get(residentId);
 
@@ -981,6 +986,16 @@ export class LettaRuntime {
     if (!this.isInitialized && !this.serverProcessInfo && !this.client) {
       console.log('Runtime has no resources to stop');
       return;
+    }
+
+    // A retained busy-run recovery session is an unresolved runtime
+    // operation, even though it is not a House-tracked turn. Do not close
+    // the shared client/app-server underneath it without owner recovery.
+    for (const residentId of this.runtimeRecoverySessions.keys()) {
+      const recovery = await this.getResidentRuntimeRecovery(residentId);
+      if (recovery.available) {
+        throw new Error('Runtime shutdown blocked: a resident has unresolved runtime recovery state; verify or cancel it through the owner recovery control first');
+      }
     }
 
     console.log('Marking shutdown as ready to prevent new operations...');
