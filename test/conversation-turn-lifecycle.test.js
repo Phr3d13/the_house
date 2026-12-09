@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
 
 async function createFixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'house-turns-'));
@@ -136,4 +137,84 @@ test('resident-scoped active turn lookup includes uncertain running turns', asyn
   assert.equal(active[0].id, created.turn.id);
   assert.equal(active[0].status, 'running');
   assert.match(active[0].error, /not confirmed/);
+});
+
+test('owner cancellation is scoped to the conversation and persists a cancelled terminal state', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'owner-cancel-turn',
+    user_message: { id: 'owner-cancel-message', content: 'A long-running request' },
+  });
+  storage.startConversationTurn(created.turn.id);
+
+  let cancellationCall = null;
+  const api = new HouseAPI(storage, {
+    runtime: {
+      async cancelResidentTurn(residentId, requestId) {
+        cancellationCall = { residentId, requestId };
+        return { cancelled: true, requestId };
+      },
+    },
+  });
+
+  const result = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(result.data.turn.status, 'cancelled');
+  assert.deepEqual(cancellationCall, {
+    residentId: 'resident-turn-test',
+    requestId: created.turn.id,
+  });
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
+  assert.equal(storage.startConversationTurn(created.turn.id).started, false);
+});
+
+test('unconfirmed runtime cancellation leaves the durable turn running', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'owner-cancel-unconfirmed',
+    user_message: { id: 'owner-cancel-unconfirmed-message', content: 'Do not falsely mark stopped' },
+  });
+  storage.startConversationTurn(created.turn.id);
+
+  const api = new HouseAPI(storage, {
+    runtime: {
+      async cancelResidentTurn() {
+        return { cancelled: false, reason: 'Backend did not confirm cancellation' };
+      },
+    },
+  });
+  const result = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
+  assert.equal(result.success, false);
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'running');
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 1);
+});
+
+test('owner cancellation cannot target a turn belonging to another conversation', async (t) => {
+  const storage = await createFixture(t);
+  const otherConversation = storage.createConversation({
+    id: 'another-conversation',
+    resident_id: 'resident-turn-test',
+  });
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: otherConversation.id,
+    idempotency_key: 'cross-conversation-cancel',
+    user_message: { id: 'cross-conversation-cancel-message', content: 'Keep conversation boundaries' },
+  });
+  storage.startConversationTurn(created.turn.id);
+
+  let runtimeCalled = false;
+  const api = new HouseAPI(storage, {
+    runtime: { async cancelResidentTurn() { runtimeCalled = true; return { cancelled: true }; } },
+  });
+  const result = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'TURN_NOT_FOUND');
+  assert.equal(runtimeCalled, false);
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'running');
 });
