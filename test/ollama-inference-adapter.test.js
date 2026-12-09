@@ -88,14 +88,21 @@ test('Ollama generation option mapping is provider-local', () => {
 
 test('Ollama cancellation does not claim backend confirmation', async () => {
   let abortSeen = false;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async (_url, { signal }) => {
       signal.addEventListener('abort', () => { abortSeen = true; });
+      markStarted();
       return await new Promise(() => {});
     },
   });
   const handle = await adapter.startInference(request());
+  const iterator = handle.events[Symbol.asyncIterator]();
+  const pending = iterator.next();
+  await started;
   assert.equal(await handle.cancel(), false);
   assert.equal(abortSeen, true);
+  await assert.rejects(pending);
   await handle.close();
 });
