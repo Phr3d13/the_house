@@ -619,29 +619,41 @@ export class HouseServer {
     // shutdown drain cleanly without waiting for browser reconnect timeouts.
     for (const closeStream of [...this.eventStreams]) closeStream();
 
-    // Stop accepting new work before touching the runtime or storage.
-    if (this.server?.listening) {
-      await attempt('HTTP listener shutdown', () => new Promise((resolve, reject) => {
-        this.server.close((error) => error ? reject(error) : resolve());
-      }));
-      if (this.server?.listening) {
-        this.server.closeAllConnections?.();
-      }
-      // Never release the runtime or database while the HTTP listener may
-      // still be accepting requests. Preserve the listener handle and all
-      // House resources so shutdown can be retried after the close failure
-      // is resolved.
-      if (this.server?.listening) {
-        this.shuttingDown = false;
-        throw new AggregateError(
-          failures,
-          'House shutdown is incomplete: HTTP listener is still active; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
-        );
+    // Stop accepting new connections immediately, but do not wait for active
+    // HTTP handlers yet: those handlers may be waiting on resident turns that
+    // shutdown itself must cancel. SSE streams were closed above; idle keep-
+    // alive sockets can be closed without interrupting active requests.
+    const closingServer = this.server;
+    let listenerClosePromise = null;
+    if (closingServer?.listening) {
+      listenerClosePromise = new Promise((resolve, reject) => {
+        try {
+          closingServer.close(error => error ? reject(error) : resolve());
+        } catch (error) {
+          reject(error);
+        }
+      });
+      closingServer.closeIdleConnections?.();
+
+      // A listener that remains active after close() is a hard ownership
+      // boundary. Do not proceed to runtime or storage cleanup.
+      if (closingServer.listening) {
+        const closeOutcome = await Promise.allSettled([listenerClosePromise]);
+        if (closingServer.listening) {
+          const closeError = closeOutcome[0].status === 'rejected'
+            ? closeOutcome[0].reason
+            : new Error('HTTP listener remained active after close()');
+          failures.push(new Error('HTTP listener shutdown: ' + closeError.message, { cause: closeError }));
+          this.shuttingDown = false;
+          throw new AggregateError(
+            failures,
+            'House shutdown is incomplete: HTTP listener is still active; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
+          );
+        }
       }
     }
-    this.server = null;
-    // The listener is confirmed closed before any runtime or storage resource
-    // can be released.
+    // close() stops new connections synchronously. Keep the server handle until
+    // its callback confirms all active handlers have drained later in shutdown.
     this.isRunning = false;
 
     // Stop future scheduled triggers and drain already accepted scheduler
@@ -732,6 +744,21 @@ export class HouseServer {
         'House shutdown is incomplete: accepted requests did not drain; runtime and storage were intentionally kept available. Retry shutdown after the requests settle.',
       );
     }
+
+    // The listener's close callback now confirms every accepted connection has
+    // ended. A callback error keeps the listener handle and House resources for
+    // a safe retry rather than releasing the runtime underneath a live socket.
+    if (listenerClosePromise) {
+      const listenerClosed = await attempt('HTTP listener drain', () => listenerClosePromise);
+      if (!listenerClosed || closingServer?.listening) {
+        this.shuttingDown = false;
+        throw new AggregateError(
+          failures,
+          'House shutdown is incomplete: HTTP connections did not close cleanly; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
+        );
+      }
+    }
+    this.server = null;
 
     // Only after accepted requests and scheduled work have drained may the runtime be stopped.
     let runtimeStopped = !this.runtime;
