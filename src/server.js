@@ -638,18 +638,16 @@ export class HouseServer {
       // A listener that remains active after close() is a hard ownership
       // boundary. Do not proceed to runtime or storage cleanup.
       if (closingServer.listening) {
-        const closeOutcome = await Promise.allSettled([listenerClosePromise]);
-        if (closingServer.listening) {
-          const closeError = closeOutcome[0].status === 'rejected'
-            ? closeOutcome[0].reason
-            : new Error('HTTP listener remained active after close()');
-          failures.push(new Error('HTTP listener shutdown: ' + closeError.message, { cause: closeError }));
-          this.shuttingDown = false;
-          throw new AggregateError(
-            failures,
-            'House shutdown is incomplete: HTTP listener is still active; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
-          );
-        }
+        // The callback may still be pending; observe a later rejection without
+        // blocking shutdown forever on a listener that failed to stop.
+        void listenerClosePromise.catch(() => {});
+        const closeError = new Error('HTTP listener remained active after close()');
+        failures.push(new Error('HTTP listener shutdown: ' + closeError.message, { cause: closeError }));
+        this.shuttingDown = false;
+        throw new AggregateError(
+          failures,
+          'House shutdown is incomplete: HTTP listener is still active; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
+        );
       }
     }
     // close() stops new connections synchronously. Keep the server handle until
