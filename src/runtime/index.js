@@ -730,7 +730,7 @@ export class LettaRuntime {
             );
           }
           if (firstNonContentEventAt === null &&
-              !(event.type === 'assistant' && typeof event.content === 'string' && event.content.length > 0)) {
+              !(normalizedEvent.kind === 'assistant_content' && typeof normalizedEvent.assistantContent === 'string' && normalizedEvent.assistantContent.length > 0)) {
             firstNonContentEventAt = eventAt;
             firstNonContentEventType = eventType;
           }
@@ -765,7 +765,7 @@ export class LettaRuntime {
             continue;
           }
 
-          if (event.type === 'stream_event') {
+          if (normalizedEvent.kind === 'provider_stream') {
             // The SDK can pass through raw headless content-block deltas as
             // stream_event instead of normalizing them to assistant/reasoning
             // messages. Extract those deltas so House does not hide streamed
@@ -794,35 +794,33 @@ export class LettaRuntime {
                 }
               }
             }
-          } else if (event.type === 'assistant' && typeof event.content === 'string') {
-            const eventId = typeof event.uuid === 'string' ? event.uuid : null;
-            if (eventId && seenAssistantEvents.get(eventId) === event.content) {
+          } else if (normalizedEvent.kind === 'assistant_content' && typeof normalizedEvent.assistantContent === 'string') {
+            const eventId = normalizedEvent.messageId;
+            if (eventId && seenAssistantEvents.get(eventId) === normalizedEvent.assistantContent) {
               continue;
             }
             if (eventId) {
-              seenAssistantEvents.set(eventId, event.content);
+              seenAssistantEvents.set(eventId, normalizedEvent.assistantContent);
               if (!runtimeMessageIds.includes(eventId)) runtimeMessageIds.push(eventId);
             }
-            if (!firstAssistantAt && event.content.length > 0) {
+            if (!firstAssistantAt && normalizedEvent.assistantContent.length > 0) {
               firstAssistantAt = Date.now();
               firstAssistantAtIso = new Date(firstAssistantAt).toISOString();
               firstAssistantContentSource = 'assistant';
               console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms; at=${firstAssistantAtIso}`);
             }
-            content += event.content;
-            if (typeof options.onHouseEvent === 'function' && event.content.length > 0) {
-              await options.onHouseEvent('assistant.content.delta', { text: event.content });
+            content += normalizedEvent.assistantContent;
+            if (typeof options.onHouseEvent === 'function' && normalizedEvent.assistantContent.length > 0) {
+              await options.onHouseEvent('assistant.content.delta', { text: normalizedEvent.assistantContent });
             }
-            if (approvalRecovery.recovering && event.content.length > 0) {
+            if (approvalRecovery.recovering && normalizedEvent.assistantContent.length > 0) {
               approvalRecovery.observeEvent({ type: 'assistant', hasAssistantContent: true });
             }
-          } else if (event.type === 'reasoning' || event.type === 'tool_call' ||
-                     event.type === 'tool_result' || event.type === 'stream_event') {
+          } else if (normalizedEvent.kind === 'reasoning' || normalizedEvent.kind === 'capability_call' ||
+                     normalizedEvent.kind === 'capability_result' || normalizedEvent.kind === 'provider_stream') {
             if (approvalRecovery.recovering) approvalRecovery.observeEvent({ type: eventType });
-          } else if (event.type === 'error') {
-            streamError = new Error(
-              event.message || event.errorDetail || event.error || 'Runtime reported an error'
-            );
+          } else if (normalizedEvent.kind === 'error') {
+            streamError = new Error(normalizedEvent.errorMessage || 'Runtime reported an error');
           }
         }
 
