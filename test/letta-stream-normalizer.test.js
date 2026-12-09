@@ -109,3 +109,30 @@ test('Letta stream normalizer classifies successful terminal text without provid
   assert.deepEqual(result.runIds, ['finished-run']);
   assert.equal('internalMetadata' in result, false);
 });
+
+
+test('Letta stream normalizer maps provider events to adapter-neutral runtime kinds', () => {
+  const assistant = normalizeLettaStreamEvent({
+    type: 'assistant',
+    uuid: 'message-1',
+    content: 'Hello',
+  });
+  assert.equal(assistant.kind, 'assistant_content');
+  assert.equal(assistant.assistantContent, 'Hello');
+  assert.equal(assistant.messageId, 'message-1');
+
+  const toolCall = normalizeLettaStreamEvent({ type: 'tool_call' });
+  assert.equal(toolCall.kind, 'capability_call');
+
+  const toolResult = normalizeLettaStreamEvent({ type: 'tool_result' });
+  assert.equal(toolResult.kind, 'capability_result');
+
+  const error = normalizeLettaStreamEvent({
+    type: 'error',
+    message: 'Provider stream failed',
+    privatePayload: 'not exposed',
+  });
+  assert.equal(error.kind, 'error');
+  assert.equal(error.errorMessage, 'Provider stream failed');
+  assert.equal('privatePayload' in error, false);
+});
