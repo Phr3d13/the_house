@@ -468,6 +468,13 @@ export class HouseServer {
       return;
     }
 
+    // Check unresolved pre-existing runtime work before closing the owner
+    // API. If recovery is needed, the owner must still be able to reach the
+    // recovery endpoint rather than being forced to restart the server.
+    if (this.runtime && typeof this.runtime.assertShutdownReady === 'function') {
+      await this.runtime.assertShutdownReady();
+    }
+
     this.shuttingDown = true;
     const failures = [];
     const attempt = async (phase, operation) => {
