@@ -686,7 +686,11 @@ export class HouseServer {
         if (typeof this.runtime?.cancelResidentTurn !== 'function') {
           throw new Error('Runtime adapter cannot cancel an active House turn');
         }
-        const result = await this.runtime.cancelResidentTurn(residentId, requestId);
+        const result = await this.runtime.cancelResidentTurn(
+          residentId,
+          requestId,
+          'House server shutdown',
+        );
         if (!result?.cancelled && activeRequests.get(residentId) === requestId) {
           throw new Error(
             result?.reason || `Runtime did not confirm cancellation for resident ${residentId}`,
