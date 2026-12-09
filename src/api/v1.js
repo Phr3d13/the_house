@@ -2003,10 +2003,58 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     }
-    const calls = this.storage.listConversationTurnToolCalls(turnId);
+    const calls = this.storage.listConversationTurnToolCalls(turnId).map((call) => {
+      const guidance = {
+        requested: {
+          classification: 'not_started',
+          owner_review_required: false,
+          explanation: 'The request was journaled, but execution was not started.',
+          recommended_review: 'No capability-side effect is recorded for this call. Do not infer anything about unrelated work.',
+        },
+        executing: {
+          classification: 'in_progress_or_interrupted',
+          owner_review_required: true,
+          explanation: 'The journal records that execution began, but no terminal outcome is recorded.',
+          recommended_review: 'Inspect the target system before deciding whether any follow-up is appropriate.',
+        },
+        succeeded: {
+          classification: 'execution_confirmed',
+          owner_review_required: false,
+          explanation: 'The capability executor returned a successful result and House recorded it.',
+          recommended_review: 'Use the recorded result as the House-side execution record.',
+        },
+        failed: {
+          classification: 'execution_reported_failure',
+          owner_review_required: true,
+          explanation: 'The capability executor returned a failure result; this does not establish whether an external system had partial effects.',
+          recommended_review: 'Review the recorded error and inspect the target system before any manual follow-up.',
+        },
+        not_executed: {
+          classification: 'execution_not_started',
+          owner_review_required: false,
+          explanation: 'Recovery found the call still in requested state, so House marked it not_executed before the execution boundary.',
+          recommended_review: 'No execution attempt is recorded for this call. Any new attempt must be a deliberate new action.',
+        },
+        uncertain: {
+          classification: 'outcome_unknown',
+          owner_review_required: true,
+          explanation: 'Execution began, but House did not durably record a terminal result. The external effect may or may not have occurred.',
+          recommended_review: 'Inspect the target system and available evidence. Do not retry until the possible prior effect has been assessed.',
+        },
+      }[call.status] || {
+        classification: 'unrecognized_status',
+        owner_review_required: true,
+        explanation: 'House does not recognize this journal status.',
+        recommended_review: 'Do not take action until the journal record has been investigated.',
+      };
+      return {
+        ...call,
+        reconciliation: { ...guidance, automatic_retry: false, automatic_resolution: false },
+      };
+    });
     return ApiResponseSchema.parse({
       success: true,
-      data: { conversation_id: conversationId, turn_id: turnId, calls },
+      data: { conversation_id: conversationId, turn_id: turnId, calls, automatic_retry: false },
       timestamp: new Date().toISOString(),
     });
   }
