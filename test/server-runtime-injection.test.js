@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { HouseServer } from '../src/server.js';
 import { DatabaseStorage } from '../src/storage/index.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
 test('HouseServer initializes through an injected runtime adapter without spawning Letta', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-adapter-'));
@@ -31,6 +32,8 @@ test('HouseServer initializes through an injected runtime adapter without spawni
       assert.equal(options.storage, server.storage);
       assert.equal(options.toolExecutor, server.toolExecutor);
       assert.equal(options.maxConcurrentInference, 2);
+      assert.ok(options.inferenceScheduler instanceof InferenceScheduler);
+      assert.equal(options.inferenceScheduler, server.inferenceScheduler);
       return adapter;
     },
   });
@@ -184,11 +187,15 @@ test('HouseServer shutdown closes storage and resets lifecycle state', async (t)
   assert.equal(server.server, null);
   assert.equal(server.storage.db, null);
   assert.equal(adapter.isInitialized, false);
+  const firstScheduler = server.inferenceScheduler;
+  assert.equal(firstScheduler.closed, true, 'House closes its inference scheduler after runtime shutdown');
 
   // A stopped server instance can reacquire its own database lease and
   // initialize the injected adapter again without retaining stale state.
   await server.start();
   assert.equal(server.isRunning, true);
+  assert.notEqual(server.inferenceScheduler, firstScheduler, 'reinitialization receives a fresh House scheduler');
+  assert.equal(server.inferenceScheduler.closed, false);
   assert.equal(adapter.isInitialized, true);
   await server.stop();
   assert.equal(server.storage.db, null);
