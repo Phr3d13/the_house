@@ -48,7 +48,7 @@ let conversations = [];
 let activeConversationId = null;
 let residentSelectionRevision = 0;
 let isLoadingResident = false;
-let isSending = false;
+const sendingResidentIds = new Set();
 let conversationSyncInFlight = false;
 let activeTurnId = null;
 let isCancellingTurn = false;
@@ -224,6 +224,10 @@ async function fetchResidents() {
 /**
  * Render the resident list in the sidebar
  */
+function updateSendButton() {
+    sendBtn.disabled = isLoadingResident || !selectedResidentId || sendingResidentIds.has(selectedResidentId);
+}
+
 function renderResidentList() {
     residentList.innerHTML = "";
 
@@ -263,14 +267,14 @@ async function selectResident(residentId) {
     updateTurnControls();
     conversations = [];
     isLoadingResident = true;
-    sendBtn.disabled = true;
+    updateSendButton();
     editResidentBtn.disabled = !residentId;
     chatContainer.innerHTML = "";
     renderResidentList();
     await loadConversations(residentId, revision);
     if (revision === residentSelectionRevision) {
         isLoadingResident = false;
-        sendBtn.disabled = isSending || !selectedResidentId;
+        updateSendButton();
     }
 }
 
@@ -456,7 +460,7 @@ function setResidentThinking(active) {
         indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is forming a response...</span>';
         chatContainer.appendChild(indicator);
         scrollToBottom();
-    } else if (!active && indicator && !isSending) {
+    } else if (!active && indicator && !sendingResidentIds.has(selectedResidentId)) {
         indicator.remove();
     }
 }
@@ -491,15 +495,15 @@ function showSystemMessage(text) {
  */
 async function sendMessage() {
     const text = messageInput.value.trim();
-    if (!text || !selectedResidentId || isLoadingResident || isSending) return;
+    if (!text || !selectedResidentId || isLoadingResident || sendingResidentIds.has(selectedResidentId)) return;
 
     // Freeze the recipient and conversation for this turn. Changing residents
     // while the request is in flight must never retarget or misrender the reply.
     const targetResidentId = selectedResidentId;
     const selectionRevision = residentSelectionRevision;
     let targetConversationId = activeConversationId;
-    isSending = true;
-    sendBtn.disabled = true;
+    sendingResidentIds.add(targetResidentId);
+    updateSendButton();
 
     const optimisticMessage = {
         id: crypto.randomUUID(),
@@ -569,9 +573,9 @@ async function sendMessage() {
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
-        isSending = false;
+        sendingResidentIds.delete(targetResidentId);
         setResidentThinking(false);
-        sendBtn.disabled = isLoadingResident || !selectedResidentId;
+        updateSendButton();
         await syncRuntimeRecovery(targetResidentId);
         updateTurnControls();
         messageInput.focus();
@@ -740,7 +744,7 @@ async function init() {
     messageInput.addEventListener("input", function() {
         this.style.height = "auto";
         this.style.height = Math.min(this.scrollHeight, 200) + "px";
-        if (!isSending && !isLoadingResident) sendBtn.disabled = !selectedResidentId;
+        updateSendButton();
     });
 
     // Event listeners
