@@ -61,12 +61,7 @@ function executionContext() {
 
 test('native text runtime provisions House identity without creating a provider session', async () => {
   const broker = makeBroker();
-  const storage = {
-    getResident(id) {
-      return { id, name: 'Test Resident', system_prompt: 'Be concise.' };
-    },
-  };
-  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test-model', storage });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test-model' });
   await runtime.initialize();
   const provisioned = await runtime.provisionResident({ id: 'resident-1' });
   assert.deepEqual(provisioned.association, {});
