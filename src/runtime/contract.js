@@ -38,11 +38,15 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *   events, private reasoning, or tool payloads.
  * - When execution_context is present, House has already serialized the turn
  *   for its resident and acquired the global inference permit. It contains an
- *   AbortSignal, inferenceAdmitted=true, markDispatched(), and
- *   cancelBeforeDispatch(). The adapter must not add another resident queue
- *   or acquire another inference permit. It must call markDispatched()
- *   immediately before sending work to its provider, after all preflight
- *   checks. Cancellation before that boundary must prevent provider dispatch.
+ *   frozen execution context backed by a HouseTurnExecutionLease. It contains
+ *   an AbortSignal, inferenceAdmitted=true, markDispatched(),
+ *   cancelBeforeDispatch(), and getSnapshot(). The lease moves through
+ *   queued -> admitted -> dispatched -> settled. The adapter must not add
+ *   another resident queue or acquire another inference permit. It must call
+ *   markDispatched() exactly once immediately before sending work to its
+ *   provider, after all preflight checks. Cancellation before that boundary
+ *   must prevent provider dispatch; after dispatch, backend-specific
+ *   cancellation and confirmation remain the adapter's responsibility.
  * - House persists opaque resident associations under
  *   runtime_info.adapters[adapterId]. configureResident is optional.
  * - HouseServer may inject its House-owned inferenceScheduler into an adapter
