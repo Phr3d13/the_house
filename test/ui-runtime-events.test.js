@@ -75,3 +75,14 @@ test('event stream reconnect triggers canonical status reconciliation', () => {
   assert.match(source, /source\.onopen = \(\) => \{[\s\S]*?void syncConversationState\(\)/);
   assert.match(source, /if \(selectedResidentId\) void syncRuntimeRecovery\(selectedResidentId\)/);
 });
+
+test('pending and running turns both participate in resident activity state', () => {
+  assert.equal((source.match(/\["pending", "running"\]\.includes\(turn\.status\)/g) || []).length, 2);
+  assert.match(source, /activeTurn && \["pending", "running"\]\.includes\(activeTurn\.status\)/);
+});
+
+test('a recovery cancellation already in progress is visible and cannot be started twice', () => {
+  assert.match(source, /const recoveryCancelling = recoveryPending && runtimeRecoveryStatus === 'cancelling'/);
+  assert.match(source, /stopBtn\.disabled = isCancellingTurn \|\| recoveryCancelling/);
+  assert.match(source, /"A runtime recovery cancellation is already in progress\."/);
+});
