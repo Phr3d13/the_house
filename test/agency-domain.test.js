@@ -571,7 +571,7 @@ test('owner cancellation aborts only the active agency turn and records a cancel
   assert.equal(cancelled.data.status, 'cancelled');
 
   const result = await cycle;
-  assert.equal(result.data.status, 'failed');
+  assert.equal(result.data.status, 'cancelled');
   const turn = storage.getConversationTurnByIdempotencyKey('resident-agency-cancel', 'agency-cancel-001');
   assert.equal(turn.status, 'cancelled');
   assert.match(turn.error, /cancelled by House owner/i);
