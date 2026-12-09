@@ -6,7 +6,7 @@ These tests validate the House-native text path without involving the production
 
 ## Safety and scope
 
-Both scripts:
+All three scripts:
 
 - Use disposable in-memory House-shaped fixtures.
 - Do not open or modify the production House database.
