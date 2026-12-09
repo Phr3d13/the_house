@@ -489,6 +489,31 @@ test('bounded resident turn aborts its session and releases the resident queue o
 });
 
 
+test('resident timeout releases the queue even when the SDK send never settles', async () => {
+  let closed = false;
+  const runtime = createRuntimeWithSession(() => ({
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
+    send() {
+      return new Promise(() => {});
+    },
+    async sendCommand() {
+      return { type: 'abort_message_response', success: true, aborted: false };
+    },
+    async *stream() {},
+    close() { closed = true; },
+  }));
+
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'This send never settles', 'user', { timeout: 1 }),
+    error => error.message.includes('exceeded its 1000ms timeout') &&
+      error.houseRuntimeOutcomeUncertain === true &&
+      error.runtimeCancellationConfirmed === false,
+  );
+  assert.equal(closed, true, 'local SDK transport is cleaned up after the bounded wait');
+  assert.equal(runtime.turnQueues.has('resident-house-1'), false, 'the expired turn cannot pin the resident queue');
+});
+
 test('timeout remains the reported error when SDK abort rejects the pending send', async () => {
   let rejectSend;
   let aborted = false;
