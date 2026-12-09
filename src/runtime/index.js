@@ -409,6 +409,8 @@ export class LettaRuntime {
     const turnId = requestId;
     let sendStarted = false;
     let sendCompletedAt = null;
+    let firstStreamEventAt = null;
+    let firstStreamEventType = null;
     let timeoutAbortPromise = null;
     let timeoutPromise = null;
     let rejectTimeout = null;
@@ -589,6 +591,13 @@ export class LettaRuntime {
       while (!recoveryComplete && terminalResult === null) {
         let approvalConflictSeenThisRound = false;
         for await (const event of iterateWithTimeout(session.stream(), timeoutPromise)) {
+          if (firstStreamEventAt === null) {
+            firstStreamEventAt = Date.now();
+            firstStreamEventType = typeof event?.type === 'string' ? event.type : 'unknown';
+            console.log(
+              `[House runtime] Turn ${turnId} first stream event (${firstStreamEventType}) after ${firstStreamEventAt - turnStartedAt}ms`
+            );
+          }
           const eventRunId = typeof event?.runId === 'string'
             ? event.runId
             : event?.type === 'stream_event' && typeof event.event?.run_id === 'string'
@@ -744,7 +753,7 @@ export class LettaRuntime {
           timeoutError.houseRuntimeOutcomeUncertain = true;
           timeoutError.runtimeCancellationConfirmed = false;
         }
-        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; cancellation confirmed: ${cancellationConfirmed}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
+        console.error(`[House runtime] Turn ${turnId} timed out after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first stream event: ${firstStreamEventType || 'none'} at ${firstStreamEventAt === null ? 'none' : `${firstStreamEventAt - turnStartedAt}ms`}; cancellation confirmed: ${cancellationConfirmed}; first assistant content: ${firstAssistantAt !== null}):`, timeoutError);
         throw timeoutError;
       }
 
@@ -810,7 +819,7 @@ export class LettaRuntime {
       console.warn(
         `[House runtime] Turn ${turnId} failed before terminal completion; send started=${sendStarted}; observed run(s) ${[...runtimeRunIds].join(', ') || 'none'}; backend cancellation confirmed=${cancellationConfirmed}`
       );
-      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first assistant content: ${firstAssistantAt !== null}; observed runs: ${[...runtimeRunIds].join(', ') || 'none'}):`, outcomeError);
+      console.error(`[House runtime] Turn ${turnId} failed after ${Date.now() - turnStartedAt}ms (send accepted: ${sendCompletedAt !== null}; first stream event: ${firstStreamEventType || 'none'} at ${firstStreamEventAt === null ? 'none' : `${firstStreamEventAt - turnStartedAt}ms`}; first assistant content: ${firstAssistantAt !== null}; observed runs: ${[...runtimeRunIds].join(', ') || 'none'}):`, outcomeError);
       throw outcomeError;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
