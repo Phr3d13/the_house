@@ -767,7 +767,7 @@ export class HouseServer {
     // Static file serving for UI
     if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       try {
-        const html = await readFile(resolve(this.dataDir, '..', 'index.html'), 'utf-8');
+        const html = await readFile(resolve(SERVER_SOURCE_DIR, '..', 'index.html'), 'utf-8');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
@@ -802,7 +802,7 @@ export class HouseServer {
     // are initialized and the resident list is never fetched.
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
-        const clientScript = await readFile(resolve(this.dataDir, '..', 'src/ui/client.js'), 'utf-8');
+        const clientScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
