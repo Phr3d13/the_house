@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ActionScheduler } from '../src/action/scheduler.js';
+import { ToolExecutor } from '../src/tool/executor.js';
 
 function createRegistry() {
   const calls = [];
@@ -182,4 +183,34 @@ test('scheduler shutdown waits for an already accepted manual action', async () 
   await Promise.all([action, stopping]);
   assert.equal(actionCompleted, true);
   assert.equal(scheduler.activeOperations.size, 0);
+});
+
+
+test('scheduled resident tool calls honor live House capability revocation', async () => {
+  let enabled = true;
+  const storage = {
+    getResident: (id) => ({ id, status: 'active' }),
+    isResidentCapabilityEnabled: (_residentId, capability) =>
+      capability === 'house_datetime' && enabled,
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({ storage });
+  const scheduler = new ActionScheduler({
+    scheduleRegistry: createRegistry(),
+    toolExecutor: executor,
+  });
+  const schedule = {
+    id: 'schedule-revoked-capability',
+    name: 'resident datetime',
+    residentId: 'resident-alpha',
+    action: { type: 'call-tool', payload: { toolId: 'builtin-datetime', arguments: {} } },
+  };
+
+  const allowed = await scheduler.triggerSchedule(schedule);
+  assert.equal(allowed.success, true);
+
+  enabled = false;
+  const denied = await scheduler.triggerSchedule(schedule);
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /disabled or unavailable/);
 });
