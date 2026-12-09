@@ -235,7 +235,7 @@ export class HouseTextResidentRuntime {
         const capabilityResult = await capabilityExecutor('house_datetime', {});
         messages.push({
           role: 'assistant',
-          content: '',
+          content,
           tool_calls: [{
             id: call.id,
             name: call.name,
