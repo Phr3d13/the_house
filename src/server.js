@@ -98,7 +98,10 @@ export class HouseServer {
     this.toolExecutor = new ToolExecutor({
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,
-      diagnostics: createDiagnosticTools({ dataDir: this.dataDir }),
+      diagnostics: createDiagnosticTools({
+        dataDir: this.dataDir,
+        getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
+      }),
     });
     this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();

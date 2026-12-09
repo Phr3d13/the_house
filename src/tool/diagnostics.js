@@ -180,7 +180,7 @@ export function createDiagnosticTools(options = {}) {
         services: {
           house_core: { running: true, pid: process.pid },
           ollama: { process_detected: names.has('ollama') || names.has('ollama_llama_server') },
-          letta: { process_detected: [...names].some(name => name.includes('letta')) },
+          letta: options.getRuntimeStatus ? options.getRuntimeStatus() : { process_detected: [...names].some(name => name.includes('letta')) },
         },
       };
     },
