@@ -427,3 +427,8 @@ This first implementation is deliberately not wired into production turns and ha
 
 
 **Admission integration constraint:** HouseTurnCoordinator currently acquires the shared InferenceScheduler for canonical House turns. The broker independently acquires that same scheduler when used as a standalone invocation boundary. Do not simply call the broker from the currently admitted turn path: that would double-queue and could deadlock at concurrency one. A future integration must transfer/borrow the existing admission lease or move the single global permit acquisition into one authoritative layer, with tests proving FIFO and cancellation semantics.
+
+
+### Coordinator-to-broker admission lease handoff
+
+`HouseTurnCoordinator` remains the sole scheduler admission authority for canonical House turns. It now passes a House-owned, one-shot `inferenceAdmission` lease to the runtime operation. `HouseInferenceBroker.execute()` may claim that lease and release the already-held scheduler permit; the coordinator retains an idempotent fallback release for legacy adapters or paths that do not invoke the broker. Standalone broker calls still acquire the scheduler normally. This prevents nested acquisition/deadlock while preserving resident FIFO and a single global inference limit. The lease is single-use; subsequent inference calls in the same turn must acquire their own permit rather than reuse the transferred one.
