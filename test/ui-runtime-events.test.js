@@ -22,3 +22,24 @@ test('browser retains canonical-state reconciliation at a lower fallback frequen
   assert.match(source, /window\.setInterval\(syncConversationState, 15_000\)/);
   assert.doesNotMatch(source, /window\.setInterval\(syncConversationState, 1500\)/);
 });
+
+test('browser renders normalized assistant deltas as transient safe text', () => {
+  assert.match(source, /const delta = payload\?\.data\?\.text/);
+  assert.match(source, /stream\.text \+= delta/);
+  assert.match(source, /content\.textContent = stream\.text/);
+  assert.match(source, /message\.className = "message assistant live-stream-message"/);
+  assert.match(source, /message\.dataset\.streamTurnId = stream\.turnId/);
+});
+
+test('browser deduplicates stream events and replaces transient text with canonical messages', () => {
+  assert.match(source, /payload\.sequence <= stream\.lastSequence/);
+  assert.match(source, /stream\.text === message\.content/);
+  assert.match(source, /function reconcileLiveStreamWithMessage/);
+  assert.match(source, /renderActiveStreamsForResident\(residentId\)/);
+});
+
+test('browser treats completion as transient until canonical persistence catches up', () => {
+  assert.match(source, /type !== "turn\.completed"/);
+  assert.match(source, /stream\.cleanupTimer = setTimeout\(\(\) => removeLiveStream\(payload\.turn_id\), 10_000\)/);
+  assert.match(source, /void syncConversationState\(\)/);
+});
