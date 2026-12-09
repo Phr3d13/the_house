@@ -37,6 +37,10 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *   events, private reasoning, or tool payloads.
  * - House persists opaque resident associations under
  *   runtime_info.adapters[adapterId]. configureResident is optional.
+ * - HouseServer may inject its House-owned inferenceScheduler into an adapter
+ *   before initialize(). Adapters that use local inference admission must
+ *   consume that shared scheduler and must not close or replace it. The Letta
+ *   adapter retains a private fallback only for direct compatibility use.
  * - If execution may still be active and backend cancellation cannot be
  *   confirmed, reject with houseRuntimeOutcomeUncertain = true. House preserves
  *   the durable turn as running rather than falsely marking it failed.
