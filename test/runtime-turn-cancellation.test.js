@@ -514,3 +514,111 @@ test('recovery ownership is retained when synchronous session cleanup fails', as
   assert.equal(result.status, 'unknown');
   assert.equal(runtime.runtimeRecoverySessions.get('resident-close-failure').session, session);
 });
+
+
+test('a turn queued behind another turn for the same resident can be cancelled without dispatch', async () => {
+  let streamStarted;
+  const started = new Promise(resolve => { streamStarted = resolve; });
+  let finishFirst;
+  const firstGate = new Promise(resolve => { finishFirst = resolve; });
+  let sendCalls = 0;
+  let sessionCount = 0;
+  const runtime = new LettaRuntime({
+    storage: { getResident: id => ({ id, status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession() {
+      sessionCount += 1;
+      const isFirst = sessionCount === 1;
+      return {
+        async send() { sendCalls += 1; },
+        async close() {},
+        async *stream() {
+          if (isFirst) {
+            streamStarted();
+            await firstGate;
+          }
+          yield { type: 'assistant', content: isFirst ? 'First response' : 'SHOULD NOT RUN' };
+          yield { type: 'result', success: true };
+        },
+      };
+    },
+  };
+  runtime.activeSessions.set('resident-queue-cancel', {
+    agentId: 'agent-queue-cancel', conversationId: 'conversation-queue-cancel',
+  });
+
+  const first = runtime.generateResponse('resident-queue-cancel', 'First', 'user', {
+    requestId: 'house-turn-first-queued-test',
+  });
+  await started;
+  const second = runtime.generateResponse('resident-queue-cancel', 'Second', 'user', {
+    requestId: 'house-turn-second-queued-test',
+  }).then(value => ({ value }), error => ({ error }));
+
+  const cancellation = await runtime.cancelResidentTurn('resident-queue-cancel', 'house-turn-second-queued-test');
+  assert.deepEqual(cancellation, {
+    cancelled: true, requestId: 'house-turn-second-queued-test', dispatched: false,
+  });
+  finishFirst();
+  assert.equal((await first).content, 'First response');
+  const secondOutcome = await second;
+  assert.equal(secondOutcome.error?.houseRuntimeCancelled, true);
+  assert.equal(sendCalls, 1, 'the cancelled queued turn must never reach session.send()');
+  assert.equal(runtime.pendingTurnRequests.has('resident-queue-cancel'), false);
+  assert.equal(runtime.inferenceScheduler.getStats().active, 0);
+});
+
+test('the House inference scheduler admits only one resident turn at a time by default', async () => {
+  let firstStreamStarted;
+  const firstStarted = new Promise(resolve => { firstStreamStarted = resolve; });
+  let finishFirst;
+  const firstGate = new Promise(resolve => { finishFirst = resolve; });
+  const sendCalls = [];
+  const runtime = new LettaRuntime({
+    storage: { getResident: id => ({ id, status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession(conversationId) {
+      const residentId = conversationId === 'conversation-scheduler-a' ? 'resident-scheduler-a' : 'resident-scheduler-b';
+      return {
+        async send() { sendCalls.push(residentId); },
+        async close() {},
+        async *stream() {
+          if (residentId === 'resident-scheduler-a') {
+            firstStreamStarted();
+            await firstGate;
+          }
+          yield { type: 'assistant', content: residentId };
+          yield { type: 'result', success: true };
+        },
+      };
+    },
+  };
+  for (const id of ['resident-scheduler-a', 'resident-scheduler-b']) {
+    runtime.activeSessions.set(id, {
+      agentId: `agent-${id}`, conversationId: `conversation-${id}`,
+    });
+  }
+
+  const first = runtime.generateResponse('resident-scheduler-a', 'First', 'user', {
+    requestId: 'house-scheduler-a',
+  });
+  await firstStarted;
+  const second = runtime.generateResponse('resident-scheduler-b', 'Second', 'user', {
+    requestId: 'house-scheduler-b',
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(sendCalls, ['resident-scheduler-a']);
+  assert.deepEqual(runtime.inferenceScheduler.getStats(), {
+    maxConcurrent: 1, active: 1, queued: 1, closed: false,
+  });
+
+  finishFirst();
+  assert.equal((await first).content, 'resident-scheduler-a');
+  assert.equal((await second).content, 'resident-scheduler-b');
+  assert.deepEqual(sendCalls, ['resident-scheduler-a', 'resident-scheduler-b']);
+  assert.equal(runtime.inferenceScheduler.getStats().active, 0);
+});
