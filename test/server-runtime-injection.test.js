@@ -24,11 +24,13 @@ test('HouseServer initializes through an injected runtime adapter without spawni
   };
   const server = new HouseServer({
     dataDir,
+    maxConcurrentInference: 2,
     runtimeFactory(options) {
       factoryCalls += 1;
       assert.equal(options.dataDir, dataDir);
       assert.equal(options.storage, server.storage);
       assert.equal(options.toolExecutor, server.toolExecutor);
+      assert.equal(options.maxConcurrentInference, 2);
       return adapter;
     },
   });
