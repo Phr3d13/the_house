@@ -72,14 +72,21 @@ House Ollama discovery also records selected, descriptive fields from
 - `model_metadata.basename`, `finetune`, `version`, and `license`.
 - `declared_tuning`, normalized only when Ollama's declared
   `general.finetune` value is exactly `Thinking` or `Instruct`.
-- Advertised `capabilities` and the separate `thinking` control metadata,
+- Advertised `capabilities` and the separate raw `thinking` control metadata,
   when the provider returns it.
+- A normalized `thinking_control` descriptor: whether thinking is advertised,
+  which boolean values Ollama declares, whether the setting is configurable,
+  whether it can be disabled/enabled, and its declared default. Unknown values
+  remain `null`; absence of metadata is not treated as proof that a control
+  is unavailable.
 
 These dimensions must remain separate. A model declared as `Instruct` may
-still advertise the `thinking` capability; that does not establish whether
-thinking can be disabled for that particular model. Likewise, a `Thinking`
-declaration is provider metadata, not a House guarantee about the text a
-model will emit. House does not infer a tuning variant from a model tag/name,
+still advertise the `thinking` capability; the normalized control descriptor
+separately reports whether Ollama says the mode can be disabled. For example,
+a model with `values: [false, true]` and `default: true` is declared as
+thinking-enabled by default but also exposes an explicit off setting. A
+`Thinking` declaration is provider metadata, not a House guarantee about the
+text a model will emit. House does not infer a tuning variant from a model tag/name,
 and unknown finetune labels are preserved without classification.
 
 Runtime availability remains a separate compatibility signal. Provider
