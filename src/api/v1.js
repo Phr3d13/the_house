@@ -499,6 +499,56 @@ export class HouseAPI {
 
   // ==================== House Agency API ====================
 
+  getResidentAutonomy(residentId) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    return { success: true, data: this.storage.getResidentAutonomySettings(residentId), timestamp: new Date().toISOString() };
+  }
+
+  updateResidentAutonomy(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { success: false, error: 'Autonomy settings must be an object', timestamp: new Date().toISOString() };
+    }
+    const allowed = ['enabled', 'interval_minutes', 'timeout_ms'];
+    const unknown = Object.keys(body).filter(key => !allowed.includes(key));
+    if (unknown.length) return { success: false, error: `Unsupported autonomy setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+      return { success: false, error: 'enabled must be a boolean', timestamp: new Date().toISOString() };
+    }
+    if (body.interval_minutes !== undefined &&
+        (!Number.isInteger(body.interval_minutes) || body.interval_minutes < 15 || body.interval_minutes > 1440)) {
+      return { success: false, error: 'interval_minutes must be an integer between 15 and 1440', timestamp: new Date().toISOString() };
+    }
+    if (body.timeout_ms !== undefined &&
+        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 120000)) {
+      return { success: false, error: 'timeout_ms must be an integer between 1000 and 120000', timestamp: new Date().toISOString() };
+    }
+
+    const current = this.storage.getResidentAutonomySettings(residentId);
+    const next = { ...current, ...body };
+    if (next.enabled) {
+      const intervalChanged = body.interval_minutes !== undefined &&
+        body.interval_minutes !== current.interval_minutes;
+      if (!current.enabled || intervalChanged || !current.next_wake_at) {
+        next.next_wake_at = new Date(Date.now() + next.interval_minutes * 60_000).toISOString();
+      }
+    } else {
+      next.next_wake_at = null;
+    }
+    const data = this.storage.updateResidentAutonomySettings(residentId, next);
+    this.storage.addAgencyActivity({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: `Owner ${data.enabled ? 'enabled' : 'disabled'} resident autonomy`,
+      details: { enabled: data.enabled, interval_minutes: data.interval_minutes, timeout_ms: data.timeout_ms, actor: 'house-owner' },
+    });
+    return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
   createGoal(residentId, body = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (typeof body.title !== 'string' || !body.title.trim()) return { success: false, error: 'Goal title is required', timestamp: new Date().toISOString() };
@@ -645,8 +695,11 @@ export class HouseAPI {
       return { success: false, error: 'idempotency_key must be a non-empty string of at most 200 characters', timestamp: new Date().toISOString() };
     }
 
+    const ownerTriggered = options.source !== 'autonomy';
     const prompt = [
-      'The House owner has explicitly started one bounded planning cycle.',
+      ownerTriggered
+        ? 'The House owner has explicitly started one bounded planning cycle.'
+        : 'The House has provided one scheduled, bounded opportunity to review your own work. No new user message prompted this cycle.',
       'Review your own House goals and tasks using the House tools available to you.',
       'Decide whether one useful, concrete next planning step is warranted.',
       'You may create one goal, task, or checkpoint, or update one task or checkpoint. You may also choose to wait.',
@@ -656,7 +709,11 @@ export class HouseAPI {
       'You have a maximum of one mutating tool-call attempt in this cycle; even a failed attempt consumes that budget.',
       'Explain briefly what you considered, what you changed (if anything), and the next sensible step.',
     ].join(' ');
-    const metadata = { source: 'house-agency-cycle', owner_triggered: true };
+    const metadata = {
+      source: ownerTriggered ? 'house-agency-cycle' : 'house-autonomy-cycle',
+      owner_triggered: ownerTriggered,
+      wake_reason: options.wake_reason || (ownerTriggered ? 'owner-request' : 'scheduled'),
+    };
 
     // A retry with the same key returns the existing durable turn, including
     // while that turn is still running. It never starts a second model call.
@@ -674,7 +731,7 @@ export class HouseAPI {
           resident_id: residentId,
           conversation_id: existingTurn.conversation_id,
           action_budget: 1,
-          owner_triggered: true,
+          owner_triggered: ownerTriggered,
         } : replay.data,
       };
     }
@@ -713,14 +770,16 @@ export class HouseAPI {
         activity_type: 'decision',
         status: completed ? 'completed' : cancelled ? 'cancelled' : 'failed',
         summary: completed
-          ? 'Owner-triggered agency planning cycle completed'
+          ? (ownerTriggered ? 'Owner-triggered agency planning cycle completed' : 'Resident autonomy cycle completed')
           : cancelled
-            ? 'Owner-triggered agency planning cycle was cancelled by the House owner'
-            : 'Owner-triggered agency planning cycle did not complete',
+            ? 'Agency planning cycle was cancelled by the House owner'
+            : (ownerTriggered ? 'Owner-triggered agency planning cycle did not complete' : 'Resident autonomy cycle did not complete'),
         details: {
           conversation_id: conversation.id,
           turn_id: turn?.id || null,
           action_budget: 1,
+          source: metadata.source,
+          wake_reason: metadata.wake_reason,
           status: result.data?.status || 'failed',
         },
       });
@@ -731,7 +790,7 @@ export class HouseAPI {
           resident_id: residentId,
           conversation_id: conversation.id,
           action_budget: 1,
-          owner_triggered: true,
+          owner_triggered: ownerTriggered,
         } : result.data,
       };
     } catch (error) {
