@@ -194,6 +194,17 @@ export class ToolExecutor {
         };
       }
       const requiredCapability = RESIDENT_BUILTIN_CAPABILITIES.get(toolId);
+      // Built-ins are deny-by-default for resident-bound execution. Only
+      // capabilities explicitly mapped to a House permission may cross this
+      // boundary; owner/service calls without a resident binding remain
+      // available to trusted server orchestration.
+      if (builtinTools[toolId.replace(/^builtin-/, '')] && !requiredCapability) {
+        return {
+          success: false,
+          error: `Built-in tool is not exposed as a resident capability: ${toolId}`,
+          executedAt: new Date().toISOString(),
+        };
+      }
       if (requiredCapability && (
         typeof this.storage?.isResidentCapabilityEnabled !== 'function' ||
         !this.storage.isResidentCapabilityEnabled(residentId, requiredCapability)
@@ -582,12 +593,20 @@ export class ToolExecutor {
     // House-created tool records are proposals until a reviewed execution
     // backend exists, so advertising them here would promise functionality
     // that the runtime cannot safely provide.
-    return Object.entries(builtinTools).map(([name, tool]) => ({
-      id: `builtin-${name}`,
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-    }));
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES.get(`builtin-${name}`);
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
   }}
 
 // Export singleton instances
