@@ -443,6 +443,17 @@ export class HouseAPI {
     // Mark inactive before awaiting runtime cleanup so no new turn can begin.
     this.storage.deactivateResident(id, 'Resident deleted by House owner');
     await this.#stopResidentRuntime(id);
+    const unresolvedTurns = typeof this.storage.listActiveConversationTurnsForResident === 'function'
+      ? this.storage.listActiveConversationTurnsForResident(id)
+      : [];
+    if (unresolvedTurns.length > 0) {
+      const turnIds = unresolvedTurns.map(turn => turn.id).join(', ');
+      return ApiResponseSchema.parse({
+        success: false,
+        error: `Resident cannot be deleted while unresolved House conversation turn(s) remain: ${turnIds}. Reconcile the runtime outcome before retrying deletion.`,
+        timestamp: new Date().toISOString(),
+      });
+    }
     const deleted = this.storage.deleteResident(id);
     if (!deleted) {
       return ApiResponseSchema.parse({
