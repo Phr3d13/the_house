@@ -40,9 +40,13 @@ export function createRuntimeEventEmitter({
   }
 
   let sequence = 0;
-  return async (type, data = {}) => {
+  return async (type, data = {}, options = {}) => {
     if (!ALLOWED_EVENT_TYPES.has(type)) {
       throw new TypeError(`Unsupported House runtime event type: ${type}`);
+    }
+    const eventSourceKind = options.sourceKind || sourceKind;
+    if (!['house', 'runtime_adapter'].includes(eventSourceKind)) {
+      throw new TypeError('Runtime event source kind must be house or runtime_adapter');
     }
     const event = Object.freeze({
       schema_version: HOUSE_RUNTIME_EVENT_SCHEMA_VERSION,
@@ -52,7 +56,7 @@ export function createRuntimeEventEmitter({
       sequence,
       type,
       occurred_at: now().toISOString(),
-      source: { kind: sourceKind, adapter_id: adapterId },
+      source: { kind: eventSourceKind, adapter_id: adapterId },
       data: Object.freeze({ ...data }),
     });
     if (sink) await sink(event);
