@@ -164,3 +164,42 @@ test('autonomy scheduler serializes ticks and drains an accepted cycle on stop',
   assert.equal(scheduler.getStats().running, false);
   assert.deepEqual(scheduler.getStats().active_residents, []);
 });
+
+test('autonomy cycles are labeled as House-scheduled rather than owner-triggered', async () => {
+  const activities = [];
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getConversationTurnByIdempotencyKey: () => null,
+    listConversations: () => [],
+    createConversation: value => ({ id: 'conversation-autonomy', ...value }),
+    addAgencyActivity: value => activities.push(value),
+  };
+  const api = new HouseAPI(storage, {
+    runtime: { isInitialized: true },
+  });
+  let submitted;
+  api.addConversationMessage = async (conversationId, message, options) => {
+    submitted = { conversationId, message, options };
+    return {
+      success: true,
+      data: { status: 'completed', turn: { id: 'turn-autonomy' } },
+    };
+  };
+
+  const result = await api.runAgencyCycle('resident-scheduled', {}, {
+    idempotency_key: 'autonomy-test-001',
+    source: 'autonomy',
+    wake_reason: 'scheduled',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.owner_triggered, false);
+  assert.equal(submitted.message.metadata.source, 'house-autonomy-cycle');
+  assert.equal(submitted.message.metadata.owner_triggered, false);
+  assert.equal(submitted.message.metadata.wake_reason, 'scheduled');
+  assert.match(submitted.message.content, /No new user message prompted this cycle/);
+  assert.equal(submitted.options.runtime_options.agencyCycle, true);
+  assert.equal(submitted.options.runtime_options.maxToolMutations, 1);
+  assert.equal(activities[0].summary, 'Resident autonomy cycle completed');
+  assert.equal(activities[0].details.source, 'house-autonomy-cycle');
+});
