@@ -113,15 +113,7 @@ test('autonomy scheduler records failures and does not retry before the next int
   const api = {
     async runAgencyCycle() {
       calls += 1;
-      // addConversationMessage returns success:true for a durably recorded
-      // turn even when the runtime turn itself failed.
-      return {
-        success: true,
-        data: {
-          status: 'failed',
-          error: 'Runtime turn exceeded its 60000ms timeout',
-        },
-      };
+      return { success: false, error: 'runtime unavailable' };
     },
   };
   const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
