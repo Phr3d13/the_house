@@ -265,6 +265,24 @@ No tools, autonomous multi-step planning, model switching, or resident-to-reside
 
 **Exit criteria:** A resident can complete a bounded tool-assisted task while all side effects remain House-authorized and auditable.
 
+### Native capability execution journal
+
+The native text runtime records each capability request in House storage before
+execution, then records the execution boundary and its terminal outcome. On
+startup recovery, a request that never crossed into execution becomes
+`not_executed`; a call that was marked `executing` without a durable terminal
+result becomes `uncertain`. House never automatically replays either state.
+This is an at-most-once attempt boundary, not an exactly-once guarantee for
+external side effects.
+
+The owner-authenticated, read-only endpoint
+`GET /api/v1/conversations/{conversation_id}/turns/{turn_id}/tool-calls`
+exposes the journal for inspection. It verifies that the turn belongs to the
+requested conversation and returns the recorded capability, arguments, status,
+result, and timestamps. It does not retry, reconcile, or mutate a call. An
+`uncertain` result requires deliberate owner investigation before any manual
+follow-up; the endpoint is an audit surface, not a recovery action.
+
 ### Phase 5 — Context, memory, and autonomy integration
 
 - Add House-owned context assembly, retrieval, summarization, token budgeting, and context compaction.
