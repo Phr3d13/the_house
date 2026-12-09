@@ -83,7 +83,8 @@ export class LettaRuntime {
     this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
     this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
     this.activeTurnRequestIds = new Map(); // residentId -> House conversation turn ID
-    this.cancelledTurns = new Map(); // residentId -> owner cancellation request
+    this.cancelledTurns = new Map(); // residentId -> backend-confirmed owner cancellation
+    this.turnCancellationAttempts = new Map(); // residentId -> { requestId, promise }
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
@@ -474,6 +475,13 @@ export class LettaRuntime {
         receivedAt: new Date().toISOString(),
       };
     } catch (error) {
+      // Join an in-flight owner/deactivation cancellation attempt. Do not
+      // report cancellation until the backend has actually confirmed it.
+      const cancellationAttempt = this.turnCancellationAttempts.get(residentId);
+      if (options.requestId && cancellationAttempt?.requestId === options.requestId) {
+        const cancellationConfirmed = await cancellationAttempt.promise.catch(() => false);
+        if (cancellationConfirmed) throw new Error('Turn cancelled by owner');
+      }
       // Owner cancellation is a House-level outcome, not an SDK-specific error.
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         throw new Error('Turn cancelled by owner');
@@ -501,8 +509,11 @@ export class LettaRuntime {
       // backend work to this House turn. Without that evidence, an abort by
       // conversation ID could cancel an unrelated external client's run.
       let cancellationConfirmed = false;
+      const cancellationAttempt = this.turnCancellationAttempts.get(residentId);
+      const cancellationAlreadyAttempted = options.requestId &&
+        cancellationAttempt?.requestId === options.requestId;
       if (sendStarted && terminalResult === null && runtimeRunIds.size > 0 &&
-          !isBusyConflict && !this.shutdownInProgress) {
+          !isBusyConflict && !this.shutdownInProgress && !cancellationAlreadyAttempted) {
         cancellationConfirmed = await abortSessionWithin(session, 5000);
       }
       const outcomeError = error instanceof Error ? error : new Error(String(error));
@@ -534,6 +545,10 @@ export class LettaRuntime {
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         this.cancelledTurns.delete(residentId);
       }
+      const cancellationAttempt = this.turnCancellationAttempts.get(residentId);
+      if (options.requestId && cancellationAttempt?.requestId === options.requestId) {
+        this.turnCancellationAttempts.delete(residentId);
+      }
       release();
       if (this.turnQueues.get(residentId) === tail) {
         this.turnQueues.delete(residentId);
@@ -552,14 +567,29 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'Requested turn is not the active runtime session' };
     }
 
-    this.cancelledTurns.set(residentId, requestId);
-    const aborted = await abortSessionWithin(session, 5000);
+    let attempt = this.turnCancellationAttempts.get(residentId);
+    if (attempt && attempt.requestId !== requestId) {
+      return { cancelled: false, reason: 'A different turn cancellation is already in progress' };
+    }
+    if (!attempt) {
+      attempt = { requestId, promise: abortSessionWithin(session, 5000) };
+      this.turnCancellationAttempts.set(residentId, attempt);
+    }
+    const aborted = await attempt.promise.catch(() => false);
     if (!aborted) {
-      if (this.cancelledTurns.get(residentId) === requestId) this.cancelledTurns.delete(residentId);
+      if (!this.turnQueues.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
+        this.turnCancellationAttempts.delete(residentId);
+      }
       return { cancelled: false, reason: 'Runtime did not confirm backend cancellation within 5000ms' };
     }
-    if (this.activeTurnRequestIds.get(residentId) !== requestId) {
-      return { cancelled: false, reason: 'Turn finished before cancellation could be confirmed' };
+    const currentRequestId = this.activeTurnRequestIds.get(residentId);
+    if (currentRequestId && currentRequestId !== requestId) {
+      return { cancelled: false, reason: 'A different resident turn became active before cancellation completed' };
+    }
+    this.cancelledTurns.set(residentId, requestId);
+    if (!this.turnQueues.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
+      this.turnCancellationAttempts.delete(residentId);
+      this.cancelledTurns.delete(residentId);
     }
     return { cancelled: true, requestId };
   }
@@ -605,24 +635,14 @@ export class LettaRuntime {
     // turns from starting. The House record and runtime agent remain intact.
     if (activeTurn) {
       const activeRequestId = this.activeTurnRequestIds.get(residentId);
-      // Let the in-flight generateResponse call know that this abort was
-      // intentional and confirmed. Otherwise its catch path may issue a
-      // second abort, interpret the already-stopped run as unconfirmed, and
-      // incorrectly leave the durable House turn marked running.
-      if (activeRequestId) this.cancelledTurns.set(residentId, activeRequestId);
-      const aborted = await abortSessionWithin(activeTurn);
-      if (!aborted) {
-        if (activeRequestId && this.cancelledTurns.get(residentId) === activeRequestId) {
-          this.cancelledTurns.delete(residentId);
-        }
+      const cancellation = activeRequestId
+        ? await this.cancelResidentTurn(residentId, activeRequestId)
+        : { cancelled: await abortSessionWithin(activeTurn) };
+      if (!cancellation.cancelled) {
         // Do not report a successful stop or discard the runtime mapping while
         // the SDK may still be executing. House lifecycle callers must be able
         // to retry cleanup and must not reactivate this resident prematurely.
         throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
-      }
-      if (activeRequestId && this.activeTurnRequestIds.get(residentId) !== activeRequestId &&
-          this.cancelledTurns.get(residentId) === activeRequestId) {
-        this.cancelledTurns.delete(residentId);
       }
     }
 
