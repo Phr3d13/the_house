@@ -5,6 +5,7 @@ import {
   createInferenceEventValidator,
   normalizeInferenceRequest,
 } from './contract.js';
+import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
 
 
 function nextOrAbort(iterator, signal) {
@@ -62,7 +63,7 @@ export class HouseInferenceBroker {
     return adapter;
   }
 
-  async execute(request, { onEvent } = {}) {
+  async execute(request, { onEvent, admissionLease = null } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
       throw new TypeError('Inference onEvent must be a function');
@@ -102,7 +103,11 @@ export class HouseInferenceBroker {
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
-      release = await this.scheduler.acquire({ signal: controller.signal });
+      if (admissionLease) {
+        release = assertHouseInferenceAdmissionLease(admissionLease).claim();
+      } else {
+        release = await this.scheduler.acquire({ signal: controller.signal });
+      }
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
