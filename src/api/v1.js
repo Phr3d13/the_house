@@ -1638,7 +1638,7 @@ export class HouseAPI {
         conversation_id,
         input: { role: 'user', content },
         options: runtimeOptions,
-        event_emitter: emitRuntimeEvent,
+        event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
       };
       let runtimeReply;
       if (typeof this.runtime.executeTurn === 'function') {
