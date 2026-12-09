@@ -2063,6 +2063,17 @@ export class HouseAPI {
       });
     }
 
+    const unresolvedTurns = typeof this.storage.listActiveConversationTurnsForResident === 'function'
+      ? this.storage.listActiveConversationTurnsForResident(resident_id)
+      : [];
+    if (unresolvedTurns.length > 0) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: `Runtime cannot be detached while unresolved House conversation turn(s) remain: ${unresolvedTurns.map(turn => turn.id).join(', ')}`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     // Delete resident from runtime and retain the House association if cleanup
     // cannot be confirmed. Never fire-and-forget lifecycle operations.
     try {
