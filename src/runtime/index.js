@@ -412,6 +412,7 @@ export class LettaRuntime {
       // Keep the House turn and resident queue open until the resumed loop
       // reports WAITING_ON_INPUT (or the recovery stream ends).
       while (!recoveryComplete && terminalResult === null) {
+        let approvalConflictSeenThisRound = false;
         for await (const event of session.stream()) {
           const eventRunId = typeof event?.runId === 'string'
             ? event.runId
@@ -441,6 +442,7 @@ export class LettaRuntime {
           if (event.type === 'result') {
             if (!event.success && event.errorCode === 'approval_conflict') {
               recoveringApproval = true;
+              approvalConflictSeenThisRound = true;
               recoveryIdleStatusCount = 0;
               console.log(
                 `[House runtime] Turn ${turnId} received recoverable approval_conflict; continuing to consume the resumed run`
@@ -484,6 +486,7 @@ export class LettaRuntime {
         }
 
         if (terminalResult || recoveryComplete) break;
+        if (approvalConflictSeenThisRound) continue;
         if (!recoveringApproval) break;
         // Approval recovery intentionally has no short polling timeout: the
         // permission response can arrive asynchronously while stream() waits.
