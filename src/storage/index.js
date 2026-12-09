@@ -351,6 +351,40 @@ export class DatabaseStorage {
     return this.getHouseSettings();
   }
 
+  // Resident autonomy configuration is House-owned and defaults OFF. Keeping
+  // it in the existing key/value settings table avoids coupling it to Letta.
+  getResidentAutonomySettings(residentId) {
+    const row = this.db.prepare(
+      'SELECT value FROM house_settings WHERE key = :key'
+    ).get({ ':key': `resident_autonomy:${residentId}` });
+    let stored = {};
+    try { stored = row ? JSON.parse(row.value) : {}; } catch {}
+    return {
+      enabled: false,
+      interval_minutes: 60,
+      timeout_ms: 60000,
+      last_wake_at: null,
+      next_wake_at: null,
+      last_status: null,
+      last_error: null,
+      ...stored,
+    };
+  }
+
+  updateResidentAutonomySettings(residentId, settings) {
+    if (typeof residentId !== 'string' || !residentId) {
+      throw new TypeError('Resident ID is required for autonomy settings');
+    }
+    this.db.prepare(`INSERT INTO house_settings (key, value, updated_at)
+      VALUES (:key, :value, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`)
+      .run({
+        ':key': `resident_autonomy:${residentId}`,
+        ':value': JSON.stringify(settings),
+      });
+    return this.getResidentAutonomySettings(residentId);
+  }
+
   // ==================== Resident CRUD Operations ====================
 
   /**
