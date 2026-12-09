@@ -730,7 +730,7 @@ test('resident turn reports stream event counts and timing without logging messa
     result: 1,
   });
   assert.equal(diagnostics.first_event_type, 'reasoning');
-  assert.equal(diagnostics.first_non_assistant_event_type, 'reasoning');
+  assert.equal(diagnostics.first_non_content_event_type, 'reasoning');
   assert.equal(typeof diagnostics.first_assistant_content_after_send_ms, 'number');
   assert.equal(typeof diagnostics.send_duration_ms, 'number');
   assert.equal(line.includes('private reasoning text'), false, 'diagnostics must not log private event content');
