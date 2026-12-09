@@ -733,6 +733,10 @@ test('resident turn reports stream event counts and timing without logging messa
   assert.equal(diagnostics.first_non_content_event_type, 'reasoning');
   assert.equal(typeof diagnostics.first_assistant_content_after_send_ms, 'number');
   assert.equal(typeof diagnostics.send_duration_ms, 'number');
+  for (const field of ['turn_started_at', 'send_started_at', 'send_accepted_at', 'first_stream_event_at', 'first_assistant_content_at', 'diagnostics_captured_at']) {
+    assert.equal(typeof diagnostics[field], 'string', `${field} should be an absolute timestamp`);
+    assert.ok(Number.isFinite(Date.parse(diagnostics[field])), `${field} should be a valid ISO timestamp`);
+  }
   assert.equal(line.includes('private reasoning text'), false, 'diagnostics must not log private event content');
 });
 
