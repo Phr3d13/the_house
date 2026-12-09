@@ -45,7 +45,7 @@ These are confirmed source-level coupling points; they are not all immediate bug
 3. **Letta-shaped public adapter methods.** `createResident()` returns `agentId` and `conversationId`; `resumeResident()` accepts an agent ID; `generateResponse()` returns Letta IDs alongside content. These are currently hidden behind a House contract but the contract itself preserves Letta vocabulary.
 4. **Model catalog delegated to Letta.** The API calls `runtime.listAvailableModels()`; a future House model catalog should query inference backends directly and distinguish installed model, provider-advertised model, runtime compatibility, tool compatibility, and successful use.
 5. **Letta process manager is a mixed boundary.** House identity generation is reusable House infrastructure; app-server PID discovery, command construction, process verification and shutdown are Letta adapter infrastructure. Split these rather than renaming the entire file.
-6. **Letta SDK event/protocol knowledge in the runtime implementation.** Tool approval conflicts, raw stream event parsing, device status, abort_message protocol, session resume and SDK message IDs all live in `LettaRuntime`. They must not become public House event or persistence schemas.
+6. **Letta SDK event/protocol knowledge in the runtime implementation.** Tool approval conflicts, raw stream event parsing, session resume, SDK message IDs, and run correlation still live in `LettaRuntime`. Device status normalization and the `abort_message` request/acknowledgement have moved behind `LettaExecutionHandle`. None of these provider-specific details may become public House event or persistence schemas.
 
 ## Extraction order
 
