@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('api.manual.js');
+
 /**
  * API Layer Tests
  * Tests for REST API endpoints
