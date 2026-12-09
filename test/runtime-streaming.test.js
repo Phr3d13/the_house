@@ -780,3 +780,55 @@ test('resident stream diagnostics classify protocol subtypes and per-type timing
   assert.equal(line.includes('private tool output'), false);
   assert.equal(line.includes('secret'), false);
 });
+
+
+test('resident turn surfaces raw SDK assistant text deltas carried as stream_event messages', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield {
+        type: 'stream_event',
+        uuid: 'raw-assistant-message',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'Hello ' },
+          run_id: 'raw-delta-run',
+          seq_id: 1,
+        },
+      };
+      yield {
+        type: 'stream_event',
+        uuid: 'raw-assistant-message',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'world.' },
+          run_id: 'raw-delta-run',
+          seq_id: 2,
+        },
+      };
+      // A replay of the same run-scoped sequence position must not duplicate text.
+      yield {
+        type: 'stream_event',
+        uuid: 'raw-assistant-message',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'world.' },
+          run_id: 'raw-delta-run',
+          seq_id: 2,
+        },
+      };
+      yield { type: 'result', success: true, result: 'Hello world.' };
+    },
+    close() {},
+  }));
+
+  const reply = await runtime.generateResponse(
+    'resident-house-1',
+    'Say hello',
+    'user',
+    { requestId: 'house-raw-stream-delta-test' },
+  );
+
+  assert.equal(reply.content, 'Hello world.');
+  assert.deepEqual(reply.runtimeMessageIds, ['raw-assistant-message']);
+});
