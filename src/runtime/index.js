@@ -659,7 +659,7 @@ export class LettaRuntime {
 
       // Cancellation can arrive while the SDK session is being prepared or
       // its device status is checked. Do not report dispatch until this exact
-      // boundary; a pre-dispatch cancellation must never issue abort_message.
+      // boundary; pre-dispatch cancellation must never request provider abort.
       if (signal.aborted) {
         const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
@@ -977,7 +977,7 @@ export class LettaRuntime {
         if (canRetain) {
           this.runtimeRecoverySessions.set(residentId, {
             session,
-            conversationId: session.conversationId || sessionData.conversationId,
+            conversationId: sessionData.conversationId,
             activeRunIds,
             observedAt: new Date().toISOString(),
             status: recoveryStatus?.busy === true ? 'busy' : 'unknown',
@@ -1255,7 +1255,7 @@ export class LettaRuntime {
     // Prefer exact run correlation whenever Letta provides IDs. Some
     // App Server status responses omit them; in that case the explicit owner
     // action is still gated by a fresh positive processing check on this
-    // exact conversation, and abort_message remains conversation-scoped.
+    // exact conversation, and the provider cancellation remains conversation-scoped.
     const runIdentityChanged = (currentIds.length > 0 || originalIds.length > 0) &&
       (currentIds.length !== originalIds.length ||
        currentIds.some(id => !originalIds.includes(id)));
