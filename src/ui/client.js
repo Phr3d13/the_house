@@ -49,8 +49,24 @@ let selectedResidentId = null;
 let conversations = [];
 let activeConversationId = null;
 let residentSelectionRevision = 0;
-let isLoadingResident = false;
+// Loading and sending are tracked per resident. A slow selection/history request
+// for one resident must not leave another resident's composer globally disabled.
+const loadingResidentCounts = new Map();
 const sendingResidentIds = new Set();
+
+function isResidentLoading(residentId) {
+    return (loadingResidentCounts.get(residentId) || 0) > 0;
+}
+
+function beginResidentLoad(residentId) {
+    loadingResidentCounts.set(residentId, (loadingResidentCounts.get(residentId) || 0) + 1);
+}
+
+function endResidentLoad(residentId) {
+    const remaining = (loadingResidentCounts.get(residentId) || 0) - 1;
+    if (remaining > 0) loadingResidentCounts.set(residentId, remaining);
+    else loadingResidentCounts.delete(residentId);
+}
 let conversationSyncInFlight = false;
 let activeTurnId = null;
 let isCancellingTurn = false;
@@ -273,7 +289,7 @@ async function fetchResidents() {
  * Render the resident list in the sidebar
  */
 function updateSendButton() {
-    sendBtn.disabled = isLoadingResident || !selectedResidentId || sendingResidentIds.has(selectedResidentId);
+    sendBtn.disabled = !selectedResidentId || isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId);
 }
 
 function renderResidentList() {
@@ -314,14 +330,18 @@ async function selectResident(residentId) {
     runtimeRecoveryStatus = 'none';
     updateTurnControls();
     conversations = [];
-    isLoadingResident = true;
+    beginResidentLoad(residentId);
     updateSendButton();
     editResidentBtn.disabled = !residentId;
     chatContainer.innerHTML = "";
     renderResidentList();
-    await loadConversations(residentId, revision);
-    if (revision === residentSelectionRevision) {
-        isLoadingResident = false;
+    try {
+        await loadConversations(residentId, revision);
+    } finally {
+        endResidentLoad(residentId);
+        // Always refresh the composer state for the currently selected resident.
+        // Older overlapping selections must not clear or strand another resident's
+        // loading state.
         updateSendButton();
     }
 }
@@ -399,7 +419,7 @@ async function syncConversationState() {
     // Keep polling while a local send is in flight. This lets this window observe
     // turns initiated by another House client; canonical message IDs make the
     // concurrent snapshot reconciliation safe for our own optimistic send too.
-    if (document.hidden || isLoadingResident || !selectedResidentId || conversationSyncInFlight) return;
+    if (document.hidden || !selectedResidentId || isResidentLoading(selectedResidentId) || conversationSyncInFlight) return;
     const residentId = selectedResidentId;
     const revision = residentSelectionRevision;
     conversationSyncInFlight = true;
@@ -560,7 +580,7 @@ function showUncertainTurnNotice(turn) {
  */
 async function sendMessage() {
     const text = messageInput.value.trim();
-    if (!text || !selectedResidentId || isLoadingResident || sendingResidentIds.has(selectedResidentId)) return;
+    if (!text || !selectedResidentId || isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId)) return;
 
     // Freeze the recipient and conversation for this turn. Changing residents
     // while the request is in flight must never retarget or misrender the reply.
