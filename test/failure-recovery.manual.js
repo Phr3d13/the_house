@@ -129,6 +129,9 @@ async function testFailureRecovery() {
     }
     
     console.log(`Simulating crash of verified House-owned app-server PID ${appServerPid} via its retained ChildProcess handle...`);
+    if (processHandle.exitCode !== null || processHandle.signalCode !== null) {
+      throw new Error('Refusing to signal the app-server: its retained ChildProcess handle has already exited');
+    }
     const processExited = new Promise(resolve => processHandle.once('exit', resolve));
     if (!processHandle.kill('SIGKILL')) {
       throw new Error('Could not signal the retained app-server ChildProcess handle');
