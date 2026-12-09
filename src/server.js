@@ -127,7 +127,7 @@ export class HouseServer {
       }
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
-      if (this.runtimeProfile === 'house-text') {
+      if (this.runtimeProfile === 'house-text' && !this.runtimeAdapter && !this.runtime) {
         const database = this.storage.getDatabase();
         const tables = database.prepare(
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -142,9 +142,6 @@ export class HouseServer {
             `HOUSE_RUNTIME=house-text requires a fresh, empty House database; populated tables: ${populated.join(', ')}. Use a separate --data-dir. Existing residents and conversations were not modified.`
           );
         }
-      } else if (this.runtimeProfile !== 'letta' && !this.runtimeAdapter && !this.runtime) {
-        throw new Error(`Unsupported House runtime profile: ${this.runtimeProfile}`);
-      }
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
 
       // Set server instance reference for runtime access.
