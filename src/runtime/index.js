@@ -444,7 +444,7 @@ export class LettaRuntime {
       signal,
       cancelBeforeDispatch: options.executionContext?.cancelBeforeDispatch || null,
       phase: houseAdmission ? 'active' : 'resident_queue',
-      dispatched: houseAdmission,
+      dispatched: false,
     };
     requests.set(requestId, pending);
 
