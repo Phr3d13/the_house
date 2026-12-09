@@ -142,6 +142,7 @@ export class HouseServer {
             `HOUSE_RUNTIME=house-text requires a fresh, empty House database; populated tables: ${populated.join(', ')}. Use a separate --data-dir. Existing residents and conversations were not modified.`
           );
         }
+      }
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
 
       // Set server instance reference for runtime access.
