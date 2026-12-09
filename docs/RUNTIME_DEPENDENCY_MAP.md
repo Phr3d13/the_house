@@ -128,16 +128,25 @@ or rebound.
 
 ## Provider execution handle boundary
 
-The Letta adapter now wraps each SDK conversation session immediately in
-`LettaExecutionHandle` (`src/runtime/letta-execution-handle.js`). Turn and
-recovery bookkeeping retain the handle rather than the raw SDK session. The
-handle presents a narrow execution surface for status inspection, send,
-stream, confirmed cancellation, best-effort local interruption, and close.
-Letta's `abort_message` request/acknowledgement and SDK status normalization
-are contained in the Letta-specific wrapper.
+The Letta adapter wraps each SDK conversation session in
+`LettaExecutionHandle` (`src/runtime/letta-execution-handle.js`). That
+wrapper now implements the House-owned provider execution handle operations
+defined in `src/runtime/provider-execution-handle.js`:
 
-This is an adapter-internal extraction, not yet the final House-wide provider
-contract: `LettaRuntime` still constructs the handle and interprets Letta
-stream events. The next boundary should define a House-owned provider handle
-contract and make Letta an implementation, while preserving the current
-fail-closed cancellation semantics and recovery ownership.
+- `getStatus()` returns only normalized `busy` and opaque `operationIds`.
+- `cancel({ timeoutMs })` returns success only after explicit backend
+  cancellation confirmation.
+- `interrupt()` is best-effort local transport interruption and is never
+  treated as backend cancellation confirmation.
+- `send()`, `stream()`, and `close()` manage the execution transport.
+
+House helper functions consume that neutral surface and fail closed when status,
+cancellation, or cleanup cannot be established. Recovery-only handles may omit
+turn execution methods while retaining status/cancel/close. Letta's raw status
+shape, `abort_message` command, SDK session object, and agent/conversation
+identifiers remain inside the Letta wrapper.
+
+This is still an adapter-internal boundary: `LettaRuntime` creates the handle
+and interprets Letta stream events. The next extraction should separate
+provider inference execution and stream normalization from the broader Letta
+resident/session adapter without changing live resident bindings.
