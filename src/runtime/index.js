@@ -610,6 +610,21 @@ export class LettaRuntime {
       throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
     }
 
+    // A stream can disappear after dispatch and its SDK session can be closed
+    // even though the durable House turn remains running because backend
+    // cancellation was not confirmed. Do not detach that resident's runtime
+    // association merely because the in-memory session map is now empty.
+    if (!activeTurn && sessionData?.conversationId &&
+        typeof this.storage?.listActiveConversationTurns === 'function') {
+      const unresolvedTurns = this.storage.listActiveConversationTurns(sessionData.conversationId);
+      if (unresolvedTurns.length > 0) {
+        const ids = unresolvedTurns.map(turn => turn.id).join(', ');
+        throw new Error(
+          `Cannot detach runtime for resident ${residentId}; unresolved House conversation turn(s) remain: ${ids}. Reconcile or restart the House runtime before retrying.`
+        );
+      }
+    }
+
     if (sessionData) {
       this.activeSessions.delete(residentId);
       console.log(`Removed runtime session mapping for resident ${residentId}`);
