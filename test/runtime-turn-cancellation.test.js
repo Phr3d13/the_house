@@ -818,6 +818,8 @@ test('House-admitted turns do not enter the adapter pending-request registry', a
   const streamGate = new Promise(resolve => { releaseStream = resolve; });
   let abortCalls = 0;
   const session = {
+    agentId: 'agent-house-owned-turn',
+    conversationId: 'conversation-house-owned-turn',
     async send() {},
     async sendCommand(command) {
       assert.equal(command.type, 'abort_message');
