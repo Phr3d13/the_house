@@ -17,7 +17,7 @@ Both scripts:
 
 The `/api/ps` check is a guard, not a cross-process lock. Run only during a quiet maintenance window when no House resident turn is active. A separate process could start inference after the check. Never stop or unload a model that may belong to a live resident.
 
-Both tests explicitly send Ollama's `think: false` setting for predictable bounded output on reasoning-capable models such as Qwen3. The general adapter leaves this setting unspecified unless its caller opts in.
+Both tests explicitly send Ollama's `think: false` setting for predictable bounded output on reasoning-capable models such as Qwen3. The general adapter leaves this setting unspecified unless its caller opts in. The adapter treats Ollama's structured `message.thinking` field as provider-internal metadata and never forwards it as assistant content; only `message.content` becomes a House content event. This cannot identify or strip analysis-like prose if a model emits it in `message.content` itself. The multi-turn fixture asks for concise, direct conversational answers, and output quality must still be reviewed rather than automatically classified.
 
 The real Ollama adapter cannot obtain an explicit backend cancellation acknowledgement. Cancellation after dispatch is therefore treated as uncertain; these smoke tests do not attempt real-provider cancellation.
 
