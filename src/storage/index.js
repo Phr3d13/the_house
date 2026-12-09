@@ -1210,7 +1210,7 @@ export class DatabaseStorage {
       UPDATE conversation_turns
       SET status = 'cancelled', error = :error,
           finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-      WHERE id = :id AND status = 'running'
+      WHERE id = :id AND status IN ('pending', 'running')
     `).run({ ':id': id, ':error': String(reason || 'Cancelled by House owner') });
     return this.getConversationTurn(id);
   }
