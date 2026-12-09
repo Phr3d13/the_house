@@ -239,6 +239,58 @@ test('conversation routes forward the Idempotency-Key header into the durable tu
 });
 
 
+test('native tool-call journal is owner-authenticated and scoped to its conversation turn', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-tool-journal-resident', name: 'Journal Resident', system_prompt: 'Test', state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: 'http-tool-journal-conversation', resident_id: resident.id,
+  });
+  const otherConversation = server.storage.createConversation({
+    id: 'http-tool-journal-other-conversation', resident_id: resident.id,
+  });
+  const created = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'http-tool-journal-turn',
+    user_message: { id: 'http-tool-journal-user', content: 'Inspect the journal', metadata: {} },
+  });
+  server.storage.startConversationTurn(created.turn.id);
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
+    arguments: {}, status: 'executing',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
+    arguments: {}, status: 'succeeded', result: { success: true, data: '2026-12-09T12:00:00.000Z' },
+  });
+
+  const endpoint = baseUrl + '/api/v1/conversations/' + conversation.id + '/turns/' + created.turn.id + '/tool-calls';
+  const unauthorized = await fetch(endpoint);
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(endpoint, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.turn_id, created.turn.id);
+  assert.equal(result.data.calls.length, 1);
+  assert.equal(result.data.calls[0].status, 'succeeded');
+  assert.deepEqual(result.data.calls[0].result, { success: true, data: '2026-12-09T12:00:00.000Z' });
+
+  const mismatched = await fetch(
+    baseUrl + '/api/v1/conversations/' + otherConversation.id + '/turns/' + created.turn.id + '/tool-calls',
+    { headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(mismatched.status, 404);
+  assert.equal((await mismatched.json()).success, false);
+});
+
 test('schedule action routes resolve the schedule ID before the operation suffix', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const schedule = { id: 'schedule-route-test', name: 'Route test', action: { type: 'custom', payload: {} } };
