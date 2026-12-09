@@ -356,6 +356,9 @@ export class HouseServer {
       throw new Error('House shutdown is incomplete; retry stop() before restarting the server');
     }
     if (this.startPromise) return this.startPromise;
+    if (this.shutdownRequested) {
+      throw new Error('House startup is waiting for graceful shutdown to finish');
+    }
 
     this.shutdownRequested = false;
     this.#installSignalHandlers();
@@ -885,6 +888,7 @@ export class HouseServer {
     this.isRunning = false;
     this.shuttingDown = false;
     this.shutdownIncomplete = false;
+    this.shutdownRequested = false;
 
     if (failures.length > 0) {
       // Keep signal handling installed so another shutdown request can retry
