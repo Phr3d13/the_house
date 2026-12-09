@@ -99,8 +99,6 @@ export class OllamaInferenceAdapter {
           role: 'assistant',
           content: message.content,
           tool_calls: message.tool_calls.map(call => ({
-            id: call.id,
-            type: 'function',
             function: { name: call.name, arguments: call.arguments },
           })),
         };
