@@ -96,11 +96,11 @@ test('Letta execution handle supports recovery-only partial SDK sessions', async
     async close() { closeCalls += 1; },
   });
 
-  assert.deepEqual(await handle.getDeviceStatus(), {
+  assert.deepEqual(await handle.getStatus(), {
     busy: true,
     operationIds: ['existing-run'],
   });
-  assert.equal(await handle.abortConfirmed(), true);
+  assert.equal(await handle.cancel(), true);
   assert.equal(abortCalls, 1);
   // Validate the recovery-only capability boundary while the handle is open.
   assert.throws(() => handle.send('not a recovery operation'), /does not support turn sending/);
