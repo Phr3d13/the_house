@@ -96,7 +96,10 @@ test('adapter and execution handle validators fail closed', () => {
 test('per-request stream validator enforces contiguous sequence and one terminal event', () => {
   const validate = createInferenceEventValidator('inference-1');
   assert.equal(validate(makeEvent('content.delta', 1, { text: 'a' })).sequence, 1);
-  assert.equal(validate(makeEvent('completed', 2, { finish_reason: 'stop' })).type, 'completed');
+  assert.equal(validate(makeEvent('tool.call', 2, {
+    id: 'call-1', name: 'house_datetime', arguments: {},
+  })).type, 'tool.call');
+  assert.equal(validate(makeEvent('completed', 3, { finish_reason: 'stop' })).type, 'completed');
   assert.throws(() => validate(makeEvent('content.delta', 3, { text: 'late' })), /after its terminal event/);
 
   const gap = createInferenceEventValidator('inference-1');
