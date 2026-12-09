@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createRuntimeEventEmitter,
+  HOUSE_RUNTIME_EVENT_SCHEMA_VERSION,
+} from '../src/runtime/events.js';
+
+test('House runtime events have stable House identity, ordering, timestamps, and adapter provenance', async () => {
+  const received = [];
+  const fixedTime = new Date('2026-12-09T15:00:00.000Z');
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-123',
+    residentId: 'resident-456',
+    adapterId: 'test-adapter',
+    sink: event => received.push(event),
+    now: () => fixedTime,
+  });
+
+  await emit('turn.started');
+  await emit('assistant.content.delta', { text: 'Hello' });
+  await emit('turn.completed');
+
+  assert.equal(received.length, 3);
+  assert.deepEqual(received.map(event => event.sequence), [1, 2, 3]);
+  assert.deepEqual(received.map(event => event.event_id), [
+    'turn-123:1',
+    'turn-123:2',
+    'turn-123:3',
+  ]);
+  for (const event of received) {
+    assert.equal(event.schema_version, HOUSE_RUNTIME_EVENT_SCHEMA_VERSION);
+    assert.equal(event.turn_id, 'turn-123');
+    assert.equal(event.resident_id, 'resident-456');
+    assert.equal(event.occurred_at, fixedTime.toISOString());
+    assert.deepEqual(event.source, {
+      kind: 'runtime_adapter',
+      adapter_id: 'test-adapter',
+    });
+  }
+  assert.deepEqual(received[1].data, { text: 'Hello' });
+});
+
+test('House runtime event emitter rejects provider-shaped or unknown event types', async () => {
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-123',
+    residentId: 'resident-456',
+    adapterId: 'test-adapter',
+  });
+  await assert.rejects(() => emit('stream_event', { raw: true }), /Unsupported House runtime event type/);
+});
+
+test('House runtime event emitter requires House-owned identifiers and a valid sink', () => {
+  assert.throws(() => createRuntimeEventEmitter({ residentId: 'r', adapterId: 'a' }), /turn ID/);
+  assert.throws(() => createRuntimeEventEmitter({ turnId: 't', adapterId: 'a' }), /resident ID/);
+  assert.throws(() => createRuntimeEventEmitter({ turnId: 't', residentId: 'r', adapterId: 'a', sink: true }), /sink/);
+});
