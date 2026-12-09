@@ -1,0 +1,263 @@
+# House-Native Cognitive Runtime
+
+**Status:** Architectural direction approved for exploration; implementation not yet started.  
+**Date:** 2026-12-09  
+**Scope:** Gradually replace Letta's resident-orchestration role and Ollama's inference-server role with House-owned services and stable adapters. This is a migration strategy, not authorization for a wholesale rewrite.
+
+## Executive decision
+
+The House should own the complete resident execution lifecycle. Letta and Ollama should become optional, replaceable implementations behind House-defined contracts.
+
+This does **not** mean writing a neural-network inference engine from scratch. The House should own inference orchestration, model/resource policy, lifecycle, telemetry, and provider selection while initially reusing established inference engines (including Ollama and llama.cpp-based implementations) through adapters.
+
+Likewise, the House should not attempt to reproduce every Letta feature. It should implement the capabilities required by The House's resident model, with House-owned semantics and persistence.
+
+The migration is incremental. Existing residents, House IDs, conversations, memories, permissions, and histories must remain authoritative and usable throughout.
+
+## Why this direction
+
+Current runtime work has exposed a recurring boundary problem:
+
+- House owns canonical resident identity, messages, permissions, turn records, and lifecycle.
+- The current Letta adapter still delegates substantial cognition/execution orchestration to Letta Code: context assembly, provider request execution, retries, session/stream behavior, and parts of tool orchestration.
+- Ollama owns model process lifecycle, inference scheduling internal to its server, context allocation, and provider HTTP behavior.
+- House therefore has incomplete visibility and control over important stages between accepting a turn and receiving the first assistant content.
+
+The December 9 latency investigation is a concrete example: Ollama received five-minute /v1/chat/completions requests that ended with HTTP 500, matching Letta Code's default five-minute local-provider timeout and retry behavior. The matching timeouts are strong evidence, but request-to-House-turn correlation is still needed to prove each retry sequence. The current 65,536-token context and approximately 47k–48.5k cached-token observations are workload clues, not proof of the latency cause.
+
+The lesson is not simply "increase the timeout." The House needs an execution path whose deadlines, retries, cancellation, context work, and telemetry are explicit and owned by House.
+
+## Non-negotiable ownership boundaries
+
+### House Core owns
+
+- Stable resident identities and resident lifecycle.
+- Canonical conversations, messages, turn IDs, provenance, and delivery state.
+- Durable memories, goals, tasks, checkpoints, and relationships.
+- Permissions, tool authorization, consent, privacy, and audit history.
+- Resident autonomy policy and scheduling.
+- Model and resource requests, admission policy, and fairness.
+- Runtime lifecycle state and recoverability.
+- Public House APIs and client-facing event semantics.
+
+### House Resident Runtime owns
+
+- Building the context for a particular resident turn from House-authorized sources.
+- Selecting and ordering relevant memories, conversation history, goals, and task state.
+- Managing prompt composition and versioning.
+- Running the resident turn state machine.
+- Interpreting model output, including structured tool requests.
+- Asking House policy to authorize every capability invocation.
+- Executing authorized House capabilities through the existing capability boundary.
+- Handling tool results, continuation turns, bounded planning, and checkpoints.
+- Streaming normalized House events and reporting first content, progress, cancellation, failure, and completion.
+- Recording enough execution metadata for recovery and diagnosis without exposing private reasoning by default.
+
+The runtime may keep ephemeral caches and working state. It must not become the authoritative owner of resident identity, canonical history, memories, permissions, or goals.
+
+### House Inference Broker owns
+
+- A House-defined model/provider catalog and capability description.
+- Model availability and runtime-compatibility checks.
+- Model routing requests and owner policy.
+- Resource-aware admission and fair scheduling across residents.
+- Model load/unload requests and backend lifecycle coordination.
+- Per-request deadlines, cancellation propagation, retry policy, and backpressure.
+- Standardized inference telemetry: queue wait, load time, prompt-evaluation time, time to first token, generation time, tokens per second, context usage, cancellation outcome, and provider error classification.
+- A stable streaming interface independent of any one backend.
+
+### Inference engines remain replaceable implementations
+
+Initially, the broker should delegate to existing engines such as Ollama or a llama.cpp-based server/library. The House should not build its own tensor kernels, quantization stack, GPU runtime, or model loader as part of the first migration.
+
+A native inference backend may eventually be justified, but only by a demonstrated requirement that cannot be met economically through existing engines.
+
+## Target architecture
+
+Clients (web / desktop / mobile / AR / API)
+  -> House API
+  -> House Core & Turn Orchestrator
+       -> House policy / capability broker
+       -> House memory & context services
+       -> House Resident Runtime
+            -> context assembly
+            -> turn state machine
+            -> output interpretation
+            -> tool loop / checkpoints
+            -> House Inference Broker
+                 -> model routing
+                 -> resource admission
+                 -> deadlines / cancellation
+                 -> telemetry
+                 -> Ollama adapter
+                 -> llama.cpp adapter
+                 -> other future backends
+
+Letta remains an optional runtime adapter during migration. It is not a required layer in the target architecture.
+
+## Stable House contracts
+
+The existing src/runtime/contract.js is a useful starting point, but its current turn method is still a coarse generateResponse(residentId, text, role, options) call. Evolve the contract deliberately rather than exposing Letta types or copying its session model.
+
+### Resident runtime contract (direction)
+
+The House runtime boundary should ultimately express House concepts:
+
+- initialize() / stop()
+- provisionResident(residentSnapshot)
+- resumeResident(residentId, runtimeAssociation)
+- executeTurn(turnRequest, eventSink, abortSignal)
+- cancelTurn(residentId, houseTurnId)
+- Optional capability discovery and runtime health inspection.
+
+A turn request should reference House-owned identifiers and provide a permission-filtered context package. The runtime should emit typed, versioned events such as:
+
+- turn.accepted
+- context.preparing / context.ready
+- model.queued / model.loading / model.ready
+- inference.started
+- assistant.reasoning.delta (private and access-controlled; not automatically persisted or shown)
+- assistant.content.delta
+- capability.requested / capability.authorized / capability.denied
+- capability.started / capability.completed / capability.failed
+- checkpoint.created
+- turn.completed / turn.failed / turn.cancelled
+
+Events need stable House IDs, sequence numbers, timestamps, provenance, and schema versions. Clients consume House events, never raw Letta or provider protocol events.
+
+### Inference contract (direction)
+
+The inference boundary should express:
+
+- A request with model handle, messages/context, generation settings, output constraints, and deadline.
+- An async stream of normalized text/reasoning/tool-call deltas and lifecycle/usage events.
+- Explicit final result and classified error.
+- An abort signal whose completion semantics state whether cancellation was confirmed or outcome remains uncertain.
+- Provider/model capability metadata and context limits.
+- Usage and timing measurements, including time to first token.
+
+The broker, not an individual provider adapter, owns scheduling and policy. An adapter translates the House request to the selected engine's protocol and translates responses back.
+
+## Design principles
+
+1. **House semantics first.** No Letta IDs, SDK classes, message shapes, run IDs, or provider-specific errors cross public House boundaries.
+2. **One canonical turn.** A House turn has one durable identity even if it contains several inference calls, tool calls, retries, or model switches.
+3. **One active execution owner per resident turn.** Never run Letta and a native runtime simultaneously against the same resident conversation as a migration shortcut.
+4. **No hidden retries.** Every retry is visible in House telemetry, bounded by a House policy, and safe against duplicate side effects.
+5. **Cancellation is a contract.** Distinguish cancellation requested, backend cancellation confirmed, and outcome uncertain. Never mark a turn cancelled merely because a local promise stopped waiting.
+6. **Streaming is first-class.** First assistant content must reach House as soon as it is available; buffering and batching must be explicit.
+7. **Memory is not the context window.** House memory is durable and queryable; context is a temporary, budgeted selection for one inference request.
+8. **Model-independent identity.** Changing a model, inference engine, or runtime must not recreate a resident.
+9. **Capability mediation remains House-owned.** Models may request actions; they do not grant themselves permissions or execute arbitrary host operations.
+10. **Resource-aware by design.** The initial target includes modest local hardware. Model size, context, KV-cache cost, CPU/GPU allocation, and concurrency are explicit admission inputs.
+11. **Privacy by default.** Internal reasoning, private memory, and cross-resident data are not exposed just because a runtime can access them.
+12. **Recoverable execution.** Durable turn state and checkpoints allow restart/recovery without assuming a provider session is authoritative.
+
+## Migration strategy
+
+### Phase 0 — Establish the baseline (now)
+
+- Preserve the current Letta adapter as the known-good compatibility path.
+- Document all current House-owned versus Letta-owned responsibilities and data flows.
+- Keep improving latency and failure telemetry; correlate House turn IDs, runtime run IDs, and Ollama request intervals where available.
+- Inventory hidden dependencies on Letta SDK types, sessions, app-server process management, tool protocol, and transcript events.
+- Add architecture tests that prevent Letta-specific types from leaking beyond the adapter boundary.
+- Do not change live resident settings or interrupt resident sessions during this phase.
+
+**Exit criteria:** The current behavior and dependency boundary are documented well enough to identify what a replacement must implement.
+
+### Phase 1 — Strengthen the House runtime boundary
+
+- Refine the adapter contract around House turn requests and normalized events.
+- Move turn lifecycle semantics, event sequencing, and timeout/retry policy into House-owned orchestration.
+- Keep the Letta adapter translating its protocol into the House contract.
+- Keep canonical persistence and capability authorization in House.
+- Add contract tests that every runtime adapter must pass.
+
+**Exit criteria:** House Core can run and observe a turn without depending on Letta-specific event types or lifecycle semantics.
+
+### Phase 2 — House Inference Broker with existing engines
+
+- Introduce a provider-neutral inference interface and catalog.
+- Implement an Ollama adapter first, because it is the current local backend.
+- Add backend health, model discovery, capability validation, resource observations, and explicit request deadlines.
+- Implement House-owned queueing and fairness, initially retaining conservative concurrency.
+- Normalize stream deltas, usage, errors, cancellation, and timing.
+- Add a second adapter only when it proves the interface is genuinely provider-neutral.
+
+**Exit criteria:** A House-managed inference request can be executed, streamed, cancelled, and diagnosed without Letta Code making the provider call.
+
+### Phase 3 — Minimal House Resident Runtime
+
+Start with a deliberately narrow, text-only resident turn:
+
+1. Load the House resident snapshot and permission-filtered conversation context.
+2. Construct a versioned prompt/context package.
+3. Send one inference request through the House Inference Broker.
+4. Stream assistant content into the existing House conversation pipeline.
+5. Persist completion/failure and telemetry.
+6. Support bounded timeout and confirmed cancellation.
+
+No tools, autonomous multi-step planning, model switching, or resident-to-resident collaboration in the first proof. Those remain on existing House-owned services and are integrated in later increments.
+
+**Exit criteria:** A test resident can complete a basic turn end-to-end using the House runtime and House inference broker, with no Letta process or session involved.
+
+### Phase 4 — Capability and multi-step execution
+
+- Add structured tool-call parsing and validation.
+- Route all proposed tool calls through House authorization and the existing capability executor.
+- Add explicit continuation turns, action budgets, checkpoints, and idempotency.
+- Add structured planning and task updates.
+- Reuse the existing House capability registry; do not create a parallel tool permission system.
+
+**Exit criteria:** A resident can complete a bounded tool-assisted task while all side effects remain House-authorized and auditable.
+
+### Phase 5 — Context, memory, and autonomy integration
+
+- Add House-owned context assembly, retrieval, summarization, token budgeting, and context compaction.
+- Keep durable memories separate from transient model context.
+- Integrate existing autonomy scheduler with the native turn lifecycle.
+- Add recovery/reconciliation for interrupted turns and checkpoints.
+- Integrate resident-selectable model routing and the Capability Augmentation Framework only after their policy and service contracts are ready.
+
+**Exit criteria:** A native-runtime resident can participate in bounded autonomy cycles and recover from interruption without relying on Letta's session state.
+
+### Phase 6 — Gradual resident migration
+
+- Migrate one explicitly selected test resident first; do not silently migrate all residents.
+- Preserve the Letta adapter as rollback path until the native runtime has passed behavioral, persistence, cancellation, privacy, and resource tests.
+- Keep each resident attached to exactly one active runtime for a given conversation/turn.
+- Verify identity, conversation history, memory, goals, tool permissions, and audit continuity before changing another resident.
+- Retire Letta only when no required House capability depends on it and rollback is no longer needed.
+
+## What we should build first
+
+The first implementation task should **not** be a custom model server or a full agent framework.
+
+It should be a dependency map and contract-test suite around the current LettaRuntime adapter:
+
+1. Trace each public runtime method to House and Letta responsibilities.
+2. Identify every Letta-specific type/protocol crossing the adapter.
+3. Define the smallest House-native inference request/event contract.
+4. Add tests proving House Core only sees House-owned data types and events.
+5. Keep current behavior unchanged while creating this seam.
+
+Once this boundary is real, we can implement the Ollama adapter and a minimal direct-inference proof without destabilizing the residents.
+
+## Explicit non-goals for the first migration
+
+- Writing a neural-network inference engine from scratch.
+- Replacing or retraining model weights.
+- Rewriting the House database or public APIs.
+- Migrating all residents at once.
+- Replacing the capability authorization system.
+- Giving residents direct shell or host access.
+- Making autonomy continuously active or unbounded.
+- Treating internal reasoning traces as public conversation content.
+- Optimizing for multi-node clusters before single-machine lifecycle and resource behavior are reliable.
+
+## Decision record
+
+The House is moving from "Letta is the runtime and Ollama is the model server behind it" toward "House owns resident execution and inference orchestration; Letta and Ollama are optional backends."
+
+This direction supersedes earlier planning documents that describe Letta as the intended long-term runtime foundation. Existing Letta integration remains supported during the migration. No immediate runtime replacement or live resident migration is implied by this decision.
