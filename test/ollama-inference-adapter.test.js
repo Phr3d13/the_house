@@ -116,7 +116,7 @@ test('Ollama adapter maps normalized tool continuation messages to its chat prot
   for await (const item of handle.events) events.push(item);
   assert.deepEqual(body.messages, [
     { role: 'assistant', content: 'Checking.', tool_calls: [
-      { id: 'call-1', type: 'function', function: { name: 'house_datetime', arguments: {} } },
+      { function: { name: 'house_datetime', arguments: {} } },
     ] },
     { role: 'tool', content: '{"success":true}', tool_name: 'house_datetime' },
   ]);
