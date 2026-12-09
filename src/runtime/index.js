@@ -39,7 +39,7 @@ async function closeSessionSafely(session) {
 }
 
 function normalizeForEchoCheck(value) {
-  return typeof value === 'string' ? value.replace(/\\s+/g, ' ').trim() : '';
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }
 
 function isRepeatedPromptEcho(response, prompt) {
