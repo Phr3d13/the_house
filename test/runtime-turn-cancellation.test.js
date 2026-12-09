@@ -172,3 +172,89 @@ test('a failed owner cancellation does not disguise a concurrent stream failure 
   assert.equal(runtime.cancelledTurns.has('resident-cancel-race'), false);
   assert.equal(runtime.turnCancellationAttempts.has('resident-cancel-race'), false);
 });
+
+
+test('pre-existing busy runtime work is retained for explicit owner recovery without automatic abort', async () => {
+  let processing = true;
+  let sendCalls = 0;
+  let abortCalls = 0;
+  let closeCalls = 0;
+  const session = {
+    agentId: 'agent-busy-recovery',
+    conversationId: 'conversation-busy-recovery',
+    async getDeviceStatus() {
+      return {
+        isProcessing: processing,
+        raw: { active_run_ids: processing ? ['letta-run-existing'] : [] },
+      };
+    },
+    async send() { sendCalls += 1; },
+    async sendCommand(command) {
+      assert.equal(command.type, 'abort_message');
+      abortCalls += 1;
+      processing = false;
+      return { success: true, aborted: true };
+    },
+    async close() { closeCalls += 1; },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-busy-recovery', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-busy-recovery', {
+    agentId: 'agent-busy-recovery',
+    conversationId: 'conversation-busy-recovery',
+  });
+
+  await assert.rejects(
+    runtime.generateResponse('resident-busy-recovery', 'Do not dispatch over existing work', 'user', {
+      requestId: 'house-turn-blocked',
+    }),
+    error => error.houseRuntimeBusyRecovery === true && /already processing work/i.test(error.message),
+  );
+
+  assert.equal(sendCalls, 0);
+  assert.equal(abortCalls, 0, 'busy detection must never cancel automatically');
+  assert.equal(closeCalls, 0, 'the recovery session must remain open');
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-busy-recovery'), true);
+  assert.equal(runtime.activeTurnSessions.has('resident-busy-recovery'), false);
+
+  const state = await runtime.getResidentRuntimeRecovery('resident-busy-recovery');
+  assert.deepEqual(state, {
+    available: true,
+    status: 'busy',
+    observedAt: runtime.runtimeRecoverySessions.get('resident-busy-recovery').observedAt,
+  });
+
+  const recovered = await runtime.cancelResidentRuntimeRecovery('resident-busy-recovery');
+  assert.equal(recovered.cancelled, true);
+  assert.equal(abortCalls, 1);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-busy-recovery'), false);
+  assert.equal(closeCalls, 1);
+});
+
+test('runtime recovery refuses cancellation when the active run identity changed', async () => {
+  let abortCalls = 0;
+  const session = {
+    async getDeviceStatus() {
+      return { isProcessing: true, raw: { active_run_ids: ['different-run'] } };
+    },
+    async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
+    async close() {},
+  };
+  const runtime = new LettaRuntime();
+  runtime.runtimeRecoverySessions.set('resident-run-changed', {
+    session,
+    conversationId: 'conversation-run-changed',
+    activeRunIds: ['original-run'],
+    observedAt: new Date().toISOString(),
+    status: 'busy',
+  });
+
+  const result = await runtime.cancelResidentRuntimeRecovery('resident-run-changed');
+  assert.equal(result.cancelled, false);
+  assert.match(result.reason, /no longer matches/i);
+  assert.equal(abortCalls, 0);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-run-changed'), true);
+});
