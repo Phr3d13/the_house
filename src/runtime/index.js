@@ -148,8 +148,12 @@ export class LettaRuntime {
   setInferenceScheduler(scheduler) {
     if (this.isInitialized) throw new Error('Cannot replace inference scheduler after runtime initialization');
     if (!scheduler || typeof scheduler.acquire !== 'function' ||
-        typeof scheduler.close !== 'function' || typeof scheduler.getStats !== 'function') {
-      throw new TypeError('House inference scheduler must implement acquire(), close(), and getStats()');
+        typeof scheduler.close !== 'function' || typeof scheduler.getStats !== 'function' ||
+        scheduler.closed === true) {
+      throw new TypeError('House inference scheduler must be open and implement acquire(), close(), and getStats()');
+    }
+    if (this.ownsInferenceScheduler && this.inferenceScheduler !== scheduler && !this.inferenceScheduler.closed) {
+      this.inferenceScheduler.close(new Error('Replaced by House-owned inference scheduler'));
     }
     this.inferenceScheduler = scheduler;
     this.ownsInferenceScheduler = false;
