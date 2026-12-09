@@ -53,3 +53,34 @@ test('server initialization failure does not release storage while runtime stop 
   assert.equal(closeCalls, 0);
   assert.equal(server.runtime, server.runtimeAdapter);
 });
+
+
+test('server shutdown can be retried without surrendering storage after runtime failure', async () => {
+  let closeCalls = 0;
+  let stopCalls = 0;
+  const server = new HouseServer({ dataDir: '/tmp/house-shutdown-retry-test' });
+  server.storage = {
+    db: {},
+    async close() { closeCalls += 1; this.db = null; },
+    markAllShutdownReady() { return { marked: 0 }; },
+    recordShutdownStep() {},
+    setServerInstance() {},
+  };
+  server.runtime = {
+    async stop() {
+      stopCalls += 1;
+      if (stopCalls === 1) throw new Error('first stop could not confirm cancellation');
+    },
+  };
+  server.api.runtime = server.runtime;
+  server.isInitialized = true;
+
+  await assert.rejects(server.stop(), /runtime ownership is unresolved/i);
+  assert.equal(closeCalls, 0);
+  assert.equal(server.isInitialized, true);
+  await server.stop();
+  assert.equal(stopCalls, 2);
+  assert.equal(closeCalls, 1);
+  assert.equal(server.runtime, null);
+  assert.equal(server.isInitialized, false);
+});
