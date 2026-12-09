@@ -117,8 +117,11 @@ async function main() {
       event_reporter: async () => {},
     });
 
-    if (!result.adapter_metadata.tool_calls.includes('house_datetime')) {
+    if (!result.adapter_metadata.tool_calls?.includes('house_datetime')) {
       fail('The model did not request house_datetime; no capability execution was confirmed.');
+    }
+    if (result.adapter_metadata.inference_invocations !== 2) {
+      fail('The native runtime did not complete its bounded second inference after the House tool result.');
     }
     if (!activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded')) {
       fail('House did not record a successful capability result.');
@@ -128,9 +131,10 @@ async function main() {
     console.log(`Model: ${MODEL}`);
     console.log('Capability: house_datetime (read-only)');
     console.log('Execution: House ToolExecutor + resident principal + execution-time capability check');
+    console.log('Continuation: second model invocation received the assistant tool-call and House tool-result messages; no further tools were offered.');
     console.log(`Resident response: ${result.content}`);
     console.log('Storage: disposable in-memory fixture; no House database or live resident was opened.');
-    console.log('This validates one real local Ollama function call and House-authorized execution. It does not validate multi-step tool loops, production runtime selection, or resident migration.');
+    console.log('This validates one real local Ollama function call, House-authorized execution, and one bounded model continuation. It does not validate multi-tool workflows, production runtime selection, or resident migration.');
   } finally {
     turnLease.markSettled();
     admissionLease?.release();
