@@ -21,6 +21,7 @@ import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
+import { InferenceScheduler } from './inference/inference-scheduler.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
@@ -78,6 +79,7 @@ export class HouseServer {
     // Whole-turn inference admission limit; default remains conservative until
     // resource measurements justify allowing multiple resident turns at once.
     this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
+    this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
@@ -111,6 +113,11 @@ export class HouseServer {
     
     await this.storage.initialize();
     try {
+      // The House owns global inference admission. A stopped HouseServer gets
+      // a fresh scheduler; adapters may consume it but must not close it.
+      if (this.inferenceScheduler.closed) {
+        this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+      }
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
@@ -125,10 +132,14 @@ export class HouseServer {
         dataDir: this.dataDir,
         toolExecutor: this.toolExecutor,
         maxConcurrentInference: this.maxConcurrentInference,
+        inferenceScheduler: this.inferenceScheduler,
       });
       // Validate before claiming ownership. An invalid adapter has never
       // been initialized and cannot own runtime resources that need stopping.
       assertRuntimeAdapter(runtime);
+      if (typeof runtime.setInferenceScheduler === 'function') {
+        runtime.setInferenceScheduler(this.inferenceScheduler);
+      }
       this.runtime = runtime;
       await this.runtime.initialize();
       assertRuntimeAdapter(this.runtime, { initialized: true });
@@ -169,6 +180,7 @@ export class HouseServer {
         }
       }
       if (runtimeStopped) {
+        this.inferenceScheduler.close(new Error('House initialization failed'));
         this.runtime = null;
         try {
           await this.storage.close();
@@ -594,6 +606,19 @@ export class HouseServer {
     let runtimeStopped = !this.runtime;
     if (this.runtime && typeof this.runtime.stop === 'function') {
       runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
+    }
+
+    // Global inference admission belongs to House. Runtime shutdown must have
+    // drained all consumers before House closes the scheduler.
+    if (this.inferenceScheduler) {
+      const stats = this.inferenceScheduler.getStats();
+      if (stats.active !== 0 || stats.queued !== 0) {
+        this.shuttingDown = false;
+        throw new Error(
+          `House shutdown blocked: inference scheduler still owns ${stats.active} active and ${stats.queued} queued request(s)`
+        );
+      }
+      this.inferenceScheduler.close(new Error('House is shutting down'));
     }
 
     // The database lease and durable House state must remain available when
