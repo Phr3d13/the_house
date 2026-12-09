@@ -1742,6 +1742,35 @@ export class HouseAPI {
   }
 
   /**
+   * Read the resident's House-owned runtime recovery state.
+   */
+  async getResidentRuntimeRecovery(residentId) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof this.runtime?.getResidentRuntimeRecovery !== 'function') {
+      return { success: true, data: { available: false, status: 'unsupported' }, timestamp: new Date().toISOString() };
+    }
+    const recovery = await this.runtime.getResidentRuntimeRecovery(residentId);
+    return { success: true, data: recovery, timestamp: new Date().toISOString() };
+  }
+
+  /**
+   * Explicit owner action to cancel a pre-existing runtime operation that
+   * blocked a House turn. This does not cancel a House-tracked active turn.
+   */
+  async cancelResidentRuntimeRecovery(residentId) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (typeof this.runtime?.cancelResidentRuntimeRecovery !== 'function') {
+      return { success: false, error: 'Runtime recovery is unavailable', timestamp: new Date().toISOString() };
+    }
+    const result = await this.runtime.cancelResidentRuntimeRecovery(residentId);
+    return result?.cancelled || result?.recovered
+      ? { success: true, data: result, timestamp: new Date().toISOString() }
+      : { success: false, error: result?.reason || 'Runtime recovery could not be confirmed', data: result, timestamp: new Date().toISOString() };
+  }
+
+  /**
    * Check for crash recovery needs
    * GET /api/v1/residents/crash-recovery
    * @returns {Object} Residents needing recovery
