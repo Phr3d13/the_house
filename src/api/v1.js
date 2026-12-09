@@ -952,7 +952,7 @@ export class HouseAPI {
     }
   }
 
-  async cancelAgencyCycle(residentId) {
+  async cancelAgencyCycle(residentId, options = {}) {
     if (!this.agencyCyclesInFlight.has(residentId)) {
       return { success: false, code: 'NO_AGENCY_CYCLE', error: 'No agency cycle is currently running for this resident' };
     }
@@ -960,10 +960,31 @@ export class HouseAPI {
     const turn = idempotencyKey
       ? this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey)
       : null;
-    if (!turn || turn.status !== 'running') {
-      return { success: false, code: 'AGENCY_CYCLE_NOT_CANCELLABLE', error: 'The agency cycle has not entered an active runtime turn yet' };
+    if (!turn) {
+      return { success: false, code: 'AGENCY_CYCLE_NOT_CANCELLABLE', error: 'The agency cycle has not persisted its House turn yet' };
     }
-    const queuedCancellation = this.turnCoordinator?.cancelBeforeDispatch(turn.id);
+
+    // A cycle can finish while shutdown is requesting cancellation. A durable
+    // terminal turn is already safe to drain; never send a late provider abort.
+    if (turn.status !== 'running') {
+      if (['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+        return {
+          success: true,
+          data: { turn_id: turn.id, status: turn.status, already_terminal: true },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      return {
+        success: false,
+        code: 'AGENCY_CYCLE_NOT_CANCELLABLE',
+        error: 'The agency cycle has not entered an active runtime turn yet',
+      };
+    }
+
+    const reason = typeof options.reason === 'string' && options.reason.trim()
+      ? options.reason.trim().slice(0, 300)
+      : 'Cancelled by House owner';
+    const queuedCancellation = this.turnCoordinator?.cancelBeforeDispatch(turn.id, reason);
     if (!queuedCancellation && typeof this.runtime?.cancelResidentTurn !== 'function') {
       return { success: false, code: 'RUNTIME_CANCELLATION_UNAVAILABLE', error: 'The runtime adapter does not support turn cancellation' };
     }
@@ -971,13 +992,23 @@ export class HouseAPI {
       ? { cancelled: true, requestId: turn.id, dispatched: false }
       : await this.runtime.cancelResidentTurn(residentId, turn.id);
     if (!result?.cancelled) {
+      // The turn may have completed naturally while backend cancellation was
+      // being confirmed. Re-read its durable state before declaring failure.
+      const latest = this.storage.getConversationTurn(turn.id);
+      if (latest && ['completed', 'failed', 'cancelled', 'interrupted'].includes(latest.status)) {
+        return {
+          success: true,
+          data: { turn_id: turn.id, status: latest.status, already_terminal: true },
+          timestamp: new Date().toISOString(),
+        };
+      }
       return {
         success: false,
         code: 'AGENCY_CYCLE_NOT_CANCELLED',
         error: result?.reason || 'The active runtime turn could not be cancelled',
       };
     }
-    const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
+    const cancelledTurn = this.storage.cancelConversationTurn(turn.id, reason);
     if (cancelledTurn?.status !== 'cancelled') {
       return { success: false, code: 'AGENCY_CYCLE_STATE_CONFLICT', error: 'Runtime cancellation was confirmed, but the House turn state could not be marked cancelled' };
     }
