@@ -1037,39 +1037,37 @@ export class LettaRuntime {
       }
     }
 
-    // Deactivation must stop any in-flight turn as well as prevent queued
-    // turns from starting. The House record and runtime agent remain intact.
-    if (activeTurn || queuedRequests?.size) {
+    // Deactivation must stop active backend work and drain queued requests.
+    // Queued requests have already been aborted above and never need a Letta abort.
+    if (activeTurn) {
       const activeRequestId = this.activeTurnRequestIds.get(residentId);
       const cancellation = activeRequestId
         ? await this.cancelResidentTurn(residentId, activeRequestId)
         : { cancelled: await abortSessionWithin(activeTurn) };
       if (!cancellation.cancelled) {
-        // Do not report a successful stop or discard the runtime mapping while
-        // the SDK may still be executing. House lifecycle callers must be able
-        // to retry cleanup and must not reactivate this resident prematurely.
         throw new Error(`Could not confirm runtime turn cancellation for resident ${residentId}`);
       }
-      const queueTail = this.turnQueues.get(residentId);
-      if (queueTail) {
-        let timeout;
-        try {
-          await Promise.race([
-            queueTail,
-            new Promise((_, reject) => {
-              timeout = setTimeout(
-                () => reject(new Error(`Resident ${residentId} turn queue did not drain after confirmed cancellation`)),
-                10000,
-              );
-            }),
-          ]);
-        } finally {
-          clearTimeout(timeout);
-        }
+    }
+
+    const queueTail = this.turnQueues.get(residentId);
+    if (queueTail) {
+      let timeout;
+      try {
+        await Promise.race([
+          queueTail,
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error(`Resident ${residentId} turn queue did not drain after cancellation`)),
+              10000,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
       }
-      if (this.activeTurnSessions.has(residentId)) {
-        throw new Error(`Resident ${residentId} runtime session remains active after confirmed cancellation`);
-      }
+    }
+    if (this.activeTurnSessions.has(residentId) || this.pendingTurnRequests.has(residentId)) {
+      throw new Error(`Resident ${residentId} runtime requests remain after cancellation`);
     }
 
     // A stream can disappear after dispatch and its SDK session can be closed
