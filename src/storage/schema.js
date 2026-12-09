@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.7.0';
+export const SCHEMA_VERSION = '1.8.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -461,13 +461,44 @@ export const DATABASE_MIGRATIONS = [
         ON conversation_turns(conversation_id, created_at);
     `,
   },
+
+  {
+    version: '1.8.0',
+    up: `
+      -- Journal native capability calls before execution. An interrupted
+      -- executing row is uncertain and must never be automatically replayed.
+      CREATE TABLE conversation_turn_tool_calls (
+        id TEXT PRIMARY KEY NOT NULL,
+        turn_id TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        arguments TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(arguments)),
+        status TEXT NOT NULL CHECK(status IN ('requested','executing','succeeded','failed','not_executed','uncertain')),
+        result TEXT CHECK(result IS NULL OR json_valid(result)),
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(turn_id, call_id),
+        FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_conversation_turn_tool_calls_turn
+        ON conversation_turn_tool_calls(turn_id, created_at);
+      CREATE INDEX idx_conversation_turn_tool_calls_status
+        ON conversation_turn_tool_calls(status, updated_at);
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turn_tool_calls;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.7.0',
+      version: '1.8.0',
     },
   },
 ];
