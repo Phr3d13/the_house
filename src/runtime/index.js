@@ -437,10 +437,10 @@ export class LettaRuntime {
             status: 'busy',
           });
           const runDetail = activeRunIds.length
-            ? ` (active runtime operation observed)`
+            ? ` (active run: ${activeRunIds.join(', ')})`
             : '';
           const busyError = new Error(
-            `Resident runtime is already processing work; House did not dispatch turn ${turnId}. An owner recovery action is available.`
+            `Resident runtime is already processing work${runDetail}; House did not dispatch turn ${turnId}. An owner recovery action is available.`
           );
           busyError.houseRuntimeBusyRecovery = true;
           throw busyError;
@@ -456,11 +456,23 @@ export class LettaRuntime {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
           timeoutAbortPromise = abortSessionWithin(session, 5000);
-          void timeoutAbortPromise.then(aborted => {
+          void timeoutAbortPromise.then(async aborted => {
             if (!aborted) {
               console.warn(
                 `[House runtime] Timed-out turn ${turnId} did not receive backend cancellation confirmation`
               );
+              // The verified App Server command is the only cancellation
+              // acknowledgement House trusts. If it is unavailable or
+              // declines, still interrupt the local SDK operation so a
+              // timed-out send/stream cannot pin the resident queue forever.
+              // This is transport cleanup only; it does NOT change the
+              // durable turn to cancelled or imply that backend work stopped.
+              try {
+                await session?.abort?.();
+              } catch {
+                // The durable turn remains uncertain; shutdown/recovery guards
+                // must continue to treat it as unresolved.
+              }
             }
           });
         }, timeoutMs);
