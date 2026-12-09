@@ -1,11 +1,67 @@
 /**
  * Letta SDK stream normalization boundary.
  *
- * This module is the only House runtime adapter location that imports the
- * SDK's raw stream-text extractor. The returned shape is provider-neutral:
- * { kind: 'assistant' | 'reasoning', text } or null.
+ * Provider-specific event envelopes are reduced to safe adapter metadata and
+ * normalized content deltas here. Raw SDK event objects must not cross into
+ * House events, persistence, or public runtime contracts.
  */
 import { extractStreamTextDelta } from '@letta-ai/letta-agent-sdk';
+
+export function normalizeLettaStreamEvent(event) {
+  if (!event || typeof event !== 'object') {
+    return Object.freeze({
+      type: 'unknown',
+      subtype: 'unknown',
+      runIds: [],
+      messageId: null,
+      status: null,
+      textDelta: null,
+      sequenceKey: null,
+    });
+  }
+
+  const type = typeof event.type === 'string' ? event.type : 'unknown';
+  const raw = event.event && typeof event.event === 'object' ? event.event : null;
+  const subtype = type === 'stream_event'
+    ? (typeof raw?.message_type === 'string'
+      ? raw.message_type
+      : typeof raw?.type === 'string' ? raw.type : 'unknown')
+    : 'unknown';
+
+  const runIds = [];
+  if (typeof event.runId === 'string') runIds.push(event.runId);
+  if (typeof raw?.run_id === 'string' && !runIds.includes(raw.run_id)) {
+    runIds.push(raw.run_id);
+  }
+  for (const id of [
+    ...(type === 'loop_status' && Array.isArray(event.activeRunIds) ? event.activeRunIds : []),
+    ...(type === 'result' && Array.isArray(event.runIds) ? event.runIds : []),
+  ]) {
+    if (typeof id === 'string' && !runIds.includes(id)) runIds.push(id);
+  }
+
+  let textDelta = null;
+  let sequenceKey = null;
+  if (type === 'stream_event' && raw) {
+    const delta = extractLettaStreamTextDelta(raw);
+    if (delta) {
+      textDelta = delta;
+      const sequenceId = typeof raw.seq_id === 'number' ? raw.seq_id : null;
+      const runId = typeof raw.run_id === 'string' ? raw.run_id : null;
+      if (runId !== null && sequenceId !== null) sequenceKey = `${runId}:${sequenceId}`;
+    }
+  }
+
+  return Object.freeze({
+    type,
+    subtype,
+    runIds: Object.freeze(runIds),
+    messageId: typeof event.uuid === 'string' ? event.uuid : null,
+    status: typeof event.status === 'string' ? event.status : null,
+    textDelta,
+    sequenceKey,
+  });
+}
 
 export function extractLettaStreamTextDelta(rawEvent) {
   if (!rawEvent || typeof rawEvent !== 'object') return null;
