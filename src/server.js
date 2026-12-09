@@ -901,6 +901,17 @@ export class HouseServer {
         }
       }
 
+      // Shared conversation snapshot for every connected House client.
+      if (path.startsWith('conversations/') && path.endsWith('/state') && method === 'GET') {
+        const match = path.match(/^conversations\/([^/]+)\/state$/);
+        if (match) {
+          return { statusCode: 200, body: this.api.getConversationState(match[1], {
+            limit: parseInt(query.limit) || 100,
+            offset: parseInt(query.offset) || 0,
+          }) };
+        }
+      }
+
       // Conversation messages endpoints
       if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'POST') {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
