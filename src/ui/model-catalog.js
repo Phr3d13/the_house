@@ -37,6 +37,18 @@ export function mergeModelCatalogs(runtimeData = {}, ollamaData = {}) {
         thinking: model.thinking && typeof model.thinking === "object" && !Array.isArray(model.thinking)
           ? model.thinking
           : null,
+        thinkingControl: model.thinking_control && typeof model.thinking_control === "object" && !Array.isArray(model.thinking_control)
+          ? {
+            supported: model.thinking_control.supported === true,
+            values: Array.isArray(model.thinking_control.values)
+              ? model.thinking_control.values.filter(value => typeof value === "boolean")
+              : null,
+            configurable: typeof model.thinking_control.configurable === "boolean" ? model.thinking_control.configurable : null,
+            canDisable: typeof model.thinking_control.can_disable === "boolean" ? model.thinking_control.can_disable : null,
+            canEnable: typeof model.thinking_control.can_enable === "boolean" ? model.thinking_control.can_enable : null,
+            default: typeof model.thinking_control.default === "boolean" ? model.thinking_control.default : null,
+          }
+          : null,
         modelMetadata: {
           basename: typeof metadata.basename === "string" ? metadata.basename : null,
           finetune: typeof metadata.finetune === "string" ? metadata.finetune : null,
