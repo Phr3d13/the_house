@@ -107,7 +107,7 @@ test('Letta adapter reports content only when House supplies the lifecycle event
     turn_id: 'house-turn-owned',
     resident_id: 'house-resident-owned',
     input: { role: 'user', content: 'Hello' },
-    event_emitter: houseEmit,
+    event_reporter: houseEmit,
   });
 
   assert.equal(result.content, 'Hello from adapter');
