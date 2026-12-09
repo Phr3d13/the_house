@@ -250,3 +250,96 @@ test('native text runtime uses the real broker and releases transferred House ad
   await runtime.stop();
   scheduler.close();
 });
+
+
+test('native runtime offers and executes only its House-mediated datetime capability', async () => {
+  const calls = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'tool.call',
+        occurred_at: new Date().toISOString(),
+        data: { id: 'call-1', name: 'house_datetime', arguments: {} },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  const invoked = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-tool-1',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async (name, args) => {
+      invoked.push({ name, args });
+      return { success: true, data: '2026-12-09T17:00:00.000Z' };
+    },
+    execution_context: execution.context,
+  });
+  assert.deepEqual(calls[0].tools.map(tool => tool.function.name), ['house_datetime']);
+  assert.deepEqual(invoked, [{ name: 'house_datetime', args: {} }]);
+  assert.equal(result.content, 'The current date and time is 2026-12-09T17:00:00.000Z.');
+  assert.deepEqual(result.adapter_metadata.tool_calls, ['house_datetime']);
+  await runtime.stop();
+});
+
+test('native runtime fails closed for unavailable, unknown, multiple, or argument-bearing capability calls', async () => {
+  const makeToolBroker = calls => ({
+    async execute(request, options) {
+      options.onDispatch?.();
+      for (let index = 0; index < calls.length; index += 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: index + 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: { id: `call-${index}`, ...calls[index] },
+        });
+      }
+      return { status: 'completed' };
+    },
+  });
+  for (const calls of [
+    [{ name: 'house_datetime', arguments: {} }],
+    [{ name: 'house_unknown', arguments: {} }],
+    [{ name: 'house_datetime', arguments: { timezone: 'UTC' } }],
+    [
+      { name: 'house_datetime', arguments: {} },
+      { name: 'house_datetime', arguments: {} },
+    ],
+  ]) {
+    const runtime = new HouseTextResidentRuntime({
+      broker: makeToolBroker(calls),
+      model: 'fake/test',
+    });
+    await runtime.initialize();
+    await runtime.provisionResident({ id: 'resident-1' });
+    const execution = executionContext();
+    const executorCalls = [];
+    await assert.rejects(runtime.executeTurn({
+      turn_id: `turn-tool-${calls.length}-${calls[0].name}`,
+      resident_id: 'resident-1',
+      conversation_id: 'conversation-1',
+      house_context: houseContext('resident-1', 'conversation-1'),
+      input: { role: 'user', content: 'Try a capability.' },
+      available_capabilities: calls[0].name === 'house_datetime' && Object.keys(calls[0].arguments).length === 0
+        ? [] : ['house_datetime'],
+      capability_executor: async (...args) => { executorCalls.push(args); return { success: true, data: 'unexpected' }; },
+      execution_context: execution.context,
+    }), /not available|refused unsupported|at most one/);
+    assert.equal(executorCalls.length, 0);
+    await runtime.stop();
+  }
+});
