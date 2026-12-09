@@ -1703,7 +1703,7 @@ export class HouseAPI {
         ? buildHouseResidentContext({
             storage: this.storage,
             residentId,
-            conversationId,
+            conversationId: conversation_id,
             currentMessageId: userMessage.id,
           })
         : null;
