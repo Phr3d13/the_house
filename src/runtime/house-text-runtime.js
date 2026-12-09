@@ -225,7 +225,7 @@ export class HouseTextResidentRuntime {
         const toolText = capabilityResult?.success === true && typeof capabilityResult.data === 'string'
           ? `The current date and time is ${capabilityResult.data}.`
           : `I couldn't access the House date/time capability: ${capabilityResult?.error || 'execution was denied'}.`;
-        content = content ? `${content.trim()}\\n\\n${toolText}` : toolText;
+        content = content ? `${content.trim()}\n\n${toolText}` : toolText;
         if (typeof request.event_reporter === 'function') {
           await request.event_reporter('assistant.content.delta', { text: toolText });
         }
