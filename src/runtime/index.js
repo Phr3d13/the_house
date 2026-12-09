@@ -779,9 +779,14 @@ export class LettaRuntime {
         ? raw.activeRunIds.filter(id => typeof id === 'string')
         : [];
     const originalIds = recovery.activeRunIds || [];
-    if (!currentIds.length || !originalIds.length ||
-        currentIds.length !== originalIds.length ||
-        currentIds.some(id => !originalIds.includes(id))) {
+    // Prefer exact run correlation whenever Letta provides IDs. Some
+    // App Server status responses omit them; in that case the explicit owner
+    // action is still gated by a fresh positive processing check on this
+    // exact conversation, and abort_message remains conversation-scoped.
+    const runIdentityChanged = (currentIds.length > 0 || originalIds.length > 0) &&
+      (currentIds.length !== originalIds.length ||
+       currentIds.some(id => !originalIds.includes(id)));
+    if (runIdentityChanged) {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'The active runtime operation no longer matches the one originally observed; no cancellation was attempted' };
     }
