@@ -2204,7 +2204,8 @@ export class HouseAPI {
     }
 
     // Check if runtime is already attached to this resident
-    if (resident.runtime_info && resident.runtime_info.agentId) {
+    const adapterId = server.runtime.adapterId || 'letta';
+    if (getRuntimeAssociation(resident.runtime_info, adapterId)) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Runtime is already attached to this resident',
@@ -2218,8 +2219,14 @@ export class HouseAPI {
     // Update resident with runtime info
     this.storage.updateResident(resident_id, {
       runtime_info: {
-        agentId: result.agentId,
-        sessionId: result.sessionId,
+        ...setRuntimeAssociation(resident.runtime_info, adapterId, {
+          runtime_id: result.runtimeId || server.runtime.runtimeId,
+          data: {
+            agent_id: result.agentId,
+            conversation_id: result.conversationId || null,
+            session_id: result.sessionId || null,
+          },
+        }),
         attachedAt: new Date().toISOString(),
       },
     });
