@@ -77,6 +77,12 @@ test('House goals, tasks, projects and activity persist with resident ownership'
 });
 
 
+function parseSDKToolResult(result) {
+  assert.ok(result && Array.isArray(result.content), 'SDK tools must return AgentToolResult.content');
+  const text = result.content.filter(part => part.type === 'text').map(part => part.text || '').join('\n');
+  return JSON.parse(text);
+}
+
 test('resident capability executions are recorded in House activity history', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-tools-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
@@ -92,16 +98,16 @@ test('resident capability executions are recorded in House activity history', as
   const createGoal = tools.find(tool => tool.name === 'house_create_goal');
   const createTask = tools.find(tool => tool.name === 'house_create_task');
   const createCheckpoint = tools.find(tool => tool.name === 'house_create_checkpoint');
-  const output = JSON.parse(await dateTool.execute('call-1', {}, undefined, undefined, {
+  const output = parseSDKToolResult(await dateTool.execute('call-1', {}, undefined, undefined, {
     agentId: 'runtime-agent', conversationId: 'runtime-conversation',
   }));
   assert.equal(output.success, true);
-  const goal = JSON.parse(await createGoal.execute('call-2', { title: 'Resident-authored goal' }));
+  const goal = parseSDKToolResult(await createGoal.execute('call-2', { title: 'Resident-authored goal' }));
   assert.equal(goal.success, true);
-  const task = JSON.parse(await createTask.execute('call-3', { title: 'Resident-authored task', goal_id: goal.data.id }));
+  const task = parseSDKToolResult(await createTask.execute('call-3', { title: 'Resident-authored task', goal_id: goal.data.id }));
   assert.equal(task.success, true);
   assert.equal(task.data.resident_id, 'resident-tool');
-  const checkpoint = JSON.parse(await createCheckpoint.execute('call-4', {
+  const checkpoint = parseSDKToolResult(await createCheckpoint.execute('call-4', {
     intent: 'Continue research', task_id: task.data.id, completed_steps: ['Created task'],
     next_action: 'Find the first source',
   }));
@@ -125,11 +131,11 @@ test('agency-cycle tools enforce one safe planning mutation and cannot close wor
   const tools = executor.getSDKTools('resident-cycle', { maxMutations: 1, agencyCycle: true });
   const createTask = tools.find(tool => tool.name === 'house_create_task');
   const updateTask = tools.find(tool => tool.name === 'house_update_task');
-  const first = JSON.parse(await createTask.execute('one', { title: 'One bounded action' }));
+  const first = parseSDKToolResult(await createTask.execute('one', { title: 'One bounded action' }));
   assert.equal(first.success, true);
-  const second = JSON.parse(await createTask.execute('two', { title: 'Second action' }));
+  const second = parseSDKToolResult(await createTask.execute('two', { title: 'Second action' }));
   assert.equal(second.success, false);
-  const closeAttempt = JSON.parse(await updateTask.execute('three', {
+  const closeAttempt = parseSDKToolResult(await updateTask.execute('three', {
     task_id: first.data.id, status: 'completed',
   }));
   assert.equal(closeAttempt.success, false);
@@ -144,7 +150,7 @@ test('agency-cycle tools enforce one safe planning mutation and cannot close wor
     agencyCycle: true,
   });
   const updateCheckpoint = checkpointTools.find(tool => tool.name === 'house_update_checkpoint');
-  const closeCheckpoint = JSON.parse(await updateCheckpoint.execute('four', {
+  const closeCheckpoint = parseSDKToolResult(await updateCheckpoint.execute('four', {
     checkpoint_id: checkpoint.id,
     status: 'completed',
   }));
