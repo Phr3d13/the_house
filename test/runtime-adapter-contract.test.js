@@ -27,7 +27,7 @@ test('House runtime adapter contract validates required methods and initialized 
   adapter.initialize();
   assert.equal(assertRuntimeAdapter(adapter, { initialized: true }), adapter);
   assert.deepEqual(REQUIRED_RUNTIME_ADAPTER_METHODS, [
-    'initialize', 'createResident', 'resumeResident', 'generateResponse', 'deleteResident', 'stop',
+    'initialize', 'deleteResident', 'stop',
   ]);
 });
 
@@ -40,4 +40,37 @@ test('House runtime adapter contract rejects missing methods and unsupported ver
     () => assertRuntimeAdapter({ contractVersion: 99 }),
     /contractVersion must be 1/,
   );
+});
+
+
+test('House runtime contract accepts adapter-neutral lifecycle and turn methods without legacy entry points', () => {
+  const adapter = {
+    contractVersion: RUNTIME_ADAPTER_CONTRACT_VERSION,
+    isInitialized: true,
+    runtimeId: 'native-runtime',
+    initialize() {},
+    provisionResident() {},
+    restoreResident() {},
+    executeTurn() {},
+    deleteResident() {},
+    stop() {},
+  };
+  assert.equal(assertRuntimeAdapter(adapter, { initialized: true }), adapter);
+  assert.equal(Object.hasOwn(adapter, 'createResident'), false);
+  assert.equal(Object.hasOwn(adapter, 'resumeResident'), false);
+  assert.equal(Object.hasOwn(adapter, 'generateResponse'), false);
+});
+
+test('House runtime contract requires either neutral or legacy lifecycle and turn methods', () => {
+  const adapter = {
+    contractVersion: RUNTIME_ADAPTER_CONTRACT_VERSION,
+    initialize() {},
+    deleteResident() {},
+    stop() {},
+  };
+  assert.throws(() => assertRuntimeAdapter(adapter), /provisionResident.*createResident/);
+  adapter.createResident = () => {};
+  assert.throws(() => assertRuntimeAdapter(adapter), /restoreResident.*resumeResident/);
+  adapter.resumeResident = () => {};
+  assert.throws(() => assertRuntimeAdapter(adapter), /executeTurn.*generateResponse/);
 });
