@@ -221,7 +221,7 @@ test('scheduled resident tool calls honor live House capability revocation', asy
 test('recurring schedules follow five-field UTC cron timing instead of firing every check', () => {
   const registry = new ScheduleRegistry();
   const schedule = {
-    id: 'schedule-cron-test',
+    id: 'schedule-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     residentId: 'resident-a',
     name: 'weekday morning',
     triggerType: 'recurring',
@@ -246,7 +246,7 @@ test('recurring schedules follow five-field UTC cron timing instead of firing ev
 
 test('recurring schedule validation rejects malformed cron expressions', () => {
   const base = {
-    id: 'schedule-invalid-cron',
+    id: 'schedule-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     residentId: 'resident-a',
     name: 'invalid cron',
     triggerType: 'recurring',
@@ -261,7 +261,7 @@ test('recurring schedule validation rejects malformed cron expressions', () => {
 test('cron day-of-month and day-of-week restrictions use standard OR matching', () => {
   const registry = new ScheduleRegistry();
   const schedule = {
-    id: 'schedule-cron-calendar',
+    id: 'schedule-cccccccc-cccc-4ccc-8ccc-cccccccccccc',
     residentId: 'resident-a',
     name: 'first or monday',
     triggerType: 'recurring',
