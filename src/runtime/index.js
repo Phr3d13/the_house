@@ -270,6 +270,22 @@ export class LettaRuntime {
       model: resident.state?.configuration?.model || this.model
     });
 
+    // The Agent SDK's createAgent() options do not expose Letta's
+    // model_settings/context_window_limit fields. Apply those supported
+    // agent-level settings immediately after creation, before House opens
+    // or resumes the resident's default conversation.
+    const residentConfiguration = resident.state?.configuration || {};
+    const initialAgentConfiguration = {};
+    if (residentConfiguration.model_settings !== undefined) {
+      initialAgentConfiguration.modelSettings = residentConfiguration.model_settings;
+    }
+    if (residentConfiguration.context_window_limit !== undefined) {
+      initialAgentConfiguration.contextWindowLimit = residentConfiguration.context_window_limit;
+    }
+    if (Object.keys(initialAgentConfiguration).length > 0) {
+      await this.client.agents.update(agentId, initialAgentConfiguration);
+    }
+
     // Get the default conversation ID for this agent
     const conversations = await this.client.conversations.list({ agentId });
     const defaultConversationId = conversations[0]?.id;
