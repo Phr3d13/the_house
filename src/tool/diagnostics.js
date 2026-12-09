@@ -30,7 +30,8 @@ async function fixedCommand(command, args) {
 
 function localOllamaBase(value) {
   let url;
-  try { url = new URL(value || 'http://127.0.0.1:11434'); }
+  const candidate = value || 'http://127.0.0.1:11434';
+  try { url = new URL(candidate.includes('://') ? candidate : `http://${candidate}`); }
   catch { return null; }
   if (!['http:', 'https:'].includes(url.protocol) ||
       !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||

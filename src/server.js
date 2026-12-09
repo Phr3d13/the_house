@@ -829,9 +829,11 @@ export class HouseServer {
         return { statusCode: 200, body: { success: true, data: this.toolApprovalManager.listPending(), timestamp: new Date().toISOString() } };
       }
       {
-        const approvalMatch = path.match(/^tool-approvals\\/([^/]+)\\/decision$/);
-        if (approvalMatch && method === 'POST') {
-          const result = this.toolApprovalManager.decide(approvalMatch[1], body || {}, principal);
+        const prefix = 'tool-approvals/';
+        const suffix = '/decision';
+        if (path.startsWith(prefix) && path.endsWith(suffix) && method === 'POST') {
+          const approvalId = path.slice(prefix.length, -suffix.length);
+          const result = this.toolApprovalManager.decide(approvalId, body || {}, principal);
           return { statusCode: result.success ? 200 : 409, body: { ...result, timestamp: new Date().toISOString() } };
         }
       }
