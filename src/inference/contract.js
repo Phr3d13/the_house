@@ -1,0 +1,107 @@
+/** House-owned provider-neutral contract for one bounded inference invocation. */
+export const INFERENCE_ADAPTER_CONTRACT_VERSION = 1;
+export const INFERENCE_EVENT_SCHEMA_VERSION = 1;
+const ROLES = new Set(['system', 'user', 'assistant', 'tool']);
+const TYPES = new Set(['content.delta', 'usage', 'completed', 'failed', 'cancelled']);
+
+function required(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Inference ${label} must be a non-empty string`);
+  return value;
+}
+
+export function normalizeInferenceRequest(request) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new TypeError('Inference request must be an object');
+  const requestId = required(request.request_id, 'request_id');
+  const turnId = required(request.turn_id, 'turn_id');
+  const residentId = required(request.resident_id, 'resident_id');
+  if (!request.model || typeof request.model !== 'object') throw new TypeError('Inference model selection is required');
+  const providerId = required(request.model.provider_id, 'model provider_id');
+  const modelId = required(request.model.model_id, 'model model_id');
+  if (!Array.isArray(request.messages) || !request.messages.length) throw new TypeError('Inference messages must be a non-empty array');
+  const messages = request.messages.map((message, i) => {
+    if (!message || typeof message !== 'object' || !ROLES.has(message.role)) throw new TypeError(`Inference message ${i} has an unsupported role`);
+    if (typeof message.content !== 'string') throw new TypeError(`Inference message ${i} content must be a string`);
+    return Object.freeze({ role: message.role, content: message.content });
+  });
+  const deadline = request.deadline_at ?? null;
+  if (deadline !== null && (typeof deadline !== 'string' || !Number.isFinite(Date.parse(deadline)))) throw new TypeError('Inference deadline_at must be a valid ISO-8601 timestamp');
+  const signal = request.signal ?? null;
+  if (signal && (typeof signal.addEventListener !== 'function' || typeof signal.aborted !== 'boolean')) throw new TypeError('Inference signal must be an AbortSignal');
+  const input = request.options ?? {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Inference options must be an object');
+  const options = {};
+  for (const [key, min, max] of [['temperature', 0, 2], ['top_p', 0, 1]]) {
+    if (input[key] !== undefined) {
+      if (typeof input[key] !== 'number' || !Number.isFinite(input[key]) || input[key] < min || input[key] > max) throw new TypeError(`Inference ${key} is out of range`);
+      options[key] = input[key];
+    }
+  }
+  if (input.max_output_tokens !== undefined) {
+    if (!Number.isSafeInteger(input.max_output_tokens) || input.max_output_tokens < 1) throw new TypeError('Inference max_output_tokens must be a positive safe integer');
+    options.max_output_tokens = input.max_output_tokens;
+  }
+  if (input.stop !== undefined) {
+    if (!Array.isArray(input.stop) || input.stop.some(item => typeof item !== 'string')) throw new TypeError('Inference stop must be an array of strings');
+    options.stop = Object.freeze([...input.stop]);
+  }
+  return Object.freeze({
+    contract_version: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    request_id: requestId, turn_id: turnId, resident_id: residentId,
+    model: Object.freeze({ provider_id: providerId, model_id: modelId }),
+    messages: Object.freeze(messages), options: Object.freeze(options),
+    deadline_at: deadline, signal,
+  });
+}
+
+export function normalizeInferenceEvent(event, { requestId, expectedSequence } = {}) {
+  if (!event || typeof event !== 'object' || Array.isArray(event)) throw new TypeError('Inference event must be an object');
+  if (event.schema_version !== INFERENCE_EVENT_SCHEMA_VERSION) throw new TypeError(`Inference event schema_version must be ${INFERENCE_EVENT_SCHEMA_VERSION}`);
+  const id = required(event.request_id, 'event request_id');
+  if (requestId && id !== requestId) throw new TypeError('Inference event request_id does not match its request');
+  if (!Number.isSafeInteger(event.sequence) || event.sequence < 1) throw new TypeError('Inference event sequence must be a positive safe integer');
+  if (expectedSequence !== undefined && event.sequence !== expectedSequence) throw new TypeError(`Inference event sequence must be ${expectedSequence}`);
+  if (!TYPES.has(event.type)) throw new TypeError(`Unsupported inference event type: ${event.type}`);
+  if (typeof event.occurred_at !== 'string' || !Number.isFinite(Date.parse(event.occurred_at))) throw new TypeError('Inference event occurred_at must be a valid timestamp');
+  const data = event.data ?? {};
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TypeError('Inference event data must be an object');
+  let normalized;
+  switch (event.type) {
+    case 'content.delta':
+      if (typeof data.text !== 'string' || !data.text.length) throw new TypeError('Inference content.delta requires non-empty text');
+      normalized = { text: data.text }; break;
+    case 'usage':
+      normalized = {};
+      for (const key of ['input_tokens', 'output_tokens', 'total_tokens']) {
+        if (data[key] !== undefined) {
+          if (!Number.isSafeInteger(data[key]) || data[key] < 0) throw new TypeError(`Inference usage ${key} must be a non-negative safe integer`);
+          normalized[key] = data[key];
+        }
+      }
+      if (!Object.keys(normalized).length) throw new TypeError('Inference usage event requires at least one token count');
+      break;
+    case 'completed':
+      normalized = { finish_reason: typeof data.finish_reason === 'string' ? data.finish_reason : 'stop' };
+      if (data.usage && typeof data.usage === 'object' && !Array.isArray(data.usage)) normalized.usage = Object.freeze({ ...data.usage });
+      break;
+    case 'failed':
+      normalized = { code: required(data.code, 'failure code'), message: required(data.message, 'failure message'), retryable: data.retryable === true }; break;
+    case 'cancelled':
+      normalized = { confirmed: data.confirmed === true, reason: typeof data.reason === 'string' ? data.reason : null }; break;
+  }
+  return Object.freeze({ schema_version: INFERENCE_EVENT_SCHEMA_VERSION, request_id: id, sequence: event.sequence, type: event.type, occurred_at: new Date(event.occurred_at).toISOString(), data: Object.freeze(normalized) });
+}
+
+export function assertInferenceAdapter(adapter) {
+  if (!adapter || typeof adapter !== 'object') throw new TypeError('Inference adapter must be an object');
+  if (adapter.contractVersion !== INFERENCE_ADAPTER_CONTRACT_VERSION) throw new TypeError(`Inference adapter contractVersion must be ${INFERENCE_ADAPTER_CONTRACT_VERSION}`);
+  if (typeof adapter.startInference !== 'function') throw new TypeError('Inference adapter must implement startInference()');
+  return adapter;
+}
+
+export function assertInferenceExecutionHandle(handle) {
+  if (!handle || typeof handle !== 'object') throw new TypeError('Inference execution handle must be an object');
+  if (!handle.events || typeof handle.events[Symbol.asyncIterator] !== 'function') throw new TypeError('Inference execution handle events must be an AsyncIterable');
+  if (typeof handle.cancel !== 'function') throw new TypeError('Inference execution handle must implement cancel()');
+  if (typeof handle.close !== 'function') throw new TypeError('Inference execution handle must implement close()');
+  return handle;
+}
