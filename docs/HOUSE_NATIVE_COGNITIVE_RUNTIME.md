@@ -97,7 +97,7 @@ Letta remains an optional runtime adapter during migration. It is not a required
 
 ## Stable House contracts
 
-The existing src/runtime/contract.js now accepts adapter-neutral lifecycle methods (provisionResident, restoreResident) and an adapter-neutral executeTurn(request) method. Legacy createResident, resumeResident, and generateResponse remain supported as compatibility fallbacks. House Core prefers the neutral turn method and persists only normalized content plus opaque adapter metadata; provider-specific identifiers are no longer top-level canonical runtime metadata. Streaming events and House-owned orchestration remain future work.
+The existing src/runtime/contract.js now accepts adapter-neutral lifecycle methods (provisionResident, restoreResident) and an adapter-neutral executeTurn(request) method. Legacy createResident, resumeResident, and generateResponse remain supported as compatibility fallbacks. House Core prefers the neutral turn method and persists only normalized content plus opaque adapter metadata; provider-specific identifiers are no longer top-level canonical runtime metadata. The first normalized event envelope is now defined in `src/runtime/events.js`. The Letta adapter emits House turn-started, assistant-content-delta, and terminal turn events through an optional `event_sink` on `executeTurn(request)`. Raw provider events and private reasoning/tool payloads are not forwarded. The House API does not yet expose a client-facing event stream; that transport and server-owned fan-out are the next integration step.
 
 ### Resident runtime contract (direction)
 
@@ -168,7 +168,7 @@ The broker, not an individual provider adapter, owns scheduling and policy. An a
 
 ### Phase 1 — Strengthen the House runtime boundary
 
-- Refine the adapter contract around House turn requests and normalized events. (In progress: neutral lifecycle and executeTurn entry points now coexist with legacy fallbacks.)
+- Refine the adapter contract around House turn requests and normalized events. (In progress: neutral lifecycle and executeTurn entry points coexist with legacy fallbacks; a versioned event envelope and Letta content-delta bridge are implemented.)
 - Move turn lifecycle semantics, event sequencing, and timeout/retry policy into House-owned orchestration.
 - Keep the Letta adapter translating its protocol into the House contract.
 - Keep canonical persistence and capability authorization in House.
