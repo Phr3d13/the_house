@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('restart-integration.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Restart Integration Test
