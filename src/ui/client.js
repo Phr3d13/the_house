@@ -52,6 +52,7 @@ let isSending = false;
 let conversationSyncInFlight = false;
 let activeTurnId = null;
 let isCancellingTurn = false;
+let runtimeRecoveryStatus = 'none';
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
@@ -258,6 +259,7 @@ async function selectResident(residentId) {
     activeConversationId = null;
     activeTurnId = null;
     isCancellingTurn = false;
+    runtimeRecoveryStatus = 'none';
     updateTurnControls();
     conversations = [];
     isLoadingResident = true;
@@ -349,6 +351,7 @@ async function syncConversationState() {
     const revision = residentSelectionRevision;
     conversationSyncInFlight = true;
     try {
+        await syncRuntimeRecovery(residentId);
         const conversationsResponse = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
         if (!conversationsResponse.ok) throw new Error(`Conversation discovery failed: ${conversationsResponse.status}`);
         const conversationsResult = await conversationsResponse.json();
@@ -412,9 +415,34 @@ function renderMessage(message) {
 
 function updateTurnControls() {
     if (stopBtn) {
-        stopBtn.hidden = !activeTurnId;
-        stopBtn.disabled = isCancellingTurn || !activeTurnId;
-        stopBtn.textContent = isCancellingTurn ? "Stopping…" : "Stop";
+        const recovering = !activeTurnId && runtimeRecoveryStatus === 'busy';
+        stopBtn.hidden = !activeTurnId && !recovering;
+        stopBtn.disabled = isCancellingTurn || (!activeTurnId && !recovering);
+        stopBtn.textContent = isCancellingTurn
+            ? (recovering ? "Recovering…" : "Stopping…")
+            : (recovering ? "Recover stuck run" : "Stop");
+        stopBtn.title = recovering
+            ? "Explicitly cancel the pre-existing runtime operation blocking this resident."
+            : "Stop the active House conversation turn.";
+    }
+}
+
+async function syncRuntimeRecovery(residentId = selectedResidentId) {
+    if (!residentId) return;
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery`,
+            { cache: "no-store" }
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) return;
+        if (residentId !== selectedResidentId) return;
+        runtimeRecoveryStatus = result.data?.available
+            ? (result.data.status || 'unknown')
+            : 'none';
+        updateTurnControls();
+    } catch (error) {
+        console.warn("Runtime recovery status unavailable:", error.message);
     }
 }
 
@@ -550,7 +578,36 @@ async function sendMessage() {
 }
 
 async function cancelActiveTurn() {
-    if (!activeConversationId || !activeTurnId || isCancellingTurn) return;
+    if (isCancellingTurn) return;
+    const recovering = !activeTurnId && runtimeRecoveryStatus === 'busy';
+    if (recovering) {
+        const residentId = selectedResidentId;
+        if (!residentId) return;
+        isCancellingTurn = true;
+        updateTurnControls();
+        try {
+            const response = await apiFetch(
+                `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery/cancel`,
+                { method: "POST" }
+            );
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || `Recovery was not confirmed: ${response.status}`);
+            runtimeRecoveryStatus = 'none';
+            showSystemMessage(result.data?.recovered
+                ? "The runtime operation had already finished. You can try messaging the resident again."
+                : "The stuck runtime operation was cancelled and the runtime is idle. You can try messaging the resident again.");
+            await syncConversationState();
+        } catch (error) {
+            console.error("Could not recover resident runtime:", error);
+            showSystemMessage(`Could not recover the resident runtime: ${error.message}`);
+            await syncRuntimeRecovery(residentId);
+        } finally {
+            isCancellingTurn = false;
+            updateTurnControls();
+        }
+        return;
+    }
+    if (!activeConversationId || !activeTurnId) return;
     const conversationId = activeConversationId;
     const turnId = activeTurnId;
     isCancellingTurn = true;
