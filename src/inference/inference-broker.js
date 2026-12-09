@@ -194,8 +194,12 @@ export class HouseInferenceBroker {
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
       externalSignal?.removeEventListener('abort', abortFromExternal);
-      if (iterator && !terminal && typeof iterator.return === 'function') {
-        try { void Promise.resolve(iterator.return()).catch(() => {}); } catch { /* preserve the primary outcome */ }
+      if (iterator && typeof iterator.return === 'function') {
+        // A terminal event is yielded before an async generator has necessarily
+        // completed its own finally/cleanup path. Await iterator closure before
+        // releasing the inference permit so the next request cannot overlap
+        // backend stream teardown.
+        try { await iterator.return(); } catch { /* preserve the primary outcome */ }
       }
       if (handle) {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
