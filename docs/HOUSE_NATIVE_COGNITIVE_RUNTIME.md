@@ -272,3 +272,10 @@ This direction supersedes earlier planning documents that describe Letta as the 
 `src/events/house-event-bus.js` provides a server-owned in-process event bus. House Server owns the bus and injects it into HouseAPI; the conversation pipeline supplies its publish function as the adapter's optional `event_sink`. The bus accepts only normalized House runtime event envelopes, fans them out to current subscribers, and isolates subscriber failures so an observer cannot fail a resident turn.
 
 This is deliberately not yet a client transport or durable event log. Server-sent events/WebSocket delivery, authorization-scoped subscriptions, replay/resume, backpressure, and cross-process delivery remain separate work. Runtime events are transient progress signals; canonical messages and turn status remain in House storage.
+
+
+### Initial client event transport
+
+The owner-authenticated `GET /api/v1/events` endpoint now exposes normalized runtime events as Server-Sent Events. It uses the House event bus, sends event IDs and event types, and emits periodic keep-alive comments. Each connection has a bounded queue; if a client cannot keep up, House closes that stream rather than blocking resident execution or silently dropping an unbounded backlog. Clients must reconnect and refresh canonical conversation state after disconnect. Streams are closed during orderly server shutdown.
+
+This first transport is owner-only because the current public HTTP principal model is owner-only. It does not yet provide per-resident authorization, durable event replay, `Last-Event-ID` recovery, or browser-client integration. Do not treat connection or event delivery as durable message delivery/read receipts.
