@@ -81,3 +81,40 @@ test('does not treat null, zero, or invalid running context values as allocation
     assert.equal(result.models[0].allocated_context_length, null);
   }
 });
+
+
+test('reports a running-model inventory error without discarding installed models', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'offline:model' }] });
+    if (url.endsWith('/api/ps')) return response({}, false, 503);
+    return response({ capabilities: ['completion'], model_info: {} });
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+  assert.equal(result.models.length, 1);
+  assert.equal(result.models[0].loaded, false);
+  assert.match(result.running_models_error, /HTTP 503/);
+});
+
+test('rejects malformed installed-model inventory instead of reporting an empty library', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: 'not-an-array' });
+    if (url.endsWith('/api/ps')) return response({ models: [] });
+    throw new Error('Unexpected metadata request');
+  };
+  await assert.rejects(
+    new OllamaModelDiscovery({ fetchImpl }).discover(),
+    /invalid models list/,
+  );
+});
+
+test('reports malformed running-model inventory while preserving installed models', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'present:model' }] });
+    if (url.endsWith('/api/ps')) return response({ models: null });
+    return response({ capabilities: ['completion'], model_info: {} });
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+  assert.equal(result.models.length, 1);
+  assert.equal(result.models[0].loaded, false);
+  assert.match(result.running_models_error, /invalid models list/);
+});
