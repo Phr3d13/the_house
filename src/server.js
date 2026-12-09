@@ -17,6 +17,7 @@ import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
+import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
@@ -81,6 +82,12 @@ export class HouseServer {
     this.actionScheduler = new ActionScheduler({
       toolExecutor: this.toolExecutor,
       scheduleRegistry: this.scheduleRegistry,
+    });
+    // Autonomy is a separate House-owned wake loop. All residents remain
+    // opted out until the owner explicitly enables it per resident.
+    this.autonomyScheduler = new AutonomyScheduler({
+      storage: this.storage,
+      api: this.api,
     });
     
   }
@@ -426,6 +433,10 @@ export class HouseServer {
       this.server.on('listening', resolve);
     });
 
+    // Start only after storage/runtime initialization and the HTTP listener.
+    // The scheduler is inert unless a resident has owner-enabled autonomy.
+    this.autonomyScheduler.start();
+
     // Keep signal handling scoped to this server instance. Never call
     // process.exit() from a reusable server: tests, embedded hosts, and other
     // House instances must retain control of the process lifecycle.
@@ -529,9 +540,13 @@ export class HouseServer {
 
     // Stop future scheduled triggers and drain already accepted scheduler
     // work before allowing runtime or storage resources to close.
-    const schedulerStopped = this.actionScheduler
+    const autonomySchedulerStopped = this.autonomyScheduler
+      ? await attempt('Autonomy scheduler shutdown', () => this.autonomyScheduler.stop())
+      : true;
+    const actionSchedulerStopped = this.actionScheduler
       ? await attempt('Action scheduler shutdown', () => this.actionScheduler.stop())
       : true;
+    const schedulerStopped = autonomySchedulerStopped && actionSchedulerStopped;
     while (this.activeRequests > 0) {
       console.log(`[House server] Waiting for ${this.activeRequests} active request(s) to finish...`);
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -773,6 +788,15 @@ export class HouseServer {
           const [, residentId, memoryId] = match;
           if (method === 'GET') return { statusCode: 200, body: this.api.getMemory(memoryId, residentId) };
           if (method === 'DELETE') return { statusCode: 200, body: this.api.deleteMemory(memoryId, residentId) };
+        }
+      }
+
+      // Owner-controlled per-resident autonomy settings. Autonomy defaults OFF.
+      {
+        const match = path.match(/^residents\/([^/]+)\/autonomy$/);
+        if (match) {
+          if (method === 'GET') return { statusCode: 200, body: this.api.getResidentAutonomy(match[1]) };
+          if (method === 'PATCH') return { statusCode: 200, body: this.api.updateResidentAutonomy(match[1], body || {}) };
         }
       }
 
