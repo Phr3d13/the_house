@@ -476,7 +476,7 @@ test('resident can submit a durable tool proposal but approval does not make it 
   const propose = executor.getSDKTools('resident-alpha')
     .find(tool => tool.name === 'house_propose_tool');
 
-  const result = JSON.parse(await propose.execute('proposal-call', {
+  const result = parseSDKToolResult(await propose.execute('proposal-call', {
     name: 'workspace_search',
     description: 'Search an explicitly approved House workspace.',
     rationale: 'I need a bounded way to find project documents.',
