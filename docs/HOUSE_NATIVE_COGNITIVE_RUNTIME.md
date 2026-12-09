@@ -101,13 +101,17 @@ Letta remains an optional runtime adapter during migration. It is not a required
 turns and acquires the single HouseServer-owned global inference permit.
 Runtime provisioning/restoration occurs before admission so the inference
 permit is not held while preparing a resident session. Once admitted, House
-passes an execution context containing an abort signal, the admission
-confirmation, a pre-dispatch cancellation callback, and
-`markDispatched()`.
+passes a frozen execution context backed by `HouseTurnExecutionLease`
+(`src/turn/execution-lease.js`). The lease records the explicit lifecycle
+`queued -> admitted -> dispatched -> settled`, exposes an abort signal,
+`markDispatched()`, `cancelBeforeDispatch()`, and a read-only snapshot. The
+adapter receives the context, not ownership of the lease.
 
 Adapters must not create a second queue or acquire a second inference permit
 when this context is supplied. They perform provider-specific preflight, then
-call `markDispatched()` immediately before sending provider work. Before that
+call `markDispatched()` exactly once immediately before sending provider work.
+The lease rejects duplicate dispatch and refuses pre-dispatch cancellation
+once dispatch has occurred. Before that
 boundary House can safely cancel the request by aborting the execution signal;
 after it, cancellation must use the adapter's backend-confirmed cancellation
 path. The Letta adapter retains its legacy queue only for direct callers that
