@@ -192,6 +192,49 @@ test('server retains runtime and storage when an autonomy cycle cannot be cancel
   await assert.rejects(server.start(), /shutdown is incomplete/i);
 });
 
+test('server retains the listener drain promise when accepted requests need a shutdown retry', async () => {
+  let closeCallback;
+  let runtimeStopCalls = 0;
+  let storageCloseCalls = 0;
+  const server = new HouseServer({ dataDir: '/tmp/house-listener-drain-retry-test', shutdownDrainTimeoutMs: 25 });
+  const listener = {
+    listening: true,
+    close(callback) {
+      this.listening = false;
+      closeCallback = callback;
+    },
+    closeIdleConnections() {},
+  };
+  server.server = listener;
+  server.isRunning = true;
+  server.isInitialized = true;
+  server.activeRequests = 1;
+  server.storage = {
+    db: {},
+    async close() { storageCloseCalls += 1; this.db = null; },
+    markAllShutdownReady() { return { marked: 0 }; },
+    recordShutdownStep() {},
+    setServerInstance() {},
+  };
+  server.runtime = { async stop() { runtimeStopCalls += 1; } };
+  server.api.runtime = server.runtime;
+
+  await assert.rejects(server.stop(), /accepted requests did not drain/i);
+  assert.equal(server.server, listener);
+  assert.ok(server.listenerClosePromise, 'retain the pending listener close operation for retry');
+  assert.equal(runtimeStopCalls, 0);
+  assert.equal(storageCloseCalls, 0);
+
+  server.activeRequests = 0;
+  closeCallback();
+  await server.stop();
+
+  assert.equal(runtimeStopCalls, 1);
+  assert.equal(storageCloseCalls, 1);
+  assert.equal(server.server, null);
+  assert.equal(server.listenerClosePromise, null);
+});
+
 test('server does not abort provider conversations for House turns cancelled before dispatch', async () => {
   let runtimeCancellationCalls = 0;
   let runtimeStopCalls = 0;
