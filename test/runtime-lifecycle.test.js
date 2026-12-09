@@ -261,3 +261,33 @@ test('Letta adapter accepts the House scheduler only before initialization', asy
   runtime.isInitialized = true;
   assert.throws(() => runtime.setInferenceScheduler(new InferenceScheduler()), /after runtime initialization/);
 });
+
+
+test('Letta executeTurn forwards House admission context without acquiring a second permit', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const runtime = new LettaRuntime({ inferenceScheduler: scheduler });
+  runtime.isInitialized = true;
+  const executionContext = {
+    signal: new AbortController().signal,
+    inferenceAdmitted: true,
+    markDispatched() {},
+  };
+  let receivedOptions;
+  runtime.generateResponse = async (_residentId, _content, _role, options) => {
+    receivedOptions = options;
+    return { content: 'Adapter response' };
+  };
+
+  const result = await runtime.executeTurn({
+    turn_id: 'house-turn-id',
+    resident_id: 'house-resident-id',
+    input: { role: 'user', content: 'Hello' },
+    execution_context: executionContext,
+  });
+
+  assert.equal(result.content, 'Adapter response');
+  assert.equal(receivedOptions.houseAdmission, true);
+  assert.equal(receivedOptions.executionContext, executionContext);
+  assert.equal(scheduler.getStats().active, 0, 'the adapter must not acquire a second inference permit');
+  scheduler.close();
+});
