@@ -113,7 +113,15 @@ test('autonomy scheduler records failures and does not retry before the next int
   const api = {
     async runAgencyCycle() {
       calls += 1;
-      return { success: false, error: 'runtime unavailable' };
+      // addConversationMessage returns success:true for a durably recorded
+      // turn even when the runtime turn itself failed.
+      return {
+        success: true,
+        data: {
+          status: 'failed',
+          error: 'Runtime turn exceeded its 60000ms timeout',
+        },
+      };
     },
   };
   const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
@@ -126,6 +134,34 @@ test('autonomy scheduler records failures and does not retry before the next int
   assert.equal(settings.last_status, 'failed');
   assert.equal(settings.last_error, 'runtime unavailable');
   assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:15:00.000Z'));
+});
+
+test('autonomy scheduler preserves nested conversation-turn errors', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-turn-failed', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      return {
+        success: true,
+        data: { status: 'failed', error: 'Runtime completed without producing assistant text' },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(settings.last_status, 'failed');
+  assert.equal(settings.last_error, 'Runtime completed without producing assistant text');
 });
 
 test('autonomy scheduler serializes ticks and drains an accepted cycle on stop', async () => {
