@@ -8,7 +8,7 @@ It is not continuous inference, background execution of arbitrary work, or unres
 
 - Autonomy is **OFF for every resident by default**.
 - The default interval is six hours. The owner may choose 60–1440 minutes.
-- Each opportunity has a 60-second default timeout; the owner may choose 1–120 seconds.
+- Each opportunity has a 60-second default timeout; the owner may choose 1–600 seconds (up to ten minutes).
 - Each cycle gets at most one mutating House-tool attempt. A failed mutation attempt consumes the budget.
 - The resident may choose to do nothing.
 - Cycles use the canonical House conversation pipeline and the existing inference admission scheduler.
