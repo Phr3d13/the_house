@@ -8,6 +8,7 @@
 
 import { exec } from 'child_process';
 import fs from 'fs/promises';
+import path from 'path';
 import { promisify } from 'util';
 import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup, getHouseIdentity, getHouseRuntimeId, getProcessStartTime } from '../../src/runtime/processManager.js';
 
@@ -108,8 +109,14 @@ export async function isHouseOwnedProcess(pid, expectedRuntimeId = null, dataDir
     return false;
   }
 
-  const expectedHouseIdentity = await getHouseIdentity(dataDir);
-  if (identityData.houseIdentity !== expectedHouseIdentity) {
+  let expectedHouseIdentity;
+  try {
+    expectedHouseIdentity = (await fs.readFile(path.join(dataDir, '.house-identity'), 'utf8')).trim();
+  } catch {
+    console.log(`isHouseOwnedProcess(${pid}): House identity file is unavailable`);
+    return false;
+  }
+  if (!expectedHouseIdentity || identityData.houseIdentity !== expectedHouseIdentity) {
     console.log(`isHouseOwnedProcess(${pid}): House identity mismatch`);
     return false;
   }
