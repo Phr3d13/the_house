@@ -119,3 +119,43 @@ test('server preserves runtime and storage when the HTTP listener cannot be clos
   assert.equal(storageCloseCalls, 0, 'do not release the database lease while HTTP may still be serving');
   assert.equal(server.storage.db !== null, true);
 });
+
+test('server retains storage ownership when database close fails, then retries cleanup', async () => {
+  let runtimeStopCalls = 0;
+  let storageCloseCalls = 0;
+  const server = new HouseServer({ dataDir: '/tmp/house-storage-close-failure-test' });
+  const storage = {
+    db: {},
+    serverInstance: server,
+    async close() {
+      storageCloseCalls += 1;
+      if (storageCloseCalls === 1) throw new Error('database close failed');
+      this.db = null;
+    },
+    markAllShutdownReady() { return { marked: 0 }; },
+    recordShutdownStep() {},
+    setServerInstance(instance) { this.serverInstance = instance; },
+  };
+  server.storage = storage;
+  server.runtime = { async stop() { runtimeStopCalls += 1; } };
+  server.api.runtime = server.runtime;
+  server.isInitialized = true;
+
+  await assert.rejects(server.stop(), /storage close failed/i);
+  assert.equal(storageCloseCalls, 1);
+  assert.equal(storage.db !== null, true, 'retain the database connection for retry');
+  assert.equal(storage.serverInstance, server, 'retain the storage-to-server ownership reference');
+  assert.equal(server.runtime !== null, true, 'retain the stopped runtime adapter until cleanup completes');
+  assert.equal(server.api.runtime, server.runtime);
+  assert.equal(server.isInitialized, true);
+  assert.equal(server.shuttingDown, false);
+
+  await server.stop();
+  assert.equal(storageCloseCalls, 2);
+  assert.equal(runtimeStopCalls, 2);
+  assert.equal(storage.db, null);
+  assert.equal(storage.serverInstance, null);
+  assert.equal(server.runtime, null);
+  assert.equal(server.api.runtime, null);
+  assert.equal(server.isInitialized, false);
+});
