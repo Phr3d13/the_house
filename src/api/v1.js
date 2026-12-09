@@ -1579,12 +1579,35 @@ export class HouseAPI {
       const runtimeOptions = options.runtime_options && typeof options.runtime_options === 'object'
         ? options.runtime_options
         : {};
-      const runtimeReply = await this.runtime.generateResponse(
-        residentId,
-        content,
-        'user',
-        { ...runtimeOptions, requestId: userMessage.id }
-      );
+      const turnRequest = {
+        turn_id: userMessage.id,
+        resident_id: residentId,
+        conversation_id,
+        input: { role: 'user', content },
+        options: runtimeOptions,
+      };
+      let runtimeReply;
+      if (typeof this.runtime.executeTurn === 'function') {
+        runtimeReply = await this.runtime.executeTurn(turnRequest);
+      } else {
+        // Compatibility path for existing v1 adapters. Normalize their
+        // provider-shaped result before House persists the canonical message.
+        const legacyReply = await this.runtime.generateResponse(
+          residentId,
+          content,
+          'user',
+          { ...runtimeOptions, requestId: userMessage.id }
+        );
+        runtimeReply = {
+          content: legacyReply?.content,
+          adapter_metadata: {
+            agent_id: legacyReply?.agentId,
+            conversation_id: legacyReply?.conversationId,
+            message_ids: legacyReply?.runtimeMessageIds || [],
+            run_ids: legacyReply?.runtimeRunIds || [],
+          },
+        };
+      }
 
       if (typeof runtimeReply?.content !== 'string' || !runtimeReply.content.trim()) {
         throw new Error('Runtime returned an empty assistant response');
@@ -1598,10 +1621,7 @@ export class HouseAPI {
           reply_to_message_id: userMessage.id,
           runtime: {
             adapter: this.runtime?.adapterId || 'unspecified',
-            agent_id: runtimeReply.agentId,
-            conversation_id: runtimeReply.conversationId,
-            message_ids: runtimeReply.runtimeMessageIds || [],
-            run_ids: runtimeReply.runtimeRunIds || [],
+            adapter_metadata: runtimeReply.adapter_metadata ?? null,
           },
           created_at: new Date().toISOString(),
         },
