@@ -79,7 +79,7 @@ test('a database recorded as owned by another machine fails closed', async (t) =
 });
 
 
-test('startup recovers unfinished turns only after acquiring the database lease', async (t) => {
+test('storage does not reconcile unfinished turns until House runtime recovery is authorized', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'house-turn-recovery-'));
   const databasePath = join(dir, 'house.db');
   const first = new DatabaseStorage(databasePath);
@@ -113,6 +113,11 @@ test('startup recovers unfinished turns only after acquiring the database lease'
 
   await first.close();
   await second.initialize();
+  assert.equal(second.getConversationTurn(pending.turn.id).status, 'pending');
+  assert.equal(second.getConversationTurn(running.turn.id).status, 'running');
+  // Storage owns persistence and the DB lease, not runtime liveness. The
+  // HouseServer invokes this only after its runtime adapter initializes.
+  assert.equal(second.recoverInterruptedConversationTurns(), 2);
   assert.equal(second.getConversationTurn(pending.turn.id).status, 'interrupted');
   assert.equal(second.getConversationTurn(running.turn.id).status, 'interrupted');
 });
