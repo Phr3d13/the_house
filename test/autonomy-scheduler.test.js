@@ -244,6 +244,41 @@ test('autonomy scheduler serializes ticks and drains an accepted cycle on stop',
   assert.deepEqual(scheduler.getStats().active_residents, []);
 });
 
+test('agency-cycle cancellation preserves the shutdown reason through runtime and House state', async () => {
+  const calls = [];
+  const turn = { id: 'turn-shutdown-reason', status: 'running' };
+  const storage = {
+    getConversationTurnByIdempotencyKey: () => turn,
+    cancelConversationTurn: (turnId, reason) => ({
+      ...turn,
+      id: turnId,
+      status: 'cancelled',
+      error: reason,
+    }),
+  };
+  const runtime = {
+    async cancelResidentTurn(residentId, turnId, reason) {
+      calls.push({ residentId, turnId, reason });
+      return { cancelled: true, requestId: turnId };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  api.agencyCyclesInFlight.add('resident-shutdown-reason');
+  api.activeAgencyCycleKeys.set('resident-shutdown-reason', 'autonomy-shutdown-key');
+
+  const result = await api.cancelAgencyCycle('resident-shutdown-reason', {
+    reason: 'House server shutdown',
+  });
+
+  assert.deepEqual(calls, [{
+    residentId: 'resident-shutdown-reason',
+    turnId: 'turn-shutdown-reason',
+    reason: 'House server shutdown',
+  }]);
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'cancelled');
+});
+
 test('autonomy scheduler cancels an active cycle before draining on shutdown', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
