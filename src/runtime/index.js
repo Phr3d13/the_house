@@ -1393,6 +1393,29 @@ export class LettaRuntime {
         clearTimeout(timeout);
       }
     }
+    // In House-managed mode the per-resident queue lives in
+    // HouseTurnCoordinator, so there may be no adapter turnQueues tail to
+    // await. Drain the adapter's active-session record after backend abort.
+    if (this.pendingTurnRequests.has(residentId)) {
+      let timeout;
+      try {
+        await Promise.race([
+          (async () => {
+            while (this.pendingTurnRequests.has(residentId)) {
+              await new Promise(resolve => setTimeout(resolve, 25));
+            }
+          })(),
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error(`Resident ${residentId} runtime request did not drain after cancellation`)),
+              10000,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
     if (this.activeTurnSessions.has(residentId) || this.pendingTurnRequests.has(residentId)) {
       throw new Error(`Resident ${residentId} runtime requests remain after cancellation`);
     }
