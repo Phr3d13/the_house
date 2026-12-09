@@ -161,3 +161,23 @@ test('Ollama adapter reports thinking-only completion as an empty assistant resp
     error.code === 'ollama_empty_response' && /thinking output but no assistant content/.test(error.message),
   );
 });
+
+test('Ollama adapter never forwards provider thinking fields as assistant content', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    think: false,
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', thinking: 'private provider reasoning', content: '' }, done: false },
+      { message: { role: 'assistant', thinking: 'more provider reasoning', content: 'My name is Tester and I like red balloons.' }, done: false },
+      { done: true, done_reason: 'stop', prompt_eval_count: 10, eval_count: 12 },
+    ]),
+  });
+  const handle = await adapter.startInference(request());
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(
+    events.filter(item => item.type === 'content.delta').map(item => item.data.text),
+    ['My name is Tester and I like red balloons.'],
+  );
+  assert.equal(events.some(item => JSON.stringify(item).includes('private provider reasoning')), false);
+  await handle.close();
+});
