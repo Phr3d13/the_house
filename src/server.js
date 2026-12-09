@@ -1082,6 +1082,39 @@ export class HouseServer {
     if (pathname.startsWith('/api/tools/')) {
       const path = pathname.substring(11); // Remove '/api/tools/'
 
+      // Resident-authored proposals are separate from executable tool records.
+      // These review endpoints inherit the owner-only /api authentication boundary.
+      if (path === 'proposals' && method === 'GET') {
+        return {
+          statusCode: 200,
+          body: { proposals: this.toolRegistry.getToolProposals({
+            status: query.status,
+            residentId: query.residentId,
+          }) },
+        };
+      }
+
+      const proposalReviewMatch = path.match(/^proposals\/([^/]+)\/review$/);
+      if (proposalReviewMatch && method === 'POST') {
+        try {
+          const proposal = await this.toolRegistry.reviewToolProposal(
+            decodeURIComponent(proposalReviewMatch[1]),
+            { decision: body.decision, reviewNote: body.reviewNote ?? null },
+          );
+          if (!proposal) return { statusCode: 404, body: { error: 'Tool proposal not found' } };
+          return { statusCode: 200, body: { proposal } };
+        } catch (error) {
+          return { statusCode: 400, body: { error: error.message } };
+        }
+      }
+
+      if (path.startsWith('proposals/') && method === 'GET') {
+        const proposalId = decodeURIComponent(path.substring('proposals/'.length));
+        const proposal = this.toolRegistry.getToolProposal(proposalId);
+        if (!proposal) return { statusCode: 404, body: { error: 'Tool proposal not found' } };
+        return { statusCode: 200, body: { proposal } };
+      }
+
       // Handle tool-specific routes
       if (path === 'tools') {
         if (method === 'GET') {
