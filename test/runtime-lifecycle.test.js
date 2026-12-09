@@ -73,3 +73,30 @@ test('concurrent runtime stop calls share the same shutdown attempt', async () =
   assert.equal(closeCalls, 1);
   assert.equal(runtime.client, null);
 });
+
+
+test('runtime shutdown can be retried after an unresolved turn later confirms cancellation', async () => {
+  let closeCalls = 0;
+  const runtime = new LettaRuntime();
+  runtime.client = { async close() { closeCalls += 1; } };
+  runtime.isInitialized = true;
+  const session = { async send() {}, async close() {} };
+  runtime.activeTurnSessions.set('resident-retry', session);
+  runtime.activeSessions.set('resident-retry', { agentId: 'agent-retry' });
+  runtime.turnQueues.set('resident-retry', Promise.resolve());
+
+  await assert.rejects(runtime.stop(), /did not confirm backend cancellation/i);
+  assert.notEqual(runtime.client, null);
+  assert.equal(runtime.activeSessions.has('resident-retry'), true);
+  assert.equal(closeCalls, 0);
+
+  session.abort = async () => {
+    runtime.activeTurnSessions.delete('resident-retry');
+  };
+  await runtime.stop();
+
+  assert.equal(closeCalls, 1);
+  assert.equal(runtime.client, null);
+  assert.equal(runtime.activeSessions.size, 0);
+  assert.equal(runtime.shutdownInProgress, true);
+});
