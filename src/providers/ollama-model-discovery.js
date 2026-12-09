@@ -86,8 +86,11 @@ export class OllamaModelDiscovery {
         models.push({
           ...model,
           loaded: Boolean(loaded),
+          // Ollama's documented /api/ps response does not expose the
+          // allocated context length. Preserve it only if a compatible
+          // daemon version supplies the field; never infer it from metadata.
           allocated_context_length: loaded?.context_length ?? null,
-          processor: loaded?.processor ?? null,
+          size_vram: loaded?.size_vram ?? null,
           expires_at: loaded?.expires_at ?? null,
         });
       }
