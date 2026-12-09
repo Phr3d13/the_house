@@ -2,23 +2,40 @@
 
 ## Default test suite
 
-Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. The command is intentionally explicit rather than using a broad `test/*.test.js` glob. It runs serially and is designed around isolated test data and injected runtime adapters where appropriate. The remaining `.test.js` files are exactly the 23 files in that allowlist; legacy scripts have been moved out of automatic discovery.
+Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. It runs serially and uses isolated test data and injected runtime adapters where appropriate.
 
-## Legacy/manual integration scripts
+The 23 remaining `.test.js` files are exactly the files in the `npm test` allowlist. Legacy scripts have been moved out of automatic discovery.
 
-Files ending in `.manual.js` are retained for historical or focused integration work. They are **not** part of `npm test` and are deliberately excluded from Node's automatic `node --test` filename discovery. Every manual script also requires `HOUSE_RUN_MANUAL_TESTS=1`; without that explicit opt-in, it stops before running its test body.
+## Manual integration scripts
 
-The following manual scripts import the real `HouseServer` and can start real local Letta app-server processes: `api.manual.js`, `failure-recovery.manual.js`, `full-shutdown.manual.js`, `runtime-live-integration.manual.js`, `shutdown-counter.manual.js`, `shutdown-slow.manual.js`, and `shutdown.manual.js`. The runtime integration and failure-recovery scripts use Ollama; failure recovery simulates a crash only through its retained ChildProcess handle after checking the process identity. `restart-integration.manual.js` uses the mock adapter and intentionally preserves its test database for inspection. The other manual scripts use mock adapters or storage-only code, but still have legacy assumptions and may bind fixed ports or manipulate test data. Other manual scripts may bind fixed local ports or manipulate test data. They are legacy utilities, not guaranteed to be isolated or safe for concurrent execution. Review the script's exact data paths, ports, runtime adapter, and cleanup behavior before running one. Run an individual script explicitly with Node only when you intend to perform that integration test, for example:
+Files ending in `.manual.js` are retained for historical or focused integration work. They are not part of `npm test` or Node's automatic `node --test` filename discovery. Every manual script imports an opt-in guard and refuses to run unless `HOUSE_RUN_MANUAL_TESTS=1` is set.
+
+The following scripts import the real `HouseServer` and can start real local Letta app-server processes:
+
+- `api.manual.js`
+- `failure-recovery.manual.js`
+- `full-shutdown.manual.js`
+- `runtime-live-integration.manual.js`
+- `shutdown-counter.manual.js`
+- `shutdown-slow.manual.js`
+- `shutdown.manual.js`
+
+The runtime-live integration and failure-recovery scripts use Ollama. Failure recovery simulates a crash only through its retained ChildProcess handle, after verifying the process identity and start time.
+
+`restart-integration.manual.js` uses the mock adapter and intentionally preserves its test database for inspection. Other manual scripts use mock adapters or storage-only code, but remain legacy utilities; review their ports, data paths, and cleanup behavior before running them. Do not run manual scripts concurrently or use a broad shell glob.
+
+To deliberately run a live integration:
 
 ```sh
 HOUSE_RUN_MANUAL_TESTS=1 node test/runtime-live-integration.manual.js
-# Or, when deliberately testing crash recovery:
-HOUSE_RUN_MANUAL_TESTS=1 node test/failure-recovery.manual.js
-# Other real-runtime scripts are similarly opt-in; inspect each before use.
 ```
 
-Do not run all manual scripts concurrently or use a broad shell glob to execute them. A manual script is not evidence that the default test suite covers that behavior.
+For the explicit crash-recovery integration:
+
+```sh
+HOUSE_RUN_MANUAL_TESTS=1 node test/failure-recovery.manual.js
+```
 
 ## Live runtime boundary
 
-Ordinary tests should inject a mock runtime adapter. Tests that start the real Letta app-server must be explicitly invoked as manual integration tests, use a dedicated disposable data directory, and must not discover, abort, or terminate processes they cannot positively identify as their own.
+Ordinary tests should inject a mock runtime adapter. Tests that start the real Letta app-server must be explicitly invoked, use a dedicated disposable data directory, and must not discover, abort, or terminate processes they cannot positively identify as their own.
