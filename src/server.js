@@ -481,6 +481,9 @@ export class HouseServer {
       }
     }
     this.server = null;
+    // The listener is closed even if a later runtime/scheduler cleanup phase
+    // fails. Keep this flag truthful so a retry cannot mistake it for serving.
+    this.isRunning = false;
 
     // Stop future scheduled triggers and drain already accepted scheduler
     // work before allowing runtime or storage resources to close.
