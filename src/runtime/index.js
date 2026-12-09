@@ -442,6 +442,7 @@ export class LettaRuntime {
       requestId,
       controller,
       signal,
+      cancelBeforeDispatch: options.executionContext?.cancelBeforeDispatch || null,
       phase: houseAdmission ? 'active' : 'resident_queue',
       dispatched: houseAdmission,
     };
@@ -698,6 +699,7 @@ export class LettaRuntime {
         cancelled.houseRuntimeCancelled = true;
         throw cancelled;
       }
+      options.executionContext?.markDispatched?.();
       pending.dispatched = true;
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
@@ -1148,10 +1150,18 @@ export class LettaRuntime {
   async cancelResidentTurn(residentId, requestId) {
     const queued = this.pendingTurnRequests.get(residentId)?.get(requestId);
     if (queued && !queued.dispatched) {
-      if (!queued.signal?.aborted && queued.controller) {
-        const cancellation = new Error('Turn cancelled by House owner before runtime dispatch');
-        cancellation.houseRuntimeCancelled = true;
-        queued.controller.abort(cancellation);
+      if (!queued.signal?.aborted) {
+        if (queued.controller) {
+          const cancellation = new Error('Turn cancelled by House owner before runtime dispatch');
+          cancellation.houseRuntimeCancelled = true;
+          queued.controller.abort(cancellation);
+        } else if (typeof queued.cancelBeforeDispatch === 'function') {
+          if (!queued.cancelBeforeDispatch()) {
+            return { cancelled: false, reason: 'Turn crossed the runtime dispatch boundary' };
+          }
+        } else {
+          return { cancelled: false, reason: 'House admission cancellation is unavailable' };
+        }
       }
       return { cancelled: true, requestId, dispatched: false };
     }
