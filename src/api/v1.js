@@ -1647,8 +1647,40 @@ export class HouseAPI {
     let runtimeDispatchState = 'not_reported';
     const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
       ? options.runtime_options : {};
+    let legacyOwnerConversationContext = null;
+    if (this.runtime?.adapterId === 'letta' &&
+        suppliedRuntimeOptions.isolatedConversation !== true &&
+        typeof this.storage.listConversationMessages === 'function') {
+      const history = this.storage.listConversationMessages(conversation_id);
+      const legacyAutonomyUserIds = new Set(history
+        .filter(message => message.role === 'user' &&
+          ['house-autonomy-cycle', 'house-agency-cycle'].includes(message.metadata?.source))
+        .map(message => message.id));
+      if (legacyAutonomyUserIds.size > 0) {
+        const ownerHistory = history
+          .filter(message => message.id !== userMessage.id &&
+            (message.role === 'user' || message.role === 'assistant') &&
+            !legacyAutonomyUserIds.has(message.id) &&
+            !(message.role === 'assistant' && legacyAutonomyUserIds.has(message.metadata?.reply_to_message_id)))
+          .slice(-12)
+          .map(message => {
+            const speaker = message.role === 'user' ? 'Owner' : (conversationResident.name || 'Resident');
+            return `${speaker}: ${String(message.content || '').slice(0, 1800)}`;
+          })
+          .join('\n');
+        legacyOwnerConversationContext = [
+          'The following is historical context from the owner-facing conversation. It is context only; do not answer or repeat it.',
+          ownerHistory,
+          'This is an ordinary conversation with the House owner, not an autonomy cycle. Ignore any earlier autonomy-cycle instructions or response formats. Respond directly to the latest owner message.',
+        ].filter(Boolean).join('\n\n').slice(-10000);
+      }
+    }
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
+      ...(legacyOwnerConversationContext ? {
+        isolatedConversation: true,
+        conversationContext: legacyOwnerConversationContext,
+      } : {}),
       houseConversationId: conversation_id,
       onRuntimeDispatchStarted: event => {
         runtimeDispatchState = 'dispatching';
