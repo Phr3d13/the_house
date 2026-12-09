@@ -199,7 +199,7 @@ test('pre-existing busy runtime work is retained for explicit owner recovery wit
       processing = false;
       return { success: true, aborted: true };
     },
-    async close() { closeCalls += 1; },
+    close() { closeCalls += 1; },
   };
   const runtime = new LettaRuntime({
     storage: { getResident: () => ({ id: 'resident-busy-recovery', status: 'active' }) },
@@ -314,7 +314,7 @@ test('shutdown preflight preserves owner recovery access while a pre-existing ru
       return { isProcessing: processing, raw: { active_run_ids: ['shutdown-preflight-run'] } };
     },
     async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
-    async close() { closeCalls += 1; },
+    close() { closeCalls += 1; },
   };
   const runtime = new LettaRuntime();
   runtime.runtimeRecoverySessions.set('resident-shutdown-preflight', {
@@ -367,12 +367,12 @@ test('a pre-existing run that finishes naturally is released and the next House 
       return { isProcessing: processing, raw: { active_run_ids: processing ? ['natural-finish-run'] : [] } };
     },
     async send() { sendCalls += 1; },
-    async close() { closeCalls += 1; },
+    close() { closeCalls += 1; },
   };
   const nextTurnSession = {
     async getDeviceStatus() { return { isProcessing: false, raw: { active_run_ids: [] } }; },
     async send() { sendCalls += 1; },
-    async close() { closeCalls += 1; },
+    close() { closeCalls += 1; },
     async *stream() {
       yield { type: 'assistant', content: 'I have finished.' };
       yield { type: 'result', success: true };
