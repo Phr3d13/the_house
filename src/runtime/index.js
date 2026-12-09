@@ -671,6 +671,7 @@ export class LettaRuntime {
       pending.dispatched = true;
       // send() dispatches the turn. stream() is the authoritative response
       // channel and yields assistant text plus the terminal result/error.
+      options.onRuntimeDispatchStarted?.({ turnId, residentId });
       sendStarted = true;
       sendStartedAt = Date.now();
       sendStartedAtIso = new Date(sendStartedAt).toISOString();
@@ -678,6 +679,11 @@ export class LettaRuntime {
       await (timeoutPromise ? Promise.race([sendOperation, timeoutPromise]) : sendOperation);
       sendCompletedAt = Date.now();
       sendCompletedAtIso = new Date(sendCompletedAt).toISOString();
+      options.onRuntimeDispatchAccepted?.({
+        turnId,
+        residentId,
+        acceptedAt: sendCompletedAtIso,
+      });
       console.log(`[House runtime] Turn ${turnId} send accepted after ${sendCompletedAt - sendStartedAt}ms ( ${sendCompletedAt - turnStartedAt}ms into turn ); at=${sendCompletedAtIso}; awaiting streamed response`);
 
       let content = '';
