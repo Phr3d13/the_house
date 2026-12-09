@@ -452,6 +452,7 @@ export class LettaRuntime {
         permissionMode: 'standard',
         canUseTool,
       });
+      pending.session = session;
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
       console.log(`[House runtime] Starting turn ${turnId} for resident ${residentId} in ${conversationId}; model=${resident?.state?.configuration?.model || this.model}`);
@@ -1233,7 +1234,16 @@ export class LettaRuntime {
     }
     // Re-read after the grace period: turns that completed naturally should
     // not receive a stale abort attempt against an already-closed SDK session.
-    const activeTurns = Array.from(this.activeTurnSessions.values());
+    const activeTurns = Array.from(this.activeTurnSessions.entries())
+      .filter(([residentId, session]) => {
+        const pending = [...(this.pendingTurnRequests.get(residentId)?.values() || [])]
+          .find(request => request.session === session);
+        // A session can exist during the device-status preflight before this
+        // House turn has crossed session.send(). Never abort a pre-existing
+        // or otherwise undispatched conversation operation during shutdown.
+        return !pending || pending.dispatched;
+      })
+      .map(([, session]) => session);
     const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
     if (abortResults.some(result => !result)) {
       // Keep every session, queue, client, and process handle intact. House
