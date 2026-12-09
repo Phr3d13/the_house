@@ -3,7 +3,23 @@
  *
  * Reads model metadata without loading models. Advertised model limits and
  * currently allocated runtime context are deliberately reported separately.
+ * Model identity/tuning fields are provider declarations, not proof of
+ * runtime compatibility or demonstrated behavior.
  */
+
+function modelInfoString(modelInfo, key) {
+  const value = modelInfo?.[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function declaredTuning(finetune) {
+  if (typeof finetune !== 'string') return null;
+  const normalized = finetune.trim().toLowerCase();
+  if (normalized === 'thinking') return 'thinking';
+  if (normalized === 'instruct') return 'instruct';
+  return null;
+}
+
 export class OllamaModelDiscovery {
   constructor(options = {}) {
     const configuredHost = options.baseUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
@@ -42,9 +58,12 @@ export class OllamaModelDiscovery {
       if (details.model_info != null && (typeof details.model_info !== 'object' || Array.isArray(details.model_info))) {
         throw new Error('Ollama /api/show returned invalid model_info metadata');
       }
-      const contextLengths = Object.entries(details.model_info || {})
+      const modelInfo = details.model_info || {};
+      const contextLengths = Object.entries(modelInfo)
         .filter(([key, value]) => /\.context_length$/.test(key) && Number.isFinite(Number(value)))
         .map(([, value]) => Number(value));
+      const finetune = modelInfoString(modelInfo, 'general.finetune');
+      const capabilities = Array.isArray(details.capabilities) ? details.capabilities : [];
       return {
         name: model.name,
         digest: model.digest || null,
@@ -54,8 +73,20 @@ export class OllamaModelDiscovery {
         architecture: details.details?.family || null,
         parameter_size: details.details?.parameter_size || null,
         quantization: details.details?.quantization_level || null,
-        capabilities: Array.isArray(details.capabilities) ? details.capabilities : [],
-        thinking: details.thinking && typeof details.thinking === 'object' ? details.thinking : null,
+        capabilities,
+        thinking: details.thinking && typeof details.thinking === 'object' && !Array.isArray(details.thinking)
+          ? details.thinking
+          : null,
+        model_metadata: {
+          basename: modelInfoString(modelInfo, 'general.basename'),
+          finetune,
+          version: modelInfoString(modelInfo, 'general.version'),
+          license: modelInfoString(modelInfo, 'general.license'),
+        },
+        // This is a narrow normalization of Ollama's declared finetune label.
+        // It is not a behavioral guarantee and does not override capabilities
+        // or the independently reported thinking controls.
+        declared_tuning: declaredTuning(finetune),
         advertised_context_length: contextLengths.length ? Math.max(...contextLengths) : null,
         inspection_error: null,
       };
@@ -71,6 +102,8 @@ export class OllamaModelDiscovery {
         quantization: model.details?.quantization_level || null,
         capabilities: [],
         thinking: null,
+        model_metadata: { basename: null, finetune: null, version: null, license: null },
+        declared_tuning: null,
         advertised_context_length: null,
         inspection_error: error.name === 'AbortError' ? 'Ollama model inspection timed out' : error.message,
       };
