@@ -520,8 +520,8 @@ export class HouseAPI {
       return { success: false, error: 'enabled must be a boolean', timestamp: new Date().toISOString() };
     }
     if (body.interval_minutes !== undefined &&
-        (!Number.isInteger(body.interval_minutes) || body.interval_minutes < 15 || body.interval_minutes > 1440)) {
-      return { success: false, error: 'interval_minutes must be an integer between 15 and 1440', timestamp: new Date().toISOString() };
+        (!Number.isInteger(body.interval_minutes) || body.interval_minutes < 60 || body.interval_minutes > 1440)) {
+      return { success: false, error: 'interval_minutes must be an integer between 60 and 1440', timestamp: new Date().toISOString() };
     }
     if (body.timeout_ms !== undefined &&
         (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 120000)) {
