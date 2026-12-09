@@ -10,7 +10,7 @@
 
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
+import { LettaAgentClient, extractStreamTextDelta } from '@letta-ai/letta-agent-sdk';
 import { InferenceScheduler } from './inference-scheduler.js';
 import { 
   getHouseIdentity, 
@@ -439,6 +439,8 @@ export class LettaRuntime {
       first_non_content_event_after_turn_ms: firstNonContentEventAt === null ? null : firstNonContentEventAt - turnStartedAt,
       first_assistant_content_after_turn_ms: firstAssistantAt === null ? null : firstAssistantAt - turnStartedAt,
       first_assistant_content_after_send_ms: firstAssistantAt === null || sendCompletedAt === null ? null : firstAssistantAt - sendCompletedAt,
+      first_assistant_content_source: firstAssistantContentSource,
+      stream_event_text_deltas: { ...streamEventTextDeltaCounts },
       last_event_after_turn_ms: lastStreamEventAt === null ? null : lastStreamEventAt - turnStartedAt,
       send_duration_ms: sendStartedAt === null || sendCompletedAt === null ? null : sendCompletedAt - sendStartedAt,
     });
@@ -446,6 +448,9 @@ export class LettaRuntime {
     let timeoutPromise = null;
     let rejectTimeout = null;
     let firstAssistantAt = null;
+    let firstAssistantContentSource = null;
+    const streamEventTextDeltaCounts = { assistant: 0, reasoning: 0 };
+    const seenStreamDeltaSequences = new Set();
     let terminalResult = null;
     const runtimeRunIds = new Set();
     let preserveRecoverySession = false;
@@ -712,7 +717,43 @@ export class LettaRuntime {
             continue;
           }
 
-          if (event.type === 'assistant' && typeof event.content === 'string') {
+          if (event.type === 'stream_event') {
+            // The SDK can pass through raw headless content-block deltas as
+            // stream_event instead of normalizing them to assistant/reasoning
+            // messages. Extract those deltas so House does not hide streamed
+            // assistant text until a later normalized message arrives.
+            const textDelta = extractStreamTextDelta(event.event);
+            if (textDelta) {
+              streamEventTextDeltaCounts[textDelta.kind] += 1;
+              const rawEvent = event.event && typeof event.event === 'object'
+                ? event.event
+                : {};
+              const sequenceId = typeof rawEvent.seq_id === 'number'
+                ? rawEvent.seq_id
+                : null;
+              const runId = typeof rawEvent.run_id === 'string'
+                ? rawEvent.run_id
+                : null;
+              const sequenceKey = runId !== null && sequenceId !== null
+                ? `${runId}:${sequenceId}`
+                : null;
+              if (sequenceKey !== null && seenStreamDeltaSequences.has(sequenceKey)) {
+                continue;
+              }
+              if (sequenceKey !== null) seenStreamDeltaSequences.add(sequenceKey);
+              if (textDelta.kind === 'assistant') {
+                if (firstAssistantAt === null) {
+                  firstAssistantAt = Date.now();
+                  firstAssistantContentSource = 'stream_event';
+                  console.log(`[House runtime] Turn ${turnId} first assistant content (raw stream_event delta) after ${firstAssistantAt - turnStartedAt}ms`);
+                }
+                content += textDelta.text;
+                if (typeof event.uuid === 'string' && !runtimeMessageIds.includes(event.uuid)) {
+                  runtimeMessageIds.push(event.uuid);
+                }
+              }
+            }
+          } else if (event.type === 'assistant' && typeof event.content === 'string') {
             const eventId = typeof event.uuid === 'string' ? event.uuid : null;
             if (eventId && seenAssistantEvents.get(eventId) === event.content) {
               continue;
@@ -723,6 +764,7 @@ export class LettaRuntime {
             }
             if (!firstAssistantAt && event.content.length > 0) {
               firstAssistantAt = Date.now();
+              firstAssistantContentSource = 'assistant';
               console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms`);
             }
             content += event.content;
