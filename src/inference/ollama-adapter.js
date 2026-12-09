@@ -60,10 +60,10 @@ async function* readNdjson(response, signal) {
 /**
  * Direct local Ollama /api/chat adapter.
  *
- * The adapter only performs one text-generation request. It does not create
- * resident sessions, execute tools, or claim backend-confirmed cancellation:
- * aborting the HTTP stream interrupts the client transport, but Ollama's
- * public response does not provide a cancellation acknowledgement.
+ * The adapter performs one bounded inference request and normalizes text and
+ * function-call output. It never executes tools. House Core remains responsible
+ * for capability authorization and execution. Aborting the HTTP stream does
+ * not provide backend-confirmed cancellation.
  */
 export class OllamaInferenceAdapter {
   constructor({ baseUrl = DEFAULT_BASE_URL, think, fetchImpl = globalThis.fetch } = {}) {
@@ -103,6 +103,7 @@ export class OllamaInferenceAdapter {
       stream: true,
       options: mapOptions(request.options),
     };
+    if (request.tools?.length) body.tools = request.tools;
     if (this.think !== undefined) body.think = this.think;
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
@@ -116,6 +117,8 @@ export class OllamaInferenceAdapter {
       let sequence = 1;
       let sawThinking = false;
       let sawContent = false;
+      let sawToolCall = false;
+      let toolCallIndex = 0;
       const emit = (type, data) => event(request.request_id, sequence++, type, data);
       try {
         const response = await responsePromise;
@@ -149,8 +152,34 @@ export class OllamaInferenceAdapter {
             sawContent = true;
             yield emit('content.delta', { text });
           }
+          const toolCalls = chunk.message?.tool_calls;
+          if (Array.isArray(toolCalls)) {
+            for (const call of toolCalls) {
+              const name = call?.function?.name;
+              const args = call?.function?.arguments ?? {};
+              if (typeof name !== 'string' || !name.trim() ||
+                  !args || typeof args !== 'object' || Array.isArray(args)) {
+                terminal = true;
+                yield emit('failed', {
+                  code: 'ollama_invalid_tool_call',
+                  message: 'Ollama returned a malformed function call.',
+                  retryable: false,
+                });
+                return;
+              }
+              sawToolCall = true;
+              yield emit('tool.call', {
+                id: typeof call.id === 'string' && call.id.trim()
+                  ? call.id
+                  : `ollama-${request.request_id}-tool-${toolCallIndex}`,
+                name,
+                arguments: args,
+              });
+              toolCallIndex += 1;
+            }
+          }
           if (chunk.done === true) {
-            if (!sawContent) {
+            if (!sawContent && !sawToolCall) {
               terminal = true;
               yield emit('failed', {
                 code: 'ollama_empty_response',
