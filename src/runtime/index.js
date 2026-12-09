@@ -425,42 +425,67 @@ export class LettaRuntime {
     const sessionData = this.activeSessions.get(residentId);
     if (!sessionData) throw new Error(`No active session for resident ${residentId}`);
 
-    // Letta documents that concurrent turns against one agent can interleave.
-    // Serialize at the House boundary rather than relying on UI behavior.
+    // House API turns arrive with an admission context from HouseTurnCoordinator.
+    // Direct adapter callers retain the compatibility queue below.
+    const houseAdmission = options.houseAdmission === true;
     const requestId = options.requestId || `untracked-${Date.now()}-${Math.random()}`;
+    const executionSignal = options.executionContext?.signal || null;
+    if (houseAdmission && !executionSignal) {
+      throw new Error('House-admitted runtime turns require the coordinator execution signal');
+    }
     let requests = this.pendingTurnRequests.get(residentId);
     if (!requests) { requests = new Map(); this.pendingTurnRequests.set(residentId, requests); }
     if (requests.has(requestId)) throw new Error(`Duplicate active House turn request ID: ${requestId}`);
-    const controller = new AbortController();
-    const pending = { requestId, controller, phase: 'resident_queue', dispatched: false };
+    const controller = houseAdmission ? null : new AbortController();
+    const signal = houseAdmission ? executionSignal : controller.signal;
+    const pending = {
+      requestId,
+      controller,
+      signal,
+      phase: houseAdmission ? 'active' : 'resident_queue',
+      dispatched: houseAdmission,
+    };
     requests.set(requestId, pending);
 
-    const previous = this.turnQueues.get(residentId) || Promise.resolve();
-    let release;
-    const gate = new Promise(resolve => { release = resolve; });
-    const tail = previous.then(() => gate);
-    this.turnQueues.set(residentId, tail);
+    let previous = null;
+    let release = () => {};
+    let tail = null;
+    if (!houseAdmission) {
+      previous = this.turnQueues.get(residentId) || Promise.resolve();
+      let releaseGate;
+      const gate = new Promise(resolve => { releaseGate = resolve; });
+      release = releaseGate;
+      tail = previous.then(() => gate);
+      this.turnQueues.set(residentId, tail);
+    }
 
     let session;
     let resident;
     let releasePermit = null;
     try {
-      const aborted = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason || new Error('Turn cancelled')), { once: true }));
-      await Promise.race([previous, aborted]);
-      if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
-      pending.phase = 'inference_queue';
-      releasePermit = await this.inferenceScheduler.acquire({ signal: controller.signal });
-      pending.phase = 'active';
+      if (!houseAdmission) {
+        const aborted = new Promise((_, reject) => {
+          if (signal.aborted) return reject(signal.reason || new Error('Turn cancelled'));
+          signal.addEventListener('abort', () => reject(signal.reason || new Error('Turn cancelled')), { once: true });
+        });
+        await Promise.race([previous, aborted]);
+        if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
+        pending.phase = 'inference_queue';
+        releasePermit = await this.inferenceScheduler.acquire({ signal });
+        pending.phase = 'active';
+      } else if (this.shutdownInProgress) {
+        throw new Error('House runtime is shutting down');
+      }
       const currentSessionData = this.activeSessions.get(residentId);
       resident = this.storage?.getResident(residentId);
       if (currentSessionData !== sessionData || !resident || (resident.status && resident.status !== 'active')) throw new Error('Resident is not active');
     } catch (queueError) {
       releasePermit?.();
       release();
-      if (this.turnQueues.get(residentId) === tail) this.turnQueues.delete(residentId);
+      if (tail && this.turnQueues.get(residentId) === tail) this.turnQueues.delete(residentId);
       requests.delete(requestId);
       if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
-      if (controller.signal.aborted) {
+      if (signal.aborted) {
         const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
         throw cancelled;
@@ -1054,7 +1079,7 @@ export class LettaRuntime {
       requests.delete(requestId);
       if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
       release();
-      if (this.turnQueues.get(residentId) === tail) {
+      if (tail && this.turnQueues.get(residentId) === tail) {
         this.turnQueues.delete(residentId);
       }
     }
@@ -1093,7 +1118,7 @@ export class LettaRuntime {
         resident_id,
         input.content,
         input.role,
-        { ...options, requestId: turn_id, onHouseEvent: reportProgress },
+        { ...options, requestId: turn_id, onHouseEvent: reportProgress, houseAdmission: Boolean(request.execution_context?.inferenceAdmitted), executionContext: request.execution_context },
       );
       if (!houseOwnsLifecycle) await emit('turn.completed');
       return {
@@ -1145,7 +1170,7 @@ export class LettaRuntime {
     }
     const aborted = await attempt.promise.catch(() => false);
     if (!aborted) {
-      if (!this.turnQueues.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
+      if (!this.pendingTurnRequests.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
         this.turnCancellationAttempts.delete(residentId);
       }
       return { cancelled: false, reason: 'Runtime did not confirm backend cancellation within 5000ms' };
@@ -1158,7 +1183,7 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'Turn finished before cancellation could be confirmed' };
     }
     this.cancelledTurns.set(residentId, requestId);
-    if (!this.turnQueues.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
+    if (!this.pendingTurnRequests.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
       this.turnCancellationAttempts.delete(residentId);
       this.cancelledTurns.delete(residentId);
     }
@@ -1331,7 +1356,7 @@ export class LettaRuntime {
     const queuedRequests = this.pendingTurnRequests.get(residentId);
     if (queuedRequests) {
       for (const request of queuedRequests.values()) {
-        if (!request.dispatched && !request.controller.signal.aborted) {
+        if (!request.dispatched && !request.signal?.aborted && request.controller) {
           const cancellation = new Error('Resident deactivated before runtime dispatch');
           cancellation.houseRuntimeCancelled = true;
           request.controller.abort(cancellation);
@@ -1510,7 +1535,7 @@ export class LettaRuntime {
     this.shutdownInProgress = true;
     for (const requests of this.pendingTurnRequests.values()) {
       for (const request of requests.values()) {
-        if (!request.dispatched && !request.controller.signal.aborted) {
+        if (!request.dispatched && !request.signal?.aborted && request.controller) {
           const cancellation = new Error('House runtime is shutting down');
           cancellation.houseRuntimeCancelled = true;
           request.controller.abort(cancellation);
