@@ -64,13 +64,15 @@ export class AutonomyScheduler {
 
     const activeResidents = [...this.activeResidents];
     if (activeResidents.length > 0 && typeof this.api.cancelAgencyCycle === 'function') {
-      const outcomes = await Promise.all(activeResidents.map(residentId =>
+      const outcomes = await Promise.allSettled(activeResidents.map(residentId =>
         this.#cancelActiveCycle(residentId),
       ));
-      const failures = outcomes.filter(outcome => outcome?.success === false);
+      const failures = outcomes
+        .filter(outcome => outcome.status === 'rejected')
+        .map(outcome => outcome.reason);
       if (failures.length > 0) {
         throw new AggregateError(
-          failures.map(outcome => new Error(outcome.error || 'Autonomy cycle cancellation failed')),
+          failures,
           'Autonomy scheduler could not confirm cancellation of every active cycle',
         );
       }
