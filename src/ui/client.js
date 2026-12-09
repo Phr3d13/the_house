@@ -171,7 +171,10 @@ async function openSettings() {
 }
 const capabilityDescriptions = {
     house_datetime: "Read the current House date and time.",
-    house_system_info: "Read basic House system information.",\n    house_system_resources: "Read CPU, memory, House data-directory disk space, and supported GPU metrics. Requires approval each time.",\n    house_model_inventory: "Read installed and loaded models from the local Ollama service. Requires approval each time.",\n    house_process_snapshot: "Read process names/resource use and listening ports without command lines. Requires approval each time.",
+    house_system_info: "Read basic House system information.",
+    house_system_resources: "Read CPU, memory, House data-directory disk space, and supported GPU metrics. Requires approval each time.",
+    house_model_inventory: "Read installed and loaded models from the local Ollama service. Requires approval each time.",
+    house_process_snapshot: "Read process names/resource use and listening ports without command lines. Requires approval each time.",
     house_list_goals: "View goals belonging to this resident.",
     house_create_goal: "Create goals for this resident.",
     house_list_tasks: "View tasks belonging to this resident.",
