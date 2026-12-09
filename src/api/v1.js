@@ -707,13 +707,16 @@ export class HouseAPI {
       );
       const turn = result.data?.turn;
       const completed = result.success && result.data?.status === 'completed';
+      const cancelled = result.data?.status === 'cancelled';
       this.storage.addAgencyActivity({
         resident_id: residentId,
         activity_type: 'decision',
-        status: completed ? 'completed' : 'failed',
+        status: completed ? 'completed' : cancelled ? 'cancelled' : 'failed',
         summary: completed
           ? 'Owner-triggered agency planning cycle completed'
-          : 'Owner-triggered agency planning cycle did not complete',
+          : cancelled
+            ? 'Owner-triggered agency planning cycle was cancelled by the House owner'
+            : 'Owner-triggered agency planning cycle did not complete',
         details: {
           conversation_id: conversation.id,
           turn_id: turn?.id || null,
