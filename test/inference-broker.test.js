@@ -196,3 +196,33 @@ test('broker reports dispatched cancellation as uncertain when backend does not 
   assert.equal(closed, 1);
   assert.equal(scheduler.getStats().active, 0);
 });
+
+test('broker borrows coordinator admission without acquiring a second scheduler permit', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter()] });
+  await coordinator.runTurn({ turnId: 'borrow-turn', residentId: 'resident-1' }, async context => {
+    assert.equal(scheduler.getStats().active, 1);
+    const result = await broker.execute(request(), {
+      admissionLease: context.inferenceAdmission,
+      onEvent: () => assert.equal(scheduler.getStats().active, 1),
+    });
+    assert.equal(result.status, 'completed');
+    assert.equal(scheduler.getStats().active, 0, 'broker releases the transferred permit');
+  });
+  assert.equal(scheduler.getStats().active, 0, 'coordinator fallback release is idempotent');
+});
+
+test('broker rejects a reused coordinator admission lease', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter()] });
+  await coordinator.runTurn({ turnId: 'reuse-turn', residentId: 'resident-1' }, async context => {
+    await broker.execute(request(), { admissionLease: context.inferenceAdmission });
+    await assert.rejects(
+      broker.execute(request({ request_id: 'second' }), { admissionLease: context.inferenceAdmission }),
+      /already been claimed/,
+    );
+  });
+  assert.equal(scheduler.getStats().active, 0);
+});
