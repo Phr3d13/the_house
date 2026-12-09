@@ -495,7 +495,6 @@ test('owner can inspect and review resident tool proposals without installing ex
 test('Ollama model discovery is owner-authenticated and uses the injected House provider service', async (t) => {
   let discoveryCalls = 0;
   const expected = {
-    success: true,
     provider: 'ollama',
     models: [{ name: 'qwen3:0.6b', capabilities: ['completion', 'tools'] }],
   };
@@ -532,6 +531,9 @@ test('Ollama model discovery is owner-authenticated and uses the injected House 
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), expected);
+  const body = await response.json();
+  assert.equal(body.success, true);
+  assert.deepEqual(body.data, expected);
+  assert.equal(typeof body.timestamp, 'string');
   assert.equal(discoveryCalls, 1);
 });
