@@ -11,7 +11,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
-import { extractLettaStreamTextDelta } from './letta-stream-normalizer.js';
+import { normalizeLettaStreamEvent } from './letta-stream-normalizer.js';
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
@@ -703,7 +703,8 @@ export class LettaRuntime {
         streamRoundCount += 1;
         for await (const event of iterateWithTimeout(session.stream(), timeoutPromise)) {
           const eventAt = Date.now();
-          const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
+          const normalizedEvent = normalizeLettaStreamEvent(event);
+          const eventType = normalizedEvent.type;
           streamEventCount += 1;
           streamEventCounts[eventType] = (streamEventCounts[eventType] || 0) + 1;
           const typeTiming = streamEventTiming[eventType] || {
@@ -714,15 +715,11 @@ export class LettaRuntime {
           typeTiming.count += 1;
           typeTiming.last = eventAt;
           streamEventTiming[eventType] = typeTiming;
-          // Preserve only protocol classification metadata, never event
-          // content, reasoning, tool arguments, or tool results.
+          // The adapter normalizer exposes classification metadata only;
+          // raw provider payloads remain inside the Letta boundary.
           if (eventType === 'stream_event') {
-            const subtype = typeof event?.event?.message_type === 'string'
-              ? event.event.message_type
-              : typeof event?.event?.type === 'string'
-                ? event.event.type
-                : 'unknown';
-            streamEventSubtypes[subtype] = (streamEventSubtypes[subtype] || 0) + 1;
+            streamEventSubtypes[normalizedEvent.subtype] =
+              (streamEventSubtypes[normalizedEvent.subtype] || 0) + 1;
           }
           lastStreamEventAt = eventAt;
           if (firstStreamEventAt === null) {
@@ -738,25 +735,9 @@ export class LettaRuntime {
             firstNonContentEventAt = eventAt;
             firstNonContentEventType = eventType;
           }
-          const eventRunId = typeof event?.runId === 'string'
-            ? event.runId
-            : event?.type === 'stream_event' && typeof event.event?.run_id === 'string'
-              ? event.event.run_id
-              : null;
-          if (eventRunId) runtimeRunIds.add(eventRunId);
-          // The SDK also projects App Server update_loop_status messages as
-          // loop_status events. Their activeRunIds are the run correlation
-          // evidence available before a failed stream can deliver result.runIds.
-          if (event?.type === 'loop_status' && Array.isArray(event.activeRunIds)) {
-            for (const runId of event.activeRunIds) {
-              if (typeof runId === 'string') runtimeRunIds.add(runId);
-            }
-          }
-          if (event?.type === 'result' && Array.isArray(event.runIds)) {
-            for (const runId of event.runIds) {
-              if (typeof runId === 'string') runtimeRunIds.add(runId);
-            }
-          }
+          // Run correlation and SDK message identifiers are opaque adapter
+          // metadata; House never interprets their provider-specific format.
+          for (const runId of normalizedEvent.runIds) runtimeRunIds.add(runId);
 
           if (this.shutdownInProgress) {
             await interruptExecution(session);
@@ -796,21 +777,10 @@ export class LettaRuntime {
             // stream_event instead of normalizing them to assistant/reasoning
             // messages. Extract those deltas so House does not hide streamed
             // assistant text until a later normalized message arrives.
-            const textDelta = extractLettaStreamTextDelta(event.event);
+            const textDelta = normalizedEvent.textDelta;
             if (textDelta) {
               streamEventTextDeltaCounts[textDelta.kind] += 1;
-              const rawEvent = event.event && typeof event.event === 'object'
-                ? event.event
-                : {};
-              const sequenceId = typeof rawEvent.seq_id === 'number'
-                ? rawEvent.seq_id
-                : null;
-              const runId = typeof rawEvent.run_id === 'string'
-                ? rawEvent.run_id
-                : null;
-              const sequenceKey = runId !== null && sequenceId !== null
-                ? `${runId}:${sequenceId}`
-                : null;
+              const sequenceKey = normalizedEvent.sequenceKey;
               if (sequenceKey !== null && seenStreamDeltaSequences.has(sequenceKey)) {
                 continue;
               }
@@ -826,8 +796,8 @@ export class LettaRuntime {
                 if (typeof options.onHouseEvent === 'function') {
                   await options.onHouseEvent('assistant.content.delta', { text: textDelta.text });
                 }
-                if (typeof event.uuid === 'string' && !runtimeMessageIds.includes(event.uuid)) {
-                  runtimeMessageIds.push(event.uuid);
+                if (normalizedEvent.messageId && !runtimeMessageIds.includes(normalizedEvent.messageId)) {
+                  runtimeMessageIds.push(normalizedEvent.messageId);
                 }
               }
             }
