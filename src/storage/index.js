@@ -1216,6 +1216,25 @@ export class DatabaseStorage {
   }
 
   recoverInterruptedConversationTurns() {
+    // Requests that never crossed the durable execution boundary are known
+    // not to have run. An executing call may have produced an external effect;
+    // preserve that uncertainty and never automatically replay it.
+    this.db.prepare(`
+      UPDATE conversation_turn_tool_calls
+      SET status = 'not_executed',
+          error = COALESCE(error, 'Server restarted before capability execution began'),
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'requested'
+        AND turn_id IN (SELECT id FROM conversation_turns WHERE status IN ('pending','running'))
+    `).run();
+    this.db.prepare(`
+      UPDATE conversation_turn_tool_calls
+      SET status = 'uncertain',
+          error = COALESCE(error, 'Server restarted while capability execution outcome was unknown'),
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'executing'
+        AND turn_id IN (SELECT id FROM conversation_turns WHERE status IN ('pending','running'))
+    `).run();
     const result = this.db.prepare(`
       UPDATE conversation_turns
       SET status = 'interrupted',
@@ -1227,6 +1246,72 @@ export class DatabaseStorage {
       WHERE status IN ('pending','running')
     `).run();
     return Number(result.changes);
+  }
+
+  // ==================== Native Conversation Tool Journal ====================
+
+  getConversationTurnToolCall(turnId, callId) {
+    const row = this.db.prepare(
+      'SELECT * FROM conversation_turn_tool_calls WHERE turn_id = :turn_id AND call_id = :call_id'
+    ).get({ ':turn_id': turnId, ':call_id': callId });
+    if (!row) return null;
+    return { ...row, arguments: JSON.parse(row.arguments), result: row.result ? JSON.parse(row.result) : null };
+  }
+
+  listConversationTurnToolCalls(turnId) {
+    return this.db.prepare(
+      'SELECT * FROM conversation_turn_tool_calls WHERE turn_id = :turn_id ORDER BY created_at ASC, rowid ASC'
+    ).all({ ':turn_id': turnId }).map(row => ({
+      ...row, arguments: JSON.parse(row.arguments), result: row.result ? JSON.parse(row.result) : null,
+    }));
+  }
+
+  recordConversationTurnToolCall({ turn_id, call_id, capability, arguments: callArguments = {}, status, result = null, error = null }) {
+    if (!turn_id || !call_id || !capability || !status) {
+      throw new TypeError('A turn, call ID, capability, and journal status are required');
+    }
+    const serializedArguments = JSON.stringify(callArguments);
+    const serializedResult = result === null ? null : JSON.stringify(result);
+    if (serializedArguments.length > 16384 || (serializedResult && serializedResult.length > 16384)) {
+      throw new Error('Native tool journal payload exceeds the 16KB limit');
+    }
+
+    if (status === 'requested') {
+      const turn = this.getConversationTurn(turn_id);
+      if (!turn || turn.status !== 'running') throw new Error('Tool call requires a running House turn');
+      this.db.prepare(`
+        INSERT INTO conversation_turn_tool_calls
+          (id, turn_id, call_id, capability, arguments, status)
+        VALUES (:id, :turn_id, :call_id, :capability, :arguments, 'requested')
+      `).run({
+        ':id': createId(), ':turn_id': turn_id, ':call_id': call_id,
+        ':capability': capability, ':arguments': serializedArguments,
+      });
+    } else {
+      const transitions = {
+        executing: { from: 'requested', set: "status = 'executing', started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        failed: { from: 'executing', set: "status = 'failed', error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        not_executed: { from: 'requested', set: "status = 'not_executed', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+      };
+      const transition = transitions[status];
+      if (!transition) throw new TypeError(`Unsupported native tool journal status: ${status}`);
+      const params = { ':turn_id': turn_id, ':call_id': call_id, ':from': transition.from };
+      if (['failed', 'not_executed', 'uncertain'].includes(status)) {
+        params[':error'] = error === null ? null : String(error);
+      }
+      if (['failed', 'succeeded'].includes(status)) params[':result'] = serializedResult;
+      const updated = this.db.prepare(`
+        UPDATE conversation_turn_tool_calls
+        SET ${transition.set}
+        WHERE turn_id = :turn_id AND call_id = :call_id AND status = :from
+      `).run(params);
+      if (Number(updated.changes) !== 1) {
+        throw new Error(`Invalid native tool journal transition to ${status} for call ${call_id}`);
+      }
+    }
+    return this.getConversationTurnToolCall(turn_id, call_id);
   }
 
   // ==================== Resident Capability Controls ====================
