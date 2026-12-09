@@ -435,6 +435,18 @@ export class HouseServer {
    * Cleanup continues after individual phase failures.
    */
   async stop() {
+    // Concurrent shutdown requests share the same operation and completion.
+    if (this.stopPromise) return this.stopPromise;
+    const operation = this.#stopServer();
+    this.stopPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.stopPromise === operation) this.stopPromise = null;
+    }
+  }
+
+  async #stopServer() {
     if (this.signalHandlers) {
       process.off('SIGTERM', this.signalHandlers.SIGTERM);
       process.off('SIGINT', this.signalHandlers.SIGINT);
