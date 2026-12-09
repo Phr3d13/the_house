@@ -281,8 +281,15 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
     turn_id: created.turn.id, call_id: 'journal-call-executing', capability: 'house_datetime',
     arguments: {}, status: 'executing',
   });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-not-executed', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-not-executed', capability: 'house_datetime',
+    arguments: {}, status: 'not_executed', error: 'Recovered before execution',
+  });
   for (const [callId, finalStatus] of [
-    ['journal-call-not-executed', 'not_executed'],
     ['journal-call-uncertain', 'uncertain'],
     ['journal-call-failed', 'failed'],
   ]) {
@@ -310,7 +317,7 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
   const result = await response.json();
   assert.equal(result.success, true);
   assert.equal(result.data.turn_id, created.turn.id);
-  assert.equal(result.data.calls.length, 1);
+  assert.equal(result.data.calls.length, 6);
   assert.equal(result.data.calls[0].status, 'succeeded');
   assert.deepEqual(result.data.calls[0].result, { success: true, data: '2026-12-09T12:00:00.000Z' });
   assert.equal(result.data.automatic_retry, false);
