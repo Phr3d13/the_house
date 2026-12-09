@@ -99,7 +99,7 @@ export async function provisionRuntimeResident(adapter, resident) {
 
 export async function restoreRuntimeResident(adapter, residentId, association) {
   if (typeof adapter?.restoreResident === 'function') {
-    return adapter.restoreResident(residentId, association);
+    return adapter.restoreResident(residentId, association.data);
   }
   if (typeof association?.data?.agent_id !== 'string') {
     throw new Error('Legacy runtime adapter requires an agent_id association');
@@ -113,7 +113,7 @@ export async function restoreRuntimeResident(adapter, residentId, association) {
 
 export async function configureRuntimeResident(adapter, residentId, association, configuration) {
   if (typeof adapter?.configureResident === 'function') {
-    return adapter.configureResident(residentId, association, configuration);
+    return adapter.configureResident(residentId, association.data, configuration);
   }
   if (typeof association?.data?.agent_id !== 'string') {
     throw new Error('Legacy runtime adapter requires an agent_id association');
