@@ -13,7 +13,6 @@ import { spawn, execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { randomUUID } from 'crypto';
 import { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
 export { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
 
@@ -48,6 +47,17 @@ async function findLettaProcessPids() {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+/**
+ * Resolve the writable data directory used by this backend's process records.
+ * House installation identity itself lives in house-runtime-identity.js.
+ */
+function resolveHouseDataDir(dataDir = './data') {
+  if (typeof dataDir !== 'string' || !dataDir.trim()) {
+    throw new TypeError('A House data directory is required');
+  }
+  return path.resolve(dataDir);
+}
 
 /**
  * Get the runtime data directory path for this House installation
