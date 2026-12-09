@@ -105,3 +105,38 @@ export function assertInferenceExecutionHandle(handle) {
   if (typeof handle.close !== 'function') throw new TypeError('Inference execution handle must implement close()');
   return handle;
 }
+
+
+/**
+ * Create a per-request stream validator. It enforces contiguous sequence
+ * numbers and exactly one terminal event; events after termination are
+ * rejected rather than silently appended to a completed invocation.
+ */
+export function createInferenceEventValidator(requestId) {
+  const id = required(requestId, 'request_id');
+  let expectedSequence = 1;
+  let terminal = false;
+  return event => {
+    if (terminal) throw new TypeError('Inference stream emitted an event after its terminal event');
+    const normalized = normalizeInferenceEvent(event, {
+      requestId: id,
+      expectedSequence,
+    });
+    expectedSequence += 1;
+    if (['completed', 'failed', 'cancelled'].includes(normalized.type)) terminal = true;
+    return normalized;
+  };
+}
+
+/**
+ * Return true only for an explicit backend-confirmed cancellation.
+ * Rejections and non-boolean acknowledgements fail closed.
+ */
+export async function cancelInferenceConfirmed(handle, options = {}) {
+  assertInferenceExecutionHandle(handle);
+  try {
+    return (await handle.cancel(options)) === true;
+  } catch {
+    return false;
+  }
+}
