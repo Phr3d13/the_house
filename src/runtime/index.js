@@ -952,7 +952,7 @@ export class LettaRuntime {
         const cancellationConfirmed = await cancellationAttempt.promise.catch(() => false);
         if (cancellationConfirmed) {
           const reason = cancellationAttempt.reason || 'Cancelled by House owner';
-          const cancellationError = new Error(reason);
+          const cancellationError = new Error('Turn cancelled by owner');
           cancellationError.houseRuntimeCancelled = true;
           cancellationError.houseRuntimeCancellationReason = reason;
           throw cancellationError;
@@ -964,7 +964,7 @@ export class LettaRuntime {
         const reason = reasonRecord?.requestId === options.requestId
           ? reasonRecord.reason
           : 'Cancelled by House owner';
-        const cancellationError = new Error(reason);
+        const cancellationError = new Error('Turn cancelled by owner');
         cancellationError.houseRuntimeCancelled = true;
         cancellationError.houseRuntimeCancellationReason = reason;
         throw cancellationError;
@@ -1169,7 +1169,7 @@ export class LettaRuntime {
     if (queued && !queued.dispatched) {
       if (!queued.signal?.aborted) {
         if (queued.controller) {
-          const cancellation = new Error(cancellationReason);
+          const cancellation = new Error('Turn cancelled by House owner before runtime dispatch');
           cancellation.houseRuntimeCancelled = true;
           cancellation.houseRuntimeCancellationReason = cancellationReason;
           queued.controller.abort(cancellation);
