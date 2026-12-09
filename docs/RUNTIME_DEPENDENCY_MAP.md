@@ -1,0 +1,92 @@
+# Current Runtime Dependency Map
+
+**Date:** 2026-12-09  
+**Scope:** Source inspection of the current `resident-autonomy-readiness` branch. This is an implementation map, not a claim that every behavior has been dynamically traced.  
+**Validation:** The owner reports that the full local test suite passes after the lazy default-adapter boundary change. The assistant has inspected source and diffs but has not executed the suite.
+
+## Executive finding
+
+The House already owns important outer lifecycle and persistence responsibilities, but the current runtime adapter remains a broad Letta integration. It combines process management, resident provisioning, Letta conversation/session mapping, per-resident turn serialization, inference admission, SDK streaming, tool-protocol adaptation, cancellation/recovery, model catalog access, and shutdown.
+
+The cleanest path is to extract responsibilities in layers rather than replace the adapter wholesale.
+
+## Responsibility map
+
+| Responsibility | Current owner | Evidence / notes | Intended destination |
+| --- | --- | --- | --- |
+| Canonical resident identity and durable resident record | House storage / House Core | Resident records and stable House IDs are used by API and storage. | Remain House-owned |
+| Canonical conversations, messages, turn IDs, status and assistant persistence | House storage + `HouseAPI.addConversationMessage()` | User message and turn are persisted before runtime call; assistant response is committed by House after runtime returns. | Remain House-owned |
+| Runtime selection and injection | HouseServer | `runtime`, `runtimeAdapter`, and `runtimeFactory` are supported; default selection now goes through `runtime/default-adapter.js`. | House-owned |
+| Runtime adapter contract | `src/runtime/contract.js` | Versioned required methods: initialize, create/resume resident, generate response, delete, stop; cancellation is optional. | Evolve into explicit House runtime contracts |
+| Runtime process identity and process ownership | `processManager.js` | House identity file/runtime ID is House-related; process discovery, verification and termination are specifically Letta app-server logic. | Split House runtime identity from backend-specific process supervisor |
+| Letta app-server lifecycle and connection | `LettaRuntime` + `processManager.js` | Starts/stops Letta app-server and constructs remote `LettaAgentClient`. | Letta adapter only; native runtime should not need it |
+| Resident provisioning and session association | `LettaRuntime.createResident()/resumeResident()` | Creates Letta agent, applies model settings/context window, lists/retrieves Letta conversations and stores agent/conversation IDs in runtime association. | House provisioning service plus adapter-owned opaque backend association |
+| Per-resident turn serialization | `LettaRuntime.generateResponse()` | `turnQueues`, `pendingTurnRequests`, active session maps. | House turn orchestrator |
+| Inference admission / concurrency | `InferenceScheduler` instantiated inside `LettaRuntime` | Runtime currently acquires a permit before dispatch. House already has other scheduling concepts; ownership and duplication must be audited before moving it. | House Inference Broker |
+| Runtime/provider busy-state inspection | `LettaRuntime` via SDK session | Calls `getDeviceStatus()` before send to avoid interleaving with pre-existing work. | Backend adapter reports normalized availability; House decides admission |
+| Model/provider catalog | `LettaRuntime.listAvailableModels()` via Letta SDK | Current API model list is delegated through runtime. | House model catalog + provider adapters |
+| Resident model/configuration update | House API + Letta adapter | House stores configuration; adapter translates to Letta agent update fields. | House configuration remains canonical; adapter applies backend-specific settings |
+| Tool definitions and authorization | House ToolExecutor / capability registry | Runtime obtains House SDK tool definitions; its Letta approval callback denies anything not in the House-provided set; execution closures re-check authorization. | Keep authorization/execution in House; native runtime uses same broker |
+| Tool-call protocol and approval continuation | Letta session stream + adapter | Runtime translates SDK tool/approval behavior and resumes stream after approval conflict. | House Resident Runtime state machine and normalized capability events |
+| Inference request and streaming | Letta Code/provider path, reached through Letta SDK session | Adapter calls `session.send()` then consumes `session.stream()`; provider retries/timeouts are currently below House. | House Inference Broker and backend adapter |
+| Stream normalization / assistant text extraction | `LettaRuntime` + Letta SDK helper | Adapter understands normalized SDK event types and raw stream-event deltas. | Provider adapter normalizes to House inference events; Resident Runtime maps to House turn events |
+| Timeout and retry policy | Split across House runtime timeout, Letta SDK and Letta Code provider layer | House enforces an outer turn deadline; Letta Code controls local provider timeout/retries; SDK has separate transport/request behavior. | House-owned explicit deadline/retry policy; adapter reports attempts and errors |
+| Cancellation and uncertain outcomes | House API + `LettaRuntime` + Letta protocol | House API requests cancellation; adapter checks matching House turn ID and sends Letta abort protocol, requiring backend confirmation. | House turn orchestrator + inference backend cancellation contract |
+| Runtime recovery / pre-existing run detection | `LettaRuntime` | SDK device status, runtime recovery sessions and cancellation paths are Letta-specific. | House recovery state machine with adapter-reported backend state |
+| Autonomy scheduling and policy | House autonomy scheduler / agency API | Scheduler creates House agency cycle and calls canonical House conversation pipeline. | Remain House-owned; native runtime becomes execution target |
+| Shutdown ordering and resident lifecycle | HouseServer + House schedulers + runtime adapter | Server drains/stops House schedulers, then calls runtime stop; adapter stops client and Letta process. | House owns lifecycle ordering; adapter stops only its own backend resources |
+
+## Concrete Letta-specific leaks to remove
+
+These are confirmed source-level coupling points; they are not all immediate bugs, and should be addressed in dependency order.
+
+1. **Hard-coded runtime provenance in House persistence.** `HouseAPI.addConversationMessage()` writes `metadata.runtime.adapter: 'letta'` when it persists a completed response. This must become adapter-neutral metadata supplied through a House runtime result/descriptor, with no Letta default in the API.
+2. **Letta-shaped runtime association in resident records.** The adapter and server use `runtime_info.agentId` and `runtime_info.conversationId`. House should store an opaque, namespaced backend association, while keeping the House resident ID and House conversation IDs canonical.
+3. **Letta-shaped public adapter methods.** `createResident()` returns `agentId` and `conversationId`; `resumeResident()` accepts an agent ID; `generateResponse()` returns Letta IDs alongside content. These are currently hidden behind a House contract but the contract itself preserves Letta vocabulary.
+4. **Model catalog delegated to Letta.** The API calls `runtime.listAvailableModels()`; a future House model catalog should query inference backends directly and distinguish installed model, provider-advertised model, runtime compatibility, tool compatibility, and successful use.
+5. **Letta process manager is a mixed boundary.** House identity generation is reusable House infrastructure; app-server PID discovery, command construction, process verification and shutdown are Letta adapter infrastructure. Split these rather than renaming the entire file.
+6. **Letta SDK event/protocol knowledge in the runtime implementation.** Tool approval conflicts, raw stream event parsing, device status, abort_message protocol, session resume and SDK message IDs all live in `LettaRuntime`. They must not become public House event or persistence schemas.
+
+## Extraction order
+
+### A. Neutralize House Core metadata first
+
+Replace hard-coded `adapter: 'letta'` persistence with an adapter-neutral runtime descriptor/result. Preserve backend-specific identifiers only in a namespaced opaque association. Add tests that use a fake non-Letta adapter and assert no Letta-specific keys appear in canonical House messages or turn records.
+
+This is a small, high-value cleanup and avoids baking more Letta assumptions into new House data.
+
+### B. Strengthen the House turn contract
+
+Replace the coarse `generateResponse(residentId, text, role, options)` surface over time with a House-owned turn request that includes House turn ID, resident ID, conversation ID, provenance, permission-filtered context, deadline, and cancellation signal. Return normalized House events/results, not agent/session IDs.
+
+Keep the current method as a compatibility adapter while the new contract is introduced and contract-tested.
+
+### C. Extract inference scheduling and provider execution
+
+Move inference admission out of `LettaRuntime` into a House-owned broker only after auditing the existing scheduler to avoid double queueing. Implement an Ollama adapter that can send a minimal text request, stream normalized deltas, classify errors, and report TTFT/usage/cancellation. Initially no tools or resident session state.
+
+### D. Extract resident cognition/execution
+
+Once direct inference is stable, build a minimal House Resident Runtime that assembles context from House-authorized sources, invokes the broker, and writes through the canonical House turn pipeline. Add tools and bounded continuation only after the text-only turn works.
+
+## Guardrails
+
+- Do not migrate or rebind Jarvis or Dum-E as part of this extraction.
+- Do not alter autonomy settings or trigger a cycle.
+- Do not run Letta and a native runtime against the same resident conversation.
+- Keep the Letta adapter available as a rollback/compatibility path until a separately selected test resident proves parity.
+- Preserve House resident IDs, canonical conversations, messages, memories, permissions, goals and audit records.
+- Do not expose private reasoning as ordinary conversation content.
+- Do not add a second independent tool authorization system.
+- No new external service, subscription, credential, or model download is required for the first extraction steps.
+
+## Source locations inspected
+
+- `src/server.js`: runtime selection, initialization, resident resumption, shutdown.
+- `src/runtime/contract.js`: current versioned adapter contract.
+- `src/runtime/default-adapter.js`: lazy default Letta adapter factory.
+- `src/runtime/index.js`: Letta SDK adapter, session lifecycle, turn serialization, streaming, tool bridge, cancellation, recovery and model operations.
+- `src/runtime/processManager.js`: House identity plus Letta app-server process supervision.
+- `src/runtime/inference-scheduler.js`: current inference admission primitive.
+- `src/api/v1.js`: canonical message/turn pipeline, agency cycles, runtime cancellation, model/configuration endpoints.
+- `src/server.js` and `src/api/v1.js`: House-owned lifecycle and persistence integration.
