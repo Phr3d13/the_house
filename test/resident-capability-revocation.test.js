@@ -36,9 +36,19 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(defaults.data.length, 12);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
 
+  const inventoryTool = tools.find(tool => tool.name === 'house_list_capabilities');
+  assert.ok(inventoryTool, 'resident session should receive the inventory tool');
+  const initialInventory = parseSDKToolResult(await inventoryTool.execute('inventory-initial', {}));
+  assert.equal(initialInventory.success, true);
+  assert.equal(initialInventory.data.length, 12);
+  assert.ok(initialInventory.data.every(item => item.registered && item.exposed_to_session));
+  assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').enabled, true);
+
   const revoked = api.setResidentCapability(residentId, 'house_create_goal', { enabled: false });
   assert.equal(revoked.success, true);
   assert.equal(revoked.data.enabled, false);
+  const updatedInventory = parseSDKToolResult(await inventoryTool.execute('inventory-after-revoke', {}));
+  assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').enabled, false);
   const denied = parseSDKToolResult(await createGoal.execute('revoked-call', { title: 'Must not be created' }));
   assert.equal(denied.success, false);
   assert.match(denied.error, /revoked/);
