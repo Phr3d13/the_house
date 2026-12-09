@@ -1026,6 +1026,40 @@ export class LettaRuntime {
   }
 
   /**
+   * Adapter-neutral House turn entry point.
+   *
+   * House supplies canonical turn/resident/conversation identifiers and input.
+   * Provider-specific identifiers and execution details remain inside the
+   * adapter's opaque metadata payload.
+   */
+  async executeTurn(request = {}) {
+    if (!request || typeof request !== 'object') {
+      throw new TypeError('House turn request must be an object');
+    }
+    const { turn_id, resident_id, input, options = {} } = request;
+    if (typeof turn_id !== 'string' || !turn_id ||
+        typeof resident_id !== 'string' || !resident_id ||
+        input?.role !== 'user' || typeof input?.content !== 'string') {
+      throw new TypeError('House turn request requires turn_id, resident_id, and user input');
+    }
+    const result = await this.generateResponse(
+      resident_id,
+      input.content,
+      input.role,
+      { ...options, requestId: turn_id },
+    );
+    return {
+      content: result.content,
+      adapter_metadata: {
+        agent_id: result.agentId,
+        conversation_id: result.conversationId,
+        message_ids: result.runtimeMessageIds || [],
+        run_ids: result.runtimeRunIds || [],
+      },
+    };
+  }
+
+  /**
    * Abort only the currently active SDK session whose request ID matches the
    * House-owned conversation turn. This prevents a cancel request for one
    * turn from aborting a different queued/current turn for the same resident.
