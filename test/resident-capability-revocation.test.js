@@ -7,6 +7,12 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 
+function parseSDKToolResult(result) {
+  assert.ok(result && Array.isArray(result.content), 'SDK tools must return AgentToolResult.content');
+  const text = result.content.filter(part => part.type === 'text').map(part => part.text || '').join('\n');
+  return JSON.parse(text);
+}
+
 test('owner capability revocation persists and disables already-issued resident tools', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-capability-revocation-'));
   const databasePath = join(directory, 'house.db');
@@ -33,7 +39,7 @@ test('owner capability revocation persists and disables already-issued resident 
   const revoked = api.setResidentCapability(residentId, 'house_create_goal', { enabled: false });
   assert.equal(revoked.success, true);
   assert.equal(revoked.data.enabled, false);
-  const denied = JSON.parse(await createGoal.execute('revoked-call', { title: 'Must not be created' }));
+  const denied = parseSDKToolResult(await createGoal.execute('revoked-call', { title: 'Must not be created' }));
   assert.equal(denied.success, false);
   assert.match(denied.error, /revoked/);
 
@@ -49,7 +55,7 @@ test('owner capability revocation persists and disables already-issued resident 
   const reenabled = new HouseAPI(storage).setResidentCapability(residentId, 'house_create_goal', { enabled: true });
   assert.equal(reenabled.success, true);
   assert.equal(reenabled.data.enabled, true);
-  const allowedAgain = JSON.parse(await new ToolExecutor({ storage }).getSDKTools(residentId)
+  const allowedAgain = parseSDKToolResult(await new ToolExecutor({ storage }).getSDKTools(residentId)
     .find(tool => tool.name === 'house_create_goal')
     .execute('reenabled-call', { title: 'Allowed after owner re-enables' }));
   assert.equal(allowedAgain.success, true);
