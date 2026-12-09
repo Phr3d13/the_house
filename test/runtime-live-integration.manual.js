@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('runtime-live-integration.manual.js');
+
 /**
  * Runtime Integration Test
  * Tests the Letta runtime integration with House residents
