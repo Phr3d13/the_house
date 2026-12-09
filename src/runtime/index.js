@@ -83,6 +83,7 @@ export class LettaRuntime {
     this.turnQueues = new Map(); // residentId -> serialized in-flight turn tail
     this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
     this.runtimeRecoverySessions = new Map(); // residentId -> explicitly recoverable pre-existing Letta run
+    this.runtimeRecoveryCancellationPromises = new Map(); // residentId -> single-flight owner recovery cancellation
     this.activeTurnRequestIds = new Map(); // residentId -> House conversation turn ID
     this.cancelledTurns = new Map(); // residentId -> backend-confirmed owner cancellation
     this.turnCancellationAttempts = new Map(); // residentId -> { requestId, promise }
@@ -726,6 +727,9 @@ export class LettaRuntime {
   async getResidentRuntimeRecovery(residentId) {
     const recovery = this.runtimeRecoverySessions.get(residentId);
     if (!recovery) return { available: false, status: 'none' };
+    if (recovery.status === 'cancelling' || this.runtimeRecoveryCancellationPromises.has(residentId)) {
+      return { available: true, status: 'cancelling', observedAt: recovery.observedAt };
+    }
     try {
       const status = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
       if (status?.isProcessing === false) {
@@ -752,6 +756,20 @@ export class LettaRuntime {
    * an explicit, narrowly gated owner action rather than automatic cleanup.
    */
   async cancelResidentRuntimeRecovery(residentId) {
+    const existing = this.runtimeRecoveryCancellationPromises.get(residentId);
+    if (existing) return existing;
+    const operation = this.#cancelResidentRuntimeRecovery(residentId);
+    this.runtimeRecoveryCancellationPromises.set(residentId, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.runtimeRecoveryCancellationPromises.get(residentId) === operation) {
+        this.runtimeRecoveryCancellationPromises.delete(residentId);
+      }
+    }
+  }
+
+  async #cancelResidentRuntimeRecovery(residentId) {
     const recovery = this.runtimeRecoverySessions.get(residentId);
     if (!recovery) return { cancelled: false, reason: 'No recoverable runtime operation is registered' };
     if (recovery.status === 'cancelling') return { cancelled: false, reason: 'Runtime recovery cancellation is already in progress' };
