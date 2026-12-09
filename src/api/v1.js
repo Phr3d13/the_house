@@ -1519,6 +1519,21 @@ export class HouseAPI {
       // Keep the user message and terminal failure record. A process crash
       // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
+      if (runtimeError?.houseRuntimeCancelled === true) {
+        const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
+        return ApiResponseSchema.parse({
+          success: true,
+          data: {
+            turn: cancelledTurn,
+            user_message: userMessage,
+            assistant_message: null,
+            status: cancelledTurn?.status || 'cancelled',
+            cancelled: true,
+            error: cancelledTurn?.error || 'Cancelled by House owner',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
       if (runtimeError?.houseRuntimeOutcomeUncertain === true) {
         const observedRuns = Array.isArray(runtimeError.runtimeRunIds) && runtimeError.runtimeRunIds.length
           ? ` Observed runtime run IDs: ${runtimeError.runtimeRunIds.join(', ')}.`
