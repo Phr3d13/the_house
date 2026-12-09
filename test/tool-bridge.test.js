@@ -24,7 +24,7 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   const tools = executor.getSDKTools('resident-alpha');
 
   assert.deepEqual(tools.map((tool) => tool.name), [
-    'house_datetime', 'house_system_info', 'house_list_goals',
+    'house_datetime', 'house_system_info', 'house_list_capabilities', 'house_list_goals',
     'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
     'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool',
   ]);
@@ -73,7 +73,7 @@ test('resident SDK tool calls execute through the House executor', async () => {
   assert.equal(executor.getStats().executedTools.length, 2);
 });
 
-test('registered metadata-only tools are not exposed as executable SDK tools', () => {
+test('registered metadata-only custom tools are not exposed as executable SDK tools', () => {
   const registry = {
     getTool: () => ({ id: 'tool-example', enabled: true }),
     getAllTools: () => [{ id: 'tool-example', name: 'example', enabled: true }],
@@ -84,7 +84,8 @@ test('registered metadata-only tools are not exposed as executable SDK tools', (
 
   assert.ok(names.includes('house_create_goal'));
   assert.ok(names.includes('house_create_task'));
-  assert.equal(names.length, 11);
+  assert.ok(names.includes('house_list_capabilities'));
+  assert.equal(names.length, 12);
   assert.equal(executor.getTool('tool-example'), null);
   assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
