@@ -150,19 +150,24 @@ test('owner cancellation is scoped to the conversation and persists a cancelled 
   storage.startConversationTurn(created.turn.id);
 
   let cancellationCall = null;
+  const events = [];
   const api = new HouseAPI(storage, {
     runtime: {
+      adapterId: 'test-adapter',
       async cancelResidentTurn(residentId, requestId) {
         cancellationCall = { residentId, requestId };
         return { cancelled: true, requestId };
       },
     },
+    eventBus: { async publish(event) { events.push(event); } },
   });
 
   const result = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'cancelled');
   assert.equal(result.data.turn.status, 'cancelled');
+  assert.deepEqual(events.map(event => event.type), ['turn.cancelled']);
+  assert.equal(events[0].source.kind, 'house');
   assert.deepEqual(cancellationCall, {
     residentId: 'resident-turn-test',
     requestId: created.turn.id,
@@ -230,13 +235,16 @@ test('owner can cancel a pending turn without calling the runtime', async (t) =>
   });
 
   let runtimeCalled = false;
+  const events = [];
   const api = new HouseAPI(storage, {
     runtime: {
+      adapterId: 'test-adapter',
       async cancelResidentTurn() {
         runtimeCalled = true;
         return { cancelled: true };
       },
     },
+    eventBus: { async publish(event) { events.push(event); } },
   });
 
   const result = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
@@ -244,6 +252,8 @@ test('owner can cancel a pending turn without calling the runtime', async (t) =>
   assert.equal(result.data.status, 'cancelled');
   assert.equal(result.data.turn.status, 'cancelled');
   assert.match(result.data.turn.error, /before runtime dispatch/);
+  assert.deepEqual(events.map(event => event.type), ['turn.cancelled']);
+  assert.equal(events[0].source.kind, 'house');
   assert.equal(runtimeCalled, false);
   assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
 });
