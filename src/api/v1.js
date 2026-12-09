@@ -931,10 +931,10 @@ export class HouseAPI {
     if (!turn || turn.status !== 'running') {
       return { success: false, code: 'AGENCY_CYCLE_NOT_CANCELLABLE', error: 'The agency cycle has not entered an active runtime turn yet' };
     }
-    if (typeof this.runtime?.cancelResidentTurn !== 'function') {
+    const queuedCancellation = this.turnCoordinator?.cancelBeforeDispatch(turn.id);
+    if (!queuedCancellation && typeof this.runtime?.cancelResidentTurn !== 'function') {
       return { success: false, code: 'RUNTIME_CANCELLATION_UNAVAILABLE', error: 'The runtime adapter does not support turn cancellation' };
     }
-    const queuedCancellation = this.turnCoordinator?.cancelBeforeDispatch(turn.id);
     const result = queuedCancellation
       ? { cancelled: true, requestId: turn.id, dispatched: false }
       : await this.runtime.cancelResidentTurn(residentId, turn.id);
@@ -1980,11 +1980,11 @@ export class HouseAPI {
     if (turn.status !== 'running') {
       return { success: false, code: 'TURN_NOT_ACTIVE', error: `Turn is not active (status: ${turn.status})`, timestamp: new Date().toISOString() };
     }
-    if (typeof this.runtime?.cancelResidentTurn !== 'function') {
+    const queuedCancellation = this.turnCoordinator?.cancelBeforeDispatch(turn.id);
+    if (!queuedCancellation && typeof this.runtime?.cancelResidentTurn !== 'function') {
       return { success: false, code: 'RUNTIME_CANCELLATION_UNAVAILABLE', error: 'The runtime adapter does not support turn cancellation', timestamp: new Date().toISOString() };
     }
 
-    const queuedCancellation = this.turnCoordinator?.cancelQueuedTurn(turn.id);
     const cancellation = queuedCancellation
       ? { cancelled: true, requestId: turn.id, dispatched: false }
       : await this.runtime.cancelResidentTurn(conversation.resident_id, turn.id);
