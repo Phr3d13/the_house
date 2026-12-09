@@ -4,14 +4,12 @@
  */
 
 import { HouseServer, houseFetch } from './helpers/server.js';
-import { exec, spawn } from 'child_process';
-import { promisify } from 'util';
+import { isHouseOwnedProcess } from './helpers/processVerification.js';
 import fs from 'fs/promises';
 import path from 'path';
 
 const PORT = 9005; // Use unique port per test file per pattern
 const BASE_URL = `http://127.0.0.1:${PORT}`;
-const execAsync = promisify(exec);
 
 async function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -26,15 +24,6 @@ async function killProcess(pid) {
   }
 }
 
-async function clearPort(port) {
-  try {
-    const { stdout } = await execAsync(`lsof -ti:${port} 2>/dev/null | xargs -r kill -9 2>/dev/null`);
-    await sleep(1000);
-  } catch (err) {
-    // Port cleanup may fail if no processes are using it
-  }
-}
-
 async function testFailureRecovery() {
   console.log('\n=== Failure Recovery Test ===\n');
   
@@ -43,7 +32,6 @@ async function testFailureRecovery() {
   
   // Clean up any previous test data and clear port
   try {
-    await clearPort(PORT);
     await fs.rm(runtimeDir, { recursive: true, force: true });
   } catch (err) {
     // Ignore if doesn't exist
@@ -141,8 +129,15 @@ async function testFailureRecovery() {
     const pidContent = await fs.readFile(path.join(runtimeDir, pidFile), 'utf8');
     const pidData = JSON.parse(pidContent);
     const appServerPid = pidData.pid;
+    const runtimeId = server.runtime?.runtimeId;
+    if (!Number.isInteger(appServerPid) || appServerPid <= 0 || !runtimeId) {
+      throw new Error('Refusing to kill app-server: PID or House runtime identity is missing');
+    }
+    if (!(await isHouseOwnedProcess(appServerPid, runtimeId))) {
+      throw new Error(`Refusing to kill PID ${appServerPid}: it is not verified as this test server's House-owned app-server`);
+    }
     
-    console.log(`Killing app-server PID ${appServerPid}...`);
+    console.log(`Killing verified House-owned app-server PID ${appServerPid}...`);
     await killProcess(appServerPid);
     console.log('✓ App-server killed');
     
@@ -156,9 +151,6 @@ async function testFailureRecovery() {
     } catch (err) {
       console.log(`⚠ Original server stop error (may be expected): ${err.message}`);
     }
-    
-    // Wait for port to be released
-    await clearPort(PORT);
     
     // Create a new server instance (simulating restart)
     console.log('\nStep 8: Starting new server instance (recovery)...');
@@ -222,9 +214,6 @@ async function testFailureRecovery() {
       console.log(`⚠ Server shutdown error (may be expected): ${err.message}`);
     }
     
-    // Clear port
-    await clearPort(PORT);
-    
     console.log('\n=== Failure Recovery Test Complete ===\n');
     
     process.exit(0);
@@ -240,8 +229,6 @@ async function testFailureRecovery() {
       console.error('Shutdown error:', shutdownError.message);
     }
     
-    // Clear port on error
-    await clearPort(PORT);
     
     process.exit(1);
   }
