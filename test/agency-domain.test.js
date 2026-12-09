@@ -425,7 +425,7 @@ test('resident lifecycle status can only change through explicit activation oper
   });
   const api = new HouseAPI(storage);
 
-  const paused = api.deactivateResident('resident-lifecycle-state', { reason: 'Owner pause' });
+  const paused = await api.deactivateResident('resident-lifecycle-state', { reason: 'Owner pause' });
   assert.equal(paused.success, true);
   assert.equal(paused.data.status, 'deactivated');
   assert.equal(paused.data.status_reason, 'Owner pause');
