@@ -131,16 +131,14 @@ injected scheduler but does not close or replace it. Directly constructed
 Letta adapters retain a private fallback for compatibility with existing
 adapter-level tests and callers.
 
-This is an intentionally transitional boundary, not the final turn
-orchestration extraction. Per-resident FIFO serialization, queued-request
-cancellation controllers, active SDK session tracking, and the call to
-`InferenceScheduler.acquire()` still live in `LettaRuntime.generateResponse()`.
-The next extraction must move those responsibilities together into a
-House-owned turn coordinator and pass an already-admitted execution lease to
-the adapter. Do not add a second queue or acquire a second inference permit:
-there must be exactly one per-resident admission decision and one global
-inference permit per House turn. Preserve FIFO fairness, queued cancellation,
-deactivation draining, backend-confirmed active cancellation, shutdown
+This remains a transitional boundary, but House now owns per-resident FIFO
+serialization, queued/pre-dispatch cancellation, and global inference permit
+acquisition for House API turns. The Letta adapter retains active SDK session
+tracking, backend-confirmed active cancellation, and a compatibility queue
+only for direct callers that bypass House API. The next extraction should
+remove the adapter's remaining House-shaped pending-request lifecycle and
+make the execution lease/cancellation boundary explicit in the provider-neutral
+adapter contract. Preserve FIFO fairness, deactivation draining, shutdown
 recovery, and uncertain-outcome protection.
 
 ## Stable House contracts
