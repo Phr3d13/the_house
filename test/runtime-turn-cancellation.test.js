@@ -403,12 +403,13 @@ test('a pre-existing run that finishes naturally is released and the next House 
   assert.equal(sendCalls, 0);
   assert.equal(runtime.runtimeRecoverySessions.has('resident-natural-finish'), true);
 
+  const observedAt = runtime.runtimeRecoverySessions.get('resident-natural-finish').observedAt;
   processing = false;
   const recovered = await runtime.getResidentRuntimeRecovery('resident-natural-finish');
   assert.deepEqual(recovered, {
     available: false,
     status: 'recovered',
-    observedAt: runtime.runtimeRecoverySessions.get('resident-natural-finish')?.observedAt ?? recovered.observedAt,
+    observedAt,
   });
   assert.equal(runtime.runtimeRecoverySessions.has('resident-natural-finish'), false);
   assert.equal(closeCalls, 1);
