@@ -68,6 +68,13 @@ export class HouseAPI {
         runtimeResult = await restoreRuntimeResident(runtime, residentId, association);
         if (runtimeResult?.association && typeof runtimeResult.association === 'object') {
           association = { ...association, data: runtimeResult.association, legacy: false };
+        } else if (typeof runtimeResult?.conversationId === 'string' && runtimeResult.conversationId) {
+          // Legacy adapters return the refreshed conversation directly rather
+          // than an opaque association. Preserve that value during dual-write.
+          association = {
+            ...association,
+            data: { ...association.data, conversation_id: runtimeResult.conversationId },
+          };
         }
       } else {
         association = await provisionRuntimeResident(runtime, latestResident);
