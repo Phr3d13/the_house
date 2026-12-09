@@ -142,36 +142,14 @@ export async function isHouseOwnedProcess(pid, expectedRuntimeId = null, dataDir
  * @param {number} timeout - Timeout in ms before SIGKILL
  * @returns {Promise<boolean>} - True if process was terminated
  */
-export async function terminateProcess(pid, timeout = 5000) {
-  try {
-    process.kill(pid, 'SIGTERM');
-    
-    // Wait for process to exit
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline) {
-      try {
-        process.kill(pid, 0);
-        await new Promise(resolve => setTimeout(resolve, 100));
-      } catch {
-        return true; // Process exited
-      }
-    }
-    
-    // Force kill
-    process.kill(pid, 'SIGKILL');
-    await new Promise(resolve => setTimeout(resolve, 500));
-    
-    try {
-      process.kill(pid, 0);
-      return false; // Process still running
-    } catch {
-      return true; // Process terminated
-    }
-  } catch {
-    return false;
-  }
+/**
+ * PID-only termination is intentionally disabled in test helpers.
+ * Tests must signal only a ChildProcess handle they created and retained.
+ */
+export async function terminateProcess(pid) {
+  console.warn(`Refusing PID-only termination for ${pid}; use the retained ChildProcess handle owned by the test.`);
+  return false;
 }
-
 /**
  * Get process info
  * @param {number} pid - Process ID
@@ -219,70 +197,36 @@ export async function getProcessInfo(pid) {
  * @param {string|null} currentRuntimeId - Current runtime ID to preserve (null = try to get from House data dir)
  * @returns {Promise<number>} Number of processes terminated
  */
+/**
+ * Legacy diagnostic helper. It deliberately does not terminate processes.
+ * Process discovery and identity checks are diagnostic only; only a runtime's
+ * retained ChildProcess handle may be used for lifecycle operations.
+ *
+ * @returns {Promise<number>} Always 0: no process was terminated.
+ */
 export async function cleanupStaleProcesses(currentRuntimeId = null) {
-  // First get the House identity - we need it to verify ownership
-  let houseIdentity = null;
+  let houseIdentity;
   try {
     houseIdentity = await getHouseIdentity();
-    console.log(`cleanupStaleProcesses: Got House identity: ${houseIdentity}`);
-  } catch (err) {
-    console.log(`cleanupStaleProcesses: Could not get House identity: ${err.message}, cannot perform safe cleanup`);
-    return 0; // Cannot safely cleanup without House identity
-  }
-  
-  // If currentRuntimeId is null, try to get it from House data directory
-  if (currentRuntimeId === null) {
-    try {
-      currentRuntimeId = getHouseRuntimeId(houseIdentity);
-      console.log(`cleanupStaleProcesses: Got runtime ID from House data: ${currentRuntimeId}`);
-    } catch (err) {
-      console.log(`cleanupStaleProcesses: Could not get runtime ID from House data: ${err.message}`);
-    }
-  }
-  
-  // CRITICAL: If we still don't have a runtime ID, don't terminate anything
-  // This prevents accidentally terminating processes from other House instances
-  if (currentRuntimeId === null) {
-    console.log('cleanupStaleProcesses: No runtime ID available, skipping cleanup (safe default)');
+  } catch (error) {
+    console.log(`cleanupStaleProcesses: cannot inspect House identity: ${error.message}`);
     return 0;
   }
-  
-  const pids = await getLettaAppServerPIDs();
-  let terminated = 0;
-  
-  console.log(`cleanupStaleProcesses: Found ${pids.length} Letta processes, checking for orphans with runtime ID ${currentRuntimeId}`);
-  
-  for (const pid of pids) {
-    try {
-      // Use the ownership verification from processManager.js
-      // Pass houseIdentity so we can verify the process is House-owned
-      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId);
-      
-      if (verification.owned) {
-        console.log(`Terminating House-owned orphan process ${pid} (${verification.reason})`);
-        const success = await terminateProcess(pid, 2000);
-        if (success) {
-          terminated++;
-          console.log(`Successfully terminated process ${pid}`);
-        }
-      } else {
-        console.log(`Skipping process ${pid}: ${verification.reason}`);
-      }
-    } catch (e) {
-      console.log(`Error checking process ${pid}:`, e.message);
-    }
-  }
-  
-  // Port-based cleanup is DANGEROUS - replaced with ownership verification
-  // If you need to clean ports, use isPortFree() to check, not kill
-  
-  if (terminated > 0) {
-    console.log(`Terminated ${terminated} stale House-owned process(es)`);
-  }
-  
-  return terminated;
-}
 
+  const pids = await getLettaAppServerPIDs();
+  console.log(`cleanupStaleProcesses: diagnostic-only scan found ${pids.length} Letta candidate(s); no processes will be signaled.`);
+
+  for (const pid of pids) {
+    const verification = await verifyProcessOwnershipForCleanup(
+      pid,
+      houseIdentity,
+      currentRuntimeId,
+    );
+    console.log(`cleanupStaleProcesses: PID ${pid}: ${verification.reason}`);
+  }
+
+  return 0;
+}
 /**
  * Check if a port is free (safe alternative to killProcessOnPort)
  * @param {number} port - Port number
