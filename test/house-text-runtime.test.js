@@ -153,3 +153,67 @@ test('native text runtime validates its bounded text-only contract', async () =>
   }), /admitted House execution context/);
   await runtime.stop();
 });
+
+
+test('native text runtime uses the real broker and releases transferred House admission', async () => {
+  const { InferenceScheduler } = await import('../src/inference/inference-scheduler.js');
+  const { HouseInferenceBroker } = await import('../src/inference/inference-broker.js');
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      return {
+        events: (async function* () {
+          yield {
+            schema_version: 1,
+            request_id: request.request_id,
+            sequence: 1,
+            type: 'content.delta',
+            occurred_at: new Date().toISOString(),
+            data: { text: 'Integrated native response.' },
+          };
+          yield {
+            schema_version: 1,
+            request_id: request.request_id,
+            sequence: 2,
+            type: 'completed',
+            occurred_at: new Date().toISOString(),
+            data: { finish_reason: 'stop' },
+          };
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const runtime = new HouseTextResidentRuntime({
+    broker,
+    model: 'fake/fake-model',
+    storage: { getResident: id => ({ id, system_prompt: 'Be useful.' }) },
+  });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-integrated' });
+  const release = await scheduler.acquire();
+  const lease = new HouseInferenceAdmissionLease(release);
+  let dispatched = 0;
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-integrated',
+    resident_id: 'resident-integrated',
+    input: { role: 'user', content: 'Test the full boundary.' },
+    execution_context: Object.freeze({
+      signal: new AbortController().signal,
+      inferenceAdmitted: true,
+      inferenceAdmission: lease,
+      markDispatched() { dispatched += 1; },
+    }),
+  });
+  assert.equal(result.content, 'Integrated native response.');
+  assert.equal(dispatched, 1);
+  assert.equal(scheduler.getStats().active, 0);
+  assert.equal(lease.getSnapshot().claimed, true);
+  assert.equal(lease.getSnapshot().released, true);
+  await runtime.stop();
+  scheduler.close();
+});
