@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('storage.manual.js');
+
 /**
  * Storage Layer Tests
  * Tests for database persistence and CRUD operations
