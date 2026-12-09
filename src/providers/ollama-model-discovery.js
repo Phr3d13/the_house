@@ -87,8 +87,12 @@ export class OllamaModelDiscovery {
         })
         .catch(error => ({ models: [], error: error.message })),
     ]);
-    if (!Array.isArray(tags.models)) {
+    if (!Array.isArray(tags.models) || tags.models.some(model => !model || typeof model.name !== 'string' || !model.name.trim())) {
       throw new Error('Ollama /api/tags returned an invalid models list');
+    }
+    if (running.models.some(model => !model || typeof model.name !== 'string' || !model.name.trim())) {
+      running.models = [];
+      running.error = 'Ollama /api/ps returned an invalid models list';
     }
     const loadedByName = new Map(running.models.map(model => [model.name, model]));
     const models = [];
