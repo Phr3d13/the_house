@@ -659,6 +659,19 @@ export class LettaRuntime {
    * Stop the runtime and clean up resources
    */
   async stop() {
+    // Concurrent callers share one shutdown operation. A second caller must
+    // not mistake an in-progress shutdown for a completed one.
+    if (this.stopPromise) return this.stopPromise;
+    const operation = this.#stopRuntime();
+    this.stopPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.stopPromise === operation) this.stopPromise = null;
+    }
+  }
+
+  async #stopRuntime() {
     if (!this.isInitialized && !this.serverProcessInfo && !this.client) {
       console.log('Runtime has no resources to stop');
       return;
@@ -676,30 +689,52 @@ export class LettaRuntime {
     }
     const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
     if (abortResults.some(result => !result)) {
-      console.warn('[House runtime] One or more resident turns did not confirm abort before shutdown timeout');
+      // Keep every session, queue, client, and process handle intact. House
+      // must be able to retry shutdown without losing ownership evidence for
+      // work that may still be executing in Letta.
+      throw new Error('Runtime shutdown blocked: one or more resident turns did not confirm backend cancellation; runtime resources remain available for a safe retry');
     }
-    this.activeTurnSessions.clear();
+
+    // A queued turn may not have created an SDK session yet. shutdownInProgress
+    // prevents it from dispatching; wait for each queue to drain before
+    // releasing the shared client or discarding resident mappings.
+    const queues = Array.from(this.turnQueues.values());
+    if (queues.length > 0) {
+      let timeout;
+      try {
+        await Promise.race([
+          Promise.all(queues),
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error('Runtime shutdown blocked: resident turn queues did not drain within 10000ms; runtime resources remain available for a safe retry')),
+              10000,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    if (this.activeTurnSessions.size > 0) {
+      throw new Error('Runtime shutdown blocked: active resident sessions remain after cancellation; runtime resources remain available for a safe retry');
+    }
+
+    // Only clear transient mappings after every active/queued turn has left
+    // its finally block. House-owned runtime_info remains the restart source.
     this.activeTurnRequestIds.clear();
     this.cancelledTurns.clear();
     this.turnQueues.clear();
-
-    // Clear active mappings (they'll be restored from House-owned runtime_info).
     this.activeSessions.clear();
 
-    // Close the SDK client first to gracefully close the WebSocket connection
-    // This prevents "App-server socket closed" errors from appearing during shutdown
+    // Close the SDK client before stopping its app-server. A failed close is
+    // not treated as success: retain the client/process handles for retry.
     if (this.client) {
-      try {
-        await this.client.close();
-        console.log('SDK client closed successfully');
-      } catch (error) {
-        console.log(`SDK client close completed (error: ${error.message})`);
-      }
+      await this.client.close();
       this.client = null;
+      console.log('SDK client closed successfully');
     }
 
-    // Stop the app-server using safe process manager
-    // This will gracefully terminate the process (SIGTERM -> 10s -> SIGKILL)
+    // Stop only the app-server process owned by this adapter instance.
     if (this.serverProcessInfo) {
       await stopLettaAppServer(this.serverProcessInfo);
       this.serverProcessInfo = null;
