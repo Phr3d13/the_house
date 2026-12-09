@@ -518,10 +518,21 @@ The first native capability slice is deliberately narrow:
 - The capability is read-only and takes no arguments. The runtime permits at
   most one capability call per turn and rejects unknown names, arguments, and
   multiple calls before executing any of them.
-- The date/time result (or House denial message) becomes the turn's assistant
-  response. This initial slice does not yet send tool results back through a
-  second inference request, support multi-step tool loops, or expose mutating
-  capabilities.
+- The runtime appends the assistant function-call record and a linked
+  House tool-result message to the in-memory inference history, then makes one
+  second inference request so the model can formulate its final response.
+- The continuation receives no tool definitions. Any additional tool-call
+  event is rejected; the current per-turn limit remains one capability call
+  and two inference invocations.
+- Both inference invocations use the House broker and scheduler. The first
+  consumes the coordinator's one-shot admission lease; the continuation
+  obtains a fresh scheduler permit after the first invocation releases its.
+- The absolute turn deadline and cancellation signal are carried into the
+  continuation. The capability itself remains read-only, takes no arguments,
+  and is authorized/revocation-checked by House at execution time.
+- This is a bounded single-capability continuation, not a general multi-tool
+  loop. Mutating capabilities, repeated calls, autonomous work, production
+  runtime selection, and resident migration remain out of scope.
 
 Tests cover provider-neutral event validation, Ollama function-call
 normalization, native runtime bounds, canonical API execution, durable activity
