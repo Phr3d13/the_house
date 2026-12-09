@@ -21,7 +21,7 @@ import {
 } from './helpers/processVerification.js';
 import { getHouseRuntimeId } from '../src/runtime/processManager.js';
 
-const TEST_DATA_DIR = resolve('./test/data/process-isolation');
+const TEST_DATA_DIR = resolve('./test/data/process-isolation', `run-${uuidv4()}`);
 
 // Clean up test database before running tests
 async function cleanup() {
