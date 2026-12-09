@@ -53,6 +53,7 @@ let conversationSyncInFlight = false;
 let activeTurnId = null;
 let isCancellingTurn = false;
 let runtimeRecoveryStatus = 'none';
+const reportedUncertainTurnErrors = new Set();
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
@@ -324,6 +325,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         if (revision !== residentSelectionRevision) return;
         const state = result.data || {};
         const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
+        if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         activeTurnId = activeTurn?.id || null;
         updateTurnControls();
         const messages = state.messages || [];
@@ -384,6 +386,7 @@ async function syncConversationState() {
         const state = stateResult.data || {};
         (state.messages || []).forEach(renderMessage);
         const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
+        if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         activeTurnId = activeTurn?.id || null;
         updateTurnControls();
         setResidentThinking(Boolean(activeTurn));
@@ -491,6 +494,21 @@ function showSystemMessage(text) {
 }
 
 /**
+ * Surface unresolved runtime outcomes without claiming the resident stopped.
+ * The durable House turn remains running until backend completion/cancellation
+ * is confirmed, so the owner must not blindly resend the same request.
+ */
+function showUncertainTurnNotice(turn) {
+    if (!turn || turn.status !== "running" || !turn.error) return;
+    const key = `${turn.id || turn.user_message_id || "unknown"}:${turn.error}`;
+    if (reportedUncertainTurnErrors.has(key)) return;
+    reportedUncertainTurnErrors.add(key);
+    showSystemMessage(
+        `The resident's turn is unresolved. The runtime may still be working; do not resend this message until the turn is checked. Runtime detail: ${turn.error}`
+    );
+}
+
+/**
  * Send a message to the selected resident
  */
 async function sendMessage() {
@@ -557,7 +575,9 @@ async function sendMessage() {
         optimisticElement?.remove();
         if (turn.user_message) renderMessage(turn.user_message);
         if (turn.assistant_message) renderMessage(turn.assistant_message);
-        if (turn.status === "cancelled") {
+        if (turn.status === "running" && (turn.outcome_uncertain || turn.error)) {
+            showUncertainTurnNotice({ ...turn, id: turn.id || optimisticMessage.id });
+        } else if (turn.status === "cancelled") {
             showSystemMessage("The resident's response was stopped.");
         } else if (turn.status === "failed") {
             showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || "Unknown runtime error"}`);
