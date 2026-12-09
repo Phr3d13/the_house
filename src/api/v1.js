@@ -770,9 +770,13 @@ export class HouseAPI {
         error: result?.reason || 'The active runtime turn could not be cancelled',
       };
     }
+    const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
+    if (cancelledTurn?.status !== 'cancelled') {
+      return { success: false, code: 'AGENCY_CYCLE_STATE_CONFLICT', error: 'Runtime cancellation was confirmed, but the House turn state could not be marked cancelled' };
+    }
     return {
       success: true,
-      data: { turn_id: turn.id, status: 'cancellation_requested' },
+      data: { turn_id: turn.id, status: 'cancelled' },
       timestamp: new Date().toISOString(),
     };
   }
@@ -1669,6 +1673,54 @@ export class HouseAPI {
       },
       timestamp: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Cancel one active House conversation turn after the runtime confirms that
+   * the matching backend run has been aborted.
+   * POST /api/v1/conversations/{conversation_id}/turns/{turn_id}/cancel
+   */
+  async cancelConversationTurn(conversationId, turnId) {
+    const conversation = this.storage.getConversation(conversationId);
+    if (!conversation) {
+      return { success: false, code: 'CONVERSATION_NOT_FOUND', error: 'Conversation not found', timestamp: new Date().toISOString() };
+    }
+
+    const turn = this.storage.getConversationTurn(turnId);
+    if (!turn || turn.conversation_id !== conversationId) {
+      return { success: false, code: 'TURN_NOT_FOUND', error: 'Turn not found in this conversation', timestamp: new Date().toISOString() };
+    }
+    if (turn.status !== 'running') {
+      return { success: false, code: 'TURN_NOT_ACTIVE', error: `Turn is not active (status: ${turn.status})`, timestamp: new Date().toISOString() };
+    }
+    if (typeof this.runtime?.cancelResidentTurn !== 'function') {
+      return { success: false, code: 'RUNTIME_CANCELLATION_UNAVAILABLE', error: 'The runtime adapter does not support turn cancellation', timestamp: new Date().toISOString() };
+    }
+
+    const cancellation = await this.runtime.cancelResidentTurn(conversation.resident_id, turn.id);
+    if (!cancellation?.cancelled) {
+      return {
+        success: false,
+        code: 'TURN_NOT_CANCELLED',
+        error: cancellation?.reason || 'The runtime did not confirm cancellation',
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
+    if (cancelledTurn?.status !== 'cancelled') {
+      return {
+        success: false,
+        code: 'TURN_STATE_CONFLICT',
+        error: `Runtime cancellation was confirmed, but the House turn state is now ${cancelledTurn?.status || 'unavailable'}`,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    return {
+      success: true,
+      data: { turn: cancelledTurn, status: 'cancelled' },
+      timestamp: new Date().toISOString(),
+    };
   }
 
   /**
