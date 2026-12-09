@@ -271,6 +271,7 @@ test('Letta executeTurn forwards House admission context without acquiring a sec
     signal: new AbortController().signal,
     inferenceAdmitted: true,
     markDispatched() {},
+    cancelBeforeDispatch() { return true; },
   };
   let receivedOptions;
   runtime.generateResponse = async (_residentId, _content, _role, options) => {
