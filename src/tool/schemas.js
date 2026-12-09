@@ -42,7 +42,7 @@ export const ToolSchema = z.object({
    * Which residents are allowed to use this tool
    * null = all residents, array of resident IDs = specific residents only
    */
-  allowedResidentIds: z.array(z.string()).nullable().optional(),
+  allowedResidentIds: z.array(z.string()).nullable().default([]),
   
   /**
    * When the tool was created (ISO timestamp)
@@ -139,7 +139,7 @@ export const CreateToolInputSchema = z.object({
     properties: z.record(z.any()),
     required: z.array(z.string()).optional()
   }).optional(),
-  allowedResidentIds: z.array(z.string()).nullable().optional(),
+  allowedResidentIds: z.array(z.string()).nullable().default([]),
   enabled: z.boolean().optional()
 });
 
@@ -189,7 +189,7 @@ export function createTool({
   name,
   description,
   parameters = { type: 'object', properties: {} },
-  allowedResidentIds = null,
+  allowedResidentIds = [],
   enabled = true
 }) {
   const now = new Date().toISOString();
