@@ -43,3 +43,35 @@ test('browser treats completion as transient until canonical persistence catches
   assert.match(source, /stream\.cleanupTimer = setTimeout\(\(\) => removeLiveStream\(payload\.turn_id\), 10_000\)/);
   assert.match(source, /void syncConversationState\(\)/);
 });
+
+test('turn start updates selected-turn controls and remembers activity for other residents', () => {
+  assert.match(source, /liveResidentActivity\.set\(payload\.resident_id, "thinking"\);[\s\S]*?if \(payload\.resident_id !== selectedResidentId\) return;[\s\S]*?activeTurnId = payload\.turn_id/);
+  assert.match(source, /runtimeRecoveryStatus = "none"/);
+  assert.match(source, /updateTurnControls\(\)/);
+});
+
+test('send response reads the nested canonical turn and preserves unresolved running status', () => {
+  assert.match(source, /const canonicalTurn = turn\.turn \|\| null/);
+  assert.match(source, /const turnStatus = turn\.status \|\| canonicalTurn\?\.status \|\| "unknown"/);
+  assert.match(source, /activeTurnId = turnStatus === "running"/);
+  assert.match(source, /canonicalTurn\?\.id \|\| turn\.id \|\| optimisticMessage\.id/);
+  assert.match(source, /status: turnStatus/);
+});
+
+test('canonical snapshots clear stale activity when no House turn remains', () => {
+  assert.match(source, /function reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
+  assert.match(source, /if \(activeTurn\?\.status === "running"\)/);
+  assert.match(source, /liveResidentActivity\.delete\(residentId\)/);
+  assert.match(source, /if \(stream\.residentId === residentId\) removeLiveStream\(turnId\)/);
+  assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
+});
+
+test('runtime recovery cancellation remains visible while status is cancelling', () => {
+  assert.match(source, /\['busy', 'unknown', 'cancelling'\]\.includes\(runtimeRecoveryStatus\)/);
+  assert.match(source, /"Cancelling…"/);
+});
+
+test('event stream reconnect triggers canonical status reconciliation', () => {
+  assert.match(source, /source\.onopen = \(\) => \{[\s\S]*?void syncConversationState\(\)/);
+  assert.match(source, /if \(selectedResidentId\) void syncRuntimeRecovery\(selectedResidentId\)/);
+});
