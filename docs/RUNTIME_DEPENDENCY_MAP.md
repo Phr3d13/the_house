@@ -225,3 +225,10 @@ These boundaries imply that the future Inference Broker should not inherit a res
 `src/runtime/house-text-runtime.js` implements the v1 House runtime adapter contract without Letta. It receives a House turn request, reads the canonical resident system prompt from House storage, and sends a system + current-user-message request to `HouseInferenceBroker`. It forwards only normalized assistant text deltas to the House event reporter and returns final text for House Core persistence. It has no backend session IDs; its adapter association is intentionally empty.
 
 This is a test-only/isolated milestone. `HouseServer` still defaults to the Letta adapter, and no existing resident is routed through this implementation. The runtime currently has no history/context assembly, memory retrieval, tool loop, multi-step continuation, or resident-specific model routing. The tests use a fake broker and do not call Ollama.
+
+
+## House-owned resident context
+
+`src/context/resident-context.js` is called by House API before inference admission for runtimes that explicitly request a House context package. It verifies resident/conversation ownership and returns only that resident's identity/system prompt, bounded current-conversation history, resident-owned fact/preference/working-note memories, active goals, and pending/in-progress/blocked tasks. The current persisted user message is excluded from history because it is sent separately as the turn input.
+
+The assembler excludes tool/system transcript messages, other residents' data, shared room/project context, memory metadata/provenance, and completed/cancelled goals/tasks. It applies message/field caps and a total history-character budget. The native text runtime validates and consumes the package; it no longer reads House storage. Letta remains unchanged and does not receive the package.
