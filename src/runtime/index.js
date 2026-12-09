@@ -29,10 +29,11 @@ async function closeSessionSafely(session) {
   try {
     // The SDK currently documents close() as void; await also handles
     // adapters that return a promise without assuming .catch() exists.
-    await session?.close?.();
+    if (typeof session?.close !== 'function') return false;
+    await session.close();
+    return true;
   } catch {
-    // Session cleanup is best-effort; runtime ownership state is managed by
-    // the caller and must not be lost because close() threw synchronously.
+    return false;
   }
 }
 
@@ -747,7 +748,11 @@ export class LettaRuntime {
     try {
       const status = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
       if (status?.isProcessing === false) {
-        await closeSessionSafely(recovery.session);
+        const closed = await closeSessionSafely(recovery.session);
+        if (!closed) {
+          recovery.status = 'unknown';
+          return { available: true, status: 'unknown', observedAt: recovery.observedAt };
+        }
         this.runtimeRecoverySessions.delete(residentId);
         return { available: false, status: 'recovered', observedAt: recovery.observedAt };
       }
@@ -796,7 +801,11 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'Could not verify the current runtime operation; no cancellation was attempted' };
     }
     if (fresh?.isProcessing === false) {
-      await closeSessionSafely(recovery.session);
+      const closed = await closeSessionSafely(recovery.session);
+      if (!closed) {
+        recovery.status = 'unknown';
+        return { cancelled: false, recovered: true, reason: 'The runtime operation had already finished, but session cleanup could not be confirmed' };
+      }
       this.runtimeRecoverySessions.delete(residentId);
       return { cancelled: false, recovered: true, reason: 'The runtime operation had already finished' };
     }
@@ -839,7 +848,11 @@ export class LettaRuntime {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Letta acknowledged the abort, but House could not verify that the runtime is idle' };
     }
-    await closeSessionSafely(recovery.session);
+    const closed = await closeSessionSafely(recovery.session);
+    if (!closed) {
+      recovery.status = 'unknown';
+      return { cancelled: false, reason: 'The runtime is idle, but session cleanup could not be confirmed' };
+    }
     this.runtimeRecoverySessions.delete(residentId);
     return { cancelled: true, status: 'recovered' };
   }
