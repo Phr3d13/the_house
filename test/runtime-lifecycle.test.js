@@ -100,3 +100,27 @@ test('runtime shutdown can be retried after an unresolved turn later confirms ca
   assert.equal(runtime.activeSessions.size, 0);
   assert.equal(runtime.shutdownInProgress, true);
 });
+
+
+test('deactivation cannot detach a resident mapping while a durable uncertain turn remains', async () => {
+  const runtime = new LettaRuntime();
+  runtime.isInitialized = true;
+  runtime.client = {};
+  runtime.activeSessions.set('resident-durable-active', {
+    residentId: 'resident-durable-active',
+    agentId: 'agent-durable-active',
+    conversationId: 'conversation-durable-active',
+  });
+  runtime.storage = {
+    listActiveConversationTurns(conversationId) {
+      assert.equal(conversationId, 'conversation-durable-active');
+      return [{ id: 'house-turn-uncertain', status: 'running', error: 'backend cancellation unconfirmed' }];
+    },
+  };
+
+  await assert.rejects(
+    runtime.deleteResident('resident-durable-active'),
+    /unresolved House conversation turn.*house-turn-uncertain/,
+  );
+  assert.equal(runtime.activeSessions.has('resident-durable-active'), true);
+});
