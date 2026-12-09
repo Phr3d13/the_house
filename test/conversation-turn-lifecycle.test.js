@@ -96,3 +96,26 @@ test('a failed turn remains durable and cannot be restarted by a retry', async (
   assert.equal(failed.error, 'Runtime unavailable');
   assert.equal(storage.startConversationTurn(created.turn.id).started, false);
 });
+
+test('uncertain running turns retain their evidence and record restart reconciliation', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'uncertain-restart-turn',
+    user_message: { id: 'uncertain-restart-user', content: 'Runtime may still be processing' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const uncertain = storage.markConversationTurnUncertain(
+    created.turn.id,
+    'Stream disconnected; cancellation was not confirmed. Observed runtime run IDs: run-123.',
+  );
+  assert.equal(uncertain.status, 'running');
+  assert.match(uncertain.error, /run-123/);
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test')[0].outcome_uncertain, undefined);
+  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
+  const recovered = storage.getConversationTurn(created.turn.id);
+  assert.equal(recovered.status, 'interrupted');
+  assert.match(recovered.error, /run-123/);
+  assert.match(recovered.error, /server restarted before runtime outcome was reconciled/i);
+});
