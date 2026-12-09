@@ -72,7 +72,7 @@ The Letta adapter also maps that House autonomy conversation to its own Letta co
 
 Owner-triggered planning cycles use the same isolation. They are planning operations, not ordinary chat messages.
 
-Existing autonomy messages written before this separation was introduced remain in their original House history; historical records are retained rather than silently rewritten. When the owner next messages a Letta-backed chat containing legacy autonomy turns, House opens a clean provider conversation for that House chat and bootstraps it with the most recent owner/resident messages while excluding the old autonomy prompt and its reply. The original transcript remains visible and intact.
+Existing autonomy messages written before this separation was introduced remain in their original House history; historical records are retained rather than silently rewritten. When House detects legacy autonomy turns in any of a resident's owner-facing chats, it isolates each owner-facing House chat from the old shared Letta conversation. Each chat gets its own clean provider conversation and a bounded bootstrap from that chat's recent owner/resident messages, excluding old autonomy prompts and replies. The original House transcripts remain visible and intact.
 
 ## Prompt delivery versus message history
 
