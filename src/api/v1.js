@@ -1583,7 +1583,19 @@ export class HouseAPI {
     }
 
     if (!this.runtime) {
+      const emit = createRuntimeEventEmitter({
+        turnId: turn.id,
+        residentId,
+        adapterId: 'unspecified',
+        sourceKind: 'house',
+        sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
+      });
+      this.turnEventEmitters.set(turn.id, emit);
+      await emit('turn.started');
       const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
+        error: failedTurn?.error || 'No runtime is currently attached',
+      });
       return ApiResponseSchema.parse({
         success: true,
         data: {
