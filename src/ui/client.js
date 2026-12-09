@@ -279,7 +279,7 @@ async function syncConversationState() {
             activeConversationId = latestConversation.id;
             chatContainer.innerHTML = "";
         }
-        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100&offset=0`);
+        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100`);
         if (!stateResponse.ok) throw new Error(`Conversation state refresh failed: ${stateResponse.status}`);
         const stateResult = await stateResponse.json();
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
