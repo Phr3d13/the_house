@@ -509,7 +509,6 @@ export class LettaRuntime {
       // backend work to this House turn. Without that evidence, an abort by
       // conversation ID could cancel an unrelated external client's run.
       let cancellationConfirmed = false;
-      const cancellationAttempt = this.turnCancellationAttempts.get(residentId);
       const cancellationAlreadyAttempted = options.requestId &&
         cancellationAttempt?.requestId === options.requestId;
       if (sendStarted && terminalResult === null && runtimeRunIds.size > 0 &&
