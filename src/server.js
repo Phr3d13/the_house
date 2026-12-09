@@ -88,6 +88,7 @@ export class HouseServer {
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
+    this.shutdownIncomplete = false;
     this.signalHandlers = null;
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
@@ -317,6 +318,9 @@ export class HouseServer {
     if (this.isRunning) {
       console.log('Server is already running');
       return;
+    }
+    if (this.shutdownIncomplete) {
+      throw new Error('House shutdown is incomplete; retry stop() before restarting the server');
     }
 
     await this.initialize();
@@ -601,6 +605,7 @@ export class HouseServer {
     }
 
     this.shuttingDown = true;
+    this.shutdownIncomplete = true;
     const failures = [];
     const attempt = async (phase, operation) => {
       try {
@@ -839,6 +844,7 @@ export class HouseServer {
     this.isInitialized = false;
     this.isRunning = false;
     this.shuttingDown = false;
+    this.shutdownIncomplete = false;
 
     if (failures.length > 0) {
       // Keep signal handling installed so another shutdown request can retry
