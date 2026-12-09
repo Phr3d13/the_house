@@ -187,7 +187,7 @@ export class ToolRegistry {
         status: decision,
         reviewNote,
         reviewedAt: now,
-        reviewedByOwnerId,
+        reviewedByOwnerId: reviewerOwnerId,
         updatedAt: now,
       });
       await this.#saveProposal(reviewed);
