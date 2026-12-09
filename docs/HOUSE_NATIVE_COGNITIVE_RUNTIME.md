@@ -702,7 +702,10 @@ The profile constructs the House text runtime, House inference broker, and
 local Ollama adapter using the server's House-owned inference scheduler.
 `HOUSE_NATIVE_MODEL` accepts a provider/model handle; the first adapter in
 this profile is local Ollama. Ollama must already be running and the selected
-model must already be installed. No model is downloaded automatically.
+model must already be installed. No model is downloaded automatically. If Ollama
+uses a non-default local endpoint, set `HOUSE_OLLAMA_BASE_URL` to its full
+loopback URL (for example, `http://127.0.0.1:11434`). The adapter rejects
+non-loopback or non-HTTP endpoints.
 
 **Isolation guard:** native mode refuses to start if any application data
 table in the selected database is populated. Use a new, separate data
