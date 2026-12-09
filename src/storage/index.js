@@ -834,19 +834,23 @@ export class DatabaseStorage {
    * @returns {Object} Created conversation
    */
   createConversation(conversation) {
-    const { id, resident_id, room_id, summary } = conversation;
+    const { id, resident_id, room_id, summary, kind = 'chat' } = conversation;
+    if (!['chat', 'autonomy'].includes(kind)) {
+      throw new TypeError('Conversation kind must be chat or autonomy');
+    }
 
     // Generate ID if not provided
     const conversationId = id || createId();
 
     this.db.prepare(
-      `INSERT INTO conversations (id, resident_id, room_id, summary, created_at)
-       VALUES (:id, :resident_id, :room_id, :summary, CURRENT_TIMESTAMP)`
+      `INSERT INTO conversations (id, resident_id, room_id, summary, kind, created_at)
+       VALUES (:id, :resident_id, :room_id, :summary, :kind, CURRENT_TIMESTAMP)`
     ).run({
       ':id': conversationId,
       ':resident_id': resident_id,
       ':room_id': room_id || null,
       ':summary': summary || null,
+      ':kind': kind,
     });
 
     return this.getConversation(conversationId);
@@ -859,11 +863,17 @@ export class DatabaseStorage {
    */
   getConversation(id) {
     const row = this.db.prepare(
-      `SELECT id, resident_id, room_id, summary, datetime(created_at) as created_at
+      `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations WHERE id = :id`
     ).get({ ':id': id });
 
-    return row || null;
+    if (!row) return null;
+    // Preserve the historical chat object shape for existing callers.
+    if (row.kind === 'chat') {
+      const { kind, ...conversation } = row;
+      return conversation;
+    }
+    return row;
   }
 
   /**
@@ -871,12 +881,27 @@ export class DatabaseStorage {
    * @param {string} resident_id - Resident ID
    * @returns {Object[]} Conversations
    */
-  listConversations(resident_id) {
-    return this.db.prepare(
-      `SELECT id, resident_id, room_id, summary, datetime(created_at) as created_at
-       FROM conversations WHERE resident_id = :resident_id
+  listConversations(resident_id, options = {}) {
+    const includeAutonomy = options?.includeAutonomy === true;
+    const rows = this.db.prepare(
+      `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
+       FROM conversations
+       WHERE resident_id = :resident_id
+         AND (:include_autonomy = 1 OR kind = 'chat')
        ORDER BY created_at DESC`
-    ).all({ ':resident_id': resident_id });
+    ).all({
+      ':resident_id': resident_id,
+      ':include_autonomy': includeAutonomy ? 1 : 0,
+    });
+    // Keep normal chat records backward-compatible while allowing internal
+    // autonomy conversations to be identified by House-owned callers.
+    return rows.map(row => {
+      if (row.kind === 'chat') {
+        const { kind, ...conversation } = row;
+        return conversation;
+      }
+      return row;
+    });
   }
 
   // ==================== Room Member Operations ====================
