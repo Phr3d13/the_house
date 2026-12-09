@@ -423,6 +423,7 @@ test('House API assembles resident-scoped context before invoking a context-awar
     content: 'What did I ask before?',
   });
   assert.equal(result.success, true);
+  assert.ok(received, result.data?.error || JSON.stringify(result));
   assert.equal(received.house_context.version, 1);
   assert.equal(received.house_context.resident.id, 'house-resident-1');
   assert.equal(received.house_context.conversation.id, 'house-conversation-1');
