@@ -275,6 +275,20 @@ result becomes `uncertain`. House never automatically replays either state.
 This is an at-most-once attempt boundary, not an exactly-once guarantee for
 external side effects.
 
+The endpoint also supplies a read-only `reconciliation` assessment for each
+record. It distinguishes a request that never crossed the execution boundary,
+a recorded success, a reported failure, and an unknown outcome. In particular,
+`uncertain` means execution began but the terminal result was not durably
+recorded; it does not prove either success or failure. Reported failure can
+also require inspection because an external operation may have partially
+completed.
+
+These assessments are guidance, not automated decisions. The response always
+sets `automatic_retry: false` and `automatic_resolution: false`. The initial
+owner workflow is deliberately read-only: inspect the record and, when needed,
+verify the state in the affected external system. It provides no retry,
+acknowledgement, or manual status-edit operation.
+
 The owner-authenticated, read-only endpoint
 `GET /api/v1/conversations/{conversation_id}/turns/{turn_id}/tool-calls`
 exposes the journal for inspection. It verifies that the turn belongs to the
