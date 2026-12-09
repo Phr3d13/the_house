@@ -162,3 +162,18 @@ test('House execution lease cancellation is idempotent before dispatch', () => {
   assert.equal(lease.signal.reason, reason);
   assert.equal(lease.signal.reason.houseRuntimeCancelled, true);
 });
+
+test('coordinator transfers its single scheduler permit to the inference broker', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let releaseFromBroker;
+  await coordinator.runTurn({ turnId: 'transfer-1', residentId: 'resident-a' }, async context => {
+    assert.equal(scheduler.getStats().active, 1);
+    assert.equal(context.inferenceAdmitted, true);
+    releaseFromBroker = context.inferenceAdmission.claim();
+    assert.equal(scheduler.getStats().active, 1);
+    releaseFromBroker();
+    assert.equal(scheduler.getStats().active, 0);
+  });
+  assert.equal(scheduler.getStats().active, 0);
+});
