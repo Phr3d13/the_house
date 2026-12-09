@@ -691,6 +691,68 @@ test('a turn queued behind another turn for the same resident can be cancelled w
   assert.equal(runtime.inferenceScheduler.getStats().active, 0);
 });
 
+test('a resident turn queued for the global inference slot can be cancelled without blocking the next resident', async () => {
+  let firstStarted;
+  const firstIsStarted = new Promise(resolve => { firstStarted = resolve; });
+  let finishFirst;
+  const firstGate = new Promise(resolve => { finishFirst = resolve; });
+  const sendCalls = [];
+  const runtime = new LettaRuntime({
+    storage: { getResident: id => ({ id, status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession(conversationId) {
+      const residentId = conversationId.replace('conversation-', '');
+      return {
+        async getDeviceStatus() { return { isProcessing: false }; },
+        async send() { sendCalls.push(residentId); },
+        async close() {},
+        async *stream() {
+          if (residentId === 'resident-a') {
+            firstStarted();
+            await firstGate;
+          }
+          yield { type: 'assistant', content: residentId };
+          yield { type: 'result', success: true };
+        },
+      };
+    },
+  };
+  for (const id of ['resident-a', 'resident-b', 'resident-c']) {
+    runtime.activeSessions.set(id, {
+      agentId: `agent-${id}`,
+      conversationId: `conversation-${id}`,
+    });
+  }
+
+  const first = runtime.generateResponse('resident-a', 'First', 'user', { requestId: 'turn-a' });
+  await firstIsStarted;
+  const second = runtime.generateResponse('resident-b', 'Second', 'user', { requestId: 'turn-b' })
+    .then(value => ({ value }), error => ({ error }));
+  const third = runtime.generateResponse('resident-c', 'Third', 'user', { requestId: 'turn-c' });
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sendCalls, ['resident-a']);
+  assert.deepEqual(runtime.inferenceScheduler.getStats(), {
+    maxConcurrent: 1, active: 1, queued: 2, closed: false,
+  });
+
+  const cancellation = await runtime.cancelResidentTurn('resident-b', 'turn-b');
+  assert.deepEqual(cancellation, { cancelled: true, requestId: 'turn-b', dispatched: false });
+  const secondOutcome = await second;
+  assert.equal(secondOutcome.error?.houseRuntimeCancelled, true);
+  assert.equal(sendCalls.includes('resident-b'), false);
+
+  finishFirst();
+  assert.equal((await first).content, 'resident-a');
+  assert.equal((await third).content, 'resident-c');
+  assert.deepEqual(sendCalls, ['resident-a', 'resident-c']);
+  assert.equal(runtime.inferenceScheduler.getStats().active, 0);
+  assert.equal(runtime.inferenceScheduler.getStats().queued, 0);
+});
+
+
 test('the House inference scheduler admits only one resident turn at a time by default', async () => {
   let firstStreamStarted;
   const firstStarted = new Promise(resolve => { firstStreamStarted = resolve; });
