@@ -272,6 +272,14 @@ GET /api/v1/conversations/{id}
 GET /api/v1/residents/{resident_id}/conversations
 ```
 
+#### Get Shared Conversation State
+
+```http
+GET /api/v1/conversations/{id}/state?limit=100
+```
+
+Returns the latest canonical conversation messages together with House-owned pending/running turn records. Connected clients use this read-only snapshot to synchronize message history and resident activity without connecting to the runtime directly.
+
 ## Testing
 
 ```bash
@@ -320,7 +328,7 @@ The active implementation branch is `resident-autonomy-readiness`; it is not mer
 
 **Remaining readiness work:**
 
-- Run the isolated Node test suite locally; it has not yet been executed in this assessment.
+- Rerun the isolated Node test suite locally after the latest shared-conversation synchronization changes (the previous local run passed 129/129).
 - Verify the real local Letta/Ollama streaming, cancellation, restart, and process-isolation paths.
 - Expand runtime adapter conformance coverage.
 - Implement general owner pause/stop and capability revocation.
