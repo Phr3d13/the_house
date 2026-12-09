@@ -1,0 +1,154 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
+import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
+
+function makeBroker({ resultText = 'Hello from the House-native runtime.', failure = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async execute(request, options) {
+      calls.push(request);
+      if (failure) throw failure;
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: { text: resultText },
+      });
+      return { status: 'completed' };
+    },
+  };
+}
+
+function executionContext() {
+  const controller = new AbortController();
+  const release = () => {};
+  let dispatched = 0;
+  return {
+    context: Object.freeze({
+      signal: controller.signal,
+      inferenceAdmitted: true,
+      inferenceAdmission: { release },
+      markDispatched() { dispatched += 1; },
+    }),
+    getDispatchCount: () => dispatched,
+  };
+}
+
+test('native text runtime provisions House identity without creating a provider session', async () => {
+  const broker = makeBroker();
+  const storage = {
+    getResident(id) {
+      return { id, name: 'Test Resident', system_prompt: 'Be concise.' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test-model', storage });
+  await runtime.initialize();
+  const provisioned = await runtime.provisionResident({ id: 'resident-1' });
+  assert.deepEqual(provisioned.association, {});
+  assert.equal(runtime.activeSessions.has('resident-1'), true);
+  assert.equal(runtime.adapterId, 'house-text');
+  assert.equal(runtime.contractVersion, 1);
+  assert.equal(INFERENCE_ADAPTER_CONTRACT_VERSION, 1);
+  await runtime.stop();
+});
+
+test('native text runtime sends system prompt and current user input through broker', async () => {
+  const broker = makeBroker({ resultText: 'A native answer.' });
+  const reported = [];
+  const runtime = new HouseTextResidentRuntime({
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    storage: { getResident: id => ({ id, system_prompt: 'You are Jarvis.' }) },
+  });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-1',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    input: { role: 'user', content: 'Hello' },
+    execution_context: execution.context,
+    event_reporter: (type, data) => reported.push({ type, data }),
+  });
+  assert.equal(result.content, 'A native answer.');
+  assert.deepEqual(broker.calls[0].messages, [
+    { role: 'system', content: 'You are Jarvis.' },
+    { role: 'user', content: 'Hello' },
+  ]);
+  assert.deepEqual(reported, [{ type: 'assistant.content.delta', data: { text: 'A native answer.' } }]);
+  assert.equal(execution.getDispatchCount(), 1);
+  assert.deepEqual(result.adapter_metadata, {
+    runtime: 'house-text',
+    inference_provider: 'ollama',
+    model: 'qwen3:4b',
+  });
+  await runtime.stop();
+});
+
+test('native text runtime refuses dispatch before House admission or after pre-dispatch cancellation', async () => {
+  const broker = makeBroker();
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama:test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  execution.context.signal.addEventListener('abort', () => {});
+  const controller = new AbortController();
+  controller.abort(new Error('owner cancelled'));
+  const context = Object.freeze({
+    ...execution.context,
+    signal: controller.signal,
+  });
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-cancelled',
+    resident_id: 'resident-1',
+    input: { role: 'user', content: 'Do not send' },
+    execution_context: context,
+  }), /owner cancelled/);
+  assert.equal(broker.calls.length, 0);
+  assert.equal(execution.getDispatchCount(), 0);
+  await runtime.stop();
+});
+
+test('native text runtime marks unconfirmed provider cancellation as uncertain House outcome', async () => {
+  const failure = new Error('Provider cancellation could not be confirmed');
+  failure.code = 'inference_cancellation_unconfirmed';
+  failure.cancellationConfirmed = false;
+  const broker = makeBroker({ failure });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama:test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-uncertain',
+    resident_id: 'resident-1',
+    input: { role: 'user', content: 'Hello' },
+    execution_context: execution.context,
+  }), error => error.houseRuntimeOutcomeUncertain === true);
+  await runtime.stop();
+});
+
+test('native text runtime validates its bounded text-only contract', async () => {
+  const broker = makeBroker();
+  assert.throws(() => new HouseTextResidentRuntime({ broker, model: 'qwen3:4b' }), /provider\/model/);
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama:test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-tool',
+    resident_id: 'resident-1',
+    input: { role: 'tool', content: 'tool output' },
+    execution_context: execution.context,
+  }), /one non-empty user text input/);
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-no-admission',
+    resident_id: 'resident-1',
+    input: { role: 'user', content: 'Hello' },
+  }), /admitted House execution context/);
+  await runtime.stop();
+});
