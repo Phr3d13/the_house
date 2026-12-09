@@ -129,3 +129,43 @@ test('resuming an existing resident reapplies House-owned model configuration be
   }]);
   assert.deepEqual(calls[1], ['conversations.retrieve', 'conversation-dume']);
 });
+
+
+test('Letta adapter translates the neutral House turn request inside its boundary', async () => {
+  const runtime = new LettaRuntime();
+  let received;
+  runtime.generateResponse = async (...args) => {
+    received = args;
+    return {
+      content: 'Translated response',
+      agentId: 'private-agent-id',
+      conversationId: 'private-conversation-id',
+      runtimeMessageIds: ['private-message-id'],
+      runtimeRunIds: ['private-run-id'],
+    };
+  };
+
+  const result = await runtime.executeTurn({
+    turn_id: 'house-turn-id',
+    resident_id: 'house-resident-id',
+    conversation_id: 'house-conversation-id',
+    input: { role: 'user', content: 'Hello' },
+    options: { timeout: 30000 },
+  });
+
+  assert.deepEqual(received, [
+    'house-resident-id',
+    'Hello',
+    'user',
+    { timeout: 30000, requestId: 'house-turn-id' },
+  ]);
+  assert.equal(result.content, 'Translated response');
+  assert.deepEqual(result.adapter_metadata, {
+    agent_id: 'private-agent-id',
+    conversation_id: 'private-conversation-id',
+    message_ids: ['private-message-id'],
+    run_ids: ['private-run-id'],
+  });
+  assert.equal(Object.hasOwn(result, 'agentId'), false);
+  assert.equal(Object.hasOwn(result, 'conversationId'), false);
+});
