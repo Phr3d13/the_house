@@ -312,6 +312,9 @@ test('House keeps a turn running when the runtime outcome cannot be confirmed', 
   assert.match(result.data.error, /cancellation not confirmed/);
   assert.equal(messages.length, 1);
   assert.equal(storage.listActiveConversationTurns('house-conversation-1').length, 1);
+  const sharedState = api.getConversationState('house-conversation-1');
+  assert.equal(sharedState.data.active_turns[0].outcome_uncertain, true);
+  assert.match(sharedState.data.active_turns[0].error, /cancellation not confirmed/);
   const retry = await api.addConversationMessage('house-conversation-1', {
     idempotency_key: 'uncertain-turn-key', role: 'user',
     content: 'Do not duplicate this while the runtime may still be working.',
