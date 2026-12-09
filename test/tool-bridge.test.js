@@ -13,7 +13,7 @@ const residentStorage = {
   addAgencyActivity: () => {},
 };
 
-test('House exposes only reviewed built-in capabilities to resident sessions', () => {
+test('House exposes only reviewed capabilities and bounded proposal tools to resident sessions', () => {
   const executor = new ToolExecutor({ storage: residentStorage });
   const tools = executor.getSDKTools('resident-alpha');
 
@@ -437,11 +437,12 @@ test('resident can submit a durable tool proposal but approval does not make it 
   const registry = new ToolRegistry();
   await registry.initialize(dataDir);
   const activity = [];
+  let proposalCapabilityEnabled = true;
   const executor = new ToolExecutor({
     toolRegistry: registry,
     storage: {
       getResident: (id) => id === 'resident-alpha' ? { id, status: 'active' } : null,
-      isResidentCapabilityEnabled: () => true,
+      isResidentCapabilityEnabled: (_id, capability) => capability === 'house_propose_tool' ? proposalCapabilityEnabled : true,
       addAgencyActivity: (entry) => activity.push(entry),
     },
   });
@@ -467,6 +468,16 @@ test('resident can submit a durable tool proposal but approval does not make it 
   assert.equal(executor.getAvailableTools('resident-alpha').some(tool => tool.id === proposal.id), false);
   assert.ok(activity.some(entry => entry.activity_type === 'tool_invocation'));
   assert.ok(activity.some(entry => entry.activity_type === 'tool_result' && entry.status === 'succeeded'));
+
+  proposalCapabilityEnabled = false;
+  const revoked = JSON.parse(await propose.execute('proposal-call-revoked', {
+    name: 'another_tool',
+    description: 'This proposal must be blocked after capability revocation.',
+    rationale: 'Verify that owner revocation applies to proposal submission.',
+  }));
+  assert.equal(revoked.success, false);
+  assert.match(revoked.error, /capability has been revoked/);
+  assert.equal(registry.getToolProposals().length, 1);
 
   const reloaded = new ToolRegistry();
   await reloaded.initialize(dataDir);
