@@ -65,7 +65,7 @@ test('runtime cancellation fails closed when the SDK session has no abort operat
 
   const result = await runtime.cancelResidentTurn('resident-no-abort', 'house-turn-no-abort');
   assert.equal(result.cancelled, false);
-  assert.match(result.reason, /abort did not settle/i);
+  assert.match(result.reason, /did not confirm backend cancellation/i);
   assert.equal(runtime.cancelledTurns.has('resident-no-abort'), false);
 });
 
