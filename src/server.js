@@ -209,6 +209,11 @@ export class HouseServer {
           // association when it selects or refreshes its backend conversation.
           if (resumed?.association && typeof resumed.association === 'object') {
             nextAssociation.data = resumed.association;
+          } else if (typeof resumed?.conversationId === 'string' && resumed.conversationId) {
+            nextAssociation.data = {
+              ...association.data,
+              conversation_id: resumed.conversationId,
+            };
           }
           this.storage.updateResident(resident.id, {
             runtime_info: setRuntimeAssociation(resident.runtime_info, adapterId, nextAssociation),
