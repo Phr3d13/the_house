@@ -92,12 +92,36 @@ test('Ollama adapter turns transport failures into retryable normalized failures
   );
 });
 
-test('Ollama adapter fails closed for tool-role messages and remote endpoints', async () => {
+test('Ollama adapter maps normalized tool continuation messages to its chat protocol', async () => {
   assert.throws(() => new OllamaInferenceAdapter({ baseUrl: 'https://example.com' }), /local HTTP endpoint/);
-  const adapter = new OllamaInferenceAdapter();
-  await assert.rejects(adapter.startInference(request({
-    messages: [{ role: 'tool', content: 'not supported' }],
-  })), /does not support tool-role/);
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'The clock says noon.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 8, eval_count: 6 },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request({
+    messages: [
+      { role: 'assistant', content: 'Checking.', tool_calls: [
+        { id: 'call-1', name: 'house_datetime', arguments: {} },
+      ] },
+      { role: 'tool', tool_call_id: 'call-1', name: 'house_datetime', content: '{"success":true}' },
+    ],
+  }));
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(body.messages, [
+    { role: 'assistant', content: 'Checking.', tool_calls: [
+      { id: 'call-1', type: 'function', function: { name: 'house_datetime', arguments: {} } },
+    ] },
+    { role: 'tool', content: '{"success":true}', tool_name: 'house_datetime' },
+  ]);
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  await handle.close();
 });
 
 test('Ollama generation option mapping is provider-local', () => {
