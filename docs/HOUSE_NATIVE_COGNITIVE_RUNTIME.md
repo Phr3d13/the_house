@@ -469,3 +469,33 @@ The package uses character limits per message/field and a total history-characte
 Only runtimes explicitly declaring `requiresHouseContext = true` receive this package. The native text runtime consumes it and no longer queries House storage directly. Letta's current request path is unchanged and does not receive this context envelope. The native runtime turns the structured resident-owned context into a clearly labeled background system message, then appends prior conversation messages and the current user message in order.
 
 The context builder and API handoff have focused tests. Validation is pending the owner's local test run; no live Ollama request or resident turn has been made.
+
+### Native runtime through the canonical House conversation API
+
+`test/house-native-api-integration.test.js` exercises the first native runtime
+through the same House API path used by a normal conversation turn. It uses a
+disposable SQLite database and a deterministic fake inference adapter; it does
+not contact Ollama, start Letta, or attach to a live resident.
+
+The test provisions a disposable House resident, sends two separate user turns
+through `HouseAPI`, `HouseTurnCoordinator`, `HouseTextResidentRuntime`, and
+`HouseInferenceBroker`, and verifies:
+
+- House persists both user and assistant messages and records each turn as
+  completed.
+- The second inference request receives the first exchange from House-owned
+  conversation history, demonstrating continuity across separate inference
+  invocations without a provider conversation/session.
+- Canonical House lifecycle events are emitted for both turns.
+- The House inference permit and per-resident turn admission are released after
+  completion.
+
+This closes an important test gap between the earlier direct-runtime smoke
+tests and the canonical conversation pipeline. It remains a fake-provider
+integration test: the separate Ollama smoke tests establish real local model
+inference, while this test establishes API orchestration and persistence.
+Neither test selects the native runtime for production or migrates Jarvis or
+Dum-E. The next migration step still requires explicit runtime selection for a
+disposable test resident and a rollback path before any existing resident is
+considered.
+
