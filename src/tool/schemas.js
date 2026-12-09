@@ -273,14 +273,14 @@ export const ToolProposalSchema = z.object({
   reviewedAt: z.string().nullable().default(null),
   reviewedByOwnerId: z.string().min(1).nullable().default(null),
   reviewNote: z.string().max(4000).nullable().default(null),
-});
+}).strict();
 
 export const CreateToolProposalInputSchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().min(10).max(2000),
   rationale: z.string().min(1).max(4000),
   parameters: ToolProposalParametersSchema.optional(),
-});
+}).strict();
 
 export function validateToolProposal(rawData) {
   try {
