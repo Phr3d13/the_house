@@ -12,6 +12,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
 import { normalizeLettaStreamEvent } from './letta-stream-normalizer.js';
+import { createLettaApprovalRecoveryState } from './letta-approval-recovery.js';
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
@@ -686,10 +687,7 @@ export class LettaRuntime {
       // more than once. Ignore only byte-identical repeats with the same UUID;
       // distinct chunks/messages must still be concatenated in order.
       const seenAssistantEvents = new Map();
-      let recoveringApproval = false;
-      let recoverySawActivity = false;
-      let recoveryIdleStatusCount = 0;
-      let recoveryComplete = false;
+      const approvalRecovery = createLettaApprovalRecoveryState();
 
       // The Letta App Server can end one SDK stream round with a failed
       // approval_conflict result even though the underlying agent turn is
@@ -698,7 +696,7 @@ export class LettaRuntime {
       // subsequent stream() round, without a second terminal result.
       // Keep the House turn and resident queue open until the resumed loop
       // reports WAITING_ON_INPUT (or the recovery stream ends).
-      while (!recoveryComplete && terminalResult === null) {
+      while (!approvalRecovery.complete && terminalResult === null) {
         let approvalConflictSeenThisRound = false;
         streamRoundCount += 1;
         for await (const event of iterateWithTimeout(session.stream(), timeoutPromise)) {
@@ -746,28 +744,21 @@ export class LettaRuntime {
 
           if (eventType === 'result') {
             const outcome = normalizedEvent.terminalOutcome;
-            if (outcome?.kind === 'approval_recovery') {
-              recoveringApproval = true;
+            const terminalAction = approvalRecovery.observeTerminalOutcome(outcome);
+            if (terminalAction === 'recover') {
               approvalConflictSeenThisRound = true;
-              recoveryIdleStatusCount = 0;
               console.log(
                 `[House runtime] Turn ${turnId} received recoverable approval_conflict; continuing to consume the resumed run`
               );
               break;
             }
             terminalResult = outcome;
-            recoveryComplete = true;
             break;
           }
 
-          if (recoveringApproval && event.type === 'loop_status' &&
-              event.status === 'WAITING_ON_INPUT') {
-            recoveryIdleStatusCount += 1;
-            // The first idle status may have been queued before the approval
-            // response resumed the run. Trust it after real activity or when
-            // the idle state is reported twice.
-            if (recoverySawActivity || recoveryIdleStatusCount >= 2) {
-              recoveryComplete = true;
+          if (approvalRecovery.recovering && eventType === 'loop_status' &&
+              normalizedEvent.status === 'WAITING_ON_INPUT') {
+            if (approvalRecovery.observeEvent({ type: eventType, status: normalizedEvent.status })) {
               break;
             }
             continue;
@@ -821,10 +812,12 @@ export class LettaRuntime {
             if (typeof options.onHouseEvent === 'function' && event.content.length > 0) {
               await options.onHouseEvent('assistant.content.delta', { text: event.content });
             }
-            if (recoveringApproval && event.content.length > 0) recoverySawActivity = true;
+            if (approvalRecovery.recovering && event.content.length > 0) {
+              approvalRecovery.observeEvent({ type: 'assistant', hasAssistantContent: true });
+            }
           } else if (event.type === 'reasoning' || event.type === 'tool_call' ||
                      event.type === 'tool_result' || event.type === 'stream_event') {
-            if (recoveringApproval) recoverySawActivity = true;
+            if (approvalRecovery.recovering) approvalRecovery.observeEvent({ type: eventType });
           } else if (event.type === 'error') {
             streamError = new Error(
               event.message || event.errorDetail || event.error || 'Runtime reported an error'
@@ -832,15 +825,11 @@ export class LettaRuntime {
           }
         }
 
-        if (terminalResult || recoveryComplete) break;
-        if (approvalConflictSeenThisRound) continue;
-        if (!recoveringApproval) break;
-        // Approval recovery intentionally has no short polling timeout: the
-        // permission response can arrive asynchronously while stream() waits.
-        // If the SDK ends this recovery stream without another result/status,
-        // it has no more turn events to deliver, matching the SDK adapter
-        // recovery contract.
-        recoveryComplete = true;
+        if (terminalResult || approvalRecovery.complete) break;
+        const roundAction = approvalRecovery.finishStreamRound({ approvalConflictSeenThisRound });
+        if (roundAction === 'continue') continue;
+        if (roundAction === 'complete') break;
+        break;
       }
 
       if (timedOut) throw new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
