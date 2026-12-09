@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('runtime-integration.manual.js');
+
 /**
  * Runtime Integration Tests
  * Tests for Letta Agent SDK integration with House residents
