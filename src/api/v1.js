@@ -13,6 +13,7 @@ import {
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { createRuntimeEventEmitter } from '../runtime/events.js';
 import {
   getRuntimeAssociation,
   setRuntimeAssociation,
@@ -1571,7 +1572,19 @@ export class HouseAPI {
       });
     }
 
+    let emitRuntimeEvent = null;
     try {
+      // House owns the durable turn lifecycle and its normalized event sequence.
+      // The adapter may report content deltas, but cannot declare the canonical
+      // House turn started or terminal.
+      emitRuntimeEvent = createRuntimeEventEmitter({
+        turnId: turn.id,
+        residentId,
+        adapterId: this.runtime?.adapterId || 'unspecified',
+        sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
+      });
+      await emitRuntimeEvent('turn.started');
+
       // Runtime execution is deliberately after the durable pending/running
       // records. House owns the turn ID and passes it as the runtime request ID.
       const runtimePreparationStarted = Date.now();
@@ -1589,6 +1602,7 @@ export class HouseAPI {
         ...(this.eventBus ? {
           event_sink: event => this.eventBus.publish(event),
         } : {}),
+        event_emitter: emitRuntimeEvent,
       };
       let runtimeReply;
       if (typeof this.runtime.executeTurn === 'function') {
@@ -1631,6 +1645,7 @@ export class HouseAPI {
         },
       });
 
+      await emitRuntimeEvent('turn.completed');
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -1647,6 +1662,7 @@ export class HouseAPI {
       console.error('[House conversation] Resident turn failed:', runtimeError);
       if (runtimeError?.houseRuntimeCancelled === true) {
         const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
+        if (emitRuntimeEvent) await emitRuntimeEvent('turn.cancelled');
         return ApiResponseSchema.parse({
           success: true,
           data: {
@@ -1682,6 +1698,9 @@ export class HouseAPI {
         });
       }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
+      if (emitRuntimeEvent) await emitRuntimeEvent('turn.failed', {
+        error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
+      });
       return ApiResponseSchema.parse({
         success: true,
         data: {
