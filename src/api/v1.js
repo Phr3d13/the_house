@@ -888,6 +888,7 @@ export class HouseAPI {
           wake_reason: metadata.wake_reason,
           status: result.data?.status || 'failed',
           error: result.data?.error || turn?.error || result.error || null,
+          dispatch_state: result.data?.dispatch_state || 'not_reported',
         },
       });
       return {
@@ -1613,6 +1614,19 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
+    // Track the provider dispatch boundary separately from the durable House
+    // message. A transcript entry is not proof that the resident runtime saw it.
+    let runtimeDispatchState = 'not_reported';
+    const dispatchRuntimeOptions = {
+      ...((options.runtime_options && typeof options.runtime_options === 'object')
+        ? options.runtime_options : {}),
+      onRuntimeDispatchStarted: () => {
+        runtimeDispatchState = 'dispatching';
+      },
+      onRuntimeDispatchAccepted: () => {
+        runtimeDispatchState = 'accepted';
+      },
+    };
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
         ? this.storage.getConversationMessage(turn.assistant_message_id)
@@ -1669,6 +1683,7 @@ export class HouseAPI {
           assistant_message: null,
           status: failedTurn.status,
           error: failedTurn.error,
+          dispatch_state: runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
         },
         timestamp: new Date().toISOString(),
       });
@@ -1692,9 +1707,7 @@ export class HouseAPI {
       // House owns per-resident FIFO admission and the global inference
       // permit. The adapter receives an already-admitted execution context;
       // it must not enqueue or acquire another permit.
-      const runtimeOptions = options.runtime_options && typeof options.runtime_options === 'object'
-        ? options.runtime_options
-        : {};
+      const runtimeOptions = dispatchRuntimeOptions;
       const runtimePreparationStarted = Date.now();
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
@@ -1800,6 +1813,7 @@ export class HouseAPI {
           user_message: userMessage,
           assistant_message: completed.assistant_message,
           status: completed.turn.status,
+          dispatch_state: runtimeDispatchState,
         },
         timestamp: new Date().toISOString(),
       });
@@ -1817,6 +1831,7 @@ export class HouseAPI {
             user_message: userMessage,
             assistant_message: null,
             status: cancelledTurn?.status || 'cancelled',
+            dispatch_state: runtimeDispatchState,
             cancelled: true,
             error: cancelledTurn?.error || 'Cancelled by House owner',
           },
@@ -1840,6 +1855,7 @@ export class HouseAPI {
             status: uncertainTurn?.status || 'running',
             error: uncertainTurn?.error || runtimeError.message,
             outcome_uncertain: true,
+            dispatch_state: runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
           },
           timestamp: new Date().toISOString(),
         });
