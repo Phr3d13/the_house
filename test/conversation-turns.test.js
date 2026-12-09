@@ -50,6 +50,11 @@ function createApi(runtime) {
       turn.status = 'completed'; turn.assistant_message_id = assistant_message.id;
       return { turn, assistant_message };
     },
+    markConversationTurnUncertain(id, error) {
+      const turn = turns.get(id);
+      if (turn && turn.status === 'running') turn.error = String(error);
+      return turn;
+    },
     failConversationTurn(id, error) {
       const turn = turns.get(id);
       if (turn && ['pending','running'].includes(turn.status)) { turn.status = 'failed'; turn.error = String(error); }
@@ -282,4 +287,35 @@ test('getResponses reads only House canonical history and validates requested co
   const denied = api.getResponses('house-resident-1', { conversation_id: 'another-resident-thread' });
   assert.equal(denied.success, false);
   assert.match(denied.error, /Conversation not found for this resident/);
+});
+
+
+test('House keeps a turn running when the runtime outcome cannot be confirmed', async () => {
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() {
+      const error = new Error('stream connection lost; cancellation not confirmed');
+      error.houseRuntimeOutcomeUncertain = true;
+      error.runtimeCancellationConfirmed = false;
+      throw error;
+    },
+  };
+  const { api, messages, storage } = createApi(runtime);
+  const result = await api.addConversationMessage('house-conversation-1', {
+    idempotency_key: 'uncertain-turn-key',
+    role: 'user',
+    content: 'Do not duplicate this while the runtime may still be working.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'running');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.match(result.data.error, /cancellation not confirmed/);
+  assert.equal(messages.length, 1);
+  assert.equal(storage.listActiveConversationTurns('house-conversation-1').length, 1);
+  const retry = await api.addConversationMessage('house-conversation-1', {
+    idempotency_key: 'uncertain-turn-key', role: 'user',
+    content: 'Do not duplicate this while the runtime may still be working.',
+  });
+  assert.equal(retry.data.status, 'running');
+  assert.equal(retry.data.duplicate, true);
 });
