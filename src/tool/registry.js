@@ -70,8 +70,8 @@ export class ToolRegistry {
         try {
           const filePath = path.join(toolsDir, file);
           const content = await fs.readFile(filePath, 'utf8');
-          const tool = JSON.parse(content);
-          validateTool(tool); // Validate before adding
+          const tool = validateTool(JSON.parse(content));
+          // Apply schema defaults to older persisted definitions as well.
           this.tools.set(tool.id, tool);
         } catch (error) {
           console.warn(`Failed to load tool ${file}: ${error.message}`);
