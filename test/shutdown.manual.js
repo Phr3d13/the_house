@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('shutdown.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Server Shutdown Tests
