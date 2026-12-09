@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
+import { HouseAPI } from '../src/api/v1.js';
 
 test('runtime stop releases a partially initialized SDK client after confirmed turn cancellation', async () => {
   let closeCalls = 0;
@@ -123,4 +124,31 @@ test('deactivation cannot detach a resident mapping while a durable uncertain tu
     /unresolved House conversation turn.*house-turn-uncertain/,
   );
   assert.equal(runtime.activeSessions.has('resident-durable-active'), true);
+});
+
+
+test('runtime detach awaits cleanup and retains the persisted association when cleanup fails', async () => {
+  let runtimeInfo = { agentId: 'agent-detach-test', conversationId: 'conversation-detach-test' };
+  let failCleanup = true;
+  const runtime = {
+    async deleteResident() {
+      if (failCleanup) throw new Error('unresolved runtime work');
+    },
+  };
+  const storage = {
+    getResident: id => ({ id, runtime_info: runtimeInfo }),
+    getServerInstance: () => ({ runtime }),
+    updateResident(id, updates) { runtimeInfo = updates.runtime_info; },
+  };
+  const api = new HouseAPI(storage);
+
+  const failed = await api.detachRuntime('resident-detach-test');
+  assert.equal(failed.success, false);
+  assert.match(failed.error, /unresolved runtime work/);
+  assert.equal(runtimeInfo.agentId, 'agent-detach-test');
+
+  failCleanup = false;
+  const detached = await api.detachRuntime('resident-detach-test');
+  assert.equal(detached.success, true);
+  assert.equal(runtimeInfo, null);
 });
