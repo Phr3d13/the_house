@@ -369,6 +369,33 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
   {
+    version: '1.6.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS resident_capability_controls (
+        resident_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (resident_id, capability),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_resident_capability_controls_resident
+        ON resident_capability_controls(resident_id);
+    `,
+    down: `
+      DROP TABLE IF EXISTS resident_capability_controls;
+    `,
+  },
+];
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.7.0',
+    },
+  },
+  {
     version: '1.7.0',
     up: `
       -- Owner-cancelled turns are a distinct terminal House outcome.
@@ -442,32 +469,5 @@ export const DATABASE_MIGRATIONS = [
       CREATE INDEX idx_conversation_turns_conversation
         ON conversation_turns(conversation_id, created_at);
     `,
-  },
-  {
-    version: '1.6.0',
-    up: `
-      CREATE TABLE IF NOT EXISTS resident_capability_controls (
-        resident_id TEXT NOT NULL,
-        capability TEXT NOT NULL,
-        enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
-        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (resident_id, capability),
-        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
-      );
-      CREATE INDEX IF NOT EXISTS idx_resident_capability_controls_resident
-        ON resident_capability_controls(resident_id);
-    `,
-    down: `
-      DROP TABLE IF EXISTS resident_capability_controls;
-    `,
-  },
-];
-
-export const INITIAL_DATA = [
-  {
-    table: 'schema_version',
-    data: {
-      version: '1.7.0',
-    },
   },
 ];
