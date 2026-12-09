@@ -151,6 +151,9 @@ export class HouseInferenceBroker {
         events: Object.freeze(emitted),
       });
     } catch (error) {
+      if (controller.signal.aborted && !dispatched) {
+        throw this.#abortError(controller.signal, false);
+      }
       if (controller.signal.aborted && dispatched && handle) {
         const confirmed = await cancelInferenceConfirmed(handle, {
           reason: controller.signal.reason?.message ?? 'Inference cancelled',
