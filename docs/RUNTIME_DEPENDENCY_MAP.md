@@ -41,7 +41,7 @@ The cleanest path is to extract responsibilities in layers rather than replace t
 These are confirmed source-level coupling points; they are not all immediate bugs, and should be addressed in dependency order.
 
 1. **Resolved — hard-coded runtime provenance in House persistence.** `HouseAPI.addConversationMessage()` now writes `metadata.runtime.adapter` from the adapter's `adapterId` descriptor, falling back to `unspecified`; `LettaRuntime` identifies itself as `letta`. The conversation-turn test now uses `test-native-adapter` and asserts that House persists the supplied descriptor rather than a hard-coded Letta value. The owner has not yet run the suite against this newest change.
-2. **Partially resolved — Letta-shaped runtime association in resident records.** New provisioning and resume paths now read/write `runtime_info.adapters[adapterId]` with adapter-namespaced data. Legacy top-level `agentId`, `conversationId`, and `runtimeId` are dual-written only for the Letta adapter and remain readable for old records. The runtime adapter's method signatures and returned values still use Letta-shaped `agentId`/`conversationId`; removing those is a later contract migration.
+2. **Partially resolved — Letta-shaped runtime association in resident records and lifecycle contract.** House now dispatches provisioning, restoration, and configuration through adapter-neutral lifecycle methods (`provisionResident`, `restoreResident`, `configureResident`) when available. The adapter owns the opaque association payload; House stores it under `runtime_info.adapters[adapterId]`. Legacy adapters remain supported through an isolated compatibility shim, and Letta still dual-writes legacy top-level fields for existing records. The Letta implementation internally retains `agentId`/`conversationId` and its legacy methods, but these are no longer required by the new lifecycle path.
 3. **Letta-shaped public adapter methods.** `createResident()` returns `agentId` and `conversationId`; `resumeResident()` accepts an agent ID; `generateResponse()` returns Letta IDs alongside content. These are currently hidden behind a House contract but the contract itself preserves Letta vocabulary.
 4. **Model catalog delegated to Letta.** The API calls `runtime.listAvailableModels()`; a future House model catalog should query inference backends directly and distinguish installed model, provider-advertised model, runtime compatibility, tool compatibility, and successful use.
 5. **Letta process manager is a mixed boundary.** House identity generation is reusable House infrastructure; app-server PID discovery, command construction, process verification and shutdown are Letta adapter infrastructure. Split these rather than renaming the entire file.
@@ -55,7 +55,9 @@ House conversation provenance now reads the generic `adapterId` descriptor inste
 
 ### B. Strengthen the House turn contract
 
-Replace the coarse `generateResponse(residentId, text, role, options)` surface over time with a House-owned turn request that includes House turn ID, resident ID, conversation ID, provenance, permission-filtered context, deadline, and cancellation signal. Return normalized House events/results, not agent/session IDs.
+The resident lifecycle portion now has an adapter-neutral extension: provisioning returns opaque association data, restoration/configuration receive that data, and House persistence no longer requires Letta IDs on the new path. Legacy v1 adapters remain supported by compatibility dispatch.
+
+Next, replace the coarse `generateResponse(residentId, text, role, options)` surface over time with a House-owned turn request that includes House turn ID, resident ID, conversation ID, provenance, permission-filtered context, deadline, and cancellation signal. Return normalized House events/results, not agent/session IDs.
 
 Keep the current method as a compatibility adapter while the new contract is introduced and contract-tested.
 
@@ -82,9 +84,11 @@ Once direct inference is stable, build a minimal House Resident Runtime that ass
 
 - House conversation metadata now uses an adapter-supplied identifier instead of hard-coding Letta.
 - New runtime association helpers read/write `runtime_info.adapters[adapterId]`.
+- House provisioning, restoration, and configuration now prefer adapter-neutral lifecycle methods. The Letta adapter implements these wrappers; House treats its association payload as opaque.
+- LettaRuntime no longer writes House-owned `runtime_info` during its internal `createResident()` path; House Core is the sole persistence owner.
 - House provisioning, lazy resume, server startup resume, configuration updates, and the legacy attach endpoint now use the namespaced association helper.
 - The Letta adapter still dual-writes legacy top-level fields so existing residents and older compatibility paths continue to work. Non-Letta adapters do not receive Letta-specific top-level fields.
-- Tests cover namespaced association behavior, legacy Letta fallback, and non-Letta provisioning. These latest integration changes have not yet been run by the owner.
+- Tests cover namespaced association behavior, legacy Letta fallback, and non-Letta provisioning. The owner reported 232 passing tests after the preceding association migration. The lifecycle-contract extension and its new tests were added afterward and still need local execution.
 
 ## Source locations inspected
 
