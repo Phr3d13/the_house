@@ -394,3 +394,40 @@ test('deleting a resident aborts its active turn and clears the runtime mapping'
   assert.equal(runtime.activeSessions.has('resident-house-1'), false);
   assert.equal(runtime.activeTurnSessions.has('resident-house-1'), false);
 });
+
+
+test('resident turn marks an accepted stream failure uncertain when backend abort is not confirmed', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
+    async send() {},
+    async sendCommand() { return { type: 'abort_message_response', success: true, aborted: false }; },
+    async *stream() {
+      yield { type: 'loop_status', status: 'RUNNING', activeRunIds: ['run-maybe-still-active'] };
+      throw new Error('stream connection lost');
+    },
+    close() {},
+  }));
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'Continue safely', 'user', { requestId: 'house-turn-uncertain' }),
+    error => error.message === 'stream connection lost' &&
+      error.houseRuntimeOutcomeUncertain === true &&
+      error.runtimeCancellationConfirmed === false &&
+      error.runtimeRunIds.includes('run-maybe-still-active'),
+  );
+});
+
+test('resident timeout is marked uncertain when backend cancellation is not confirmed', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
+    send() { return new Promise(() => {}); },
+    async sendCommand() { return { type: 'abort_message_response', success: true, aborted: false }; },
+    async *stream() {},
+    close() {},
+  }));
+  await assert.rejects(
+    runtime.generateResponse('resident-house-1', 'This will time out', 'user', { timeout: 1, requestId: 'house-timeout-uncertain' }),
+    error => error.message.includes('exceeded its 1000ms timeout') && error.houseRuntimeOutcomeUncertain === true,
+  );
+});
