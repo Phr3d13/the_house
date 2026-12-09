@@ -365,7 +365,7 @@ export class HouseServer {
         }
 
         // Route request
-        const response = await this.#routeRequest(method, pathname, query, body, req.headers);
+        const response = await this.#routeRequest(method, pathname, query, body, req.headers, req.housePrincipal || null);
 
         // Send response
         const headers = {
@@ -640,7 +640,7 @@ export class HouseServer {
   /**
    * Route request to appropriate handler
    */
-  async #routeRequest(method, pathname, query, body, headers = {}) {
+  async #routeRequest(method, pathname, query, body, headers = {}, principal = null) {
     // Health check
     if (pathname === '/health' && method === 'GET') {
       return {
@@ -1099,7 +1099,11 @@ export class HouseServer {
         try {
           const proposal = await this.toolRegistry.reviewToolProposal(
             decodeURIComponent(proposalReviewMatch[1]),
-            { decision: body.decision, reviewNote: body.reviewNote ?? null },
+            {
+              decision: body?.decision,
+              reviewNote: body?.reviewNote ?? null,
+              reviewerOwnerId: principal?.kind === 'owner' ? principal.subjectId : null,
+            },
           );
           if (!proposal) return { statusCode: 404, body: { error: 'Tool proposal not found' } };
           return { statusCode: 200, body: { proposal } };
