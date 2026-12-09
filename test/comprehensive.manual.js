@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('comprehensive.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Comprehensive Integration Tests
