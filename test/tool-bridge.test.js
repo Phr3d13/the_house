@@ -393,6 +393,11 @@ test('new custom tool definitions default to no resident access and preserve exp
   assert.deepEqual(privateTool.allowedResidentIds, []);
   assert.equal(registry.canResidentUseTool(privateTool.id, 'resident-alpha'), false);
 
+  const reloadedRegistry = new ToolRegistry();
+  await reloadedRegistry.initialize(dataDir);
+  assert.deepEqual(reloadedRegistry.getTool(privateTool.id).allowedResidentIds, []);
+  assert.equal(reloadedRegistry.canResidentUseTool(privateTool.id, 'resident-alpha'), false);
+
   const sharedTool = await registry.createTool({
     name: 'shared-helper',
     description: 'A metadata-only shared helper proposal.',
