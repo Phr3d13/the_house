@@ -197,7 +197,10 @@ test('autonomy cycles are labeled as House-scheduled rather than owner-triggered
   assert.equal(submitted.message.metadata.source, 'house-autonomy-cycle');
   assert.equal(submitted.message.metadata.owner_triggered, false);
   assert.equal(submitted.message.metadata.wake_reason, 'scheduled');
-  assert.match(submitted.message.content, /No new user message prompted this cycle/);
+  assert.match(submitted.message.content, /SCHEDULED AUTONOMY CYCLE/);
+  assert.match(submitted.message.content, /Response format \(do not repeat or quote these instructions\)/);
+  assert.match(submitted.message.content, /DECISION:/);
+  assert.match(submitted.message.content, /One mutating tool-call attempt maximum/);
   assert.equal(submitted.options.runtime_options.agencyCycle, true);
   assert.equal(submitted.options.runtime_options.maxToolMutations, 1);
   assert.equal(activities[0].summary, 'Resident autonomy cycle completed');
