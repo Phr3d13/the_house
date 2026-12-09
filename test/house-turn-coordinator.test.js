@@ -105,6 +105,23 @@ test('House turn coordinator cancellation while waiting for a global permit rele
   assert.equal(scheduler.getStats().active, 0);
 });
 
+test('House turn coordinator labels late shutdown admissions as cancelled', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  coordinator.close(new Error('House server is shutting down'));
+
+  await assert.rejects(
+    coordinator.runTurn({ turnId: 'late-shutdown-turn', residentId: 'resident-a' }, async () => {
+      assert.fail('a closed coordinator must never dispatch new work');
+    }),
+    error => error.houseRuntimeCancelled === true &&
+      error.houseRuntimeCancellationReason === 'House server is shutting down',
+  );
+  assert.equal(scheduler.getStats().active, 0);
+  assert.equal(scheduler.getStats().queued, 0);
+  scheduler.close();
+});
+
 test('House turn coordinator close rejects queued work but does not interrupt admitted work', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
