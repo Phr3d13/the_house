@@ -721,15 +721,9 @@ export class LettaRuntime {
       throw new Error('Runtime shutdown blocked: active resident sessions remain after cancellation; runtime resources remain available for a safe retry');
     }
 
-    // Only clear transient mappings after every active/queued turn has left
-    // its finally block. House-owned runtime_info remains the restart source.
-    this.activeTurnRequestIds.clear();
-    this.cancelledTurns.clear();
-    this.turnQueues.clear();
-    this.activeSessions.clear();
-
     // Close the SDK client before stopping its app-server. A failed close is
-    // not treated as success: retain the client/process handles for retry.
+    // not treated as success: retain the client/process handles and resident
+    // mappings for retry.
     if (this.client) {
       await this.client.close();
       this.client = null;
@@ -742,6 +736,13 @@ export class LettaRuntime {
       this.serverProcessInfo = null;
       this.serverUrl = null;
     }
+
+    // Discard in-memory mappings only after every owned runtime resource has
+    // stopped successfully. Durable associations remain in House storage.
+    this.activeTurnRequestIds.clear();
+    this.cancelledTurns.clear();
+    this.turnQueues.clear();
+    this.activeSessions.clear();
 
     this.isInitialized = false;
 
