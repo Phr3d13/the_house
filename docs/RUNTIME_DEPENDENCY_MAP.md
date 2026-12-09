@@ -15,7 +15,7 @@ The cleanest path is to extract responsibilities in layers rather than replace t
 | Responsibility | Current owner | Evidence / notes | Intended destination |
 | --- | --- | --- | --- |
 | Canonical resident identity and durable resident record | House storage / House Core | Resident records and stable House IDs are used by API and storage. | Remain House-owned |
-| Canonical conversations, messages, turn IDs, status and assistant persistence | House storage + `HouseAPI.addConversationMessage()` | User message and turn are persisted before runtime call; assistant response is committed by House after runtime returns. | Remain House-owned |
+| Canonical conversations, messages, turn IDs, status and assistant persistence | House storage + `HouseAPI.addConversationMessage()` | User message and turn are persisted before runtime call; assistant response is committed by House after runtime returns. House API now also owns normalized lifecycle event sequencing; adapters report content deltas only. | Remain House-owned |
 | Runtime selection and injection | HouseServer | `runtime`, `runtimeAdapter`, and `runtimeFactory` are supported; default selection now goes through `runtime/default-adapter.js`. | House-owned |
 | Runtime adapter contract | `src/runtime/contract.js` | Versioned required methods: initialize, create/resume resident, generate response, delete, stop; cancellation is optional. | Evolve into explicit House runtime contracts |
 | Runtime process identity and process ownership | `processManager.js` | House identity file/runtime ID is House-related; process discovery, verification and termination are specifically Letta app-server logic. | Split House runtime identity from backend-specific process supervisor |
