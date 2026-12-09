@@ -242,7 +242,7 @@ export class HouseTextResidentRuntime {
           runtime: 'house-text',
           inference_provider: this.model.provider_id,
           model: this.model.model_id,
-          tool_calls: toolCalls.map(call => call.name),
+          ...(toolCalls.length ? { tool_calls: toolCalls.map(call => call.name) } : {}),
         }),
       });
     } catch (error) {
