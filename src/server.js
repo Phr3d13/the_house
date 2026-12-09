@@ -542,6 +542,7 @@ export class HouseServer {
       );
     }
 
+    let storageClosed = !this.storage.db;
     if (this.storage.db) {
       await attempt('Resident shutdown marking', async () => {
         const result = this.storage.markAllShutdownReady();
@@ -551,7 +552,19 @@ export class HouseServer {
         this.storage.recordShutdownStep('storage_closed');
         this.storage.recordShutdownStep('fully_shutdown');
       });
-      await attempt('Storage close', () => this.storage.close());
+      storageClosed = await attempt('Storage close', () => this.storage.close());
+    }
+
+    // Storage close is an ownership boundary, not best-effort bookkeeping.
+    // If it fails, retain the storage/runtime references and initialized state
+    // so the same HouseServer can retry cleanup instead of abandoning a live
+    // connection or database lease.
+    if (!storageClosed) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: storage close failed; runtime and storage ownership references were retained. Retry shutdown after resolving the storage error.',
+      );
     }
 
     this.api.runtime = null;
