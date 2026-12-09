@@ -8,14 +8,14 @@ Run `npm test` to execute the maintained, explicitly allowlisted Node test suite
 
 Files ending in `.manual.js` are retained for historical or focused integration work. They are **not** part of `npm test` and are deliberately excluded from Node's automatic `node --test` filename discovery.
 
-Some manual scripts bind fixed local ports, initialize a real House/Letta runtime, use Ollama, or manipulate test data. Review the script and its prerequisites before running one. Run an individual script explicitly with Node only when you intend to perform that integration test, for example:
+Some manual scripts bind fixed local ports, initialize a real House/Letta runtime, use Ollama, or manipulate test data. They are legacy utilities, not guaranteed to be isolated or safe for concurrent execution. Review the script's exact data paths, ports, runtime adapter, and cleanup behavior before running one. Run an individual script explicitly with Node only when you intend to perform that integration test, for example:
 
 ```sh
-node test/runtime-integration.manual.js
+node test/runtime-integration.js
 ```
 
 Do not run all manual scripts concurrently or use a broad shell glob to execute them. A manual script is not evidence that the default test suite covers that behavior.
 
 ## Live runtime boundary
 
-Ordinary tests should inject a mock runtime adapter. Tests that start the real Letta app-server must be explicitly invoked as manual integration tests, use their own data directory, and must not discover, abort, or terminate processes they cannot positively identify as their own.
+Ordinary tests should inject a mock runtime adapter. Tests that start the real Letta app-server must be explicitly invoked as manual integration tests, use a dedicated disposable data directory, and must not discover, abort, or terminate processes they cannot positively identify as their own.
