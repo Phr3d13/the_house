@@ -1,0 +1,104 @@
+/**
+ * House-owned Ollama model discovery.
+ *
+ * Reads model metadata without loading models. Advertised model limits and
+ * currently allocated runtime context are deliberately reported separately.
+ */
+export class OllamaModelDiscovery {
+  constructor(options = {}) {
+    this.baseUrl = (options.baseUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434')
+      .replace(/\/$/, '');
+    this.timeoutMs = options.timeoutMs ?? 10000;
+    this.fetchImpl = options.fetchImpl || globalThis.fetch;
+    if (typeof this.fetchImpl !== 'function') throw new TypeError('A fetch implementation is required');
+  }
+
+  async #request(path, options = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', ...options.headers },
+      });
+      if (!response.ok) throw new Error(`Ollama request ${path} failed with HTTP ${response.status}`);
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #inspectModel(model) {
+    try {
+      const details = await this.#request('/api/show', {
+        method: 'POST',
+        body: JSON.stringify({ model: model.name }),
+      });
+      const contextLengths = Object.entries(details.model_info || {})
+        .filter(([key, value]) => /\.context_length$/.test(key) && Number.isFinite(Number(value)))
+        .map(([, value]) => Number(value));
+      return {
+        name: model.name,
+        digest: model.digest || null,
+        size: model.size ?? null,
+        modified_at: model.modified_at || null,
+        details: model.details || null,
+        architecture: details.details?.family || null,
+        parameter_size: details.details?.parameter_size || null,
+        quantization: details.details?.quantization_level || null,
+        capabilities: Array.isArray(details.capabilities) ? details.capabilities : [],
+        advertised_context_length: contextLengths.length ? Math.max(...contextLengths) : null,
+        inspection_error: null,
+      };
+    } catch (error) {
+      return {
+        name: model.name,
+        digest: model.digest || null,
+        size: model.size ?? null,
+        modified_at: model.modified_at || null,
+        details: model.details || null,
+        architecture: model.details?.family || null,
+        parameter_size: model.details?.parameter_size || null,
+        quantization: model.details?.quantization_level || null,
+        capabilities: [],
+        advertised_context_length: null,
+        inspection_error: error.name === 'AbortError' ? 'Ollama model inspection timed out' : error.message,
+      };
+    }
+  }
+
+  async discover() {
+    const [tags, running] = await Promise.all([
+      this.#request('/api/tags'),
+      this.#request('/api/ps').catch(error => ({ models: [], error: error.message })),
+    ]);
+    const loadedByName = new Map((running.models || []).map(model => [model.name, model]));
+    const models = [];
+    const installed = Array.isArray(tags.models) ? tags.models : [];
+    // Bound concurrent metadata requests so a large library cannot create
+    // a burst of requests against the local inference daemon.
+    for (let index = 0; index < installed.length; index += 3) {
+      const batch = installed.slice(index, index + 3);
+      const inspected = await Promise.all(batch.map(model => this.#inspectModel(model)));
+      for (const model of inspected) {
+        const loaded = loadedByName.get(model.name) || null;
+        models.push({
+          ...model,
+          loaded: Boolean(loaded),
+          allocated_context_length: loaded?.context_length ?? null,
+          processor: loaded?.processor ?? null,
+          expires_at: loaded?.expires_at ?? null,
+        });
+      }
+    }
+    return {
+      success: true,
+      provider: 'ollama',
+      base_url: this.baseUrl,
+      discovered_at: new Date().toISOString(),
+      models,
+      running_models_error: running.error || null,
+    };
+  }
+}
