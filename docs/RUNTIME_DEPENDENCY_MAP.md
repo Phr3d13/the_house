@@ -150,3 +150,8 @@ This is still an adapter-internal boundary: `LettaRuntime` creates the handle
 and interprets Letta stream events. The next extraction should separate
 provider inference execution and stream normalization from the broader Letta
 resident/session adapter without changing live resident bindings.
+
+
+### Letta stream delta normalization boundary
+
+Raw Letta SDK content-block deltas are now extracted through `src/runtime/letta-stream-normalizer.js`. The adapter consumes a small normalized `{ kind, text }` value rather than importing the SDK extraction helper directly in the main runtime integration. This is an incremental seam only: the broader Letta stream loop still owns approval-conflict continuation, run correlation, terminal-result interpretation, and SDK event classification. No raw provider event is promoted to a House event or persistence schema. The new normalizer tests are included in the local `npm test` script.
