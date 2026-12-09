@@ -44,6 +44,7 @@ test('Ollama adapter maps normalized requests to local /api/chat and emits norma
   const body = JSON.parse(called.options.body);
   assert.equal(body.model, 'qwen3:4b');
   assert.equal(body.stream, true);
+  assert.equal(body.think, undefined);
   assert.deepEqual(body.options, { temperature: 0.2, top_p: 0.8, num_predict: 64, stop: ['END'] });
   assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'content.delta', 'usage', 'completed']);
   assert.equal(result.events[0].data.text, 'Hello ');
@@ -126,4 +127,37 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   assert.equal(abortSeen, true);
   await assert.rejects(pending);
   await handle.close();
+});
+
+test('Ollama adapter can explicitly disable thinking for bounded text turns', async () => {
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    think: false,
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Visible answer.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 2, eval_count: 3 },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request());
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.equal(body.think, false);
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  await handle.close();
+});
+
+test('Ollama adapter reports thinking-only completion as an empty assistant response', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', thinking: 'Internal reasoning only.', content: '' }, done: false },
+      { done: true, done_reason: 'length', prompt_eval_count: 2, eval_count: 64 },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_empty_response' && /thinking output but no assistant content/.test(error.message),
+  );
 });
