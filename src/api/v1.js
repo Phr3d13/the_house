@@ -1002,7 +1002,7 @@ export class HouseAPI {
           timestamp: new Date().toISOString(),
         };
       }
-      const retryableCancellationRace = /not the active runtime session|crossed the runtime dispatch boundary|cancellation is already in progress/i
+      const retryableCancellationRace = /not the active runtime session|crossed the runtime dispatch boundary|cancellation is already in progress|finished before cancellation could be confirmed/i
         .test(result?.reason || '');
       return {
         success: false,
