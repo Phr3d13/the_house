@@ -112,6 +112,7 @@ test('conversation state exposes active House turns to other connected clients',
 
 test('House API persists the user message and generated reply as canonical conversation rows', async () => {
   const runtime = {
+    adapterId: 'test-native-adapter',
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
     async generateResponse(residentId, content, role, options) {
       assert.equal(residentId, 'house-resident-1');
@@ -142,7 +143,7 @@ test('House API persists the user message and generated reply as canonical conve
   assert.equal(messages.length, 2);
   assert.equal(messages[0].role, 'user');
   assert.equal(messages[1].metadata.reply_to_message_id, 'house-user-message-1');
-  assert.equal(messages[1].metadata.runtime.adapter, 'letta');
+  assert.equal(messages[1].metadata.runtime.adapter, 'test-native-adapter');
 });
 
 test('House API keeps the canonical user message when runtime generation fails', async () => {
