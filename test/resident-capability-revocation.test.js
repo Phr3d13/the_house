@@ -33,7 +33,7 @@ test('owner capability revocation persists and disables already-issued resident 
 
   const defaults = api.listResidentCapabilities(residentId);
   assert.equal(defaults.success, true);
-  assert.equal(defaults.data.length, 11);
+  assert.equal(defaults.data.length, 12);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
 
   const revoked = api.setResidentCapability(residentId, 'house_create_goal', { enabled: false });
