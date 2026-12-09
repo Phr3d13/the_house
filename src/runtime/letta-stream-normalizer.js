@@ -73,6 +73,50 @@ export function normalizeLettaStreamEvent(event) {
     ? [event.message, event.errorDetail, event.error].find(value => typeof value === 'string') || null
     : null;
 
+  // Preserve Letta's typed-slice and replay identity at the adapter boundary.
+  // The SDK transcript accumulator needs these fields to distinguish a
+  // legitimate second slice from a replay of an earlier sequence position.
+  const messageOtid = typeof event.otid === 'string'
+    ? event.otid
+    : typeof raw?.otid === 'string' ? raw.otid : null;
+  const sequenceId = type === 'stream_event'
+    ? (typeof raw?.seq_id === 'number' ? raw.seq_id : null)
+    : (typeof event.seqId === 'number' ? event.seqId
+      : typeof event.seq_id === 'number' ? event.seq_id : null);
+  const runId = typeof event.runId === 'string'
+    ? event.runId
+    : typeof raw?.run_id === 'string' ? raw.run_id : null;
+
+  let transcriptMessage = null;
+  if ((type === 'assistant' || type === 'reasoning') &&
+      typeof event.content === 'string') {
+    transcriptMessage = Object.freeze({
+      type,
+      content: event.content,
+      ...(typeof event.uuid === 'string' ? { uuid: event.uuid } : {}),
+      ...(messageOtid ? { otid: messageOtid } : {}),
+      ...(sequenceId !== null ? { seqId: sequenceId } : {}),
+      ...(runId ? { runId } : {}),
+    });
+  } else if (type === 'stream_event' && textDelta) {
+    const payload = {
+      message_type: textDelta.kind === 'assistant' ? 'assistant_message' : 'reasoning_message',
+      ...(textDelta.kind === 'assistant'
+        ? { content: textDelta.text }
+        : { reasoning: textDelta.text }),
+      ...(typeof raw?.id === 'string'
+        ? { id: raw.id }
+        : typeof event.uuid === 'string' ? { id: event.uuid } : {}),
+      ...(messageOtid ? { otid: messageOtid } : {}),
+      ...(sequenceId !== null ? { seq_id: sequenceId } : {}),
+      ...(runId ? { run_id: runId } : {}),
+    };
+    transcriptMessage = Object.freeze({
+      type: 'stream_event',
+      event: Object.freeze(payload),
+    });
+  }
+
   let terminalOutcome = null;
   if (type === 'result') {
     if (event.success === false && event.errorCode === 'approval_conflict') {
@@ -97,9 +141,13 @@ export function normalizeLettaStreamEvent(event) {
     subtype,
     runIds: Object.freeze(runIds),
     messageId: typeof event.uuid === 'string' ? event.uuid : null,
+    messageOtid,
+    sequenceId,
+    runId,
     status: typeof event.status === 'string' ? event.status : null,
     textDelta,
     sequenceKey,
+    transcriptMessage,
     terminalOutcome,
   });
 }
