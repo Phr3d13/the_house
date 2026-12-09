@@ -409,8 +409,12 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   assert.doesNotMatch(recoveredTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
   assert.doesNotMatch(recoveredTurn.options.conversationContext, /DECISION: Waiting/);
   assert.equal(
-    storage.getResidentAutonomySettings('resident-legacy').legacy_owner_context_recovered_for,
-    conversation.id,
+    storage.getResidentAutonomySettings('resident-legacy').legacy_autonomy_context_contaminated,
+    true,
+  );
+  assert.ok(
+    storage.getResidentAutonomySettings('resident-legacy')
+      .legacy_owner_context_recovered_conversations.includes(conversation.id),
   );
 
   const second = await api.addConversationMessage(conversation.id, {
