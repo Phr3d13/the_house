@@ -353,7 +353,6 @@ export class LettaRuntime {
     let sendStarted = false;
     let sendCompletedAt = null;
     let timeoutAbortPromise = null;
-    let timeoutTransportAbortPromise = null;
     let timeoutPromise = null;
     let rejectTimeout = null;
     let firstAssistantAt = null;
@@ -476,7 +475,7 @@ export class LettaRuntime {
           timedOut = true;
           rejectTimeout(new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`));
           timeoutAbortPromise = abortSessionWithin(session, 5000);
-          timeoutTransportAbortPromise = timeoutAbortPromise.then(async aborted => {
+          void timeoutAbortPromise.then(async aborted => {
             if (!aborted) {
               console.warn(
                 `[House runtime] Timed-out turn ${turnId} did not receive backend cancellation confirmation`
