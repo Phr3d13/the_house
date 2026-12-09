@@ -661,16 +661,20 @@ async function syncRuntimeRecovery(residentId = selectedResidentId) {
     }
 }
 
-function setResidentThinking(active) {
+function setResidentThinking(active, activity = "thinking") {
     let indicator = chatContainer.querySelector(".resident-thinking");
     if (active && !indicator) {
         indicator = document.createElement("div");
         indicator.className = "resident-thinking";
         indicator.setAttribute("role", "status");
         indicator.setAttribute("aria-live", "polite");
-        indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>The resident is forming a response...</span>';
+        indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="resident-thinking-label"></span>';
+        indicator.querySelector(".resident-thinking-label").textContent = activity === "responding" ? "The resident is forming a response..." : "The resident is thinking...";
         chatContainer.appendChild(indicator);
         scrollToBottom();
+    } else if (active && indicator) {
+        const label = indicator.querySelector(".resident-thinking-label");
+        if (label) label.textContent = activity === "responding" ? "The resident is forming a response..." : "The resident is thinking...";
     } else if (!active && indicator && !sendingResidentIds.has(selectedResidentId)) {
         indicator.remove();
     }
@@ -944,6 +948,63 @@ function closeModal() {
 }
 
 /**
+ * Subscribe to House normalized events. Durable conversation snapshots remain
+ * canonical; terminal events trigger immediate reconciliation, with a slower
+ * periodic refresh as a recovery safety net.
+ */
+let houseEventSource = null;
+let eventAuthProbeInFlight = false;
+let lastEventAuthProbeAt = 0;
+let terminalSyncTimer = null;
+
+function connectHouseEventStream() {
+    if (houseEventSource || typeof EventSource !== "function") return;
+    const source = new EventSource("/api/v1/events", { withCredentials: true });
+    houseEventSource = source;
+
+    source.addEventListener("turn.started", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (payload.resident_id !== selectedResidentId) return;
+        setResidentThinking(true, "thinking");
+    });
+
+    source.addEventListener("assistant.content.delta", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (payload.resident_id !== selectedResidentId) return;
+        setResidentThinking(true, "responding");
+    });
+
+    for (const type of ["turn.completed", "turn.failed", "turn.cancelled"]) {
+        source.addEventListener(type, event => {
+            let payload;
+            try { payload = JSON.parse(event.data); } catch { return; }
+            if (payload.resident_id !== selectedResidentId) return;
+            if (terminalSyncTimer) clearTimeout(terminalSyncTimer);
+            terminalSyncTimer = setTimeout(() => {
+                terminalSyncTimer = null;
+                void syncConversationState();
+            }, 300);
+        });
+    }
+
+    source.onerror = () => {
+        const now = Date.now();
+        if (eventAuthProbeInFlight || now - lastEventAuthProbeAt < 30_000) return;
+        lastEventAuthProbeAt = now;
+        eventAuthProbeInFlight = true;
+        apiFetch(`${API_BASE_URL}/residents`, { cache: "no-store" })
+            .catch(error => console.warn("House event stream authentication check failed:", error.message))
+            .finally(() => { eventAuthProbeInFlight = false; });
+    };
+
+    window.addEventListener("beforeunload", () => {
+        source.close();
+        if (houseEventSource === source) houseEventSource = null;
+    }, { once: true });
+}
+/**
  * Initialize the UI
  */
 async function init() {
@@ -962,8 +1023,10 @@ async function init() {
     document.getElementById('cancelEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
     document.getElementById('saveEditResidentBtn').addEventListener('click', () => saveResidentConfiguration().catch(e => alert(e.message)));
 
-    // Keep every open browser synchronized with House-owned conversation state.
-    window.setInterval(syncConversationState, 1500);
+    // Live House events drive activity transitions; slower canonical-state
+    // reconciliation remains as a recovery safety net.
+    connectHouseEventStream();
+    window.setInterval(syncConversationState, 15_000);
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) syncConversationState();
     });
