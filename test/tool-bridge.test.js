@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import { ToolRegistry } from '../src/tool/registry.js';
@@ -375,4 +378,50 @@ test('builtin registry metadata does not advertise unmapped tools to residents',
   assert.deepEqual(log.allowedResidentIds, []);
   assert.equal(datetime.allowedResidentIds, null);
   assert.equal(systemInfo.allowedResidentIds, null);
+});
+
+test('new custom tool definitions default to no resident access and preserve explicit sharing', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'house-tool-registry-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const registry = new ToolRegistry();
+  await registry.initialize(dataDir);
+
+  const privateTool = await registry.createTool({
+    name: 'private-helper',
+    description: 'A metadata-only helper proposal.',
+  });
+  assert.deepEqual(privateTool.allowedResidentIds, []);
+  assert.equal(registry.canResidentUseTool(privateTool.id, 'resident-alpha'), false);
+
+  const sharedTool = await registry.createTool({
+    name: 'shared-helper',
+    description: 'A metadata-only shared helper proposal.',
+    allowedResidentIds: null,
+  });
+  assert.equal(registry.canResidentUseTool(sharedTool.id, 'resident-alpha'), true);
+});
+
+test('custom tool updates cannot change registry identity or creation timestamp', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'house-tool-registry-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const registry = new ToolRegistry();
+  await registry.initialize(dataDir);
+  const created = await registry.createTool({
+    name: 'identity-check',
+    description: 'A metadata-only identity check tool.',
+  });
+
+  const updated = await registry.updateTool(created.id, {
+    id: 'tool-deadbeef',
+    createdAt: '2000-01-01T00:00:00.000Z',
+    description: 'An updated metadata-only identity check tool.',
+  });
+  assert.equal(updated.id, created.id);
+  assert.equal(updated.createdAt, created.createdAt);
+  assert.equal(registry.getTool(created.id).id, created.id);
+  assert.equal(registry.getTool('tool-deadbeef'), null);
+
+  const persisted = JSON.parse(await readFile(path.join(dataDir, 'tools', `${created.id}.json`), 'utf8'));
+  assert.equal(persisted.id, created.id);
+  assert.equal(persisted.createdAt, created.createdAt);
 });
