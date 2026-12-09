@@ -233,3 +233,15 @@ This is a test-only/isolated milestone. `HouseServer` still defaults to the Lett
 `src/context/resident-context.js` is called by House API before inference admission for runtimes that explicitly request a House context package. It verifies resident/conversation ownership and returns only that resident's identity/system prompt, bounded current-conversation history, resident-owned fact/preference/working-note memories, active goals, and pending/in-progress/blocked tasks. The current persisted user message is excluded from history because it is sent separately as the turn input.
 
 The assembler excludes tool/system transcript messages, other residents' data, shared room/project context, memory metadata/provenance, and completed/cancelled goals/tasks. It applies message/field caps and a total history-character budget. The native text runtime validates and consumes the package; it no longer reads House storage. Letta remains unchanged and does not receive the package.
+
+
+### Capability retry/idempotency policy (contract only)
+
+`src/tool/idempotency.js` classifies every registered resident capability as
+read-only/repeatable or House-mutating/not-assumed-repeatable. The existing
+durable `(turn_id, call_id)` journal identity is the stable identity of one
+attempt. The policy explicitly keeps automatic retry disabled; mutations
+require future idempotency-key enforcement and owner review before any retry.
+This module is descriptive policy only and is not wired into execution or
+replay. The journal's uniqueness constraint prevents duplicate journal rows,
+not duplicate effects in an external system.
