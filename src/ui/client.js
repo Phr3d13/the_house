@@ -1109,10 +1109,12 @@ function connectHouseEventStream() {
         if (!payload?.resident_id || !payload?.turn_id) return;
         liveResidentActivity.set(payload.resident_id, "thinking");
         if (payload.resident_id !== selectedResidentId) return;
-        activeTurnId = payload.turn_id;
+        // Resolve the turn ID and conversation from canonical House state.
+        // Event IDs identify turns, but the selected chat may not be that turn's
+        // conversation (for example, a scheduled autonomy turn).
         runtimeRecoveryStatus = "none";
-        updateTurnControls();
         setResidentThinking(true, "thinking");
+        void syncConversationState();
     });
 
     source.addEventListener("assistant.content.delta", event => {
