@@ -2,7 +2,7 @@
 
 ## Default test suite
 
-Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. The command is intentionally explicit rather than using a broad `test/*.test.js` glob. It runs serially and is designed around isolated test data and injected runtime adapters where appropriate.
+Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. The command is intentionally explicit rather than using a broad `test/*.test.js` glob. It runs serially and is designed around isolated test data and injected runtime adapters where appropriate. The remaining `.test.js` files are exactly the 23 files in that allowlist; legacy scripts have been moved out of automatic discovery.
 
 ## Legacy/manual integration scripts
 
