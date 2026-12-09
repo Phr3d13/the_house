@@ -7,6 +7,7 @@ import { createServer } from 'http';
 import { resolve } from 'path';
 import { readFile } from 'fs/promises';
 import { loadHouseEnvironment } from './config/environment.js';
+import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { LettaRuntime } from './runtime/index.js';
@@ -59,6 +60,7 @@ export class HouseServer {
     this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
+    this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
@@ -700,6 +702,9 @@ export class HouseServer {
         if (method === 'PATCH') return { statusCode: 200, body: this.api.updateHouseSettings(body) };
       }
       if (path === 'models' && method === 'GET') return { statusCode: 200, body: await this.api.listAvailableModels() };
+      if (path === 'providers/ollama/models' && method === 'GET') {
+        return { statusCode: 200, body: await this.ollamaDiscovery.discover() };
+      }
 
       // Residents
       if (path === 'residents') {
