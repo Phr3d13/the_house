@@ -750,7 +750,13 @@ export class LettaRuntime {
       sendStarted = true;
       sendStartedAt = Date.now();
       sendStartedAtIso = new Date(sendStartedAt).toISOString();
-      const sendOperation = session.send(message, options.requestId ? { otid: options.requestId } : undefined);
+      // A one-time recovery of a legacy owner thread may supply a bounded
+      // transcript that excludes old autonomy instructions. Keep that
+      // bootstrap out of House's canonical user-message record.
+      const runtimeMessage = options.conversationContext
+        ? `${options.conversationContext}\n\nLATEST OWNER MESSAGE:\n${message}`
+        : message;
+      const sendOperation = session.send(runtimeMessage, options.requestId ? { otid: options.requestId } : undefined);
       await (timeoutPromise ? Promise.race([sendOperation, timeoutPromise]) : sendOperation);
       sendCompletedAt = Date.now();
       sendCompletedAtIso = new Date(sendCompletedAt).toISOString();
