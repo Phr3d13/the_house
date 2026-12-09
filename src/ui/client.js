@@ -564,6 +564,8 @@ async function cancelActiveTurn() {
         if (!response.ok || !result.success) {
             throw new Error(result.error || `House could not stop the turn: ${response.status}`);
         }
+        activeTurnId = null;
+        updateTurnControls();
         await syncConversationState();
     } catch (error) {
         console.error("Could not cancel resident turn:", error);
