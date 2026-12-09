@@ -255,5 +255,5 @@ Still outstanding before resident-authored tools can execute: a separately revie
 
 - Owner review decisions persist the authenticated House owner subject alongside the decision timestamp and review note. Older proposal records remain readable with a null reviewer until reviewed.
 - Per-proposal review operations are serialized so concurrent owner requests cannot race an approval and rejection into inconsistent in-memory/on-disk state.
-- Proposal parameter metadata accepts only bounded JSON values (finite numbers, plain objects/arrays, bounded nesting and node count) and retains the 32 KB serialized-size limit. This is still descriptive metadata, not an executable schema or implementation.
+- Proposal input and persisted records reject unknown top-level fields (including attempted source/code fields). Parameter metadata accepts only bounded JSON values (finite numbers, plain objects/arrays, bounded nesting and node count) and retains the 32 KB serialized-size limit. This is still descriptive metadata, not an executable schema or implementation.
 - The HTTP review route passes the authenticated House principal into the registry; the registry refuses a review without a non-empty owner identity. Approval still does not install or enable code.
