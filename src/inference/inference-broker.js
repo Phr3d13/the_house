@@ -63,10 +63,13 @@ export class HouseInferenceBroker {
     return adapter;
   }
 
-  async execute(request, { onEvent, admissionLease = null } = {}) {
+  async execute(request, { onEvent, onDispatch, admissionLease = null } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
       throw new TypeError('Inference onEvent must be a function');
+    }
+    if (onDispatch !== undefined && typeof onDispatch !== 'function') {
+      throw new TypeError('Inference onDispatch must be a function');
     }
 
     const normalized = normalizeInferenceRequest(request);
@@ -116,8 +119,11 @@ export class HouseInferenceBroker {
         ...normalized,
         signal: controller.signal,
       });
-      handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
+      // House marks the turn dispatched only after broker validation/admission,
+      // immediately before the provider adapter begins its request.
+      onDispatch?.();
       dispatched = true;
+      handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
       iterator = handle.events[Symbol.asyncIterator]();
 
       while (true) {
@@ -158,6 +164,13 @@ export class HouseInferenceBroker {
     } catch (error) {
       if (controller.signal.aborted && !dispatched) {
         throw this.#abortError(controller.signal, false);
+      }
+      if (controller.signal.aborted && dispatched && !handle) {
+        const uncertain = new Error('Inference dispatch began, but no execution handle was returned to confirm cancellation');
+        uncertain.code = 'inference_cancellation_unconfirmed';
+        uncertain.cancellationConfirmed = false;
+        uncertain.cause = error;
+        throw uncertain;
       }
       if (controller.signal.aborted && dispatched && handle) {
         const confirmed = await cancelInferenceConfirmed(handle, {
