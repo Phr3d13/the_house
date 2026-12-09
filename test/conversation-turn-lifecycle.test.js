@@ -429,3 +429,48 @@ test('House cancellation aborts an admitted turn before the adapter dispatch bou
   assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
   assert.equal(scheduler.getStats().active, 0);
 });
+
+
+test('resident deactivation cancels queued House turns before runtime detachment', async (t) => {
+  const storage = await createFixture(t);
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let entered;
+  const enteredPromise = new Promise(resolve => { entered = resolve; });
+  let detachedWithUnresolvedTurns = null;
+  const runtime = {
+    adapterId: 'test-adapter',
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    async executeTurn(request) {
+      entered();
+      await new Promise((resolve, reject) => {
+        request.execution_context.signal.addEventListener('abort', () => {
+          const error = new Error('Deactivated before dispatch');
+          error.houseRuntimeCancelled = true;
+          reject(error);
+        }, { once: true });
+      });
+      request.execution_context.markDispatched();
+      return { content: 'Must not dispatch' };
+    },
+    async deleteResident(residentId) {
+      detachedWithUnresolvedTurns = storage.listActiveConversationTurnsForResident(residentId).length;
+      this.activeSessions.delete(residentId);
+    },
+  };
+  const api = new HouseAPI(storage, { runtime, turnCoordinator: coordinator });
+
+  const turnPromise = api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'This turn should be cancelled by deactivation',
+  }, { idempotency_key: 'deactivate-with-queued-turn' });
+  await enteredPromise;
+
+  const deactivated = await api.deactivateResident('resident-turn-test');
+  assert.equal(deactivated.success, true);
+  const turnResult = await turnPromise;
+  assert.equal(turnResult.data.status, 'cancelled');
+  assert.equal(detachedWithUnresolvedTurns, 0);
+  assert.equal(storage.getResident('resident-turn-test').status, 'deactivated');
+  assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
+});
