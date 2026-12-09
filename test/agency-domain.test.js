@@ -523,7 +523,7 @@ test('agency cycle timeout is bounded and validated before runtime work', async 
 });
 
 
-test('owner cancellation aborts only the active agency turn and leaves a failed durable record', async (t) => {
+test('owner cancellation aborts only the active agency turn and records a cancelled durable turn', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-agency-cancel-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
@@ -568,13 +568,13 @@ test('owner cancellation aborts only the active agency turn and leaves a failed 
   await started;
   const cancelled = await api.cancelAgencyCycle('resident-agency-cancel');
   assert.equal(cancelled.success, true);
-  assert.equal(cancelled.data.status, 'cancellation_requested');
+  assert.equal(cancelled.data.status, 'cancelled');
 
   const result = await cycle;
   assert.equal(result.data.status, 'failed');
   const turn = storage.getConversationTurnByIdempotencyKey('resident-agency-cancel', 'agency-cancel-001');
-  assert.equal(turn.status, 'failed');
-  assert.match(turn.error, /cancelled by owner/i);
+  assert.equal(turn.status, 'cancelled');
+  assert.match(turn.error, /cancelled by House owner/i);
   assert.equal(api.agencyCyclesInFlight.has('resident-agency-cancel'), false);
 });
 
