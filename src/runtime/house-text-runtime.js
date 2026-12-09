@@ -157,9 +157,8 @@ export class HouseTextResidentRuntime {
       if (executionContext.signal.aborted) {
         throw executionContext.signal.reason || new Error('House turn cancelled before inference dispatch');
       }
-      // The House coordinator already owns and transferred the global permit.
-      // Mark the exact boundary immediately before the broker can dispatch.
-      executionContext.markDispatched();
+      // The broker invokes this only after request validation and admission,
+      // immediately before the provider adapter begins dispatch.
       const result = await this.broker.execute({
         request_id: turnId,
         turn_id: turnId,
@@ -171,6 +170,7 @@ export class HouseTextResidentRuntime {
         signal: executionContext.signal,
       }, {
         admissionLease: executionContext.inferenceAdmission,
+        onDispatch: executionContext.markDispatched,
         onEvent: async event => {
           if (event.type === 'content.delta') {
             content += event.data.text;
