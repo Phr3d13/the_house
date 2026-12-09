@@ -1597,6 +1597,46 @@ export class HouseAPI {
   }
 
   /**
+   * Return a consistent House-owned conversation snapshot for connected
+   * clients. Active turn state is derived from durable House turn records;
+   * clients never inspect Letta or infer activity from another browser.
+   * GET /api/v1/conversations/{conversation_id}/state
+   */
+  getConversationState(conversation_id, query = {}) {
+    const conversation = this.storage.getConversation(conversation_id);
+    if (!conversation) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const { limit = 100, offset = 0 } = query;
+    const messages = this.storage.listConversationMessages(conversation_id, { limit, offset });
+    const activeTurns = messages
+      .filter(message => message.role === 'user')
+      .map(message => this.storage.getConversationTurn(message.id))
+      .filter(turn => turn && ['pending', 'running'].includes(turn.status))
+      .map(turn => ({
+        id: turn.id,
+        status: turn.status,
+        user_message_id: turn.user_message_id,
+        conversation_id: turn.conversation_id,
+      }));
+
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        conversation_id,
+        messages,
+        active_turns: activeTurns,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
    * Check for crash recovery needs
    * GET /api/v1/residents/crash-recovery
    * @returns {Object} Residents needing recovery
