@@ -1012,7 +1012,13 @@ export class HouseAPI {
     }
     const cancelledTurn = this.storage.cancelConversationTurn(turn.id, reason);
     if (cancelledTurn?.status !== 'cancelled') {
-      return { success: false, code: 'AGENCY_CYCLE_STATE_CONFLICT', error: 'Runtime cancellation was confirmed, but the House turn state could not be marked cancelled' };
+      // The runtime stream's own catch path may persist the same confirmed
+      // cancellation first. Accept that durable terminal state rather than
+      // turning a successful shutdown cancellation into a false conflict.
+      const latest = this.storage.getConversationTurn?.(turn.id);
+      if (latest?.status !== 'cancelled') {
+        return { success: false, code: 'AGENCY_CYCLE_STATE_CONFLICT', error: 'Runtime cancellation was confirmed, but the House turn state could not be marked cancelled' };
+      }
     }
     return {
       success: true,
