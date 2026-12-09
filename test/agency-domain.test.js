@@ -575,6 +575,9 @@ test('owner cancellation aborts only the active agency turn and records a cancel
   const turn = storage.getConversationTurnByIdempotencyKey('resident-agency-cancel', 'agency-cancel-001');
   assert.equal(turn.status, 'cancelled');
   assert.match(turn.error, /cancelled by House owner/i);
+  const activity = storage.listAgencyActivity('resident-agency-cancel')
+    .find(entry => entry.activity_type === 'decision');
+  assert.equal(activity.status, 'cancelled');
   assert.equal(api.agencyCyclesInFlight.has('resident-agency-cancel'), false);
 });
 
