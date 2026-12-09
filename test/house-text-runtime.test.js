@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
+import { HouseInferenceAdmissionLease } from '../src/inference/admission-lease.js';
 
 function makeBroker({ resultText = 'Hello from the House-native runtime.', failure = null } = {}) {
   const calls = [];
@@ -31,7 +32,7 @@ function executionContext() {
     context: Object.freeze({
       signal: controller.signal,
       inferenceAdmitted: true,
-      inferenceAdmission: { release },
+      inferenceAdmission: new HouseInferenceAdmissionLease(release),
       markDispatched() { dispatched += 1; },
     }),
     getDispatchCount: () => dispatched,
