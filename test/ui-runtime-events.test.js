@@ -60,7 +60,7 @@ test('send response reads the nested canonical turn and preserves unresolved run
 
 test('canonical snapshots clear stale activity when no House turn remains', () => {
   assert.match(source, /function reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
-  assert.match(source, /if \(activeTurn\?\.status === "running"\)/);
+  assert.match(source, /if \(activeTurn && \["pending", "running"\]\.includes\(activeTurn\.status\)\)/);
   assert.match(source, /liveResidentActivity\.delete\(residentId\)/);
   assert.match(source, /if \(stream\.residentId === residentId\) removeLiveStream\(turnId\)/);
   assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
