@@ -5,10 +5,11 @@ import { ToolExecutor } from '../src/tool/executor.js';
 
 test('runtime denies Letta Code and arbitrary tools not supplied by the House adapter', async () => {
   const residentId = 'resident-tool-boundary';
+  let datetimeEnabled = true;
   const storage = {
     getResident: id => id === residentId ? { id, status: 'active' } : null,
     isResidentCapabilityEnabled: (id, capability) =>
-      id === residentId && capability === 'house_datetime',
+      id === residentId && capability === 'house_datetime' && datetimeEnabled,
     addAgencyActivity: () => {},
   };
   const toolExecutor = new ToolExecutor({ storage });
@@ -62,6 +63,15 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
 
   const houseAllowed = await sessionOptions.canUseTool('house_datetime');
   assert.deepEqual(houseAllowed, { behavior: 'allow' });
+
+  // A prior approval must not survive owner revocation: the SDK tool closure
+  // performs its own execution-time permission check.
+  datetimeEnabled = false;
+  const dateTool = sessionOptions.tools.find(tool => tool.name === 'house_datetime');
+  const revokedResult = await dateTool.execute('revoked-after-approval', {});
+  const revokedPayload = JSON.parse(revokedResult.content[0].text);
+  assert.equal(revokedPayload.success, false);
+  assert.match(revokedPayload.error, /revoked/);
 
   for (const name of [
     'Bash', 'Read', 'Write', 'Edit', 'Agent', 'TaskCreate',
