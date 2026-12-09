@@ -12,6 +12,7 @@ import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { HouseEventBus } from './events/house-event-bus.js';
+import { attachHouseEventStream } from './events/sse-stream.js';
 import { createDefaultRuntimeAdapter } from './runtime/default-adapter.js';
 import { assertRuntimeAdapter } from './runtime/contract.js';
 import { getRuntimeAssociation, setRuntimeAssociation, restoreRuntimeResident } from './runtime/association.js';
@@ -55,6 +56,7 @@ export class HouseServer {
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
     this.eventBus = options.eventBus || new HouseEventBus();
+    this.eventStreams = new Set();
     this.api = new HouseAPI(this.storage, {
       runtime: null,
       eventBus: this.eventBus,
@@ -387,6 +389,21 @@ export class HouseServer {
         const { pathname, query } = parseRequestTarget(req.url);
         const method = req.method;
 
+        // Authenticated owner-only live stream of normalized House runtime
+        // events. This is a transient transport; clients recover missed state
+        // from canonical conversation endpoints after reconnecting.
+        if (pathname === '/api/v1/events' && method === 'GET') {
+          let closeStream;
+          closeStream = attachHouseEventStream({
+            req,
+            res,
+            eventBus: this.eventBus,
+            onClose: () => this.eventStreams.delete(closeStream),
+          });
+          this.eventStreams.add(closeStream);
+          return;
+        }
+
         // Read each request stream at most once.
         if (!bodyRead && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
           body = await this.readRequestBody(req);
@@ -522,6 +539,10 @@ export class HouseServer {
     };
 
     console.log('=== House Core Shutdown Protocol ===');
+
+    // End long-lived event streams before closing the listener. This lets
+    // shutdown drain cleanly without waiting for browser reconnect timeouts.
+    for (const closeStream of [...this.eventStreams]) closeStream();
 
     // Stop accepting new work before touching the runtime or storage.
     if (this.server?.listening) {
