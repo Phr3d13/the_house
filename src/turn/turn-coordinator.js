@@ -80,11 +80,18 @@ export class HouseTurnCoordinator {
     } finally {
       releaseInference?.();
       releaseResident();
+      if (tail) {
+        // A cancelled queued entry must remain in the resident's FIFO chain
+        // until its predecessor settles; deleting it immediately would let a
+        // later request overtake the still-running predecessor.
+        void tail.then(() => {
+          if (this.residentTails.get(residentId) === tail) this.residentTails.delete(residentId);
+        });
+      }
       if (this.requests.get(turnId) === request) this.requests.delete(turnId);
       if (this.activeByResident.get(residentId) === turnId) {
         this.activeByResident.delete(residentId);
       }
-      if (this.residentTails.get(residentId) === tail) this.residentTails.delete(residentId);
       this.#notifyIdle(residentId);
     }
   }
