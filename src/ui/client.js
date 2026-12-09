@@ -230,16 +230,18 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     }
 
     try {
-        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
-        if (!response.ok) throw new Error(`Failed to fetch messages: ${response.status}`);
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/state?limit=100`);
+        if (!response.ok) throw new Error(`Failed to fetch conversation state: ${response.status}`);
         const result = await response.json();
         if (revision !== residentSelectionRevision) return;
-        const messages = result.data || [];
+        const state = result.data || {};
+        const messages = state.messages || [];
         if (messages.length === 0) {
             showEmptyState("This conversation is empty. Send a message to begin.");
-            return;
+        } else {
+            messages.forEach(message => renderMessage(message));
         }
-        messages.forEach(message => renderMessage(message));
+        setResidentThinking((state.active_turns || []).length > 0);
         scrollToBottom();
     } catch (error) {
         if (revision !== residentSelectionRevision) return;
