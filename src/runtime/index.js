@@ -437,9 +437,18 @@ export class LettaRuntime {
     )) {
       throw new Error('House-admitted runtime turns require the coordinator signal and dispatch/cancellation callbacks');
     }
-    let requests = this.pendingTurnRequests.get(residentId);
-    if (!requests) { requests = new Map(); this.pendingTurnRequests.set(residentId, requests); }
-    if (requests.has(requestId)) throw new Error(`Duplicate active House turn request ID: ${requestId}`);
+    // House-admitted requests are already owned by HouseTurnCoordinator.
+    // Keep the adapter's pending-request registry only for direct legacy
+    // callers that bypass the House API and its coordinator.
+    let requests = null;
+    if (!houseAdmission) {
+      requests = this.pendingTurnRequests.get(residentId);
+      if (!requests) {
+        requests = new Map();
+        this.pendingTurnRequests.set(residentId, requests);
+      }
+      if (requests.has(requestId)) throw new Error(`Duplicate active runtime request ID: ${requestId}`);
+    }
     const controller = houseAdmission ? null : new AbortController();
     const signal = houseAdmission ? executionSignal : controller.signal;
     const pending = {
@@ -450,7 +459,7 @@ export class LettaRuntime {
       phase: houseAdmission ? 'active' : 'resident_queue',
       dispatched: false,
     };
-    requests.set(requestId, pending);
+    if (requests) requests.set(requestId, pending);
 
     let previous = null;
     let release = () => {};
@@ -489,8 +498,10 @@ export class LettaRuntime {
       releasePermit?.();
       release();
       if (tail && this.turnQueues.get(residentId) === tail) this.turnQueues.delete(residentId);
-      requests.delete(requestId);
-      if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
+      if (requests) {
+        requests.delete(requestId);
+        if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
+      }
       if (signal.aborted) {
         const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
@@ -1083,8 +1094,10 @@ export class LettaRuntime {
         this.turnCancellationAttempts.delete(residentId);
       }
       releasePermit?.();
-      requests.delete(requestId);
-      if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
+      if (requests) {
+        requests.delete(requestId);
+        if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
+      }
       release();
       if (tail && this.turnQueues.get(residentId) === tail) {
         this.turnQueues.delete(residentId);
