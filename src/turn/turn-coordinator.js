@@ -68,7 +68,7 @@ export class HouseTurnCoordinator {
     } catch (error) {
       if (lease.signal.aborted) {
         const reason = lease.signal.reason?.message || 'Cancelled by House owner';
-        const cancelled = new Error(reason);
+        const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
         cancelled.houseRuntimeCancellationReason = reason;
         cancelled.cause = error;
