@@ -75,10 +75,10 @@ export function buildHouseResidentContext({
     ? storage.countConversationMessages(conversationId)
     : null;
   const offset = Number.isSafeInteger(totalMessages)
-    ? Math.max(0, totalMessages - historyLimit)
+    ? Math.max(0, totalMessages - (historyLimit + 1))
     : 0;
   const rawHistory = storage.listConversationMessages(conversationId, {
-    limit: historyLimit + (offset === 0 ? 1 : 0),
+    limit: historyLimit + 1,
     offset,
   });
   let remainingHistoryChars = historyTotalChars;
