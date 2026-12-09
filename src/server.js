@@ -106,6 +106,15 @@ export class HouseServer {
       await this.runtime.initialize();
       assertRuntimeAdapter(this.runtime, { initialized: true });
 
+      // Only reconcile durable pending/running turns after this House has
+      // successfully established its runtime. A stale House-owned Letta
+      // process makes runtime initialization fail closed; in that case the
+      // previous turn records must remain untouched and visibly unresolved.
+      const interruptedTurns = this.storage.recoverInterruptedConversationTurns();
+      if (interruptedTurns > 0) {
+        console.warn(`Marked ${interruptedTurns} unfinished conversation turn(s) as interrupted after runtime recovery`);
+      }
+
       // Pass runtime to API for attach/detach operations.
       this.api.runtime = this.runtime;
 
