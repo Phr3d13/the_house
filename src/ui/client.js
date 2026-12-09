@@ -256,6 +256,9 @@ async function selectResident(residentId) {
     const revision = ++residentSelectionRevision;
     selectedResidentId = residentId;
     activeConversationId = null;
+    activeTurnId = null;
+    isCancellingTurn = false;
+    updateTurnControls();
     conversations = [];
     isLoadingResident = true;
     sendBtn.disabled = true;
@@ -314,6 +317,9 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         const result = await response.json();
         if (revision !== residentSelectionRevision) return;
         const state = result.data || {};
+        const activeTurn = (state.active_turns || []).find(turn => turn.status === "running") || null;
+        activeTurnId = activeTurn?.id || null;
+        updateTurnControls();
         const messages = state.messages || [];
         if (messages.length === 0) {
             showEmptyState("This conversation is empty. Send a message to begin.");
@@ -349,6 +355,8 @@ async function syncConversationState() {
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
         const latestConversation = (conversationsResult.data || [])[0];
         if (!latestConversation) {
+            activeTurnId = null;
+            updateTurnControls();
             if (activeConversationId) {
                 activeConversationId = null;
                 chatContainer.innerHTML = "";
