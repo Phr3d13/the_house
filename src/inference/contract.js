@@ -21,7 +21,26 @@ export function normalizeInferenceRequest(request) {
   const messages = request.messages.map((message, i) => {
     if (!message || typeof message !== 'object' || !ROLES.has(message.role)) throw new TypeError(`Inference message ${i} has an unsupported role`);
     if (typeof message.content !== 'string') throw new TypeError(`Inference message ${i} content must be a string`);
-    return Object.freeze({ role: message.role, content: message.content });
+    const normalized = { role: message.role, content: message.content };
+    if (message.role === 'assistant' && message.tool_calls !== undefined) {
+      if (!Array.isArray(message.tool_calls) || message.tool_calls.length < 1 || message.tool_calls.length > 16) {
+        throw new TypeError(`Inference message ${i} assistant tool_calls must contain 1 to 16 calls`);
+      }
+      normalized.tool_calls = Object.freeze(message.tool_calls.map((call, callIndex) => {
+        const id = required(call?.id, `message ${i} tool call ${callIndex} id`);
+        const name = required(call?.name, `message ${i} tool call ${callIndex} name`);
+        if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments) ||
+            JSON.stringify(call.arguments).length > 16000) {
+          throw new TypeError(`Inference message ${i} tool call ${callIndex} arguments must be a bounded object`);
+        }
+        return Object.freeze({ id, name, arguments: Object.freeze({ ...call.arguments }) });
+      }));
+    }
+    if (message.role === 'tool') {
+      normalized.tool_call_id = required(message.tool_call_id, `message ${i} tool_call_id`);
+      normalized.name = required(message.name, `message ${i} tool name`);
+    }
+    return Object.freeze(normalized);
   });
   const tools = request.tools === undefined ? [] : request.tools;
   if (!Array.isArray(tools) || tools.length > 16) throw new TypeError('Inference tools must be an array of at most 16 definitions');
