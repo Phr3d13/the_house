@@ -1273,7 +1273,7 @@ export class LettaRuntime {
 
     let fresh;
     try {
-      fresh = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
+      fresh = await readExecutionStatus(recovery.session, { timeoutMs: 5000 });
     } catch {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Could not verify the current runtime operation; no cancellation was attempted' };
@@ -1312,7 +1312,7 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'Letta did not confirm cancellation' };
     }
     try {
-      const after = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
+      const after = await readExecutionStatus(recovery.session, { timeoutMs: 5000 });
       if (after?.busy !== false) {
         recovery.status = after?.busy === true ? 'busy' : 'unknown';
         return { cancelled: false, reason: 'Letta acknowledged the abort, but the runtime has not confirmed an idle state' };
