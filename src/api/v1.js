@@ -66,6 +66,9 @@ export class HouseAPI {
       let association = getRuntimeAssociation(latestResident.runtime_info, adapterId);
       if (association) {
         runtimeResult = await restoreRuntimeResident(runtime, residentId, association);
+        if (runtimeResult?.association && typeof runtimeResult.association === 'object') {
+          association = { ...association, data: runtimeResult.association, legacy: false };
+        }
       } else {
         association = await provisionRuntimeResident(runtime, latestResident);
         runtimeResult = runtime.activeSessions?.get(residentId) || association;
