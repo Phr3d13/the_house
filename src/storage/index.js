@@ -1137,6 +1137,15 @@ export class DatabaseStorage {
     }
   }
 
+  markConversationTurnUncertain(id, error) {
+    this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'running', error = :error, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status = 'running'
+    `).run({ ':id': id, ':error': String(error || 'Runtime outcome is uncertain; backend cancellation was not confirmed') });
+    return this.getConversationTurn(id);
+  }
+
   failConversationTurn(id, error) {
     this.db.prepare(`
       UPDATE conversation_turns
