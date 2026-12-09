@@ -91,6 +91,7 @@ export class HouseServer {
     // state and even overwrite each other's storage references.
     this.toolRegistry = new ToolRegistry();
     this.toolExecutor = new ToolExecutor({ toolRegistry: this.toolRegistry });
+    this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();
     this.actionScheduler = new ActionScheduler({
       toolExecutor: this.toolExecutor,
