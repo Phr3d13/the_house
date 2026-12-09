@@ -65,3 +65,10 @@ The Workshop, additional clients, and AR/VR integrations can follow as the under
 - How should private and shared data be separated at the storage and API layers?
 
 These questions should be answered through documented design decisions and working prototypes, not assumed prematurely.
+
+
+## House-native cognitive runtime
+
+The long-term direction is for The House to own resident execution and inference orchestration, with Letta and Ollama retained as replaceable adapters during migration. This is a gradual transition, not an immediate rewrite or a requirement to implement neural-network inference from scratch.
+
+See [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md) for the ownership boundaries, target architecture, migration phases, and first implementation step.
