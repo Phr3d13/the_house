@@ -1652,6 +1652,7 @@ export class HouseAPI {
       suppliedRuntimeOptions.isolatedConversation !== true &&
       typeof this.storage.listConversationMessages === 'function';
     let ownerConversationNeedsIsolation = false;
+    let legacyAutonomyHistoryDetected = false;
     if (isLettaOwnerConversation) {
       // Every House owner chat gets its own provider conversation. Conditional
       // isolation based on detecting old autonomy prompts is not sufficient:
@@ -1671,6 +1672,11 @@ export class HouseAPI {
           .filter(message => message.role === 'user' &&
             ['house-autonomy-cycle', 'house-agency-cycle'].includes(message.metadata?.source))
           .map(message => message.id));
+        // Preserve the resident-wide diagnostic that legacy provider history
+        // may have been contaminated, even though isolation is now unconditional.
+        if (autonomyUserIds.size > 0) {
+          legacyAutonomyHistoryDetected = true;
+        }
         const ownerHistory = history
           .filter(message => message.id !== userMessage.id &&
             (message.role === 'user' || message.role === 'assistant') &&
@@ -1718,6 +1724,7 @@ export class HouseAPI {
             ]);
             this.storage.updateResidentAutonomySettings(residentId, {
               ...current,
+              ...(legacyAutonomyHistoryDetected ? { legacy_autonomy_context_contaminated: true } : {}),
               legacy_owner_context_recovered_conversations: [...recovered],
             });
           } catch (error) {
