@@ -66,3 +66,16 @@ test('preserves an allocated context value from the running-model API', async ()
   const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
   assert.equal(result.models[0].allocated_context_length, 12288);
 });
+
+
+test('does not treat null, zero, or invalid running context values as allocations', async () => {
+  for (const context_length of [null, 0, 'not-a-number']) {
+    const fetchImpl = async url => {
+      if (url.endsWith('/api/tags')) return response({ models: [{ name: 'edge:model' }] });
+      if (url.endsWith('/api/ps')) return response({ models: [{ name: 'edge:model', context_length }] });
+      return response({ capabilities: ['completion'], model_info: {} });
+    };
+    const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+    assert.equal(result.models[0].allocated_context_length, null);
+  }
+});
