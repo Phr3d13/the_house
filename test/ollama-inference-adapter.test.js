@@ -50,6 +50,25 @@ test('Ollama adapter maps normalized requests to local /api/chat and emits norma
   assert.deepEqual(result.events[2].data, { input_tokens: 12, output_tokens: 3, total_tokens: 15 });
 });
 
+test('Ollama starts the HTTP request at startInference, before stream consumption', async () => {
+  let fetchStarted = false;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => {
+      fetchStarted = true;
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Started eagerly.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 1, eval_count: 2 },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request());
+  assert.equal(fetchStarted, true);
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  await handle.close();
+});
+
 test('Ollama adapter translates HTTP errors into normalized failures', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => new Response(JSON.stringify({ error: 'model not found' }), {
