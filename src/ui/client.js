@@ -183,10 +183,10 @@ const capabilityStatus = document.getElementById("residentCapabilityStatus");
 
 async function loadResidentCapabilities(residentId) {
     capabilityList.replaceChildren();
-    capabilityStatus.textContent = "Discovering available House tools…";
+    capabilityStatus.textContent = "Loading registered House capabilities…";
     const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/capabilities`, { cache: "no-store" });
     const result = await response.json();
-    if (!response.ok || !result.success) throw new Error(result.error || "Could not discover resident tools");
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not load House capabilities");
     capabilityList.replaceChildren();
     for (const capability of result.data || []) {
         const row = document.createElement("div");
@@ -209,7 +209,7 @@ async function loadResidentCapabilities(residentId) {
         capabilityList.appendChild(row);
         checkbox.addEventListener("change", () => updateResidentCapability(residentId, checkbox));
     }
-    capabilityStatus.textContent = result.data?.length ? "Permission changes are saved immediately." : "No resident tools are currently available.";
+    capabilityStatus.textContent = result.data?.length ? "These capabilities are registered for resident sessions. Enabled permissions are checked again at execution time." : "No House resident capabilities are registered.";
 }
 
 async function updateResidentCapability(residentId, checkbox) {
@@ -243,7 +243,7 @@ async function openResidentEditor() {
     try {
         await loadResidentCapabilities(resident.id);
     } catch (error) {
-        capabilityList.textContent = "Tool discovery failed.";
+        capabilityList.textContent = "House capability loading failed.";
         capabilityStatus.textContent = error.message;
     }
 }
