@@ -34,8 +34,8 @@ async function closeSessionSafely(session) {
     // The SDK currently documents close() as void; await also handles
     // adapters that return a promise without assuming .catch() exists.
     if (typeof session?.close !== 'function') return false;
-    await session.close();
-    return true;
+    const result = await session.close();
+    return result !== false;
   } catch {
     return false;
   }
@@ -132,8 +132,8 @@ export class LettaRuntime {
     this.activeSessions = new Map(); // residentId -> House-owned runtime mapping
     this.turnQueues = new Map(); // direct-call compatibility queue; House API turns use HouseTurnCoordinator
     this.pendingTurnRequests = new Map(); // residentId -> Map(requestId -> queued/active request)
-    this.activeTurnSessions = new Map(); // residentId -> current SDK turn session
-    this.runtimeRecoverySessions = new Map(); // residentId -> explicitly recoverable pre-existing Letta run
+    this.activeTurnSessions = new Map(); // residentId -> provider-neutral execution handle
+    this.runtimeRecoverySessions = new Map(); // residentId -> provider-neutral recovery handle and observed state
     this.runtimeRecoveryCancellationPromises = new Map(); // residentId -> single-flight owner recovery cancellation
     this.activeTurnRequestIds = new Map(); // residentId -> House conversation turn ID
     this.cancelledTurns = new Map(); // residentId -> backend-confirmed owner cancellation
@@ -1085,7 +1085,10 @@ export class LettaRuntime {
           // Session transports are asynchronous resources. Await close before
           // releasing the resident queue so shutdown/deactivation cannot race
           // ahead of an unfinished SDK session cleanup.
-          await session?.close();
+          const closed = await closeSessionSafely(session);
+          if (!closed) {
+            console.warn('[House runtime] Session close warning: provider execution handle did not confirm cleanup');
+          }
         }
       } catch (closeError) {
         console.warn('[House runtime] Session close warning:', closeError.message);
