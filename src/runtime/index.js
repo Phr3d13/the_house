@@ -368,25 +368,10 @@ export class LettaRuntime {
     try {
       const aborted = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason || new Error('Turn cancelled')), { once: true }));
       await Promise.race([previous, aborted]);
-      if (process.env.HOUSE_DEBUG_INFERENCE_SCHEDULER === '1') {
-        console.debug('[House inference scheduler] Resident queue cleared', {
-          residentId, requestId, stats: this.inferenceScheduler.getStats(),
-        });
-      }
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
       pending.phase = 'inference_queue';
-      if (process.env.HOUSE_DEBUG_INFERENCE_SCHEDULER === '1') {
-        console.debug('[House inference scheduler] Waiting for permit', {
-          residentId, requestId, stats: this.inferenceScheduler.getStats(),
-        });
-      }
       releasePermit = await this.inferenceScheduler.acquire({ signal: controller.signal });
       pending.phase = 'active';
-      if (process.env.HOUSE_DEBUG_INFERENCE_SCHEDULER === '1') {
-        console.debug('[House inference scheduler] Permit admitted', {
-          residentId, requestId, stats: this.inferenceScheduler.getStats(),
-        });
-      }
       const currentSessionData = this.activeSessions.get(residentId);
       resident = this.storage?.getResident(residentId);
       if (currentSessionData !== sessionData || !resident || (resident.status && resident.status !== 'active')) throw new Error('Resident is not active');
@@ -829,17 +814,7 @@ export class LettaRuntime {
       if (options.requestId && cancellationAttempt?.requestId === options.requestId) {
         this.turnCancellationAttempts.delete(residentId);
       }
-      if (process.env.HOUSE_DEBUG_INFERENCE_SCHEDULER === '1') {
-        console.debug('[House inference scheduler] Releasing permit', {
-          residentId, requestId, stats: this.inferenceScheduler.getStats(),
-        });
-      }
       releasePermit?.();
-      if (process.env.HOUSE_DEBUG_INFERENCE_SCHEDULER === '1') {
-        console.debug('[House inference scheduler] Permit released', {
-          residentId, requestId, stats: this.inferenceScheduler.getStats(),
-        });
-      }
       requests.delete(requestId);
       if (requests.size === 0) this.pendingTurnRequests.delete(residentId);
       release();
