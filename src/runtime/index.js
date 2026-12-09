@@ -25,6 +25,17 @@ const __dirname = path.dirname(__filename);
 // SDK abort() discards the app-server's { success, aborted } response.
 // Use sendCommand() when available so House distinguishes a completed request
 // from a backend-confirmed cancellation.
+async function closeSessionSafely(session) {
+  try {
+    // The SDK currently documents close() as void; await also handles
+    // adapters that return a promise without assuming .catch() exists.
+    await session?.close?.();
+  } catch {
+    // Session cleanup is best-effort; runtime ownership state is managed by
+    // the caller and must not be lost because close() threw synchronously.
+  }
+}
+
 async function abortSessionWithin(session, timeoutMs = 5000) {
   if (typeof session?.sendCommand !== 'function' &&
       typeof session?.abort !== 'function') return false;
@@ -410,7 +421,7 @@ export class LettaRuntime {
           preserveRecoverySession = true;
           const priorRecovery = this.runtimeRecoverySessions.get(residentId);
           if (priorRecovery?.session && priorRecovery.session !== session) {
-            await priorRecovery.session.close().catch(() => {});
+            await closeSessionSafely(priorRecovery.session);
           }
           this.runtimeRecoverySessions.set(residentId, {
             session,
@@ -736,7 +747,7 @@ export class LettaRuntime {
     try {
       const status = await recovery.session.getDeviceStatus({ timeoutMs: 5000 });
       if (status?.isProcessing === false) {
-        await recovery.session.close().catch(() => {});
+        await closeSessionSafely(recovery.session);
         this.runtimeRecoverySessions.delete(residentId);
         return { available: false, status: 'recovered', observedAt: recovery.observedAt };
       }
@@ -785,7 +796,7 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'Could not verify the current runtime operation; no cancellation was attempted' };
     }
     if (fresh?.isProcessing === false) {
-      await recovery.session.close().catch(() => {});
+      await closeSessionSafely(recovery.session);
       this.runtimeRecoverySessions.delete(residentId);
       return { cancelled: false, recovered: true, reason: 'The runtime operation had already finished' };
     }
@@ -828,7 +839,7 @@ export class LettaRuntime {
       recovery.status = 'unknown';
       return { cancelled: false, reason: 'Letta acknowledged the abort, but House could not verify that the runtime is idle' };
     }
-    await recovery.session.close().catch(() => {});
+    await closeSessionSafely(recovery.session);
     this.runtimeRecoverySessions.delete(residentId);
     return { cancelled: true, status: 'recovered' };
   }
