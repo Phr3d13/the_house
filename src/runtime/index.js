@@ -14,6 +14,7 @@ import { LettaAgentClient, extractStreamTextDelta } from '@letta-ai/letta-agent-
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
+import { LettaExecutionHandle } from './letta-execution-handle.js';
 import { 
   getHouseIdentity, 
   getHouseRuntimeId, 
@@ -65,6 +66,9 @@ async function* iterateWithTimeout(iterable, timeoutPromise) {
 }
 
 async function abortSessionWithin(session, timeoutMs = 5000) {
+  if (typeof session?.abortConfirmed === 'function') {
+    return session.abortConfirmed(timeoutMs);
+  }
   if (typeof session?.sendCommand !== 'function' &&
       typeof session?.abort !== 'function') return false;
   let timer;
@@ -618,11 +622,15 @@ export class LettaRuntime {
         return { behavior: 'allow' };
       };
 
-      session = this.client.resumeSession(conversationId, {
+      const providerSession = this.client.resumeSession(conversationId, {
         tools,
         permissionMode: 'standard',
         canUseTool,
       });
+      // The Letta SDK session is wrapped immediately. House/runtime lifecycle
+      // code holds a provider-neutral execution handle; only this adapter
+      // constructs and interprets the Letta-specific protocol.
+      session = new LettaExecutionHandle(providerSession);
       pending.session = session;
       this.activeTurnSessions.set(residentId, session);
       this.activeTurnRequestIds.set(residentId, options.requestId || null);
