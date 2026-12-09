@@ -2,7 +2,7 @@
 export const INFERENCE_ADAPTER_CONTRACT_VERSION = 1;
 export const INFERENCE_EVENT_SCHEMA_VERSION = 1;
 const ROLES = new Set(['system', 'user', 'assistant', 'tool']);
-const TYPES = new Set(['content.delta', 'usage', 'completed', 'failed', 'cancelled']);
+const TYPES = new Set(['content.delta', 'tool.call', 'usage', 'completed', 'failed', 'cancelled']);
 
 function required(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Inference ${label} must be a non-empty string`);
@@ -22,6 +22,23 @@ export function normalizeInferenceRequest(request) {
     if (!message || typeof message !== 'object' || !ROLES.has(message.role)) throw new TypeError(`Inference message ${i} has an unsupported role`);
     if (typeof message.content !== 'string') throw new TypeError(`Inference message ${i} content must be a string`);
     return Object.freeze({ role: message.role, content: message.content });
+  });
+  const tools = request.tools === undefined ? [] : request.tools;
+  if (!Array.isArray(tools) || tools.length > 16) throw new TypeError('Inference tools must be an array of at most 16 definitions');
+  const normalizedTools = tools.map((tool, index) => {
+    if (!tool || tool.type !== 'function' || !tool.function || typeof tool.function !== 'object') {
+      throw new TypeError(`Inference tool ${index} must be a function definition`);
+    }
+    const name = required(tool.function.name, `tool ${index} name`);
+    const description = typeof tool.function.description === 'string' ? tool.function.description.slice(0, 2000) : '';
+    const parameters = tool.function.parameters;
+    if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) ||
+        parameters.type !== 'object' || JSON.stringify(parameters).length > 16000) {
+      throw new TypeError(`Inference tool ${index} parameters must be a bounded object schema`);
+    }
+    return Object.freeze({ type: 'function', function: Object.freeze({
+      name, description, parameters: Object.freeze({ ...parameters }),
+    }) });
   });
   const deadline = request.deadline_at ?? null;
   if (deadline !== null && (typeof deadline !== 'string' || !Number.isFinite(Date.parse(deadline)))) throw new TypeError('Inference deadline_at must be a valid ISO-8601 timestamp');
@@ -48,7 +65,7 @@ export function normalizeInferenceRequest(request) {
     contract_version: INFERENCE_ADAPTER_CONTRACT_VERSION,
     request_id: requestId, turn_id: turnId, resident_id: residentId,
     model: Object.freeze({ provider_id: providerId, model_id: modelId }),
-    messages: Object.freeze(messages), options: Object.freeze(options),
+    messages: Object.freeze(messages), tools: Object.freeze(normalizedTools), options: Object.freeze(options),
     deadline_at: deadline, signal,
   });
 }
@@ -69,6 +86,17 @@ export function normalizeInferenceEvent(event, { requestId, expectedSequence } =
     case 'content.delta':
       if (typeof data.text !== 'string' || !data.text.length) throw new TypeError('Inference content.delta requires non-empty text');
       normalized = { text: data.text }; break;
+    case 'tool.call': {
+      const name = required(data.name, 'tool call name');
+      const callId = required(data.id, 'tool call id');
+      if (!data.arguments || typeof data.arguments !== 'object' || Array.isArray(data.arguments)) {
+        throw new TypeError('Inference tool.call arguments must be an object');
+      }
+      const serialized = JSON.stringify(data.arguments);
+      if (serialized.length > 16000) throw new TypeError('Inference tool.call arguments exceed 16 KB');
+      normalized = { id: callId, name, arguments: Object.freeze({ ...data.arguments }) };
+      break;
+    }
     case 'usage':
       normalized = {};
       for (const key of ['input_tokens', 'output_tokens', 'total_tokens']) {
