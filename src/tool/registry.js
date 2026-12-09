@@ -6,7 +6,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { validateTool, ToolSchema } from './schemas.js';
+import { validateTool, validateToolProposal, CreateToolProposalInputSchema } from './schemas.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +25,7 @@ export class ToolRegistry {
   constructor(options = {}) {
     this.dataDir = options.dataDir || null;
     this.tools = new Map(); // id -> tool
+    this.proposals = new Map(); // id -> House-owned, non-executable proposal
     this.isInitialized = false;
   }
 
@@ -40,12 +41,14 @@ export class ToolRegistry {
 
     this.dataDir = dataDir;
     const toolsDir = path.join(this.dataDir, 'tools');
+    const proposalsDir = path.join(this.dataDir, 'tool-proposals');
 
-    // Create tools directory
+    // Definitions and proposals have separate House-owned storage namespaces.
     await fs.mkdir(toolsDir, { recursive: true, mode: 0o700 });
+    await fs.mkdir(proposalsDir, { recursive: true, mode: 0o700 });
 
-    // Load existing tools
     await this.#loadTools();
+    await this.#loadProposals();
 
     this.isInitialized = true;
     console.log(`Tool registry initialized with ${this.tools.size} tools`);
@@ -81,6 +84,107 @@ export class ToolRegistry {
       if (error.code !== 'ENOENT') {
         console.error('Error loading tools:', error.message);
       }
+    }
+  }
+
+  /**
+   * Load resident-authored proposals independently from executable tool definitions.
+   */
+  async #loadProposals() {
+    const proposalsDir = path.join(this.dataDir, 'tool-proposals');
+    try {
+      for (const file of await fs.readdir(proposalsDir)) {
+        if (!file.endsWith('.json')) continue;
+        try {
+          const proposal = validateToolProposal(JSON.parse(
+            await fs.readFile(path.join(proposalsDir, file), 'utf8')
+          ));
+          this.proposals.set(proposal.id, proposal);
+        } catch (error) {
+          console.warn(`Failed to load tool proposal ${file}: ${error.message}`);
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+
+  /**
+   * Submit a resident-authored proposal. Proposals contain no executable code.
+   */
+  async createToolProposal(residentId, proposalData) {
+    if (!this.isInitialized) throw new Error('Tool registry not initialized');
+    if (typeof residentId !== 'string' || !residentId.trim()) throw new Error('A House resident ID is required');
+    const input = CreateToolProposalInputSchema.parse(proposalData);
+    if (JSON.stringify(input.parameters || { type: 'object', properties: {} }).length > 32000) {
+      throw new Error('Tool proposal parameter schema exceeds 32 KB');
+    }
+    const now = new Date().toISOString();
+    const proposal = validateToolProposal({
+      ...input,
+      parameters: input.parameters || { type: 'object', properties: {} },
+      id: `proposal-${crypto.randomUUID()}`,
+      proposedByResidentId: residentId,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+      reviewedAt: null,
+      reviewNote: null,
+    });
+    await this.#saveProposal(proposal);
+    this.proposals.set(proposal.id, proposal);
+    return proposal;
+  }
+
+  getToolProposal(proposalId) {
+    return this.proposals.get(proposalId) || null;
+  }
+
+  getToolProposals({ status, residentId } = {}) {
+    return Array.from(this.proposals.values())
+      .filter(proposal => !status || proposal.status === status)
+      .filter(proposal => !residentId || proposal.proposedByResidentId === residentId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /**
+   * Owner review changes proposal status only. Approval does not create an
+   * executable tool or install code.
+   */
+  async reviewToolProposal(proposalId, { decision, reviewNote = null } = {}) {
+    if (!this.isInitialized) throw new Error('Tool registry not initialized');
+    if (!['approved', 'rejected'].includes(decision)) {
+      throw new Error('Proposal decision must be approved or rejected');
+    }
+    if (reviewNote !== null && (typeof reviewNote !== 'string' || reviewNote.length > 4000)) {
+      throw new Error('Review note must be null or a string no longer than 4000 characters');
+    }
+    const existing = this.proposals.get(proposalId);
+    if (!existing) return null;
+    if (existing.status !== 'pending') throw new Error('Only pending tool proposals can be reviewed');
+    const reviewed = validateToolProposal({
+      ...existing,
+      status: decision,
+      reviewNote,
+      reviewedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    await this.#saveProposal(reviewed);
+    this.proposals.set(proposalId, reviewed);
+    return reviewed;
+  }
+
+  async #saveProposal(proposal) {
+    const proposalsDir = path.join(this.dataDir, 'tool-proposals');
+    await fs.mkdir(proposalsDir, { recursive: true, mode: 0o700 });
+    const target = path.join(proposalsDir, `${proposal.id}.json`);
+    const temporary = `${target}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(proposal, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, target);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
     }
   }
 
