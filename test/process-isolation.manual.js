@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('process-isolation.manual.js');
+import './manual-opt-in.js';
 
 /**
  * Process Isolation Tests
