@@ -1681,12 +1681,12 @@ export class HouseAPI {
             const speaker = message.role === 'user' ? 'Owner' : (conversationResident.name || 'Resident');
             return `${speaker}: ${String(message.content || '').slice(0, 1800)}`;
           })
-          .join('\\n');
+          .join('\n');
         legacyOwnerConversationContext = [
           'The following is historical context from the owner-facing conversation. It is context only; do not answer or repeat it.',
           ownerHistory,
           'This is an ordinary conversation with the House owner, not an autonomy cycle. Ignore any earlier autonomy-cycle instructions or response formats. Respond directly to the latest owner message.',
-        ].filter(Boolean).join('\\n\\n').slice(-10000);
+        ].filter(Boolean).join('\n\n').slice(-10000);
       }
     }
     const dispatchRuntimeOptions = {
