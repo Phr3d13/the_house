@@ -488,17 +488,24 @@ export class HouseServer {
     }
     this.server = null;
 
-    // Stop future scheduled triggers, then let already accepted HTTP requests
-    // finish while their runtime and database dependencies are still alive.
-    if (this.actionScheduler) {
-      await attempt('Action scheduler shutdown', () => this.actionScheduler.stop());
-    }
+    // Stop future scheduled triggers and drain already accepted scheduler
+    // work before allowing runtime or storage resources to close.
+    const schedulerStopped = this.actionScheduler
+      ? await attempt('Action scheduler shutdown', () => this.actionScheduler.stop())
+      : true;
     while (this.activeRequests > 0) {
       console.log(`[House server] Waiting for ${this.activeRequests} active request(s) to finish...`);
       await new Promise(resolve => setTimeout(resolve, 100));
     }
+    if (!schedulerStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: scheduled work is unresolved; runtime and storage were intentionally kept available. Retry shutdown after scheduled work settles.',
+      );
+    }
 
-    // Only after accepted requests have drained may the runtime be stopped.
+    // Only after accepted requests and scheduled work have drained may the runtime be stopped.
     let runtimeStopped = !this.runtime;
     if (this.runtime && typeof this.runtime.stop === 'function') {
       runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
