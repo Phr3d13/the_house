@@ -135,18 +135,27 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
+  const {
+    onRuntimeDispatchAccepted,
+    onRuntimeDispatchStarted,
+    ...runtimeOptions
+  } = received.options;
+  assert.equal(typeof onRuntimeDispatchStarted, 'function',
+    'House supplies a dispatch-start callback to the adapter');
+  assert.equal(typeof onRuntimeDispatchAccepted, 'function',
+    'House supplies a dispatch-accepted callback to the adapter');
   assert.deepEqual({
     turn_id: received.turn_id,
     resident_id: received.resident_id,
     conversation_id: received.conversation_id,
     input: received.input,
-    options: received.options,
+    options: runtimeOptions,
   }, {
     turn_id: result.data.turn.id,
     resident_id: 'house-resident-1',
     conversation_id: 'house-conversation-1',
     input: { role: 'user', content: 'Use the neutral turn contract.' },
-    options: {},
+    options: { houseConversationId: 'house-conversation-1' },
   });
   assert.equal(typeof received.event_reporter, 'function',
     'House supplies the adapter with a normalized progress reporter');
