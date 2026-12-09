@@ -1,6 +1,6 @@
 # Letta Independence Strategy for The House
 
-**Status:** Draft - Comprehensive Architecture Revision
+**Status:** Historical implementation strategy; retained as a dependency inventory. Its earlier recommendation to keep Letta as the long-term runtime foundation is superseded by [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md).
 
 **Date:** 2026-12-01
 
@@ -19,7 +19,7 @@
 
 ## Executive Summary
 
-The House must own **resident identity, persistent state, and orchestration logic**. Letta should remain a **replaceable provider** of model inference, tool execution runtime, and conversation streaming infrastructure.
+The House must own **resident identity, persistent state, and orchestration logic**. Letta remains a supported compatibility adapter during migration, but is no longer the intended long-term resident runtime. See [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md) for the current direction.
 
 This document analyzes Letta dependencies in the current implementation and proposes an architecture where The House maintains full control over residents while using Letta as an interchangeable component.
 
