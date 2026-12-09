@@ -284,7 +284,7 @@ test('a Letta busy race during send retains an explicit recovery handle', async 
     runtime.generateResponse('resident-send-race', 'Race the preflight', 'user', {
       requestId: 'house-turn-send-race',
     }),
-    error => error.houseRuntimeOutcomeUncertain === true &&
+    error => error.houseRuntimeBusyRecovery === undefined &&
       /already processing/i.test(error.message),
   );
 
