@@ -551,7 +551,9 @@ export class LettaRuntime {
         throw new Error(`Runtime completed without producing assistant text${reason}`);
       }
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
-        throw new Error('Turn cancelled by owner');
+        const cancellationError = new Error('Turn cancelled by owner');
+        cancellationError.houseRuntimeCancelled = true;
+        throw cancellationError;
       }
 
       console.log(`[House runtime] Turn ${turnId} completed in ${Date.now() - turnStartedAt}ms`);
@@ -571,7 +573,11 @@ export class LettaRuntime {
       const cancellationAttempt = this.turnCancellationAttempts.get(residentId);
       if (options.requestId && cancellationAttempt?.requestId === options.requestId) {
         const cancellationConfirmed = await cancellationAttempt.promise.catch(() => false);
-        if (cancellationConfirmed) throw new Error('Turn cancelled by owner');
+        if (cancellationConfirmed) {
+          const cancellationError = new Error('Turn cancelled by owner');
+          cancellationError.houseRuntimeCancelled = true;
+          throw cancellationError;
+        }
       }
       // Owner cancellation is a House-level outcome, not an SDK-specific error.
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
