@@ -1,57 +1,64 @@
-# Isolated House-Native Ollama Smoke Test
+# Isolated House-Native Ollama Smoke Tests
 
-This is the first real-provider validation of the House-native text path:
+These tests validate the House-native text path without involving the production House server:
 
 `House context assembly -> HouseTextResidentRuntime -> HouseInferenceBroker -> Ollama`
 
-It is deliberately separate from the production House server and its residents.
-
 ## Safety and scope
 
-The smoke test:
+Both scripts:
 
-- Uses a disposable in-memory resident/conversation/context fixture.
-- Does not open or modify the House database.
-- Does not start, stop, reconfigure, or connect to the House server.
-- Does not access Letta, Jarvis, Dum-E, resident sessions, or autonomy.
-- Sends exactly one bounded text-generation request.
-- Uses the local Ollama HTTP API only.
-- Checks `/api/ps` first and refuses to send a request while any Ollama model is loaded.
+- Use disposable in-memory House-shaped fixtures.
+- Do not open or modify the production House database.
+- Do not start, stop, reconfigure, or connect to the House server.
+- Do not access Letta sessions, Jarvis, Dum-E, or autonomy.
+- Use the local Ollama HTTP API only.
+- Check `/api/ps` before inference and refuse to start if any model is already loaded.
 
-The `/api/ps` check is a guard, not a cross-process lock. Run only during a quiet maintenance window when no House resident turn is active. A separate process can still begin inference after the check.
+The `/api/ps` check is a guard, not a cross-process lock. Run only during a quiet maintenance window when no House resident turn is active. A separate process could start inference after the check. Never stop or unload a model that may belong to a live resident.
 
-For predictable bounded output on reasoning-capable models such as Qwen3, the smoke test explicitly sends Ollama's `think: false` request setting. This prevents a small output-token budget from being consumed entirely by a private reasoning phase before any user-facing answer is emitted. The general adapter leaves this setting unspecified unless its caller opts in. If Ollama completes with reasoning but no assistant content, the adapter now reports a specific `ollama_empty_response` failure instead of allowing the runtime to surface a generic empty-response error.\n\nThe smoke test does **not** attempt cancellation against a real provider. The current Ollama HTTP adapter cannot obtain an explicit backend cancellation acknowledgement, so it correctly treats cancellation after dispatch as uncertain. Cancellation semantics remain covered by deterministic fake-adapter tests.
+Both tests explicitly send Ollama's `think: false` setting for predictable bounded output on reasoning-capable models such as Qwen3. The general adapter leaves this setting unspecified unless its caller opts in.
 
-## Run
+The real Ollama adapter cannot obtain an explicit backend cancellation acknowledgement. Cancellation after dispatch is therefore treated as uncertain; these smoke tests do not attempt real-provider cancellation.
 
-Choose a model that is already installed in Ollama. For example:
+## Single-turn smoke test
+
+Run with a model already installed locally:
 
 ```bash
 HOUSE_SMOKE_MODEL=qwen3:4b npm run smoke:ollama-native
 ```
 
-An alternate local endpoint may be supplied with `HOUSE_OLLAMA_URL`, but it must still be loopback HTTP:
+This sends one bounded request with a synthetic context fixture. It reports first-content latency, total elapsed time, token usage when available, context counts, and the response.
+
+## Multi-turn Tester continuity test
+
+Run:
 
 ```bash
-HOUSE_OLLAMA_URL=http://127.0.0.1:11434 HOUSE_SMOKE_MODEL=qwen3:4b npm run smoke:ollama-native
+HOUSE_SMOKE_MODEL=qwen3:4b npm run smoke:ollama-native-conversation
 ```
 
-The script does not pull models or change Ollama configuration. If `/api/ps` reports a loaded model, it exits before inference; wait for the model to unload naturally and retry later. Do not stop or unload a model that may belong to a live resident.
+This seeds a disposable in-memory conversation with the eight messages from the Tester transcript supplied by the owner. The seed preserves the original assistant messages, including the historical Letta agent/conversation identifiers and memory-path disclosure; it does not rewrite or sanitize the transcript.
 
-## What success demonstrates
+The script then performs two separate native inference requests:
 
-A passing run demonstrates that one disposable House context package was accepted by the native runtime, translated into a provider-neutral inference request, streamed through the broker, and completed through the real local Ollama API. It reports first-content latency, total elapsed time, provider token usage when available, the assembled context counts, and the response.
+1. Ask Tester to recall its name and red-balloon preference.
+2. Ask Tester to recall the earlier sky discussion and its reaction.
 
-The response is also checked visually for a marker supplied through House-owned resident context. Marker absence is reported as a prompt-following observation, not a transport failure.
+After each response, the script appends the assistant message to the fixture. The next turn's context is rebuilt from that updated storage, so the second request receives the first native response as part of the conversation history.
 
-## What success does not demonstrate
+This is a manually seeded transcript based on the conversation pasted by the owner, not an export of the live Tester database record. The script does not access or modify the actual Tester resident. Review the generated answers for semantic continuity; the script reports observations but does not pretend to make an automated quality judgment.
 
-It does not yet prove:
+## What these tests do not demonstrate
 
-- House API turn persistence or event delivery.
-- Production runtime wiring or resident migration.
+Neither test proves:
+
+- Production House API turn persistence or event delivery.
+- Runtime migration or production runtime wiring.
 - Tool calls, tool authorization, multi-step execution, or autonomy.
 - Backend-confirmed cancellation.
-- Long-running conversation quality, memory retrieval quality, or recovery after process restart.
+- Recovery after process restart.
+- That the actual live Tester resident has been migrated.
 
-Those remain separate milestones. Letta stays the default production runtime.
+Letta remains the default production runtime. Jarvis and Dum-E remain untouched.
