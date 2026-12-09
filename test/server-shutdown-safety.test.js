@@ -192,6 +192,40 @@ test('server retains runtime and storage when an autonomy cycle cannot be cancel
   await assert.rejects(server.start(), /shutdown is incomplete/i);
 });
 
+test('server does not abort provider conversations for House turns cancelled before dispatch', async () => {
+  let runtimeCancellationCalls = 0;
+  let runtimeStopCalls = 0;
+  const server = new HouseServer({ dataDir: '/tmp/house-pre-dispatch-shutdown-test' });
+  server.storage = {
+    db: {},
+    async close() { this.db = null; },
+    markAllShutdownReady() { return { marked: 0 }; },
+    recordShutdownStep() {},
+    setServerInstance() {},
+  };
+  server.runtime = {
+    activeTurnRequestIds: new Map([['resident-preflight', 'turn-preflight']]),
+    async cancelResidentTurn() {
+      runtimeCancellationCalls += 1;
+      return { cancelled: true };
+    },
+    async stop() { runtimeStopCalls += 1; },
+  };
+  server.api.runtime = server.runtime;
+  server.turnCoordinator = {
+    close() {},
+    getTurnExecutionPhase() { return 'admitted'; },
+  };
+  server.isInitialized = true;
+
+  await server.stop();
+
+  assert.equal(runtimeCancellationCalls, 0,
+    'a pre-dispatch House cancellation must not abort a possibly unrelated provider conversation');
+  assert.equal(runtimeStopCalls, 1);
+  assert.equal(server.storage.db, null);
+});
+
 test('server closes House turn admission and cancels active provider turns before draining requests', async () => {
   const order = [];
   const server = new HouseServer({ dataDir: '/tmp/house-active-turn-shutdown-test' });
