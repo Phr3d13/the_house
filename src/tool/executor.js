@@ -9,7 +9,7 @@ import { isResidentCapability } from '../security/resident-capabilities.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
-const RESIDENT_BUILTIN_CAPABILITIES = new Map([
+export const RESIDENT_BUILTIN_CAPABILITIES = new Map([
   ['builtin-datetime', 'house_datetime'],
   ['datetime', 'house_datetime'],
   ['builtin-systemInfo', 'house_system_info'],
