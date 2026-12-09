@@ -287,3 +287,17 @@ The House browser client now opens the owner-authenticated SSE stream and uses n
 
 
 The browser now also renders `assistant.content.delta` events as a transient assistant message using `textContent` (never HTML interpretation). Deltas are grouped by House turn ID and sequence-deduplicated. When the matching canonical assistant message appears in a House conversation snapshot, the transient bubble is removed; completed turns receive a bounded reconciliation window because the adapter's terminal event precedes canonical message persistence. Failed or cancelled turns discard uncommitted partial bubbles. The transient UI is never treated as stored conversation history.
+
+
+### House status boundaries and reconciliation
+
+The browser keeps distinct status domains separate:
+
+- **Resident lifecycle** (`active` / `deactivated`) determines whether the resident may receive new turns. It is not online presence, live activity, autonomy, or runtime health. The sidebar labels this as lifecycle/participation state and refreshes it independently.
+- **Conversation turn lifecycle** (`pending`, `running`, `completed`, `failed`, `cancelled`, `interrupted`) is House-owned and canonical. Pending and running turns both appear as active work; pending turns can be cancelled safely before runtime dispatch.
+- **Resident activity** (thinking / forming a response) is presentation derived from normalized runtime events and reconciled against canonical House turn snapshots. Lost SSE terminal events cannot leave a stale activity indicator indefinitely.
+- **Runtime recovery** (`busy`, `unknown`, `cancelling`, or none) describes a pre-existing backend operation that is not represented by a normal active House turn. A cancellation already in progress is shown as such and cannot be triggered a second time.
+- **Autonomy configuration and cycle outcomes** remain separate from both lifecycle and activity.
+- **Presence and availability** (Available, Busy, Do Not Disturb, Invisible) are a separate planned system and are not yet represented by the current lifecycle/activity indicators.
+
+SSE reconnects do not replay the in-memory event stream. The browser therefore discards incomplete transient text on reconnect and reconciles activity and turn controls from House snapshots rather than appending potentially incomplete deltas.
