@@ -376,3 +376,56 @@ test('House API executes adapter turns through House-owned resident and inferenc
   assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
   assert.equal(scheduler.getStats().active, 0);
 });
+
+
+test('House cancellation aborts an admitted turn before the adapter dispatch boundary', async (t) => {
+  const storage = await createFixture(t);
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let executionContext;
+  let entered;
+  const enteredPromise = new Promise(resolve => { entered = resolve; });
+  const api = new HouseAPI(storage, {
+    turnCoordinator: coordinator,
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn(request) {
+        executionContext = request.execution_context;
+        entered();
+        await new Promise((resolve, reject) => {
+          if (executionContext.signal.aborted) {
+            const error = new Error('Cancelled before adapter dispatch');
+            error.houseRuntimeCancelled = true;
+            reject(error);
+            return;
+          }
+          executionContext.signal.addEventListener('abort', () => {
+            const error = new Error('Cancelled before adapter dispatch');
+            error.houseRuntimeCancelled = true;
+            reject(error);
+          }, { once: true });
+        });
+        executionContext.markDispatched();
+        return { content: 'Must not be reached' };
+      },
+    },
+  });
+
+  const turnPromise = api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Cancel before provider dispatch',
+  }, { idempotency_key: 'cancel-before-dispatch' });
+  await enteredPromise;
+  const [turn] = storage.listActiveConversationTurns('conversation-turn-test');
+  assert.ok(turn);
+  const cancellation = await api.cancelConversationTurn('conversation-turn-test', turn.id);
+  assert.equal(cancellation.success, true);
+  assert.equal(cancellation.data.status, 'cancelled');
+  assert.equal(executionContext.signal.aborted, true);
+
+  const response = await turnPromise;
+  assert.equal(response.data.status, 'cancelled');
+  assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
+  assert.equal(scheduler.getStats().active, 0);
+});
