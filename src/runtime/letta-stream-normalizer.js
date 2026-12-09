@@ -11,6 +11,9 @@ export function normalizeLettaStreamEvent(event) {
   if (!event || typeof event !== 'object') {
     return Object.freeze({
       type: 'unknown',
+      kind: 'unknown',
+      assistantContent: null,
+      errorMessage: null,
       subtype: 'unknown',
       runIds: [],
       messageId: null,
@@ -53,6 +56,23 @@ export function normalizeLettaStreamEvent(event) {
     }
   }
 
+  const kind = ({
+    assistant: 'assistant_content',
+    reasoning: 'reasoning',
+    tool_call: 'capability_call',
+    tool_result: 'capability_result',
+    stream_event: 'provider_stream',
+    loop_status: 'loop_status',
+    result: 'terminal',
+    error: 'error',
+  })[type] || 'unknown';
+  const assistantContent = type === 'assistant' && typeof event.content === 'string'
+    ? event.content
+    : null;
+  const errorMessage = type === 'error'
+    ? [event.message, event.errorDetail, event.error].find(value => typeof value === 'string') || null
+    : null;
+
   let terminalOutcome = null;
   if (type === 'result') {
     if (event.success === false && event.errorCode === 'approval_conflict') {
@@ -71,6 +91,9 @@ export function normalizeLettaStreamEvent(event) {
 
   return Object.freeze({
     type,
+    kind,
+    assistantContent,
+    errorMessage,
     subtype,
     runIds: Object.freeze(runIds),
     messageId: typeof event.uuid === 'string' ? event.uuid : null,
