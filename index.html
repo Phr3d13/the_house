@@ -413,7 +413,7 @@
             <div class="sidebar-header">
                 <h1>The House</h1>
                 <button class="btn btn-secondary" id="houseSettingsBtn" style="width:100%;margin-top:12px">House Settings</button>
-                <button class="btn btn-secondary" id="toolProposalsBtn" style="width:100%;margin-top:8px">Tool Proposals</button>
+                <button class="btn btn-secondary" id="toolProposalsBtn" style="width:100%;margin-top:8px">Tool Proposals</button>\n                <button class="btn btn-secondary" id="toolApprovalsBtn" style="width:100%;margin-top:8px">Tool Approvals</button>
                 <button class="btn btn-secondary" id="editResidentBtn" style="width:100%;margin-top:8px" disabled>Edit Selected Resident</button>
             </div>
             <div class="resident-list" id="residentList">
@@ -497,6 +497,14 @@
                 <span style="color:#888">Loading proposals…</span>
             </div>
             <div class="capability-status" id="toolProposalsStatus" role="status" aria-live="polite"></div>
+        </div>
+    </div>
+    <div class="modal hidden" id="toolApprovalsModal">
+        <div class="modal-content" style="width:760px;max-height:85vh;overflow:auto">
+            <div class="modal-header"><h2 class="modal-title">Resident Tool Requests</h2><button class="close-btn" id="closeToolApprovalsBtn">&times;</button></div>
+            <p style="color:#999;font-size:0.85rem;line-height:1.5;margin-bottom:16px">Each approval applies once to the exact invocation shown. Denied, expired, or unanswered requests are not executed. There is no standing approval.</p>
+            <div id="toolApprovalsList" class="capability-list" aria-live="polite"><span style="color:#888">Loading pending requests…</span></div>
+            <div class="capability-status" id="toolApprovalsStatus" role="status" aria-live="polite"></div>
         </div>
     </div>
     <div class="modal hidden" id="houseSettingsModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">House Settings</h2><button class="close-btn" id="closeSettingsBtn">&times;</button></div><div class="form-group"><label class="form-label" for="defaultModel">Default model for new residents</label><select class="form-input" id="defaultModel"><option value="ollama/qwen3:0.6b">ollama/qwen3:0.6b</option></select><small style="color:#888">Changing this does not alter existing residents.</small></div><div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>

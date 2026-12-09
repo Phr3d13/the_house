@@ -10,7 +10,7 @@ import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
-import { isResidentCapability } from '../security/resident-capabilities.js';
+import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
 
 // Helper function to create UUIDs
 function createId() {
@@ -1406,7 +1406,7 @@ export class DatabaseStorage {
       SELECT enabled FROM resident_capability_controls
       WHERE resident_id = :resident_id AND capability = :capability
     `).get({ ':resident_id': residentId, ':capability': capability });
-    return row ? row.enabled === 1 : true;
+    return row ? row.enabled === 1 : !RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability);
   }
 
   setResidentCapabilityEnabled(residentId, capability, enabled) {

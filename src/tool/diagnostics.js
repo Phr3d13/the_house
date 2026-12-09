@@ -1,0 +1,187 @@
+/**
+ * Narrow, read-only host diagnostics for resident capabilities.
+ * No resident-supplied commands, paths, endpoints, or filters are accepted.
+ */
+import os from 'node:os';
+import path from 'node:path';
+import { statfs } from 'node:fs/promises';
+import { execFile as execFileCallback } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFile = promisify(execFileCallback);
+const COMMAND_TIMEOUT_MS = 1800;
+const COMMAND_MAX_BUFFER = 128 * 1024;
+const FETCH_TIMEOUT_MS = 2500;
+
+async function fixedCommand(command, args) {
+  try {
+    const { stdout } = await execFile(command, args, {
+      timeout: COMMAND_TIMEOUT_MS,
+      maxBuffer: COMMAND_MAX_BUFFER,
+      windowsHide: true,
+      encoding: 'utf8',
+    });
+    return { available: true, stdout: String(stdout || '').slice(0, COMMAND_MAX_BUFFER) };
+  } catch (error) {
+    return { available: false, reason: error.code === 'ENOENT' ? 'utility_unavailable' :
+      error.killed ? 'command_timeout' : 'command_failed' };
+  }
+}
+
+function localOllamaBase(value) {
+  let url;
+  try { url = new URL(value || 'http://127.0.0.1:11434'); }
+  catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+      url.username || url.password) return null;
+  return url.origin;
+}
+
+async function ollamaGet(base, endpoint) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(new URL(endpoint, base), { signal: controller.signal });
+    if (!response.ok) return { available: false, reason: `http_${response.status}` };
+    return { available: true, data: await response.json() };
+  } catch (error) {
+    return { available: false, reason: error.name === 'AbortError' ? 'request_timeout' : 'service_unreachable' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function diskSnapshot(directory) {
+  try {
+    const info = await statfs(directory);
+    const blockSize = Number(info.bsize);
+    return {
+      available: true,
+      total_bytes: Number(info.blocks) * blockSize,
+      available_bytes: Number(info.bavail) * blockSize,
+      used_bytes: (Number(info.blocks) - Number(info.bfree)) * blockSize,
+    };
+  } catch {
+    return { available: false, reason: 'directory_unavailable' };
+  }
+}
+
+async function gpuSnapshot() {
+  const result = await fixedCommand('nvidia-smi', [
+    '--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu',
+    '--format=csv,noheader,nounits',
+  ]);
+  if (!result.available) return { available: false, reason: result.reason };
+  const devices = result.stdout.trim().split('\n').filter(Boolean).map((line) => {
+    const [name, total, used, free, utilization, temperature] = line.split(',').map(value => value.trim());
+    return {
+      name: name || 'NVIDIA GPU',
+      memory_total_mib: Number(total),
+      memory_used_mib: Number(used),
+      memory_free_mib: Number(free),
+      utilization_percent: Number(utilization),
+      temperature_celsius: Number(temperature),
+    };
+  }).filter(device => Number.isFinite(device.memory_total_mib));
+  return { available: devices.length > 0, devices, ...(devices.length ? {} : { reason: 'no_supported_device' }) };
+}
+
+export function createDiagnosticTools(options = {}) {
+  const dataDirectory = path.resolve(options.dataDir || './data');
+  const ollamaBase = localOllamaBase(options.ollamaBaseUrl || process.env.OLLAMA_HOST);
+
+  return {
+    async systemResources() {
+      const [disk, gpu] = await Promise.all([diskSnapshot(dataDirectory), gpuSnapshot()]);
+      const cpus = os.cpus();
+      return {
+        captured_at: new Date().toISOString(),
+        platform: process.platform,
+        cpu: {
+          logical_cores: cpus.length,
+          model: cpus[0]?.model || null,
+          load_average: os.loadavg(),
+        },
+        memory: {
+          total_bytes: os.totalmem(),
+          available_bytes: os.freemem(),
+          used_bytes: Math.max(0, os.totalmem() - os.freemem()),
+        },
+        disk: { house_data_directory: disk },
+        gpu,
+      };
+    },
+
+    async modelInventory() {
+      if (!ollamaBase) return { available: false, reason: 'ollama_endpoint_not_allowed' };
+      const [tags, running] = await Promise.all([
+        ollamaGet(ollamaBase, '/api/tags'),
+        ollamaGet(ollamaBase, '/api/ps'),
+      ]);
+      if (!tags.available) return { available: false, reason: tags.reason, loaded_models: [], installed_models: [] };
+      const loaded = new Map((running.available ? running.data.models || [] : [])
+        .map(model => [model.name, model]));
+      const installed = (tags.data.models || []).slice(0, 200).map(model => {
+        const active = loaded.get(model.name);
+        return {
+          name: model.name,
+          size_bytes: Number.isFinite(model.size) ? model.size : null,
+          modified_at: model.modified_at || null,
+          family: model.details?.family || null,
+          parameter_size: model.details?.parameter_size || null,
+          quantization: model.details?.quantization_level || null,
+          loaded: Boolean(active),
+          ...(active ? {
+            loaded_size_bytes: Number.isFinite(active.size) ? active.size : null,
+            vram_bytes: Number.isFinite(active.size_vram) ? active.size_vram : null,
+            expires_at: active.expires_at || null,
+          } : {}),
+        };
+      });
+      return {
+        available: true,
+        captured_at: new Date().toISOString(),
+        ollama: ollamaBase,
+        installed_models: installed,
+        loaded_models_available: running.available,
+        loaded_models_reason: running.available ? null : running.reason,
+      };
+    },
+
+    async processSnapshot() {
+      const [processes, listeners] = await Promise.all([
+        fixedCommand('ps', ['-eo', 'pid=,comm=,%cpu=,%mem=', '--sort=-%cpu']),
+        fixedCommand('ss', ['-ltnH']),
+      ]);
+      const rows = processes.available ? processes.stdout.trim().split('\n').filter(Boolean) : [];
+      const snapshot = rows.slice(0, 40).map(line => {
+        const match = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)$/);
+        return match ? {
+          pid: Number(match[1]), name: match[2],
+          cpu_percent: Number(match[3]), memory_percent: Number(match[4]),
+        } : null;
+      }).filter(Boolean);
+      const listening = listeners.available ? listeners.stdout.trim().split('\n').filter(Boolean).slice(0, 100)
+        .map(line => {
+          const fields = line.trim().split(/\s+/);
+          return { local_address: fields[3] || null };
+        }) : [];
+      const names = new Set(snapshot.map(item => item.name.toLowerCase()));
+      return {
+        captured_at: new Date().toISOString(),
+        process_list_available: processes.available,
+        process_list_reason: processes.reason || null,
+        processes: snapshot,
+        listening_ports_available: listeners.available,
+        listening_ports_reason: listeners.reason || null,
+        listening_ports: listening,
+        services: {
+          house_core: { running: true, pid: process.pid },
+          ollama: { process_detected: names.has('ollama') || names.has('ollama_llama_server') },
+          letta: { process_detected: [...names].some(name => name.includes('letta')) },
+        },
+      };
+    },
+  };
+}

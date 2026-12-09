@@ -1330,3 +1330,103 @@ if (document.readyState === "loading") {
 } else {
     init();
 }
+
+
+// Per-invocation diagnostic tool approvals. This is owner-only UI; the server
+// independently authenticates every read and decision endpoint.
+const toolApprovalsBtn = document.getElementById("toolApprovalsBtn");
+const toolApprovalsModal = document.getElementById("toolApprovalsModal");
+const closeToolApprovalsBtn = document.getElementById("closeToolApprovalsBtn");
+const toolApprovalsList = document.getElementById("toolApprovalsList");
+const toolApprovalsStatus = document.getElementById("toolApprovalsStatus");
+let toolApprovalRefreshTimer = null;
+
+async function loadToolApprovals() {
+    if (!toolApprovalsList) return;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/tool-approvals`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load pending tool requests");
+        toolApprovalsList.replaceChildren();
+        const pending = Array.isArray(result.data) ? result.data : [];
+        if (!pending.length) {
+            toolApprovalsList.textContent = "There are no pending resident tool requests.";
+            toolApprovalsStatus.textContent = "";
+            return;
+        }
+        for (const request of pending) {
+            const card = document.createElement("section");
+            card.className = "capability-row";
+            card.style.display = "block";
+            card.style.padding = "14px";
+            const heading = document.createElement("strong");
+            heading.textContent = `${request.resident_name} requests ${request.tool_name}`;
+            const description = document.createElement("p");
+            description.style.cssText = "color:#bbb;margin:8px 0;line-height:1.45";
+            description.textContent = request.description;
+            const argsLabel = document.createElement("div");
+            argsLabel.style.cssText = "font-size:.8rem;color:#999;margin:8px 0 4px";
+            argsLabel.textContent = "Exact arguments for this invocation";
+            const args = document.createElement("pre");
+            args.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;font-size:.8rem;max-height:180px;overflow:auto";
+            args.textContent = JSON.stringify(request.arguments, null, 2);
+            const expiry = document.createElement("small");
+            expiry.style.color = "#999";
+            expiry.textContent = `Expires ${new Date(request.expires_at).toLocaleTimeString()}`;
+            const actions = document.createElement("div");
+            actions.style.cssText = "display:flex;gap:8px;margin-top:12px";
+            const approve = document.createElement("button");
+            approve.className = "btn btn-primary";
+            approve.textContent = "Approve once";
+            const deny = document.createElement("button");
+            deny.className = "btn btn-secondary";
+            deny.textContent = "Deny";
+            const decide = async (decision) => {
+                approve.disabled = true;
+                deny.disabled = true;
+                let reason = "";
+                if (decision === "deny") reason = window.prompt("Optional reason to send to the resident:", "") || "";
+                try {
+                    const resultResponse = await apiFetch(`${API_BASE_URL}/tool-approvals/${encodeURIComponent(request.id)}/decision`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ decision, reason })
+                    });
+                    const outcome = await resultResponse.json();
+                    if (!resultResponse.ok || !outcome.success) throw new Error(outcome.error || "Decision was not accepted");
+                    toolApprovalsStatus.textContent = `Request ${decision === "approve" ? "approved once" : "denied"}.`;
+                    await loadToolApprovals();
+                } catch (error) {
+                    toolApprovalsStatus.textContent = error.message;
+                    approve.disabled = false;
+                    deny.disabled = false;
+                }
+            };
+            approve.addEventListener("click", () => decide("approve"));
+            deny.addEventListener("click", () => decide("deny"));
+            actions.append(approve, deny);
+            card.append(heading, description, argsLabel, args, expiry, actions);
+            toolApprovalsList.appendChild(card);
+        }
+        toolApprovalsStatus.textContent = `${pending.length} request(s) awaiting a decision. Requests expire automatically.`;
+    } catch (error) {
+        toolApprovalsList.textContent = error.message;
+        toolApprovalsStatus.textContent = "Approval queue unavailable. Pending calls will fail closed on timeout.";
+    }
+}
+
+toolApprovalsBtn?.addEventListener("click", async () => {
+    toolApprovalsModal.classList.remove("hidden");
+    await loadToolApprovals();
+    if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
+    toolApprovalRefreshTimer = setInterval(loadToolApprovals, 2000);
+});
+function closeToolApprovals() {
+    toolApprovalsModal?.classList.add("hidden");
+    if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
+    toolApprovalRefreshTimer = null;
+}
+closeToolApprovalsBtn?.addEventListener("click", closeToolApprovals);
+toolApprovalsModal?.addEventListener("click", event => {
+    if (event.target === toolApprovalsModal) closeToolApprovals();
+});

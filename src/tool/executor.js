@@ -9,6 +9,7 @@ import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/residen
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
+const DIAGNOSTIC_CAPABILITIES = new Set(['house_system_resources', 'house_model_inventory', 'house_process_snapshot']);
 export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
   'builtin-datetime': 'house_datetime',
   datetime: 'house_datetime',
@@ -141,6 +142,8 @@ export class ToolExecutor {
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
+    this.approvalManager = options.approvalManager || null;
+    this.diagnostics = options.diagnostics || null;
     this.executedTools = new Map(); // Track execution history
   }
 
@@ -332,13 +335,13 @@ export class ToolExecutor {
    * @param {string} residentId - House-owned resident ID bound to this tool set
    * @returns {Array<Object>} Letta Agent SDK client tools
    */
-  async executeResidentCapability(residentId, capability, args = {}, principal = null) {
+  async executeResidentCapability(residentId, capability, args = {}, principal = null, signal = null) {
     const resident = requireActiveResident(this.storage, residentId);
     if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -357,11 +360,36 @@ export class ToolExecutor {
 
     recordActivity('tool_invocation', 'started', `Resident invoked ${capability}`);
     try {
+      if (signal?.aborted) throw new Error('Tool execution cancelled');
+      if (DIAGNOSTIC_CAPABILITIES.has(capability)) {
+        if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
+          throw new Error('Owner approval is unavailable; refusing diagnostic tool execution.');
+        }
+        const approval = await this.approvalManager.request({
+          residentId, residentName: resident.name, toolName: capability,
+          description: {
+            house_system_resources: 'Read CPU, memory, House data-directory disk space, and available NVIDIA GPU metrics. No system settings are changed.',
+            house_model_inventory: 'Read the configured local Ollama model inventory and currently loaded model resource usage. No models are loaded or unloaded.',
+            house_process_snapshot: 'Read a bounded process-name/resource snapshot and listening TCP ports. No processes are started, stopped, or modified.',
+          }[capability],
+          arguments: args, signal,
+        });
+        if (!approval.approved) throw new Error(approval.message || 'Owner denied this tool invocation.');
+      }
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       let data;
       if (capability === 'house_datetime') {
         data = new Date().toISOString();
+      } else if (capability === 'house_system_resources') {
+        if (!this.diagnostics?.systemResources) throw new Error('System diagnostics provider is unavailable');
+        data = await this.diagnostics.systemResources();
+      } else if (capability === 'house_model_inventory') {
+        if (!this.diagnostics?.modelInventory) throw new Error('Model inventory provider is unavailable');
+        data = await this.diagnostics.modelInventory();
+      } else if (capability === 'house_process_snapshot') {
+        if (!this.diagnostics?.processSnapshot) throw new Error('Process snapshot provider is unavailable');
+        data = await this.diagnostics.processSnapshot();
       } else if (capability === 'house_list_capabilities') {
         // This is a live House-owned snapshot, not a claim that every
         // authorized capability has been successfully exercised.
@@ -604,7 +632,7 @@ export class ToolExecutor {
           if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
             return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
           }
-          return toSDKToolResult(await this.executeResidentCapability(residentId, name, args, residentPrincipal));
+          return toSDKToolResult(await this.executeResidentCapability(residentId, name, args, residentPrincipal, signal));
         },
       });
     }

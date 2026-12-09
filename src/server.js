@@ -18,6 +18,8 @@ import { assertRuntimeAdapter } from './runtime/contract.js';
 import { getRuntimeAssociation, setRuntimeAssociation, restoreRuntimeResident } from './runtime/association.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
+import { ToolApprovalManager } from './tool/tool-approval-manager.js';
+import { createDiagnosticTools } from './tool/diagnostics.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
@@ -92,7 +94,12 @@ export class HouseServer {
     // allowed separate server instances (and isolated tests) to share mutable
     // state and even overwrite each other's storage references.
     this.toolRegistry = new ToolRegistry();
-    this.toolExecutor = new ToolExecutor({ toolRegistry: this.toolRegistry });
+    this.toolApprovalManager = new ToolApprovalManager({ storage: this.storage });
+    this.toolExecutor = new ToolExecutor({
+      toolRegistry: this.toolRegistry,
+      approvalManager: this.toolApprovalManager,
+      diagnostics: createDiagnosticTools({ dataDir: this.dataDir }),
+    });
     this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();
     this.actionScheduler = new ActionScheduler({
@@ -817,6 +824,17 @@ export class HouseServer {
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
+
+      if (path === 'tool-approvals' && method === 'GET') {
+        return { statusCode: 200, body: { success: true, data: this.toolApprovalManager.listPending(), timestamp: new Date().toISOString() } };
+      }
+      {
+        const approvalMatch = path.match(/^tool-approvals\\/([^/]+)\\/decision$/);
+        if (approvalMatch && method === 'POST') {
+          const result = this.toolApprovalManager.decide(approvalMatch[1], body || {}, principal);
+          return { statusCode: result.success ? 200 : 409, body: { ...result, timestamp: new Date().toISOString() } };
+        }
+      }
 
       if (path === 'settings') {
         if (method === 'GET') return { statusCode: 200, body: this.api.getHouseSettings() };
