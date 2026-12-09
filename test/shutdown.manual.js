@@ -10,7 +10,7 @@ import { rm, mkdir } from 'fs/promises';
 import { resolve, join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
-const TEST_DATA_DIR = resolve('./test/data/shutdown');
+const TEST_DATA_DIR = resolve('./test/data/shutdown', `run-${uuidv4()}`);
 const TEST_DB_PATH = resolve(join(TEST_DATA_DIR, `house-shutdown-test-${uuidv4()}.db`));
 
 // Clean up test database before running tests
