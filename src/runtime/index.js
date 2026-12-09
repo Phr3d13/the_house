@@ -814,6 +814,27 @@ export class LettaRuntime {
       throw new Error('Runtime shutdown blocked: active resident sessions remain after cancellation; runtime resources remain available for a safe retry');
     }
 
+    // A stream can fail after dispatch without a confirmed backend abort.
+    // Its short-lived SDK session is then closed and removed from the in-memory
+    // active-turn map, but the durable House turn correctly remains running.
+    // Do not mistake that transport cleanup for proof that backend work ended.
+    // Keep the shared client and app-server alive until House reconciles those
+    // durable turns or a later recovery establishes a safe terminal state.
+    if (typeof this.storage?.listActiveConversationTurnsForResident === 'function') {
+      const unresolved = [];
+      for (const residentId of this.activeSessions.keys()) {
+        for (const turn of this.storage.listActiveConversationTurnsForResident(residentId)) {
+          unresolved.push(turn);
+        }
+      }
+      if (unresolved.length > 0) {
+        const turnIds = unresolved.map(turn => turn.id).join(', ');
+        throw new Error(
+          `Runtime shutdown blocked: unresolved House conversation turn(s) remain: ${turnIds}; runtime resources remain available for safe reconciliation and retry`
+        );
+      }
+    }
+
     // Close the SDK client before stopping its app-server. A failed close is
     // not treated as success: retain the client/process handles and resident
     // mappings for retry.
