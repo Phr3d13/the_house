@@ -380,13 +380,15 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
     metadata: { source: 'house_runtime', reply_to_message_id: 'legacy-autonomy-prompt' },
   });
 
-  let capturedTurn = null;
+  const capturedTurns = [];
   const runtime = {
     adapterId: 'letta',
     isInitialized: true,
     activeSessions: new Map([['resident-legacy', { agentId: 'agent-legacy' }]]),
     async executeTurn(request) {
-      capturedTurn = request;
+      capturedTurns.push(request);
+      request.options.onRuntimeDispatchStarted?.();
+      request.options.onRuntimeDispatchAccepted?.();
       return { content: 'I am here. What would you like to work on?' };
     },
   };
@@ -397,13 +399,28 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   });
 
   assert.equal(result.success, true);
-  assert.ok(capturedTurn);
-  assert.equal(capturedTurn.input.content, 'Can you reply normally now?');
-  assert.equal(capturedTurn.options.isolatedConversation, true);
-  assert.equal(capturedTurn.options.houseConversationId, conversation.id);
-  assert.match(capturedTurn.options.conversationContext, /We were discussing the House roadmap/);
-  assert.match(capturedTurn.options.conversationContext, /We were prioritizing reliable autonomy/);
-  assert.doesNotMatch(capturedTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
-  assert.doesNotMatch(capturedTurn.options.conversationContext, /DECISION: Waiting/);
+  assert.equal(capturedTurns.length, 1);
+  const recoveredTurn = capturedTurns[0];
+  assert.equal(recoveredTurn.input.content, 'Can you reply normally now?');
+  assert.equal(recoveredTurn.options.isolatedConversation, true);
+  assert.equal(recoveredTurn.options.houseConversationId, conversation.id);
+  assert.match(recoveredTurn.options.conversationContext, /We were discussing the House roadmap/);
+  assert.match(recoveredTurn.options.conversationContext, /We were prioritizing reliable autonomy/);
+  assert.doesNotMatch(recoveredTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
+  assert.doesNotMatch(recoveredTurn.options.conversationContext, /DECISION: Waiting/);
+  assert.equal(
+    storage.getResidentAutonomySettings('resident-legacy').legacy_owner_context_recovered_for,
+    conversation.id,
+  );
+
+  const second = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'And what should we do next?',
+  });
+  assert.equal(second.success, true);
+  assert.equal(capturedTurns.length, 2);
+  assert.equal(capturedTurns[1].options.isolatedConversation, true);
+  assert.equal(capturedTurns[1].options.conversationContext, undefined,
+    'the historical context bootstrap must not be repeated after accepted dispatch');
 });
 
