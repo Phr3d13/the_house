@@ -259,12 +259,18 @@ export class LettaRuntime {
       throw new Error('Runtime not initialized');
     }
 
-    // Check if resident already has an agent ID (restart scenario)
-    if (resident.runtime_info?.agentId) {
-      const existingAgentId = resident.runtime_info.agentId;
+    // Read the Letta-specific association through the House-owned namespace
+    // helper. Legacy top-level fields remain supported during migration.
+    const existingAssociation = getRuntimeAssociation(resident.runtime_info, this.adapterId);
+    if (existingAssociation?.data?.agent_id) {
+      const existingAgentId = existingAssociation.data.agent_id;
       
       // Resume the existing agent
-      const resumed = await this.resumeResident(resident.id, existingAgentId);
+      const resumed = await this.resumeResident(
+        resident.id,
+        existingAgentId,
+        existingAssociation.data.conversation_id || null
+      );
 
       return {
         agentId: existingAgentId,
