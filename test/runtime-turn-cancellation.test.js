@@ -9,6 +9,8 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
   const streamGate = new Promise(resolve => { releaseStream = resolve; });
   let abortCalls = 0;
   const session = {
+    agentId: 'agent-cancel-test',
+    conversationId: 'runtime-conversation-cancel-test',
     async send() {},
     async sendCommand(command) {
       assert.equal(command.type, 'abort_message');
