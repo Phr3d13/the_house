@@ -252,8 +252,10 @@ test('Letta adapter consumes but does not close an injected House inference sche
 
 test('Letta adapter accepts the House scheduler only before initialization', async () => {
   const runtime = new LettaRuntime();
+  const fallbackScheduler = runtime.inferenceScheduler;
   const scheduler = new InferenceScheduler({ maxConcurrent: 3 });
   runtime.setInferenceScheduler(scheduler);
+  assert.equal(fallbackScheduler.closed, true, 'unused private fallback is closed when House takes ownership');
   assert.equal(runtime.inferenceScheduler, scheduler);
   assert.equal(runtime.maxConcurrentInference, 3);
   runtime.isInitialized = true;
