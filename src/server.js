@@ -447,12 +447,6 @@ export class HouseServer {
   }
 
   async #stopServer() {
-    if (this.signalHandlers) {
-      process.off('SIGTERM', this.signalHandlers.SIGTERM);
-      process.off('SIGINT', this.signalHandlers.SIGINT);
-      this.signalHandlers = null;
-    }
-
     if (this.shuttingDown) {
       console.log('Shutdown already in progress');
       return;
@@ -541,10 +535,18 @@ export class HouseServer {
     this.isRunning = false;
     this.shuttingDown = false;
 
-    console.log('=== Shutdown Complete ===');
     if (failures.length > 0) {
+      // Keep signal handling installed so another shutdown request can retry
+      // any resource cleanup that did not complete this time.
       throw new AggregateError(failures, 'House server shutdown completed with errors');
     }
+
+    if (this.signalHandlers) {
+      process.off('SIGTERM', this.signalHandlers.SIGTERM);
+      process.off('SIGINT', this.signalHandlers.SIGINT);
+      this.signalHandlers = null;
+    }
+    console.log('=== Shutdown Complete ===');
   }
 
   #ownerSessionFromRequest(req) {
