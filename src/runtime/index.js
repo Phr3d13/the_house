@@ -744,8 +744,9 @@ export class LettaRuntime {
             throw new Error('House runtime is shutting down');
           }
 
-          if (event.type === 'result') {
-            if (!event.success && event.errorCode === 'approval_conflict') {
+          if (eventType === 'result') {
+            const outcome = normalizedEvent.terminalOutcome;
+            if (outcome?.kind === 'approval_recovery') {
               recoveringApproval = true;
               approvalConflictSeenThisRound = true;
               recoveryIdleStatusCount = 0;
@@ -754,7 +755,7 @@ export class LettaRuntime {
               );
               break;
             }
-            terminalResult = event;
+            terminalResult = outcome;
             recoveryComplete = true;
             break;
           }
@@ -844,7 +845,7 @@ export class LettaRuntime {
 
       if (timedOut) throw new Error(`Runtime turn exceeded its ${timeoutMs}ms timeout`);
       if (streamError) throw streamError;
-      if (terminalResult && terminalResult.success === false) {
+      if (terminalResult?.kind === 'failed') {
         const detail = terminalResult.errorDetail || terminalResult.error ||
           terminalResult.stopReason || 'Runtime turn failed';
         throw new Error(detail);
