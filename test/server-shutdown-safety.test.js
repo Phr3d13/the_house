@@ -188,6 +188,8 @@ test('server retains runtime and storage when an autonomy cycle cannot be cancel
   assert.equal(server.runtime !== null, true);
   assert.equal(server.storage.db !== null, true);
   assert.equal(server.shuttingDown, false);
+  assert.equal(server.shutdownIncomplete, true);
+  await assert.rejects(server.start(), /shutdown is incomplete/i);
 });
 
 test('server closes House turn admission and cancels active provider turns before draining requests', async () => {
@@ -244,4 +246,5 @@ test('server closes House turn admission and cancels active provider turns befor
   ]);
   assert.equal(server.runtime, null);
   assert.equal(server.isInitialized, false);
+  assert.equal(server.shutdownIncomplete, false);
 });
