@@ -338,7 +338,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_list_goals', 'house_list_tasks', 'house_list_checkpoints']);
+    const readOnlyCapabilities = new Set(['house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -360,7 +360,16 @@ export class ToolExecutor {
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       let data;
-      if (capability === 'house_list_goals') {
+      if (capability === 'house_list_capabilities') {
+        // This is a live House-owned snapshot, not a claim that every
+        // authorized capability has been successfully exercised.
+        data = RESIDENT_CAPABILITIES.map((registeredCapability) => ({
+          capability: registeredCapability,
+          registered: true,
+          exposed_to_session: true,
+          enabled: this.storage.isResidentCapabilityEnabled(residentId, registeredCapability),
+        }));
+      } else if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
       } else if (capability === 'house_create_goal') {
         if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 500) throw new Error('Goal title is required and must be at most 500 characters');
