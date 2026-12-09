@@ -1027,15 +1027,9 @@ export class LettaRuntime {
       return;
     }
 
-    // A retained busy-run recovery session is an unresolved runtime
-    // operation, even though it is not a House-tracked turn. Do not close
-    // the shared client/app-server underneath it without owner recovery.
-    for (const residentId of this.runtimeRecoverySessions.keys()) {
-      const recovery = await this.getResidentRuntimeRecovery(residentId);
-      if (recovery.available) {
-        throw new Error('Runtime shutdown blocked: a resident has unresolved runtime recovery state; verify or cancel it through the owner recovery control first');
-      }
-    }
+    // Re-check unresolved pre-existing work at the runtime boundary too;
+    // callers other than HouseServer must receive the same fail-closed guard.
+    await this.assertShutdownReady();
 
     console.log('Marking shutdown as ready to prevent new operations...');
     this.shutdownReady = true;
