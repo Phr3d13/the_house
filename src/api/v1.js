@@ -13,6 +13,7 @@ import {
 } from '../types/index.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { getRuntimeAssociation, setRuntimeAssociation } from '../runtime/association.js';
 
 export class HouseAPI {
   /**
@@ -55,11 +56,13 @@ export class HouseAPI {
       }
 
       let runtimeResult;
-      if (latestResident.runtime_info?.agentId && typeof runtime.resumeResident === 'function') {
+      const adapterId = runtime.adapterId || 'letta';
+      const association = getRuntimeAssociation(latestResident.runtime_info, adapterId);
+      if (association?.data?.agent_id && typeof runtime.resumeResident === 'function') {
         runtimeResult = await runtime.resumeResident(
           residentId,
-          latestResident.runtime_info.agentId,
-          latestResident.runtime_info.conversationId || null
+          association.data.agent_id,
+          association.data.conversation_id || null
         );
       } else {
         runtimeResult = await runtime.createResident(latestResident);
@@ -76,12 +79,16 @@ export class HouseAPI {
         throw new Error('Resident is not active');
       }
 
+      const adapterId = runtime.adapterId || 'letta';
       this.storage.updateResident(residentId, {
         runtime_info: {
-          ...(afterStart.runtime_info || {}),
-          agentId: runtimeResult.agentId,
-          runtimeId: runtimeResult.runtimeId || runtime.runtimeId,
-          conversationId: runtimeResult.conversationId,
+          ...setRuntimeAssociation(afterStart.runtime_info, adapterId, {
+            runtime_id: runtimeResult.runtimeId || runtime.runtimeId,
+            data: {
+              agent_id: runtimeResult.agentId,
+              conversation_id: runtimeResult.conversationId,
+            },
+          }),
           startedAt: new Date().toISOString(),
         },
       });
@@ -208,11 +215,16 @@ export class HouseAPI {
             await this.runtime.deleteResident(created.id);
             return null;
           }
+          const adapterId = this.runtime.adapterId || 'letta';
           this.storage.updateResident(created.id, {
             runtime_info: {
-              agentId: result.agentId,
-              runtimeId: result.runtimeId || this.runtime.runtimeId,
-              conversationId: result.conversationId,
+              ...setRuntimeAssociation(null, adapterId, {
+                runtime_id: result.runtimeId || this.runtime.runtimeId,
+                data: {
+                  agent_id: result.agentId,
+                  conversation_id: result.conversationId,
+                },
+              }),
               startedAt: new Date().toISOString(),
             },
           });
@@ -321,8 +333,9 @@ export class HouseAPI {
       if (config.model !== undefined && (typeof config.model !== 'string' || !config.model.trim())) throw new Error('configuration.model must be a non-empty model handle');
       updates.state = { ...(existing.state || {}), configuration: nextConfig };
     }
-    if (existing.runtime_info?.agentId && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
-      await this.runtime.updateResidentConfiguration(id, existing.runtime_info.agentId, {
+    const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId || 'letta');
+    if (runtimeAssociation?.data?.agent_id && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
+      await this.runtime.updateResidentConfiguration(id, runtimeAssociation.data.agent_id, {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.system_prompt !== undefined ? { system_prompt: body.system_prompt } : {}),
         ...nextConfig
