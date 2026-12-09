@@ -124,3 +124,20 @@ implementing the legacy `createResident()`, `resumeResident()`, or
 `generateResponse()` methods. Deletion and shutdown remain required lifecycle
 operations. This is an interface transition only; no live resident is migrated
 or rebound.
+
+
+## Provider execution handle boundary
+
+The Letta adapter now wraps each SDK conversation session immediately in
+`LettaExecutionHandle` (`src/runtime/letta-execution-handle.js`). Turn and
+recovery bookkeeping retain the handle rather than the raw SDK session. The
+handle presents a narrow execution surface for status inspection, send,
+stream, confirmed cancellation, best-effort local interruption, and close.
+Letta's `abort_message` request/acknowledgement and SDK status normalization
+are contained in the Letta-specific wrapper.
+
+This is an adapter-internal extraction, not yet the final House-wide provider
+contract: `LettaRuntime` still constructs the handle and interprets Letta
+stream events. The next boundary should define a House-owned provider handle
+contract and make Letta an implementation, while preserving the current
+fail-closed cancellation semantics and recovery ownership.
