@@ -6,8 +6,9 @@
  */
 export class OllamaModelDiscovery {
   constructor(options = {}) {
-    this.baseUrl = (options.baseUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434')
-      .replace(/\/$/, '');
+    const configuredHost = options.baseUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
+    this.baseUrl = ( /^https?:\\/\\//i.test(configuredHost) ? configuredHost : `http://${configuredHost}` )
+      .replace(/\\/$/, '');
     this.timeoutMs = options.timeoutMs ?? 10000;
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
     if (typeof this.fetchImpl !== 'function') throw new TypeError('A fetch implementation is required');
