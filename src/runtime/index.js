@@ -422,7 +422,12 @@ export class LettaRuntime {
           preserveRecoverySession = true;
           const priorRecovery = this.runtimeRecoverySessions.get(residentId);
           if (priorRecovery?.session && priorRecovery.session !== session) {
-            await closeSessionSafely(priorRecovery.session);
+            const priorClosed = await closeSessionSafely(priorRecovery.session);
+            if (!priorClosed) {
+              await closeSessionSafely(session);
+              preserveRecoverySession = false;
+              throw new Error('Existing runtime recovery session could not be safely replaced; the previous recovery handle was retained');
+            }
           }
           this.runtimeRecoverySessions.set(residentId, {
             session,
