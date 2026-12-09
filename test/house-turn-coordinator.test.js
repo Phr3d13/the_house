@@ -124,3 +124,40 @@ test('House turn coordinator close rejects queued work but does not interrupt ad
   await active;
   assert.equal(coordinator.getStats().active, 0);
 });
+
+import { HouseTurnExecutionLease } from '../src/turn/execution-lease.js';
+
+test('House execution lease enforces the admitted-to-dispatched boundary', () => {
+  const lease = new HouseTurnExecutionLease({ turnId: 'lease-1', residentId: 'resident-a' });
+  assert.equal(lease.getSnapshot().phase, 'queued');
+  assert.equal(lease.cancelBeforeDispatch(), true);
+  assert.equal(lease.signal.aborted, true);
+  assert.throws(() => lease.markAdmitted(), /cancelled before runtime admission/);
+  assert.equal(lease.getSnapshot().phase, 'queued');
+});
+
+test('House execution lease refuses cancellation after dispatch', () => {
+  const lease = new HouseTurnExecutionLease({ turnId: 'lease-2', residentId: 'resident-a' });
+  lease.markAdmitted();
+  const context = lease.context;
+  assert.equal(Object.isFrozen(context), true);
+  assert.equal(context.inferenceAdmitted, true);
+  context.markDispatched();
+  assert.equal(lease.getSnapshot().phase, 'dispatched');
+  assert.equal(typeof lease.getSnapshot().dispatched_at, 'string');
+  assert.equal(context.cancelBeforeDispatch(), false);
+  assert.equal(lease.signal.aborted, false);
+  assert.throws(() => context.markDispatched(), /Cannot dispatch.*dispatched/);
+  lease.markSettled();
+  assert.equal(lease.getSnapshot().phase, 'settled');
+  assert.equal(context.cancelBeforeDispatch(), false);
+});
+
+test('House execution lease cancellation is idempotent before dispatch', () => {
+  const lease = new HouseTurnExecutionLease({ turnId: 'lease-3', residentId: 'resident-a' });
+  const reason = new Error('owner requested cancellation');
+  assert.equal(lease.cancelBeforeDispatch(reason), true);
+  assert.equal(lease.cancelBeforeDispatch(reason), true);
+  assert.equal(lease.signal.reason, reason);
+  assert.equal(lease.signal.reason.houseRuntimeCancelled, true);
+});
