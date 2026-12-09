@@ -84,3 +84,38 @@ test('server shutdown can be retried without surrendering storage after runtime 
   assert.equal(server.runtime, null);
   assert.equal(server.isInitialized, false);
 });
+
+test('server preserves runtime and storage when the HTTP listener cannot be closed', async () => {
+  let runtimeStopCalls = 0;
+  let storageCloseCalls = 0;
+  const listenerError = new Error('listener close failed');
+  const listener = {
+    listening: true,
+    close(callback) { callback(listenerError); },
+    closeAllConnections() {},
+  };
+  const server = new HouseServer({ dataDir: '/tmp/house-listener-shutdown-failure-test' });
+  server.server = listener;
+  server.isRunning = true;
+  server.isInitialized = true;
+  server.storage = {
+    db: {},
+    async close() { storageCloseCalls += 1; },
+    markAllShutdownReady() { throw new Error('must not mark shutdown while listener is active'); },
+    recordShutdownStep() {},
+    setServerInstance() {},
+  };
+  server.runtime = {
+    async stop() { runtimeStopCalls += 1; },
+  };
+  server.api.runtime = server.runtime;
+
+  await assert.rejects(server.stop(), /HTTP listener is still active/i);
+  assert.equal(server.server, listener, 'retain the listener handle for retry');
+  assert.equal(server.isRunning, true, 'do not claim the server stopped');
+  assert.equal(server.isInitialized, true);
+  assert.equal(server.shuttingDown, false);
+  assert.equal(runtimeStopCalls, 0, 'do not stop runtime while HTTP may still be serving');
+  assert.equal(storageCloseCalls, 0, 'do not release the database lease while HTTP may still be serving');
+  assert.equal(server.storage.db !== null, true);
+});
