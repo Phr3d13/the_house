@@ -1047,7 +1047,7 @@ export class HouseServer {
 
       if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {
         const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-detach'
-        return { statusCode: 200, body: this.api.detachRuntime(id) };
+        return { statusCode: 200, body: await this.api.detachRuntime(id) };
       }
 
       // Debug routes (removed)
