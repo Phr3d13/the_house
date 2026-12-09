@@ -21,10 +21,9 @@ test('Letta execution handle exposes normalized provider status and stream opera
   const handle = new LettaExecutionHandle(session);
   assert.equal(handle.agentId, 'letta-agent-1');
   assert.equal(handle.conversationId, 'letta-conversation-1');
-  assert.deepEqual(await handle.getDeviceStatus(), {
-    isProcessing: true,
-    activeRunIds: ['run-1', 'run-2'],
-    raw: { active_run_ids: ['run-1', 42, 'run-2'] },
+  assert.deepEqual(await handle.getStatus(), {
+    busy: true,
+    operationIds: ['run-1', 'run-2'],
   });
   await handle.send('hello', { otid: 'house-turn-1' });
   const events = [];
@@ -45,7 +44,7 @@ test('Letta execution handle requires explicit backend abort acknowledgement', a
       return { success: true, aborted: true };
     },
   });
-  assert.equal(await handle.abortConfirmed(1234), true);
+  assert.equal(await handle.cancel({ timeoutMs: 1234 }), true);
   assert.deepEqual(command, {
     payload: {
       type: 'abort_message',
@@ -61,7 +60,7 @@ test('Letta execution handle requires explicit backend abort acknowledgement', a
     async close() {},
     async sendCommand() { return { success: true, aborted: false }; },
   });
-  assert.equal(await unconfirmed.abortConfirmed(), false);
+  assert.equal(await unconfirmed.cancel(), false);
 });
 
 test('Letta execution handle closes idempotently and refuses use after close', async () => {
@@ -77,7 +76,7 @@ test('Letta execution handle closes idempotently and refuses use after close', a
   assert.equal(closes, 1);
   assert.equal(handle.isClosed, true);
   assert.throws(() => handle.send('after close'), /closed/);
-  assert.equal(await handle.abortConfirmed(), false);
+  assert.equal(await handle.cancel(), false);
 });
 
 test('Letta execution handle supports recovery-only partial SDK sessions', async () => {
@@ -98,9 +97,8 @@ test('Letta execution handle supports recovery-only partial SDK sessions', async
   });
 
   assert.deepEqual(await handle.getDeviceStatus(), {
-    isProcessing: true,
-    activeRunIds: ['existing-run'],
-    raw: { active_run_ids: ['existing-run'] },
+    busy: true,
+    operationIds: ['existing-run'],
   });
   assert.equal(await handle.abortConfirmed(), true);
   assert.equal(abortCalls, 1);
