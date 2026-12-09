@@ -468,6 +468,7 @@ export class LettaRuntime {
     let resident;
     let releasePermit = null;
     try {
+      if (signal.aborted) throw signal.reason || new Error('Turn cancelled before runtime dispatch');
       if (!houseAdmission) {
         const aborted = new Promise((_, reject) => {
           if (signal.aborted) return reject(signal.reason || new Error('Turn cancelled'));
