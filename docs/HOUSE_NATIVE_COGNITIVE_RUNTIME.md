@@ -362,6 +362,8 @@ The Letta adapter now wraps each SDK conversation session in
 `LettaExecutionHandle` before retaining it in active-turn or recovery state.
 The wrapper provides a narrow surface for status inspection, send, stream,
 backend-confirmed cancellation, best-effort local interruption, and cleanup.
+Recovery-only partial sessions are supported; turn send/stream methods are
+validated when invoked rather than required merely to retain recovery state.
 The Letta-specific `abort_message` protocol and status normalization live
 inside that wrapper rather than being repeated through turn/recovery code.
 
