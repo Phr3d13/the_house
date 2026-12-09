@@ -717,7 +717,7 @@ export class HouseAPI {
       'REVIEW: briefly identify the goal/task you considered, or say there was none.',
       'CHANGE: state the single change made, or "None".',
       'NEXT: one sensible next step, if any.',
-    ].join('\\n');
+    ].join('\n');
     const metadata = {
       source: ownerTriggered ? 'house-agency-cycle' : 'house-autonomy-cycle',
       owner_triggered: ownerTriggered,
