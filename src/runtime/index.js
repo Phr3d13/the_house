@@ -1219,11 +1219,11 @@ export class LettaRuntime {
       }
       return { cancelled: false, reason: 'Turn finished before cancellation could be confirmed' };
     }
+    // Keep the confirmed cancellation marker until generateResponse() unwinds.
+    // House-admitted turns intentionally do not populate pendingTurnRequests,
+    // so that registry cannot be used to decide whether the active turn has
+    // consumed the marker. generateResponse()'s finally block owns cleanup.
     this.cancelledTurns.set(residentId, requestId);
-    if (!this.pendingTurnRequests.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
-      this.turnCancellationAttempts.delete(residentId);
-      this.cancelledTurns.delete(residentId);
-    }
     return { cancelled: true, requestId };
   }
 
