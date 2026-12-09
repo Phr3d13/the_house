@@ -1146,6 +1146,17 @@ export class HouseServer {
         }
       }
 
+      // Owner reconciliation is append-only evidence, never a retry or journal-state mutation.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls\/([^/]+)\/reviews$/);
+        if (match && method === 'POST') {
+          const result = this.api.recordConversationTurnToolCallReview(
+            match[1], match[2], match[3], body,
+          );
+          return { statusCode: result.success ? 201 : 400, body: result };
+        }
+      }
+
       // Owner cancellation is scoped to a durable House turn inside its conversation.
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/cancel$/);
