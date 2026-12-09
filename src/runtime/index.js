@@ -359,11 +359,18 @@ export class LettaRuntime {
     if (!association || typeof association.agent_id !== 'string') {
       throw new TypeError('Letta association is missing agent_id');
     }
-    return this.resumeResident(
+    const resumed = await this.resumeResident(
       residentId,
       association.agent_id,
       association.conversation_id || null
     );
+    return {
+      ...resumed,
+      association: {
+        ...association,
+        conversation_id: resumed.conversationId || association.conversation_id || null,
+      },
+    };
   }
 
   async configureResident(residentId, association, configuration = {}) {
