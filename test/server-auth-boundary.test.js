@@ -100,7 +100,7 @@ test('browser owner sessions reject cross-origin login, mutations, and logout', 
       'Content-Type': 'application/json',
       Origin: baseUrl,
     },
-    body: JSON.stringify({ name: 'Allowed owner-created resident' }),
+    body: JSON.stringify({ name: 'Allowed owner-created resident', system_prompt: 'A test resident.' }),
   });
   assert.equal(allowedMutation.status, 201);
   assert.equal((await allowedMutation.json()).success, true);
