@@ -9,6 +9,7 @@ import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+import { ToolExecutor } from '../src/tool/executor.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
 
 function createFakeInferenceAdapter() {
@@ -150,4 +151,118 @@ test('House API persists multi-turn conversations through the native runtime and
     queued: 0,
     residents: 0,
   });
+});
+
+
+function createDatetimeToolAdapter({ beforeToolCall = null } = {}) {
+  const requests = [];
+  return {
+    requests,
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      requests.push(request);
+      await beforeToolCall?.();
+      return {
+        events: (async function* () {
+          yield {
+            schema_version: 1,
+            request_id: request.request_id,
+            sequence: 1,
+            type: 'tool.call',
+            occurred_at: new Date().toISOString(),
+            data: { id: 'fake-call-1', name: 'house_datetime', arguments: {} },
+          };
+          yield {
+            schema_version: 1,
+            request_id: request.request_id,
+            sequence: 2,
+            type: 'completed',
+            occurred_at: new Date().toISOString(),
+            data: { finish_reason: 'tool_calls' },
+          };
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+}
+
+async function createNativeToolHarness(t, { beforeToolCall } = {}) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-native-tool-'));
+  const storage = new DatabaseStorage(join(dataDir, 'house.db'));
+  await storage.initialize();
+  const resident = storage.createResident({
+    id: 'native-tool-resident',
+    name: 'Native Tool Tester',
+    system_prompt: 'You are a concise test resident.',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'native-tool-conversation',
+    resident_id: resident.id,
+  });
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const adapter = createDatetimeToolAdapter({
+    beforeToolCall: beforeToolCall ? () => beforeToolCall(storage, resident.id) : null,
+  });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  const toolExecutor = new ToolExecutor({ storage });
+  const api = new HouseAPI(storage, {
+    runtime, turnCoordinator: coordinator, toolExecutor,
+  });
+  await runtime.initialize();
+  await runtime.provisionResident(resident);
+  t.after(async () => {
+    coordinator.close();
+    broker.close();
+    scheduler.close();
+    await runtime.stop();
+    await storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  return { storage, resident, conversation, scheduler, adapter, runtime, api };
+}
+
+test('native resident tool call executes a read-only House capability through the canonical API', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, resident, conversation, adapter, api } = harness;
+  assert.equal(storage.isResidentCapabilityEnabled(resident.id, 'house_datetime'), true);
+
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'What time is it?',
+  }, { idempotency_key: 'native-datetime-authorized' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.match(result.data.assistant_message.content, /^The current date and time is \\d{4}-\\d{2}-\\d{2}T/);
+  assert.deepEqual(adapter.requests[0].tools.map(tool => tool.function.name), ['house_datetime']);
+  const activity = storage.listAgencyActivity(resident.id);
+  assert.equal(activity.some(item => item.activity_type === 'tool_invocation' && item.status === 'started'), true);
+  assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
+});
+
+test('native capability execution rechecks House revocation after inference dispatch', async t => {
+  const harness = await createNativeToolHarness(t, {
+    beforeToolCall(storage, residentId) {
+      storage.setResidentCapabilityEnabled(residentId, 'house_datetime', false);
+    },
+  });
+  const { storage, resident, conversation, api } = harness;
+
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'What time is it?',
+  }, { idempotency_key: 'native-datetime-revoked' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.match(result.data.assistant_message.content, /couldn't access.*capability has been revoked/);
+  const activity = storage.listAgencyActivity(resident.id);
+  assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), false);
+  assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'failed'), true);
 });
