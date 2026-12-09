@@ -19,6 +19,8 @@ test('Letta execution handle exposes normalized provider status and stream opera
     async close() {},
   };
   const handle = new LettaExecutionHandle(session);
+  assert.equal(handle.agentId, undefined);
+  assert.equal(handle.conversationId, undefined);
   assert.deepEqual(await handle.getStatus(), {
     busy: true,
     operationIds: ['run-1', 'run-2'],
