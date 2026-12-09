@@ -58,6 +58,8 @@ test('House mutations require future idempotency support and owner review before
 
 test('unknown capabilities have no retry policy', () => {
   assert.equal(getCapabilityExecutionPolicy('house_unknown'), null);
+  assert.equal(getCapabilityExecutionPolicy('toString'), null);
+  assert.equal(getCapabilityExecutionPolicy('constructor'), null);
   assert.equal(getCapabilityExecutionPolicy(null), null);
 });
 
