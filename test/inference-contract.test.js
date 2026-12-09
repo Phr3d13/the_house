@@ -4,6 +4,7 @@ import {
   INFERENCE_ADAPTER_CONTRACT_VERSION, INFERENCE_EVENT_SCHEMA_VERSION,
   normalizeInferenceRequest, normalizeInferenceEvent,
   assertInferenceAdapter, assertInferenceExecutionHandle,
+  createInferenceEventValidator, cancelInferenceConfirmed,
 } from '../src/inference/contract.js';
 
 const makeRequest = (overrides = {}) => ({
@@ -89,4 +90,23 @@ test('adapter and execution handle validators fail closed', () => {
   assert.throws(() => assertInferenceAdapter({ contractVersion: 2, startInference() {} }), /contractVersion/);
   assert.throws(() => assertInferenceExecutionHandle({ events: [] }), /AsyncIterable/);
   assert.throws(() => assertInferenceExecutionHandle({ events: (async function* () {})(), close() {} }), /cancel/);
+});
+
+
+test('per-request stream validator enforces contiguous sequence and one terminal event', () => {
+  const validate = createInferenceEventValidator('inference-1');
+  assert.equal(validate(makeEvent('content.delta', 1, { text: 'a' })).sequence, 1);
+  assert.equal(validate(makeEvent('completed', 2, { finish_reason: 'stop' })).type, 'completed');
+  assert.throws(() => validate(makeEvent('content.delta', 3, { text: 'late' })), /after its terminal event/);
+
+  const gap = createInferenceEventValidator('inference-1');
+  assert.throws(() => gap(makeEvent('usage', 2, { output_tokens: 2 })), /sequence must be 1/);
+});
+
+test('cancellation helper accepts only explicit true confirmation', async () => {
+  const base = { events: (async function* () {})(), close: async () => true };
+  assert.equal(await cancelInferenceConfirmed({ ...base, cancel: async () => true }), true);
+  assert.equal(await cancelInferenceConfirmed({ ...base, cancel: async () => false }), false);
+  assert.equal(await cancelInferenceConfirmed({ ...base, cancel: async () => undefined }), false);
+  assert.equal(await cancelInferenceConfirmed({ ...base, cancel: async () => { throw new Error('transport lost'); } }), false);
 });
