@@ -693,7 +693,7 @@ export class LettaRuntime {
       // Cancellation can arrive while the SDK session is being prepared or
       // its device status is checked. Do not report dispatch until this exact
       // boundary; a pre-dispatch cancellation must never issue abort_message.
-      if (controller.signal.aborted) {
+      if (signal.aborted) {
         const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
         throw cancelled;
@@ -1148,7 +1148,7 @@ export class LettaRuntime {
   async cancelResidentTurn(residentId, requestId) {
     const queued = this.pendingTurnRequests.get(residentId)?.get(requestId);
     if (queued && !queued.dispatched) {
-      if (!queued.controller.signal.aborted) {
+      if (!queued.signal?.aborted && queued.controller) {
         const cancellation = new Error('Turn cancelled by House owner before runtime dispatch');
         cancellation.houseRuntimeCancelled = true;
         queued.controller.abort(cancellation);
