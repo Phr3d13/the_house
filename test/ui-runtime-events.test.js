@@ -44,10 +44,10 @@ test('browser treats completion as transient until canonical persistence catches
   assert.match(source, /void syncConversationState\(\)/);
 });
 
-test('turn start updates selected-turn controls and remembers activity for other residents', () => {
-  assert.match(source, /liveResidentActivity\.set\(payload\.resident_id, "thinking"\);[\s\S]*?if \(payload\.resident_id !== selectedResidentId\) return;[\s\S]*?activeTurnId = payload\.turn_id/);
-  assert.match(source, /runtimeRecoveryStatus = "none"/);
-  assert.match(source, /updateTurnControls\(\)/);
+test('turn start remembers activity and resolves turn controls from canonical House state', () => {
+  assert.match(source, /liveResidentActivity\.set\(payload\.resident_id, "thinking"\);[\s\S]*?if \(payload\.resident_id !== selectedResidentId\) return;[\s\S]*?runtimeRecoveryStatus = "none"/);
+  assert.match(source, /Resolve the turn ID and conversation from canonical House state/);
+  assert.match(source, /void syncConversationState\(\)/);
 });
 
 test('send response reads the nested canonical turn and preserves unresolved running status', () => {
