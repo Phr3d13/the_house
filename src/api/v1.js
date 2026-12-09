@@ -867,7 +867,9 @@ export class HouseAPI {
         // Compatibility for lightweight adapters predating autonomy storage.
         conversation = this.storage.listConversations(residentId)[0] || null;
       }
-      if (!conversation || conversation.resident_id !== residentId || conversation.kind !== 'autonomy') {
+      const requiresInternalConversation = typeof this.storage.getResidentAutonomySettings === 'function';
+      if (!conversation || conversation.resident_id !== residentId ||
+          (requiresInternalConversation && conversation.kind !== 'autonomy')) {
         conversation = this.storage.createConversation({
           resident_id: residentId,
           summary: 'Resident autonomy planning (internal)',
