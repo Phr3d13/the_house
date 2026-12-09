@@ -990,7 +990,7 @@ export class HouseAPI {
     }
     const result = queuedCancellation
       ? { cancelled: true, requestId: turn.id, dispatched: false }
-      : await this.runtime.cancelResidentTurn(residentId, turn.id);
+      : await this.runtime.cancelResidentTurn(residentId, turn.id, reason);
     if (!result?.cancelled) {
       // The turn may have completed naturally while backend cancellation was
       // being confirmed. Re-read its durable state before declaring failure.
@@ -1963,7 +1963,9 @@ export class HouseAPI {
       // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
       if (runtimeError?.houseRuntimeCancelled === true) {
-        const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner');
+        const cancellationReason = runtimeError.houseRuntimeCancellationReason ||
+          runtimeError.message || 'Cancelled by House owner';
+        const cancelledTurn = this.storage.cancelConversationTurn(turn.id, cancellationReason);
         await this.#emitRegisteredTurnEvent(turn.id, 'turn.cancelled');
         return ApiResponseSchema.parse({
           success: true,
@@ -1974,7 +1976,7 @@ export class HouseAPI {
             status: cancelledTurn?.status || 'cancelled',
             dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
             cancelled: true,
-            error: cancelledTurn?.error || 'Cancelled by House owner',
+            error: cancelledTurn?.error || cancellationReason,
           },
           timestamp: new Date().toISOString(),
         });
