@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('full-shutdown.manual.js');
+
 /**
  * Test: Full shutdown behavior with active request
  */
