@@ -10,6 +10,7 @@ function makeBroker({ resultText = 'Hello from the House-native runtime.', failu
     calls,
     async execute(request, options) {
       calls.push(request);
+      options.onDispatch?.();
       if (failure) throw failure;
       await options.onEvent({
         schema_version: 1,
