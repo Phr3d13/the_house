@@ -1892,6 +1892,7 @@ export class HouseAPI {
                 capability,
                 args,
                 createResidentPrincipal(residentId),
+                executionContext.signal,
               );
             },
           } : {}),
