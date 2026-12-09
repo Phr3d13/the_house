@@ -1612,18 +1612,18 @@ export class HouseAPI {
       });
     }
 
-    const { limit = 100, offset = 0 } = query;
+    const { limit = 100 } = query;
+    const totalMessages = this.storage.countConversationMessages(conversation_id);
+    const offset = Number.isInteger(query.offset)
+      ? query.offset
+      : Math.max(0, totalMessages - limit);
     const messages = this.storage.listConversationMessages(conversation_id, { limit, offset });
-    const activeTurns = messages
-      .filter(message => message.role === 'user')
-      .map(message => this.storage.getConversationTurn(message.id))
-      .filter(turn => turn && ['pending', 'running'].includes(turn.status))
-      .map(turn => ({
-        id: turn.id,
-        status: turn.status,
-        user_message_id: turn.user_message_id,
-        conversation_id: turn.conversation_id,
-      }));
+    const activeTurns = this.storage.listActiveConversationTurns(conversation_id).map(turn => ({
+      id: turn.id,
+      status: turn.status,
+      user_message_id: turn.user_message_id,
+      conversation_id: turn.conversation_id,
+    }));
 
     return ApiResponseSchema.parse({
       success: true,
