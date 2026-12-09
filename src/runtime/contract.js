@@ -28,12 +28,12 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  * - One turn method: executeTurn(request) (neutral), or legacy
  *   generateResponse(residentId, text, 'user', options).
  * - executeTurn(request) receives { turn_id, resident_id, conversation_id,
- *   input: { role, content }, options, event_emitter? } and returns { content,
+ *   input: { role, content }, options, event_reporter? } and returns { content,
  *   adapter_metadata? }. The metadata is opaque to House. House creates the
- *   event emitter and owns canonical turn lifecycle events. The adapter may
- *   call event_emitter('assistant.content.delta', data) for normalized
- *   progress only. Legacy event_sink remains a compatibility output sink
- *   when no House emitter is supplied. Adapters must not forward raw provider
+ *   event emitter and owns canonical turn lifecycle events. The adapter may call event_reporter('assistant.content.delta', data) for
+ *   normalized progress only. House supplies this callback with adapter
+ *   provenance. Legacy event_sink remains a compatibility output sink when
+ *   no House reporter is supplied. Adapters must not forward raw provider
  *   events, private reasoning, or tool payloads.
  * - House persists opaque resident associations under
  *   runtime_info.adapters[adapterId]. configureResident is optional.
