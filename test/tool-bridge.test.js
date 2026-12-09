@@ -515,6 +515,44 @@ test('tool proposals reject oversized parameter schemas and invalid owner decisi
     registry.reviewToolProposal('proposal-deadbeef', { decision: 'install', reviewerOwnerId: 'house-owner' }),
     /must be approved or rejected/,
   );
+  await assert.rejects(
+    registry.createToolProposal('resident-alpha', {
+      name: 'source_field_rejected',
+      description: 'Executable source must never be accepted in proposal metadata.',
+      rationale: 'The proposal API is metadata-only.',
+      source: 'process.exit(1)',
+    }),
+    /Unrecognized key/,
+  );
+  await assert.rejects(
+    registry.createToolProposal('resident-alpha', {
+      name: 'non_json_value',
+      description: 'Non-JSON parameter values must be rejected.',
+      rationale: 'Only bounded JSON metadata is accepted.',
+      parameters: { type: 'object', properties: { date: new Date() } },
+    }),
+    /bounded, finite JSON data/,
+  );
+  await assert.rejects(
+    registry.createToolProposal('resident-alpha', {
+      name: 'non_finite_value',
+      description: 'Non-finite numbers must be rejected.',
+      rationale: 'Only bounded JSON metadata is accepted.',
+      parameters: { type: 'object', properties: { count: Infinity } },
+    }),
+    /bounded, finite JSON data/,
+  );
+  const cyclic = {};
+  cyclic.self = cyclic;
+  await assert.rejects(
+    registry.createToolProposal('resident-alpha', {
+      name: 'cyclic_value',
+      description: 'Cyclic parameter values must be rejected.',
+      rationale: 'Only bounded JSON metadata is accepted.',
+      parameters: { type: 'object', properties: { cycle: cyclic } },
+    }),
+    /bounded, finite JSON data/,
+  );
   assert.equal(registry.getToolProposals().length, 0);
 });
 
