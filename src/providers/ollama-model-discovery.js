@@ -48,6 +48,7 @@ export class OllamaModelDiscovery {
         parameter_size: details.details?.parameter_size || null,
         quantization: details.details?.quantization_level || null,
         capabilities: Array.isArray(details.capabilities) ? details.capabilities : [],
+        thinking: details.thinking && typeof details.thinking === 'object' ? details.thinking : null,
         advertised_context_length: contextLengths.length ? Math.max(...contextLengths) : null,
         inspection_error: null,
       };
@@ -62,6 +63,7 @@ export class OllamaModelDiscovery {
         parameter_size: model.details?.parameter_size || null,
         quantization: model.details?.quantization_level || null,
         capabilities: [],
+        thinking: null,
         advertised_context_length: null,
         inspection_error: error.name === 'AbortError' ? 'Ollama model inspection timed out' : error.message,
       };
