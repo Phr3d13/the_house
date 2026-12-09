@@ -52,23 +52,30 @@ export class ToolApprovalManager {
       toolName: input.toolName, description: input.description || 'Resident requested a diagnostic operation.',
       arguments: args, argumentsHash: argsHash, requestedAt,
       expiresAt: new Date(Date.now() + this.timeoutMs).toISOString(),
-      resolve: null, timer: null, abortHandler: null,
+      resolve: null, timer: null, abortHandler: null, signal: input.signal || null,
     };
 
     const decision = await new Promise(resolve => {
       entry.resolve = resolve;
-      entry.timer = setTimeout(() => this.#settle(entry, {
-        approved: false, reason: 'owner_approval_timeout',
-        message: 'Owner approval timed out; the tool was not executed.',
-      }), this.timeoutMs);
-      if (input.signal) {
-        entry.abortHandler = () => this.#settle(entry, {
-          approved: false, reason: 'invocation_cancelled',
-          message: 'Tool invocation was cancelled before owner approval.',
-        });
-        input.signal.addEventListener('abort', entry.abortHandler, { once: true });
-      }
       this.pending.set(id, entry);
+      entry.timer = setTimeout(() => {
+        this.#record(entry, 'expired', 'Owner approval timed out; the invocation was not executed.');
+        this.#settle(entry, {
+          approved: false, reason: 'owner_approval_timeout',
+          message: 'Owner approval timed out; the tool was not executed.',
+        });
+      }, this.timeoutMs);
+      if (input.signal) {
+        entry.abortHandler = () => {
+          this.#record(entry, 'cancelled', 'Tool invocation was cancelled before owner approval.');
+          this.#settle(entry, {
+            approved: false, reason: 'invocation_cancelled',
+            message: 'Tool invocation was cancelled before owner approval.',
+          });
+        };
+        input.signal.addEventListener('abort', entry.abortHandler, { once: true });
+        if (input.signal.aborted) entry.abortHandler();
+      }
       this.#record(entry, 'pending', 'Resident tool invocation is awaiting owner approval.');
     });
     return decision;
@@ -78,6 +85,7 @@ export class ToolApprovalManager {
     if (!this.pending.has(entry.id)) return false;
     this.pending.delete(entry.id);
     clearTimeout(entry.timer);
+    if (entry.signal && entry.abortHandler) entry.signal.removeEventListener('abort', entry.abortHandler);
     entry.resolve(decision);
     return true;
   }

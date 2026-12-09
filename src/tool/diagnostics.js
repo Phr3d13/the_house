@@ -179,7 +179,18 @@ export function createDiagnosticTools(options = {}) {
         services: {
           house_core: { running: true, pid: process.pid },
           ollama: { process_detected: names.has('ollama') || names.has('ollama_llama_server') },
-          letta: { process_detected: [...names].some(name => name.includes('letta')) },
+          letta: (() => {
+            if (!options.getRuntimeStatus) {
+              return { process_detected: [...names].some(name => name.includes('letta')) };
+            }
+            const status = options.getRuntimeStatus() || {};
+            return {
+              initialized: status.initialized === true,
+              pid: Number.isInteger(status.pid) ? status.pid : null,
+              active_session_count: Number.isInteger(status.sessionCount) ? status.sessionCount : 0,
+              uptime_ms: Number.isFinite(status.uptime) ? status.uptime : 0,
+            };
+          })(),
         },
       };
     },
