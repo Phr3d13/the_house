@@ -19,11 +19,7 @@ All responses follow this structure:
 
 ## Authentication
 
-The API currently does not implement authentication. In production, you should add:
-
-- API key authentication via `X-API-Key` header
-- Role-based access control
-- Request rate limiting
+The API requires owner authentication. Supply the configured owner API key using the `X-API-Key` header or a Bearer token, or authenticate through the owner browser session. Requests without valid owner credentials are rejected.
 
 ## Endpoints
 
