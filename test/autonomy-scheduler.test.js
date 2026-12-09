@@ -443,3 +443,57 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
     'each House chat receives its own bounded context bootstrap');
 });
 
+
+
+test('every clean Letta owner chat gets its own provider conversation', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-clean-owner-isolation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-clean', name: 'Jarvis', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-clean',
+    summary: 'Clean owner chat',
+  });
+  storage.createConversationMessage({
+    id: 'clean-owner-history',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'We were discussing the House architecture.',
+    metadata: { source: 'house_api' },
+  });
+
+  const capturedTurns = [];
+  const runtime = {
+    adapterId: 'letta',
+    isInitialized: true,
+    activeSessions: new Map([['resident-clean', { agentId: 'agent-clean' }]]),
+    async executeTurn(request) {
+      capturedTurns.push(request);
+      request.options.onRuntimeDispatchStarted?.();
+      request.options.onRuntimeDispatchAccepted?.();
+      return { content: 'I am ready to continue our discussion.' };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'How are things going?',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(capturedTurns.length, 1);
+  assert.equal(capturedTurns[0].options.isolatedConversation, true);
+  assert.equal(capturedTurns[0].options.houseConversationId, conversation.id);
+  assert.match(capturedTurns[0].options.conversationContext, /We were discussing the House architecture/);
+  assert.match(capturedTurns[0].options.conversationContext, /ordinary conversation with the House owner/);
+  assert.ok(
+    storage.getResidentAutonomySettings('resident-clean')
+      .legacy_owner_context_recovered_conversations.includes(conversation.id),
+    'the bounded bootstrap is recorded only after provider dispatch is accepted',
+  );
+});
