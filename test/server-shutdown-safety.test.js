@@ -160,6 +160,36 @@ test('server retains storage ownership when database close fails, then retries c
   assert.equal(server.isInitialized, false);
 });
 
+test('server retains runtime and storage when an autonomy cycle cannot be cancelled', async () => {
+  let runtimeStopCalls = 0;
+  let storageCloseCalls = 0;
+  const server = new HouseServer({ dataDir: '/tmp/house-autonomy-shutdown-failure-test' });
+  server.storage = {
+    db: {},
+    async close() { storageCloseCalls += 1; },
+    markAllShutdownReady() { return { marked: 0 }; },
+    recordShutdownStep() {},
+    setServerInstance() {},
+  };
+  server.runtime = {
+    async stop() { runtimeStopCalls += 1; },
+  };
+  server.api.runtime = server.runtime;
+  server.autonomyScheduler = {
+    async stop() { throw new Error('active autonomy cancellation was not confirmed'); },
+  };
+  server.actionScheduler = { async stop() {} };
+  server.isInitialized = true;
+
+  await assert.rejects(server.stop(), /scheduled work is unresolved/i);
+
+  assert.equal(runtimeStopCalls, 0, 'runtime ownership must remain while an autonomy turn may still be active');
+  assert.equal(storageCloseCalls, 0, 'database ownership must remain while an autonomy turn may still be active');
+  assert.equal(server.runtime !== null, true);
+  assert.equal(server.storage.db !== null, true);
+  assert.equal(server.shuttingDown, false);
+});
+
 test('server closes House turn admission and cancels active provider turns before draining requests', async () => {
   const order = [];
   const server = new HouseServer({ dataDir: '/tmp/house-active-turn-shutdown-test' });
