@@ -92,8 +92,6 @@ test('native text runtime sends system prompt and current user input through bro
     resident_id: 'resident-1',
     conversation_id: 'conversation-1',
     house_context: houseContext('resident-1', 'conversation-1'),
-    conversation_id: 'conversation-1',
-    house_context: houseContext('resident-1', 'conversation-1'),
     input: { role: 'user', content: 'Hello' },
     execution_context: execution.context,
     event_reporter: (type, data) => reported.push({ type, data }),
@@ -154,6 +152,8 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
   await assert.rejects(runtime.executeTurn({
     turn_id: 'turn-uncertain',
     resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
     input: { role: 'user', content: 'Hello' },
     execution_context: execution.context,
   }), error => error.houseRuntimeOutcomeUncertain === true);
