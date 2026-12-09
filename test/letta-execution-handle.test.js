@@ -110,3 +110,20 @@ test('Letta execution handle supports recovery-only partial SDK sessions', async
   assert.throws(() => handle.send('after close'), /execution handle is closed/);
   assert.throws(() => handle.stream(), /execution handle is closed/);
 });
+
+
+test('Letta execution handle preserves ownership when provider cleanup explicitly fails', async () => {
+  let closes = 0;
+  const handle = new LettaExecutionHandle({
+    async close() {
+      closes += 1;
+      return closes > 1;
+    },
+  });
+  assert.equal(await handle.close(), false);
+  assert.equal(handle.isClosed, false);
+  assert.equal(await handle.close(), true);
+  assert.equal(handle.isClosed, true);
+  assert.equal(await handle.close(), true);
+  assert.equal(closes, 2);
+});
