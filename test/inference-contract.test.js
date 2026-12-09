@@ -138,3 +138,32 @@ test('inference contract bounds tool definitions and normalizes House-neutral to
     tools: [{ type: 'shell', function: { name: 'run' } }],
   })), /function definition/);
 });
+
+
+test('inference contract preserves bounded assistant tool calls and linked tool results', () => {
+  const normalized = normalizeInferenceRequest(makeRequest({
+    messages: [
+      { role: 'assistant', content: 'Checking the clock.', tool_calls: [
+        { id: 'call-1', name: 'house_datetime', arguments: {} },
+      ] },
+      { role: 'tool', tool_call_id: 'call-1', name: 'house_datetime', content: '{"success":true}' },
+    ],
+  }));
+  assert.deepEqual(normalized.messages[0], {
+    role: 'assistant',
+    content: 'Checking the clock.',
+    tool_calls: [{ id: 'call-1', name: 'house_datetime', arguments: {} }],
+  });
+  assert.deepEqual(normalized.messages[1], {
+    role: 'tool',
+    content: '{"success":true}',
+    tool_call_id: 'call-1',
+    name: 'house_datetime',
+  });
+  assert.throws(() => normalizeInferenceRequest(makeRequest({
+    messages: [{ role: 'tool', content: 'orphan result' }],
+  })), /tool_call_id/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({
+    messages: [{ role: 'assistant', content: '', tool_calls: [] }],
+  })), /1 to 16 calls/);
+});
