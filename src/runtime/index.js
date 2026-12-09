@@ -120,7 +120,8 @@ export class LettaRuntime {
     this.storage = options.storage || null;
     this.toolExecutor = options.toolExecutor || null;
     this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
-    this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+    this.inferenceScheduler = options.inferenceScheduler || new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+    this.ownsInferenceScheduler = !options.inferenceScheduler;
     this.client = null;
     this.serverProcessInfo = null; // { process, url, pid, runtimeId, startTime }
     this.serverUrl = null;
@@ -141,6 +142,21 @@ export class LettaRuntime {
   }
 
   /**
+   * Attach the House-owned inference admission scheduler before initialization.
+   * Direct adapter consumers retain a private fallback scheduler for compatibility.
+   */
+  setInferenceScheduler(scheduler) {
+    if (this.isInitialized) throw new Error('Cannot replace inference scheduler after runtime initialization');
+    if (!scheduler || typeof scheduler.acquire !== 'function' ||
+        typeof scheduler.close !== 'function' || typeof scheduler.getStats !== 'function') {
+      throw new TypeError('House inference scheduler must implement acquire(), close(), and getStats()');
+    }
+    this.inferenceScheduler = scheduler;
+    this.ownsInferenceScheduler = false;
+    this.maxConcurrentInference = scheduler.maxConcurrent;
+  }
+
+  /**
    * Initialize the runtime - start app-server and connect client
    */
   async initialize() {
@@ -154,7 +170,12 @@ export class LettaRuntime {
     // otherwise every subsequent resident turn would be rejected as shutdown.
     this.shutdownReady = false;
     this.shutdownInProgress = false;
-    if (this.inferenceScheduler.closed) this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+    if (this.inferenceScheduler.closed) {
+      if (!this.ownsInferenceScheduler) {
+        throw new Error('House inference scheduler is closed; House must provide a fresh scheduler before runtime initialization');
+      }
+      this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+    }
 
     // Get the stable House identity for orphan recovery
     this.houseIdentity = await getHouseIdentity(this.dataDir);
@@ -1492,7 +1513,9 @@ export class LettaRuntime {
         }
       }
     }
-    this.inferenceScheduler.close(new Error('House runtime is shutting down'));
+    if (this.ownsInferenceScheduler) {
+      this.inferenceScheduler.close(new Error('Runtime adapter is shutting down'));
+    }
 
     // Give active turns a brief opportunity to finish, then explicitly
     // abort any remaining SDK sessions before closing the shared client.
