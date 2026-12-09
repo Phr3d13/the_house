@@ -65,6 +65,28 @@ function createApi(runtime) {
   return { api: new HouseAPI(storage, { runtime }), messages, storage };
 }
 
+test('conversation state exposes active House turns to other connected clients', () => {
+  const { api, storage } = createApi(null);
+  const persisted = storage.createConversationTurn({
+    resident_id: 'house-resident-1',
+    conversation_id: 'house-conversation-1',
+    idempotency_key: 'cross-client-turn',
+    user_message: { id: 'cross-client-user-message', content: 'Is Jarvis working?' },
+  });
+  storage.startConversationTurn(persisted.turn.id);
+
+  const state = api.getConversationState('house-conversation-1');
+  assert.equal(state.success, true);
+  assert.equal(state.data.messages.length, 1);
+  assert.equal(state.data.active_turns.length, 1);
+  assert.equal(state.data.active_turns[0].status, 'running');
+  assert.equal(state.data.active_turns[0].user_message_id, 'cross-client-user-message');
+
+  storage.failConversationTurn(persisted.turn.id, 'test complete');
+  const completedState = api.getConversationState('house-conversation-1');
+  assert.equal(completedState.data.active_turns.length, 0);
+});
+
 test('House API persists the user message and generated reply as canonical conversation rows', async () => {
   const runtime = {
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
