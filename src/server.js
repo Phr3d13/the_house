@@ -54,7 +54,9 @@ export class HouseServer {
 
     // Runtime integration (Letta)
     this.runtimeAdapter = options.runtimeAdapter || null;
-    this.runtime = this.runtimeAdapter;
+    // A supplied adapter is not considered an owned runtime until its
+    // House contract has been validated during initialize().
+    this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     
@@ -91,15 +93,16 @@ export class HouseServer {
       this.storage.setServerInstance(this);
 
       // Initialize the replaceable runtime integration (only once).
-      if (!this.runtime) {
-        this.runtime = this.runtimeAdapter || this.runtimeFactory({
-          model: this.runtimeModel,
-          storage: this.storage,
-          dataDir: this.dataDir,
-          toolExecutor: this.toolExecutor,
-        });
-      }
-      assertRuntimeAdapter(this.runtime);
+      const runtime = this.runtime || this.runtimeAdapter || this.runtimeFactory({
+        model: this.runtimeModel,
+        storage: this.storage,
+        dataDir: this.dataDir,
+        toolExecutor: this.toolExecutor,
+      });
+      // Validate before claiming ownership. An invalid adapter has never
+      // been initialized and cannot own runtime resources that need stopping.
+      assertRuntimeAdapter(runtime);
+      this.runtime = runtime;
       await this.runtime.initialize();
       assertRuntimeAdapter(this.runtime, { initialized: true });
 
