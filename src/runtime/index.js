@@ -11,7 +11,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { LettaAgentClient, extractStreamTextDelta } from '@letta-ai/letta-agent-sdk';
-import { InferenceScheduler } from './inference-scheduler.js';
+import { InferenceScheduler } from '../inference/inference-scheduler.js';
 import { getRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
 import { 
