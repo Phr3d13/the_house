@@ -121,6 +121,6 @@ test('uncertain running turns are labelled unresolved instead of offering an uns
 
 test('remote clients receive failure and cancellation status without false terminal claims', () => {
   assert.match(source, /if \(!sendingResidentIds\.has\(payload\.resident_id\)\)/);
-  assert.match(source, /The resident runtime reported an issue: \\?\$\{detail\}\\?\. House is checking the turn outcome\./);
+  assert.ok(source.includes("The resident runtime reported an issue: ${detail}. House is checking the turn outcome."));
   assert.match(source, /The resident's response was stopped in another House window\./);
 });
