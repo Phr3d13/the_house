@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('restart-integration.manual.js');
+
 /**
  * Restart Integration Test
  * Tests that residents can resume after server restart
