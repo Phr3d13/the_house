@@ -207,3 +207,6 @@ These boundaries imply that the future Inference Broker should not inherit a res
 ### House Inference Broker (implemented behind fakes; not production-wired)
 
 `src/inference/inference-broker.js` owns provider selection, admission through the existing `InferenceScheduler`, absolute deadline signalling, normalized event validation/delivery, terminal outcome handling, and handle/permit cleanup. It uses the existing scheduler rather than introducing a second queue. Fake adapter tests cover admission, serialization, pre-dispatch cancellation, expiry, terminal handling, and cleanup. Production House turns still use the existing Letta adapter and HouseTurnCoordinator; this broker is not yet wired to either resident or any real inference backend.
+
+
+**Important integration constraint:** `HouseTurnCoordinator` currently acquires the global `InferenceScheduler` for canonical House turns, while the standalone broker acquires it for its own invocations. Production wiring must establish one authoritative permit acquisition (lease transfer/borrowing or a deliberate ownership move). Calling this broker from an already-admitted House turn without such a change would double-queue and can deadlock at concurrency one.
