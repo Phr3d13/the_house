@@ -1648,6 +1648,7 @@ export class HouseAPI {
     const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
       ? options.runtime_options : {};
     let legacyOwnerConversationContext = null;
+    let legacyOwnerConversationNeedsIsolation = false;
     if (this.runtime?.adapterId === 'letta' &&
         suppliedRuntimeOptions.isolatedConversation !== true &&
         typeof this.storage.listConversationMessages === 'function') {
@@ -1659,6 +1660,9 @@ export class HouseAPI {
       const recoverySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
       const ownerContextAlreadyRecovered =
         recoverySettings.legacy_owner_context_recovered_for === conversation_id;
+      if (legacyAutonomyUserIds.size > 0) {
+        legacyOwnerConversationNeedsIsolation = true;
+      }
       if (legacyAutonomyUserIds.size > 0 && !ownerContextAlreadyRecovered) {
         const ownerHistory = history
           .filter(message => message.id !== userMessage.id &&
@@ -1680,9 +1684,11 @@ export class HouseAPI {
     }
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
-      ...(legacyOwnerConversationContext ? {
+      ...(legacyOwnerConversationNeedsIsolation ? {
         isolatedConversation: true,
-        conversationContext: legacyOwnerConversationContext,
+        ...(legacyOwnerConversationContext
+          ? { conversationContext: legacyOwnerConversationContext }
+          : {}),
       } : {}),
       houseConversationId: conversation_id,
       onRuntimeDispatchStarted: event => {
