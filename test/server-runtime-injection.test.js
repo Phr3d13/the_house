@@ -277,3 +277,40 @@ test('HouseServer reconciles unfinished turns only after runtime initialization 
   assert.equal(server.storage.getConversationTurn(turnId).status, 'interrupted');
   await server.stop();
 });
+
+
+test('resident provisioning persists a namespaced adapter association and legacy Letta-compatible fields only for Letta', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-association-'));
+  const adapter = {
+    contractVersion: 1,
+    adapterId: 'house-native-test',
+    isInitialized: false,
+    runtimeId: 'runtime-house-native-test',
+    activeSessions: new Map(),
+    async initialize() { this.isInitialized = true; },
+    async createResident() {
+      return { agentId: 'opaque-agent-ref', conversationId: 'opaque-conversation-ref', runtimeId: this.runtimeId };
+    },
+    async resumeResident() { throw new Error('not expected during initial provisioning'); },
+    async generateResponse() { return { content: 'ok', runtimeMessageIds: [] }; },
+    async deleteResident() {},
+    async stop() {},
+  };
+  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  const created = await server.api.createResident({ name: 'Association Test', system_prompt: 'Test resident' });
+  assert.equal(created.success, true);
+  const resident = server.storage.getResident(created.data.id);
+  assert.equal(resident.runtime_info.adapters['house-native-test'].runtime_id, 'runtime-house-native-test');
+  assert.deepEqual(resident.runtime_info.adapters['house-native-test'].data, {
+    agent_id: 'opaque-agent-ref',
+    conversation_id: 'opaque-conversation-ref',
+  });
+  assert.equal(resident.runtime_info.agentId, undefined, 'non-Letta adapters must not write legacy Letta fields');
+  assert.equal(resident.runtime_info.conversationId, undefined);
+});
