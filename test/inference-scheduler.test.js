@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { InferenceScheduler } from '../src/runtime/inference-scheduler.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
 function deferred() {
   let resolve;
