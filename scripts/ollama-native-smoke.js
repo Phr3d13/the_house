@@ -121,7 +121,7 @@ async function main() {
   });
 
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
-  const adapter = new OllamaInferenceAdapter({ baseUrl });
+  const adapter = new OllamaInferenceAdapter({ baseUrl, think: false });
   const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   const observedEvents = [];
   let firstContentAt = null;
