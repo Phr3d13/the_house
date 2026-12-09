@@ -14,7 +14,7 @@ test('discovers installed model metadata and separates advertised from allocated
       { name: 'qwen3:0.6b', digest: 'abc', size: 123, details: { family: 'qwen3' } },
     ] });
     if (url.endsWith('/api/ps')) return response({ models: [
-      { name: 'qwen3:0.6b', context_length: 8192, processor: '100% GPU' },
+      { name: 'qwen3:0.6b', size_vram: 123456789, expires_at: '2026-12-09T12:00:00Z' },
     ] });
     if (url.endsWith('/api/show')) return response({
       details: { family: 'qwen3', parameter_size: '0.8B', quantization_level: 'Q4_K_M' },
@@ -29,7 +29,9 @@ test('discovers installed model metadata and separates advertised from allocated
   assert.equal(result.models.length, 1);
   assert.deepEqual(result.models[0].capabilities, ['completion', 'tools', 'thinking']);
   assert.equal(result.models[0].advertised_context_length, 40960);
-  assert.equal(result.models[0].allocated_context_length, 8192);
+  assert.equal(result.models[0].allocated_context_length, null, 'standard /api/ps does not report allocated context');
+  assert.equal(result.models[0].size_vram, 123456789);
+  assert.equal(result.models[0].expires_at, '2026-12-09T12:00:00Z');
   assert.equal(result.models[0].loaded, true);
   assert.equal(result.models[0].architecture, 'qwen3');
   assert.equal(calls.length, 3);
@@ -53,4 +55,15 @@ test('fails discovery when installed-model inventory is unavailable', async () =
   const fetchImpl = async () => response({}, false, 503);
   const discovery = new OllamaModelDiscovery({ fetchImpl });
   await assert.rejects(discovery.discover(), /HTTP 503/);
+});
+
+
+test('preserves an allocated context value only when the running-model API actually supplies one', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'extended:model' }] });
+    if (url.endsWith('/api/ps')) return response({ models: [{ name: 'extended:model', context_length: 12288 }] });
+    return response({ capabilities: ['completion'], model_info: {} });
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+  assert.equal(result.models[0].allocated_context_length, 12288);
 });
