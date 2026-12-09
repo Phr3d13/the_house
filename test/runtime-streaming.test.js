@@ -636,7 +636,7 @@ test('resident turn does not abort an uncorrelated run when the stream fails bef
 test('resident turn ignores byte-identical replayed assistant events with the same runtime message ID', async () => {
   const repeated = {
     type: 'assistant',
-    content: 'DECISION: Wait.\\nREVIEW: No useful task was ready.',
+    content: 'DECISION: Wait.\nREVIEW: No useful task was ready.',
     uuid: 'runtime-message-replayed',
   };
   const runtime = createRuntimeWithSession(() => ({
@@ -646,7 +646,7 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
       yield { ...repeated };
       yield {
         type: 'assistant',
-        content: ' CHANGE: None.\\nNEXT: Review again at the next opportunity.',
+        content: ' CHANGE: None.\nNEXT: Review again at the next opportunity.',
         uuid: 'runtime-message-followup',
       };
       yield { type: 'result', success: true, result: 'ignored when streamed text exists' };
@@ -663,7 +663,7 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
 
   assert.equal(
     reply.content,
-    'DECISION: Wait.\\nREVIEW: No useful task was ready. CHANGE: None.\\nNEXT: Review again at the next opportunity.',
+    'DECISION: Wait.\nREVIEW: No useful task was ready. CHANGE: None.\nNEXT: Review again at the next opportunity.',
   );
   assert.deepEqual(reply.runtimeMessageIds, [
     'runtime-message-replayed',
