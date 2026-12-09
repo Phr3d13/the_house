@@ -91,21 +91,26 @@ export class OllamaInferenceAdapter {
 
     let closed = false;
     let terminal = false;
-    const events = (async function* (adapter) {
+    // Start the HTTP request at startInference(), which is the broker's
+    // explicit dispatch boundary. The async event stream consumes this promise.
+    const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: request.model.model_id,
+        messages: request.messages,
+        stream: true,
+        options: mapOptions(request.options),
+      }),
+    });
+    // The stream below will observe and normalize any rejection.
+    responsePromise.catch(() => {});
+    const events = (async function* () {
       let sequence = 1;
       const emit = (type, data) => event(request.request_id, sequence++, type, data);
       try {
-        const response = await adapter.fetch(`${adapter.baseUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: request.model.model_id,
-            messages: request.messages,
-            stream: true,
-            options: mapOptions(request.options),
-          }),
-        });
+        const response = await responsePromise;
 
         if (!response.ok) {
           let detail = `Ollama returned HTTP ${response.status}`;
@@ -163,7 +168,7 @@ export class OllamaInferenceAdapter {
       } finally {
         request.signal?.removeEventListener('abort', abortFromRequest);
       }
-    })(this);
+    })();
 
     return {
       events,
