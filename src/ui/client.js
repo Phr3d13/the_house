@@ -572,6 +572,7 @@ async function sendMessage() {
         isSending = false;
         setResidentThinking(false);
         sendBtn.disabled = isLoadingResident || !selectedResidentId;
+        await syncRuntimeRecovery(targetResidentId);
         updateTurnControls();
         messageInput.focus();
     }
