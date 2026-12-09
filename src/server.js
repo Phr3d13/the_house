@@ -13,7 +13,7 @@ import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { createDefaultRuntimeAdapter } from './runtime/default-adapter.js';
 import { assertRuntimeAdapter } from './runtime/contract.js';
-import { getRuntimeAssociation, setRuntimeAssociation } from './runtime/association.js';
+import { getRuntimeAssociation, setRuntimeAssociation, restoreRuntimeResident } from './runtime/association.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -200,18 +200,16 @@ export class HouseServer {
           
           // The adapter-specific identifiers remain inside its namespaced
           // association payload; House treats that payload as opaque.
-          const resumed = await this.runtime.resumeResident(
-            resident.id,
-            association.data.agent_id,
-            association.data.conversation_id || null
-          );
-          const nextRuntimeInfo = setRuntimeAssociation(resident.runtime_info, adapterId, {
-            runtime_id: this.runtime.runtimeId,
-            data: {
-              ...association.data,
-              conversation_id: resumed.conversationId,
-            },
-          });
+          const resumed = await restoreRuntimeResident(this.runtime, resident.id, association);
+          const nextAssociation = {
+            runtime_id: this.runtime.runtimeId || association.runtime_id,
+            data: association.data,
+          };
+          // The adapter-neutral restore contract may return an updated opaque
+          // association when it selects or refreshes its backend conversation.
+          if (resumed?.association && typeof resumed.association === 'object') {
+            nextAssociation.data = resumed.association;
+          }
           this.storage.updateResident(resident.id, { runtime_info: nextRuntimeInfo });
           console.log(`  Resumed resident ${resident.id} through ${adapterId}`);
         } catch (error) {
