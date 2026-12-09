@@ -1719,6 +1719,8 @@ export class HouseAPI {
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
           ...(this.toolExecutor ? {
+            available_capabilities: this.storage.isResidentCapabilityEnabled?.(residentId, 'house_datetime')
+              ? ['house_datetime'] : [],
             capability_executor: async (capability, args = {}) => {
               if (capability !== 'house_datetime') {
                 return { success: false, error: `Native capability is not exposed by this runtime: ${capability}` };
