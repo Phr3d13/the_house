@@ -633,6 +633,9 @@ export class HouseServer {
           reject(error);
         }
       });
+      // Attach a rejection observer immediately; the original promise remains
+      // available for the awaited result after accepted handlers have drained.
+      void listenerClosePromise.catch(() => {});
       closingServer.closeIdleConnections?.();
 
       // A listener that remains active after close() is a hard ownership
@@ -747,7 +750,24 @@ export class HouseServer {
     // ended. A callback error keeps the listener handle and House resources for
     // a safe retry rather than releasing the runtime underneath a live socket.
     if (listenerClosePromise) {
-      const listenerClosed = await attempt('HTTP listener drain', () => listenerClosePromise);
+      const listenerClosed = await attempt('HTTP listener drain', async () => {
+        let timeout;
+        try {
+          await Promise.race([
+            listenerClosePromise,
+            new Promise((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error(
+                  `HTTP listener did not drain within ${this.shutdownDrainTimeoutMs}ms`,
+                )),
+                this.shutdownDrainTimeoutMs,
+              );
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+      });
       if (!listenerClosed || closingServer?.listening) {
         this.shuttingDown = false;
         throw new AggregateError(
