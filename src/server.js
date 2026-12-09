@@ -194,7 +194,7 @@ export class HouseServer {
 
       const adapterId = this.runtime?.adapterId || 'letta';
       const association = getRuntimeAssociation(resident.runtime_info, adapterId);
-      if (association?.data?.agent_id) {
+      if (association) {
         try {
           console.log(`Resuming resident ${resident.id} through ${adapterId}`);
           
@@ -210,7 +210,9 @@ export class HouseServer {
           if (resumed?.association && typeof resumed.association === 'object') {
             nextAssociation.data = resumed.association;
           }
-          this.storage.updateResident(resident.id, { runtime_info: nextRuntimeInfo });
+          this.storage.updateResident(resident.id, {
+            runtime_info: setRuntimeAssociation(resident.runtime_info, adapterId, nextAssociation),
+          });
           console.log(`  Resumed resident ${resident.id} through ${adapterId}`);
         } catch (error) {
           console.error(`Failed to resume resident ${resident.id}:`, error.message);
