@@ -197,6 +197,8 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
   assert.equal(calls.length, 1);
   assert.equal(calls[0].residentId, 'resident-owner-cycle');
   assert.equal(calls[0].options.agencyCycle, true);
+  assert.equal(calls[0].options.isolatedConversation, true);
+  assert.equal(calls[0].options.houseConversationId, result.data.conversation_id);
   assert.equal(calls[0].options.maxToolMutations, 1);
   assert.match(calls[0].prompt, /Do not mark tasks completed or cancelled/);
   const messages = storage.listConversationMessages(result.data.conversation_id);
