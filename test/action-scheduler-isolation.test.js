@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ActionScheduler } from '../src/action/scheduler.js';
+import { ScheduleRegistry } from '../src/action/registry.js';
+import { validateSchedule } from '../src/action/schemas.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 
 function createRegistry() {
@@ -213,4 +215,62 @@ test('scheduled resident tool calls honor live House capability revocation', asy
   const denied = await scheduler.triggerSchedule(schedule);
   assert.equal(denied.success, false);
   assert.match(denied.error, /disabled or unavailable/);
+});
+
+
+test('recurring schedules follow five-field UTC cron timing instead of firing every check', () => {
+  const registry = new ScheduleRegistry();
+  const schedule = {
+    id: 'schedule-cron-test',
+    residentId: 'resident-a',
+    name: 'weekday morning',
+    triggerType: 'recurring',
+    trigger: '*/15 9-10 * * 1-5',
+    action: { type: 'call-tool', payload: { toolId: 'builtin-datetime', arguments: {} } },
+    enabled: true,
+    triggerCount: 0,
+  };
+
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-07T09:15:00.000Z')), true);
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-07T09:16:00.000Z')), false);
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-06T09:15:00.000Z')), false);
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-07T11:15:00.000Z')), false);
+
+  const alreadyTriggered = {
+    ...schedule,
+    lastTriggeredAt: '2026-12-07T09:15:12.000Z',
+  };
+  assert.equal(registry.isScheduleDue(alreadyTriggered, new Date('2026-12-07T09:15:59.000Z')), false);
+  assert.equal(registry.isScheduleDue(alreadyTriggered, new Date('2026-12-07T09:30:00.000Z')), true);
+});
+
+test('recurring schedule validation rejects malformed cron expressions', () => {
+  const base = {
+    id: 'schedule-invalid-cron',
+    residentId: 'resident-a',
+    name: 'invalid cron',
+    triggerType: 'recurring',
+    trigger: 'every minute',
+    action: { type: 'call-tool', payload: { toolId: 'builtin-datetime' } },
+  };
+  assert.throws(() => validateSchedule(base), /valid five-field UTC cron expression/);
+  assert.throws(() => validateSchedule({ ...base, trigger: '61 * * * *' }), /valid five-field UTC cron expression/);
+  assert.doesNotThrow(() => validateSchedule({ ...base, trigger: '0 9 * * 1-5' }));
+});
+
+test('cron day-of-month and day-of-week restrictions use standard OR matching', () => {
+  const registry = new ScheduleRegistry();
+  const schedule = {
+    id: 'schedule-cron-calendar',
+    residentId: 'resident-a',
+    name: 'first or monday',
+    triggerType: 'recurring',
+    trigger: '0 12 1 * 1',
+    action: { type: 'call-tool', payload: { toolId: 'builtin-datetime' } },
+    enabled: true,
+    triggerCount: 0,
+  };
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-01T12:00:00.000Z')), true);
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-07T12:00:00.000Z')), true);
+  assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-08T12:00:00.000Z')), false);
 });
