@@ -104,8 +104,11 @@ test('Letta execution handle supports recovery-only partial SDK sessions', async
   });
   assert.equal(await handle.abortConfirmed(), true);
   assert.equal(abortCalls, 1);
-  assert.equal(await handle.close(), true);
-  assert.equal(closeCalls, 1);
+  // Validate the recovery-only capability boundary while the handle is open.
   assert.throws(() => handle.send('not a recovery operation'), /does not support turn sending/);
   assert.throws(() => handle.stream(), /does not support turn streaming/);
+  assert.equal(await handle.close(), true);
+  assert.equal(closeCalls, 1);
+  assert.throws(() => handle.send('after close'), /execution handle is closed/);
+  assert.throws(() => handle.stream(), /execution handle is closed/);
 });
