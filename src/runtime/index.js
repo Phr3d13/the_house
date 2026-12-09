@@ -1059,6 +1059,18 @@ export class LettaRuntime {
       throw new Error('Client not initialized');
     }
 
+    // House persists resident configuration as the canonical source.
+    // Reapply supported model settings when restoring an existing agent so
+    // configuration saved before this adapter supported initial provisioning
+    // is not silently left unapplied in Letta.
+    const resident = this.storage?.getResident(residentId);
+    const residentConfiguration = resident?.state?.configuration || {};
+    if (['model', 'model_settings', 'context_window_limit'].some(
+      key => residentConfiguration[key] !== undefined
+    )) {
+      await this.updateResidentConfiguration(residentId, agentId, residentConfiguration);
+    }
+
     // House persists the exact runtime conversation association. Restore that
     // conversation instead of selecting conversations[0], whose ordering can
     // change or point at a different Letta conversation after restart.
