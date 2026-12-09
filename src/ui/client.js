@@ -459,7 +459,14 @@ async function selectResident(residentId) {
     renderResidentList();
     try {
         await loadConversations(residentId, revision);
-        if (revision === residentSelectionRevision) renderActiveStreamsForResident(residentId);
+        if (revision === residentSelectionRevision) {
+            renderActiveStreamsForResident(residentId);
+            setResidentThinking(
+                Boolean(activeTurnId || liveResidentActivity.has(residentId)),
+                liveResidentActivity.get(residentId) || "thinking"
+            );
+            await syncRuntimeRecovery(residentId);
+        }
     } finally {
         endResidentLoad(residentId);
         // Always refresh the composer state for the currently selected resident.
@@ -524,7 +531,10 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         } else {
             messages.forEach(message => renderMessage(message));
         }
-        setResidentThinking((state.active_turns || []).length > 0, liveResidentActivity.get(selectedResidentId) || "thinking");
+        setResidentThinking(
+            Boolean(activeTurn || liveResidentActivity.has(selectedResidentId)),
+            liveResidentActivity.get(selectedResidentId) || "thinking"
+        );
         scrollToBottom();
     } catch (error) {
         if (revision !== residentSelectionRevision) return;
@@ -555,6 +565,7 @@ async function syncConversationState() {
         const latestConversation = (conversationsResult.data || [])[0];
         if (!latestConversation) {
             activeTurnId = null;
+            liveResidentActivity.delete(residentId);
             updateTurnControls();
             if (activeConversationId) {
                 activeConversationId = null;
@@ -579,7 +590,10 @@ async function syncConversationState() {
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         activeTurnId = activeTurn?.id || null;
         updateTurnControls();
-        setResidentThinking(Boolean(activeTurn), liveResidentActivity.get(selectedResidentId) || "thinking");
+        setResidentThinking(
+            Boolean(activeTurn || liveResidentActivity.has(residentId)),
+            liveResidentActivity.get(residentId) || "thinking"
+        );
     } catch (error) {
         console.warn("Conversation synchronization unavailable:", error.message);
     } finally {
@@ -632,13 +646,13 @@ function renderMessage(message) {
 
 function updateTurnControls() {
     if (stopBtn) {
-        const recovering = !activeTurnId && ['busy', 'unknown'].includes(runtimeRecoveryStatus);
-        stopBtn.hidden = !activeTurnId && !recovering;
-        stopBtn.disabled = isCancellingTurn || (!activeTurnId && !recovering);
+        const recoveryPending = !activeTurnId && ['busy', 'unknown', 'cancelling'].includes(runtimeRecoveryStatus);
+        stopBtn.hidden = !activeTurnId && !recoveryPending;
+        stopBtn.disabled = isCancellingTurn || (!activeTurnId && !recoveryPending);
         stopBtn.textContent = isCancellingTurn
-            ? (recovering ? "Checking…" : "Stopping…")
-            : (recovering ? "Cancel prior run" : "Stop");
-        stopBtn.title = recovering
+            ? (recoveryPending && runtimeRecoveryStatus === 'cancelling' ? "Cancelling…" : (recoveryPending ? "Checking…" : "Stopping…"))
+            : (recoveryPending ? "Cancel prior run" : "Stop");
+        stopBtn.title = recoveryPending
             ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
             : "Stop the active House conversation turn.";
     }
@@ -783,32 +797,47 @@ async function sendMessage() {
 
         // The backend routes by the canonical conversation owner. Only update
         // this visible pane if the user is still viewing the originating resident.
-        if (selectionRevision === residentSelectionRevision) setResidentThinking(false);
         if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
+        const canonicalTurn = turn.turn || null;
+        const turnStatus = turn.status || canonicalTurn?.status || "unknown";
+        activeTurnId = turnStatus === "running"
+            ? (canonicalTurn?.id || turn.id || optimisticMessage.id)
+            : null;
+        updateTurnControls();
+        setResidentThinking(
+            turnStatus === "running",
+            liveResidentActivity.get(targetResidentId) || "thinking"
+        );
         optimisticElement?.remove();
         if (turn.user_message) renderMessage(turn.user_message);
         if (turn.assistant_message) renderMessage(turn.assistant_message);
-        if (turn.status === "running" && (turn.outcome_uncertain || turn.error)) {
-            showUncertainTurnNotice({ ...turn, id: turn.id || optimisticMessage.id });
-        } else if (turn.status === "cancelled") {
+        if (turnStatus === "running" && (turn.outcome_uncertain || turn.error || canonicalTurn?.error)) {
+            showUncertainTurnNotice({
+                ...(canonicalTurn || {}),
+                ...turn,
+                id: canonicalTurn?.id || turn.id || optimisticMessage.id,
+                status: turnStatus,
+                error: turn.error || canonicalTurn?.error,
+            });
+        } else if (turnStatus === "cancelled") {
             showSystemMessage("The resident's response was stopped.");
-        } else if (turn.status === "failed") {
-            showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || "Unknown runtime error"}`);
-        } else if (turn.status === "stored") {
+        } else if (turnStatus === "failed") {
+            showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || canonicalTurn?.error || "Unknown runtime error"}`);
+        } else if (turnStatus === "stored") {
             showSystemMessage(turn.error || "Your message is saved in The House. The resident runtime is not currently available.");
         } else if (!turn.assistant_message) {
             showSystemMessage("Your message is saved. The resident has not returned a reply yet.");
         }
         if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
     } catch (error) {
-        if (selectionRevision === residentSelectionRevision) setResidentThinking(false);
+        if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
         if (selectionRevision !== residentSelectionRevision) return;
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
         sendingResidentIds.delete(targetResidentId);
-        if (selectionRevision === residentSelectionRevision) setResidentThinking(false);
+        if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
         updateSendButton();
         await syncRuntimeRecovery(targetResidentId);
         updateTurnControls();
@@ -1036,8 +1065,12 @@ function connectHouseEventStream() {
     source.addEventListener("turn.started", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
-        if (payload.resident_id !== selectedResidentId) return;
+        if (!payload?.resident_id || !payload?.turn_id) return;
         liveResidentActivity.set(payload.resident_id, "thinking");
+        if (payload.resident_id !== selectedResidentId) return;
+        activeTurnId = payload.turn_id;
+        runtimeRecoveryStatus = "none";
+        updateTurnControls();
         setResidentThinking(true, "thinking");
     });
 
@@ -1063,6 +1096,11 @@ function connectHouseEventStream() {
             let payload;
             try { payload = JSON.parse(event.data); } catch { return; }
             liveResidentActivity.delete(payload.resident_id);
+            if (payload.resident_id === selectedResidentId && activeTurnId === payload.turn_id) {
+                activeTurnId = null;
+                updateTurnControls();
+                setResidentThinking(false);
+            }
             const stream = liveTurnStreams.get(payload.turn_id);
             if (type !== "turn.completed") {
                 removeLiveStream(payload.turn_id);
@@ -1089,6 +1127,13 @@ function connectHouseEventStream() {
             }
         });
     }
+
+    source.onopen = () => {
+        // EventSource does not replay the bounded in-memory event history.
+        // Reconcile canonical state after initial connect and every reconnect.
+        void syncConversationState();
+        if (selectedResidentId) void syncRuntimeRecovery(selectedResidentId);
+    };
 
     source.onerror = () => {
         const now = Date.now();
