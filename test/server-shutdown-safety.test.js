@@ -200,6 +200,17 @@ test('server closes House turn admission and cancels active provider turns befor
     recordShutdownStep() {},
     setServerInstance() {},
   };
+  let listenerCloseCallback;
+  server.server = {
+    listening: true,
+    close(callback) {
+      order.push('listener-stop-accepting');
+      this.listening = false;
+      listenerCloseCallback = callback;
+    },
+    closeIdleConnections() {},
+  };
+  server.isRunning = true;
   const activeTurnRequestIds = new Map([['resident-active', 'turn-active']]);
   server.runtime = {
     activeTurnRequestIds,
@@ -207,6 +218,8 @@ test('server closes House turn admission and cancels active provider turns befor
       order.push(`cancel:${residentId}:${requestId}`);
       activeTurnRequestIds.delete(residentId);
       server.activeRequests = 0;
+      order.push('listener-closed');
+      listenerCloseCallback?.();
       return { cancelled: true, requestId };
     },
     async stop() { order.push('runtime-stop'); },
@@ -221,8 +234,10 @@ test('server closes House turn admission and cancels active provider turns befor
   await server.stop();
 
   assert.deepEqual(order, [
+    'listener-stop-accepting',
     'coordinator-close',
     'cancel:resident-active:turn-active',
+    'listener-closed',
     'runtime-stop',
     'mark-shutdown',
     'storage-close',
