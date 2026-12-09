@@ -3,7 +3,8 @@
  * Tests runtime recovery from failures
  */
 
-import { HouseServer, houseFetch } from './helpers/server.js';
+import { HouseServer } from '../src/server.js';
+import { houseFetch, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { isHouseOwnedProcess } from './helpers/processVerification.js';
 import fs from 'fs/promises';
 import path from 'path';
@@ -26,6 +27,7 @@ async function testFailureRecovery() {
   
   // Create server with Letta runtime
   const server = new HouseServer({
+    ownerApiKey: TEST_OWNER_API_KEY,
     port: PORT,
     dataDir: dataDir,
     runtime: {
@@ -148,6 +150,7 @@ async function testFailureRecovery() {
     // Create a new server instance (simulating restart)
     console.log('\nStep 8: Starting new server instance (recovery)...');
     recoveredServer = new HouseServer({
+      ownerApiKey: TEST_OWNER_API_KEY,
       port: PORT,
       dataDir: dataDir,
       runtime: {
