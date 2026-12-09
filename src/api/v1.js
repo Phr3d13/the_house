@@ -1831,6 +1831,24 @@ export class HouseAPI {
     if (!turn || turn.conversation_id !== conversationId) {
       return { success: false, code: 'TURN_NOT_FOUND', error: 'Turn not found in this conversation', timestamp: new Date().toISOString() };
     }
+    if (turn.status === 'pending') {
+      // A pending turn has not been dispatched to the runtime. It can be
+      // safely cancelled in House storage without issuing a provider abort.
+      const cancelledTurn = this.storage.cancelConversationTurn(turn.id, 'Cancelled by House owner before runtime dispatch');
+      if (cancelledTurn?.status !== 'cancelled') {
+        return {
+          success: false,
+          code: 'TURN_STATE_CONFLICT',
+          error: `Pending turn could not be cancelled (status: ${cancelledTurn?.status || 'unavailable'})`,
+          timestamp: new Date().toISOString(),
+        };
+      }
+      return {
+        success: true,
+        data: { turn: cancelledTurn, status: 'cancelled' },
+        timestamp: new Date().toISOString(),
+      };
+    }
     if (turn.status !== 'running') {
       return { success: false, code: 'TURN_NOT_ACTIVE', error: `Turn is not active (status: ${turn.status})`, timestamp: new Date().toISOString() };
     }
