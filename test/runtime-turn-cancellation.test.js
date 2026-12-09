@@ -596,7 +596,9 @@ test('shutdown cancels a session still in preflight without aborting the convers
       yield { type: 'result', success: true };
     },
   };
-  const runtime = new LettaRuntime();
+  const runtime = new LettaRuntime({
+    storage: { getResident: id => ({ id, status: 'active' }) },
+  });
   runtime.isInitialized = true;
   runtime.client = {
     resumeSession: () => session,
