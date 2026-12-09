@@ -1062,12 +1062,13 @@ export class LettaRuntime {
         sink: request.event_sink,
       });
     if (!houseOwnsLifecycle) await emit('turn.started');
+    const reportProgress = (type, data = {}) => emit(type, data, { sourceKind: 'runtime_adapter' });
     try {
       const result = await this.generateResponse(
         resident_id,
         input.content,
         input.role,
-        { ...options, requestId: turn_id, onHouseEvent: emit },
+        { ...options, requestId: turn_id, onHouseEvent: reportProgress },
       );
       if (!houseOwnsLifecycle) await emit('turn.completed');
       return {
