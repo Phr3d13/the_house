@@ -62,7 +62,7 @@ function createApi(runtime) {
       return saved;
     },
   };
-  return { api: new HouseAPI(storage, { runtime }), messages };
+  return { api: new HouseAPI(storage, { runtime }), messages, storage };
 }
 
 test('House API persists the user message and generated reply as canonical conversation rows', async () => {
