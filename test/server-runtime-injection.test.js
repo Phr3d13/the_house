@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createServer as createHttpServer } from 'node:http';
 import { HouseServer } from '../src/server.js';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
@@ -397,4 +398,64 @@ test('default runtime profile remains Letta unless explicitly opted into native 
   });
   assert.equal(runtime.adapterId, 'letta');
   assert.notEqual(runtime.adapterId, 'house-text');
+});
+
+
+test('native profile handles a resident conversation through the normal House API pipeline', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-native-conversation-'));
+  const ollama = createHttpServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/api/chat') {
+      res.writeHead(404).end();
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const request = JSON.parse(body);
+    assert.equal(request.model, 'qwen3:4b-instruct');
+    assert.equal(request.stream, true);
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+    res.end([
+      JSON.stringify({ message: { role: 'assistant', content: 'Native runtime reply' }, done: false }),
+      JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, prompt_eval_count: 12, eval_count: 4 }),
+      '',
+    ].join('\n'));
+  });
+  await new Promise(resolve => ollama.listen(0, '127.0.0.1', resolve));
+  const priorOllamaHost = process.env.OLLAMA_HOST;
+  process.env.OLLAMA_HOST = `http://127.0.0.1:${ollama.address().port}`;
+  const server = new HouseServer({
+    dataDir,
+    runtimeProfile: 'house-text',
+    nativeModel: 'ollama/qwen3:4b-instruct',
+  });
+  t.after(async () => {
+    if (server.storage.db) await server.stop().catch(() => server.storage.close());
+    await new Promise(resolve => ollama.close(resolve));
+    if (priorOllamaHost === undefined) delete process.env.OLLAMA_HOST;
+    else process.env.OLLAMA_HOST = priorOllamaHost;
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  const resident = await server.api.createResident({
+    name: 'Native Conversation Resident',
+    system_prompt: 'Reply concisely.',
+    state: {},
+  });
+  assert.equal(resident.success, true);
+  const conversation = server.storage.createConversation({
+    id: 'native-profile-conversation',
+    resident_id: resident.data.id,
+  });
+  const response = await server.api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Say hello.',
+    idempotency_key: 'native-profile-first-turn',
+  });
+  assert.equal(response.success, true);
+  assert.equal(response.data.status, 'completed');
+  assert.equal(response.data.assistant_message.content, 'Native runtime reply');
+  assert.equal(server.storage.listConversationMessages(conversation.id).length, 2);
+  assert.equal(server.runtime.adapterId, 'house-text');
+  await server.stop();
 });
