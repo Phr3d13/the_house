@@ -1589,7 +1589,7 @@ export class HouseAPI {
           source: 'house_runtime',
           reply_to_message_id: userMessage.id,
           runtime: {
-            adapter: 'letta',
+            adapter: this.runtime?.adapterId || 'unspecified',
             agent_id: runtimeReply.agentId,
             conversation_id: runtimeReply.conversationId,
             message_ids: runtimeReply.runtimeMessageIds || [],
