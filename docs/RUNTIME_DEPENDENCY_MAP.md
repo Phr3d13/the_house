@@ -213,3 +213,8 @@ These boundaries imply that the future Inference Broker should not inherit a res
 
 
 **Admission handoff implemented:** the coordinator passes a one-shot House-owned admission lease into its runtime execution context. The broker can claim/release the permit without reacquiring; coordinator cleanup is an idempotent fallback. Standalone broker requests still acquire normally. This removes the concurrency-one double-acquisition hazard. A later inference request within the same turn must acquire a fresh permit.
+
+
+### Direct Ollama adapter (implemented; isolated from live residents)
+
+`src/inference/ollama-adapter.js` implements the provider-neutral contract over local Ollama `/api/chat` NDJSON streaming. It maps normalized messages/options, emits normalized text/usage/terminal events, and translates HTTP/transport failures. It is restricted to loopback HTTP, rejects tool-role messages, and creates no resident/session state. It is tested through injected fake fetch responses and is not connected to House production turns or Jarvis/Dum-E. Cancellation only interrupts the client transport; because the API does not explicitly acknowledge backend stop, the adapter reports cancellation unconfirmed.
