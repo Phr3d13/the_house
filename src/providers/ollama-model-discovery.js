@@ -20,6 +20,20 @@ function declaredTuning(finetune) {
   return null;
 }
 
+function normalizeThinkingControl(capabilities, thinking) {
+  const supported = capabilities.includes('thinking');
+  const rawValues = Array.isArray(thinking?.values) ? thinking.values : null;
+  const values = rawValues ? [...new Set(rawValues.filter(value => typeof value === 'boolean'))] : null;
+  return {
+    supported,
+    values,
+    configurable: values === null ? null : values.length > 1,
+    can_disable: values === null ? null : values.includes(false),
+    can_enable: values === null ? null : values.includes(true),
+    default: typeof thinking?.default === 'boolean' ? thinking.default : null,
+  };
+}
+
 export class OllamaModelDiscovery {
   constructor(options = {}) {
     const configuredHost = options.baseUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
@@ -77,6 +91,12 @@ export class OllamaModelDiscovery {
         thinking: details.thinking && typeof details.thinking === 'object' && !Array.isArray(details.thinking)
           ? details.thinking
           : null,
+        thinking_control: normalizeThinkingControl(
+          capabilities,
+          details.thinking && typeof details.thinking === 'object' && !Array.isArray(details.thinking)
+            ? details.thinking
+            : null,
+        ),
         model_metadata: {
           basename: modelInfoString(modelInfo, 'general.basename'),
           finetune,
@@ -102,6 +122,7 @@ export class OllamaModelDiscovery {
         quantization: model.details?.quantization_level || null,
         capabilities: [],
         thinking: null,
+        thinking_control: null,
         model_metadata: { basename: null, finetune: null, version: null, license: null },
         declared_tuning: null,
         advertised_context_length: null,
