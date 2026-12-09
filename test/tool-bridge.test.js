@@ -485,12 +485,13 @@ test('resident can submit a durable tool proposal but approval does not make it 
   const approved = await reloaded.reviewToolProposal(proposal.id, {
     decision: 'approved',
     reviewNote: 'Concept approved for a separate implementation review.',
+    reviewerOwnerId: 'house-owner',
   });
   assert.equal(approved.status, 'approved');
   assert.equal(reloaded.getTool(proposal.id), null);
 
   await assert.rejects(
-    reloaded.reviewToolProposal(proposal.id, { decision: 'rejected' }),
+    reloaded.reviewToolProposal(proposal.id, { decision: 'rejected', reviewerOwnerId: 'house-owner' }),
     /Only pending tool proposals/,
   );
 });
@@ -511,8 +512,38 @@ test('tool proposals reject oversized parameter schemas and invalid owner decisi
     /exceeds 32 KB/,
   );
   await assert.rejects(
-    registry.reviewToolProposal('proposal-deadbeef', { decision: 'install' }),
+    registry.reviewToolProposal('proposal-deadbeef', { decision: 'install', reviewerOwnerId: 'house-owner' }),
     /must be approved or rejected/,
   );
   assert.equal(registry.getToolProposals().length, 0);
+});
+
+test('proposal review requires an owner identity and serializes competing decisions', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'house-tool-proposal-review-lock-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const registry = new ToolRegistry();
+  await registry.initialize(dataDir);
+  const proposal = await registry.createToolProposal('resident-alpha', {
+    name: 'review_lock_test',
+    description: 'A proposal used to test concurrent owner review.',
+    rationale: 'Only one decision may be committed for a pending proposal.',
+  });
+
+  await assert.rejects(
+    registry.reviewToolProposal(proposal.id, { decision: 'approved' }),
+    /authenticated House owner identity/,
+  );
+  const outcomes = await Promise.allSettled([
+    registry.reviewToolProposal(proposal.id, {
+      decision: 'approved', reviewerOwnerId: 'house-owner-a',
+    }),
+    registry.reviewToolProposal(proposal.id, {
+      decision: 'rejected', reviewerOwnerId: 'house-owner-b',
+    }),
+  ]);
+  assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(outcomes.filter(result => result.status === 'rejected').length, 1);
+  const persisted = JSON.parse(await readFile(path.join(dataDir, 'tool-proposals', proposal.id + '.json'), 'utf8'));
+  assert.equal(persisted.status, registry.getToolProposal(proposal.id).status);
+  assert.ok(['house-owner-a', 'house-owner-b'].includes(persisted.reviewedByOwnerId));
 });
