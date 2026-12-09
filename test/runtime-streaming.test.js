@@ -735,3 +735,48 @@ test('resident turn reports stream event counts and timing without logging messa
   assert.equal(typeof diagnostics.send_duration_ms, 'number');
   assert.equal(line.includes('private reasoning text'), false, 'diagnostics must not log private event content');
 });
+
+
+test('resident stream diagnostics classify protocol subtypes and per-type timing without recording payload content', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield {
+        type: 'stream_event',
+        event: {
+          message_type: 'usage_statistics',
+          completion_tokens: 123,
+          private_payload: 'must-not-be-logged',
+        },
+      };
+      yield { type: 'tool_call', toolName: 'house_datetime', toolInput: { secret: 'private' } };
+      yield { type: 'tool_result', content: 'private tool output' };
+      yield { type: 'assistant', content: 'Done.', uuid: 'diagnostic-timing-assistant' };
+      yield { type: 'result', success: true, result: 'Done.' };
+    },
+    close() {},
+  }));
+
+  const captured = [];
+  const originalLog = console.log;
+  console.log = (...args) => captured.push(args.join(' '));
+  try {
+    await runtime.generateResponse('resident-house-1', 'Run diagnostics');
+  } finally {
+    console.log = originalLog;
+  }
+
+  const line = captured.find(entry => entry.includes('stream diagnostics:'));
+  assert.ok(line, 'completed turns should emit detailed stream diagnostics');
+  const diagnostics = JSON.parse(line.slice(line.indexOf('stream diagnostics:') + 'stream diagnostics:'.length).trim());
+
+  assert.deepEqual(diagnostics.stream_event_subtypes, { usage_statistics: 1 });
+  assert.equal(diagnostics.event_type_timing_ms.stream_event.count, 1);
+  assert.equal(diagnostics.event_type_timing_ms.tool_call.count, 1);
+  assert.equal(diagnostics.event_type_timing_ms.tool_result.count, 1);
+  assert.equal(typeof diagnostics.event_type_timing_ms.stream_event.first, 'number');
+  assert.equal(typeof diagnostics.event_type_timing_ms.stream_event.last, 'number');
+  assert.equal(line.includes('must-not-be-logged'), false);
+  assert.equal(line.includes('private tool output'), false);
+  assert.equal(line.includes('secret'), false);
+});
