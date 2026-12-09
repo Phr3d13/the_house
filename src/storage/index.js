@@ -361,7 +361,7 @@ export class DatabaseStorage {
     try { stored = row ? JSON.parse(row.value) : {}; } catch {}
     return {
       enabled: false,
-      interval_minutes: 60,
+      interval_minutes: 360,
       timeout_ms: 60000,
       last_wake_at: null,
       next_wake_at: null,
