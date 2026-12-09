@@ -11,7 +11,7 @@ import { loadHouseEnvironment } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
-import { LettaRuntime } from './runtime/index.js';
+import { createDefaultRuntimeAdapter } from './runtime/default-adapter.js';
 import { assertRuntimeAdapter } from './runtime/contract.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
@@ -65,7 +65,7 @@ export class HouseServer {
     // A supplied adapter is not considered an owned runtime until its
     // House contract has been validated during initialize().
     this.runtime = null;
-    this.runtimeFactory = options.runtimeFactory || ((runtimeOptions) => new LettaRuntime(runtimeOptions));
+    this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     // Whole-turn inference admission limit; default remains conservative until
     // resource measurements justify allowing multiple resident turns at once.
@@ -111,7 +111,7 @@ export class HouseServer {
       this.storage.setServerInstance(this);
 
       // Initialize the replaceable runtime integration (only once).
-      const runtime = this.runtime || this.runtimeAdapter || this.runtimeFactory({
+      const runtime = this.runtime || this.runtimeAdapter || await this.runtimeFactory({
         model: this.runtimeModel,
         storage: this.storage,
         dataDir: this.dataDir,
