@@ -71,7 +71,7 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
   const revokedResult = await dateTool.execute('revoked-after-approval', {});
   const revokedPayload = JSON.parse(revokedResult.content[0].text);
   assert.equal(revokedPayload.success, false);
-  assert.match(revokedPayload.error, /revoked/);
+  assert.match(revokedPayload.error, /disabled or unavailable.*house_datetime/);
 
   for (const name of [
     'Bash', 'Read', 'Write', 'Edit', 'Agent', 'TaskCreate',
