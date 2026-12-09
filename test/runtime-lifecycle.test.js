@@ -197,3 +197,31 @@ test('runtime shutdown preserves the backend when a durable turn remains uncerta
   assert.equal(runtime.isInitialized, true);
   assert.equal(runtime.shutdownInProgress, true);
 });
+
+
+test('runtime shutdown checks House durable turns even when a resident runtime mapping is missing', async () => {
+  let closeCalls = 0;
+  const runtime = new LettaRuntime();
+  runtime.client = { async close() { closeCalls += 1; } };
+  runtime.isInitialized = true;
+  runtime.storage = {
+    listAllActiveConversationTurns() {
+      return [{
+        id: 'house-turn-without-runtime-map',
+        resident_id: 'resident-missing-runtime-map',
+        conversation_id: 'conversation-orphaned-map',
+        status: 'running',
+        error: 'backend cancellation was not confirmed',
+      }];
+    },
+  };
+
+  assert.equal(runtime.activeSessions.size, 0);
+  await assert.rejects(
+    runtime.stop(),
+    /unresolved House conversation turn.*house-turn-without-runtime-map/i,
+  );
+  assert.equal(closeCalls, 0, 'do not close the client while any House turn remains unresolved');
+  assert.notEqual(runtime.client, null);
+  assert.equal(runtime.isInitialized, true);
+});
