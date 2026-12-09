@@ -322,3 +322,22 @@ test('House API emits a terminal failure event only after persisting the failed 
   assert.deepEqual(events.map(event => event.sequence), [1, 2]);
   assert.ok(events.every(event => event.source.kind === 'house'));
 });
+
+
+test('House emits a failed lifecycle when no runtime is attached', async (t) => {
+  const storage = await createFixture(t);
+  const events = [];
+  const api = new HouseAPI(storage, {
+    eventBus: { async publish(event) { events.push(event); } },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'There is no runtime',
+  }, { idempotency_key: 'house-no-runtime' });
+
+  assert.equal(result.data.status, 'failed');
+  assert.deepEqual(events.map(event => event.type), ['turn.started', 'turn.failed']);
+  assert.equal(events[1].data.error, 'No runtime is currently attached');
+  assert.ok(events.every(event => event.source.kind === 'house'));
+});
