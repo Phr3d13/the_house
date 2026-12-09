@@ -11,6 +11,7 @@ import { loadHouseEnvironment } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
+import { HouseEventBus } from './events/house-event-bus.js';
 import { createDefaultRuntimeAdapter } from './runtime/default-adapter.js';
 import { assertRuntimeAdapter } from './runtime/contract.js';
 import { getRuntimeAssociation, setRuntimeAssociation, restoreRuntimeResident } from './runtime/association.js';
@@ -53,7 +54,11 @@ export class HouseServer {
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
-    this.api = new HouseAPI(this.storage, { runtime: null }); // Runtime will be set in initialize()
+    this.eventBus = options.eventBus || new HouseEventBus();
+    this.api = new HouseAPI(this.storage, {
+      runtime: null,
+      eventBus: this.eventBus,
+    }); // Runtime will be set in initialize()
     this.server = null;
     this.isInitialized = false;
     this.isRunning = false;
