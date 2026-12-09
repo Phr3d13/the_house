@@ -102,10 +102,13 @@ export class AutonomyScheduler {
           },
         );
         const latest = this.storage.getResidentAutonomySettings(resident.id);
+        const cycleStatus = result?.success ? (result.data?.status || 'completed') : 'failed';
+        const cycleError = result?.data?.error || result?.error ||
+          (cycleStatus === 'failed' ? 'Autonomy cycle did not complete' : null);
         this.storage.updateResidentAutonomySettings(resident.id, {
           ...latest,
-          last_status: result?.success ? (result.data?.status || 'completed') : 'failed',
-          last_error: result?.success ? null : (result?.error || 'Autonomy cycle did not complete'),
+          last_status: cycleStatus,
+          last_error: cycleError,
         });
       } catch (error) {
         const latest = this.storage.getResidentAutonomySettings(resident.id);
