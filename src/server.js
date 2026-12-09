@@ -90,6 +90,8 @@ export class HouseServer {
     this.shuttingDown = false;
     this.shutdownIncomplete = false;
     this.signalHandlers = null;
+    this.startPromise = null;
+    this.shutdownRequested = false;
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
     // Runtime integration (Letta)
@@ -314,6 +316,37 @@ export class HouseServer {
   /**
    * Start the server
    */
+  #installSignalHandlers() {
+    if (this.signalHandlers) return;
+    const handleSignal = async signal => {
+      this.shutdownRequested = true;
+      console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
+      try {
+        // A signal can arrive while storage/runtime initialization is still
+        // in progress. Wait for startup to reach its safe boundary before
+        // teardown so shutdown never closes resources underneath initialize().
+        const startup = this.startPromise;
+        if (startup) {
+          try {
+            await startup;
+          } catch (startupError) {
+            console.error('[House server] Startup did not complete before shutdown:', startupError);
+          }
+        }
+        await this.stop();
+      } catch (error) {
+        console.error(`[House server] Error during ${signal} shutdown:`, error);
+        process.exitCode = 1;
+      }
+    };
+    this.signalHandlers = {
+      SIGTERM: () => { void handleSignal('SIGTERM'); },
+      SIGINT: () => { void handleSignal('SIGINT'); },
+    };
+    process.on('SIGTERM', this.signalHandlers.SIGTERM);
+    process.on('SIGINT', this.signalHandlers.SIGINT);
+  }
+
   async start() {
     if (this.isRunning) {
       console.log('Server is already running');
@@ -322,8 +355,33 @@ export class HouseServer {
     if (this.shutdownIncomplete) {
       throw new Error('House shutdown is incomplete; retry stop() before restarting the server');
     }
+    if (this.startPromise) return this.startPromise;
 
+    this.shutdownRequested = false;
+    this.#installSignalHandlers();
+    const operation = this.#startServer();
+    this.startPromise = operation;
+    try {
+      return await operation;
+    } catch (error) {
+      if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
+        if (this.signalHandlers) {
+          process.off('SIGTERM', this.signalHandlers.SIGTERM);
+          process.off('SIGINT', this.signalHandlers.SIGINT);
+          this.signalHandlers = null;
+        }
+      }
+      throw error;
+    } finally {
+      if (this.startPromise === operation) this.startPromise = null;
+    }
+  }
+
+  async #startServer() {
     await this.initialize();
+    // If Ctrl+C arrived during initialization, the signal handler will run
+    // stop() after this promise settles. Do not briefly open the HTTP listener.
+    if (this.shutdownRequested) return;
 
     this.server = createServer(async (req, res) => {
       // Increment active request counter
@@ -543,26 +601,8 @@ export class HouseServer {
     // The scheduler is inert unless a resident has owner-enabled autonomy.
     this.autonomyScheduler.start();
 
-    // Keep signal handling scoped to this server instance. Never call
-    // process.exit() from a reusable server: tests, embedded hosts, and other
-    // House instances must retain control of the process lifecycle.
-    if (!this.signalHandlers) {
-      const handleSignal = async (signal) => {
-        console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
-        try {
-          await this.stop();
-        } catch (error) {
-          console.error(`[House server] Error during ${signal} shutdown:`, error);
-          process.exitCode = 1;
-        }
-      };
-      this.signalHandlers = {
-        SIGTERM: () => { void handleSignal('SIGTERM'); },
-        SIGINT: () => { void handleSignal('SIGINT'); },
-      };
-      process.on('SIGTERM', this.signalHandlers.SIGTERM);
-      process.on('SIGINT', this.signalHandlers.SIGINT);
-    }
+    // Signal handlers were installed before initialization so Ctrl+C is also
+    // graceful while House is starting.
   }
 
   /**
