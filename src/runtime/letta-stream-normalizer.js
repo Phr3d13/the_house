@@ -17,9 +17,13 @@ export function normalizeLettaStreamEvent(event) {
       subtype: 'unknown',
       runIds: [],
       messageId: null,
+      messageOtid: null,
+      sequenceId: null,
+      runId: null,
       status: null,
       textDelta: null,
       sequenceKey: null,
+      transcriptMessage: null,
       terminalOutcome: null,
     });
   }
