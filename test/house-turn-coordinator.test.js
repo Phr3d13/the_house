@@ -106,7 +106,7 @@ test('House turn coordinator close rejects queued work but does not interrupt ad
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
   const gate = deferred();
-  const active = coordinator.runTurn({ turnId: 'active', residentId: 'resident-a' }, () => gate.promise);
+  const active = coordinator.runTurn({ turnId: 'active', residentId: 'resident-a' }, context => {\n    context.markDispatched();\n    return gate.promise;\n  });
   await new Promise(resolve => setImmediate(resolve));
   const queued = coordinator.runTurn({ turnId: 'queued', residentId: 'resident-a' }, async () => {
     assert.fail('queued operation must not run after close');
