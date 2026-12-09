@@ -239,7 +239,7 @@ test('native resident tool call executes a read-only House capability through th
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
-  assert.match(result.data.assistant_message.content, /^The current date and time is \\d{4}-\\d{2}-\\d{2}T/);
+  assert.match(result.data.assistant_message.content, /^The current date and time is \d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(adapter.requests[0].tools.map(tool => tool.function.name), ['house_datetime']);
   const activity = storage.listAgencyActivity(resident.id);
   assert.equal(activity.some(item => item.activity_type === 'tool_invocation' && item.status === 'started'), true);
