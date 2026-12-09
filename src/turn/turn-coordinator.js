@@ -118,14 +118,7 @@ export class HouseTurnCoordinator {
   }
 
   cancelQueuedTurn(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
-    const request = this.requests.get(turnId);
-    if (!request || request.runtimeDispatched) return false;
-    if (!request.signal.aborted) {
-      const error = new Error(reason);
-      error.houseRuntimeCancelled = true;
-      request.controller.abort(error);
-    }
-    return true;
+    return this.cancelBeforeDispatch(turnId, reason);
   }
 
   cancelBeforeDispatch(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
