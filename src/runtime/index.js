@@ -38,6 +38,19 @@ async function closeSessionSafely(session) {
   }
 }
 
+function normalizeForEchoCheck(value) {
+  return typeof value === 'string' ? value.replace(/\\s+/g, ' ').trim() : '';
+}
+
+function isRepeatedPromptEcho(response, prompt) {
+  const normalizedResponse = normalizeForEchoCheck(response);
+  const normalizedPrompt = normalizeForEchoCheck(prompt);
+  if (!normalizedResponse || !normalizedPrompt) return false;
+  return [1, 2, 3].some(count =>
+    normalizedResponse === Array(count).fill(normalizedPrompt).join(' ')
+  );
+}
+
 async function* iterateWithTimeout(iterable, timeoutPromise) {
   const iterator = iterable[Symbol.asyncIterator]();
   while (true) {
@@ -681,6 +694,9 @@ export class LettaRuntime {
       if (!content.trim()) {
         const reason = terminalResult?.stopReason ? ` (stop reason: ${terminalResult.stopReason})` : '';
         throw new Error(`Runtime completed without producing assistant text${reason}`);
+      }
+      if (options.agencyCycle === true && isRepeatedPromptEcho(content, message)) {
+        throw new Error('Autonomy cycle produced an instruction echo instead of a resident decision; no successful cycle response was recorded');
       }
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         const cancellationError = new Error('Turn cancelled by owner');
