@@ -418,10 +418,20 @@ export class LettaRuntime {
     let streamEventCount = 0;
     let streamRoundCount = 0;
     const streamEventCounts = Object.create(null);
+    const streamEventTiming = Object.create(null);
+    const streamEventSubtypes = Object.create(null);
     const getStreamDiagnostics = () => ({
       stream_rounds: streamRoundCount,
       event_count: streamEventCount,
       event_types: { ...streamEventCounts },
+      event_type_timing_ms: Object.fromEntries(
+        Object.entries(streamEventTiming).map(([type, timing]) => [type, {
+          count: timing.count,
+          first: timing.first - turnStartedAt,
+          last: timing.last - turnStartedAt,
+        }]),
+      ),
+      stream_event_subtypes: { ...streamEventSubtypes },
       first_event_type: firstStreamEventType,
       first_event_after_turn_ms: firstStreamEventAt === null ? null : firstStreamEventAt - turnStartedAt,
       first_event_after_send_ms: firstStreamEventAt === null || sendCompletedAt === null ? null : firstStreamEventAt - sendCompletedAt,
@@ -618,6 +628,24 @@ export class LettaRuntime {
           const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
           streamEventCount += 1;
           streamEventCounts[eventType] = (streamEventCounts[eventType] || 0) + 1;
+          const typeTiming = streamEventTiming[eventType] || {
+            count: 0,
+            first: eventAt,
+            last: eventAt,
+          };
+          typeTiming.count += 1;
+          typeTiming.last = eventAt;
+          streamEventTiming[eventType] = typeTiming;
+          // Preserve only protocol classification metadata, never event
+          // content, reasoning, tool arguments, or tool results.
+          if (eventType === 'stream_event') {
+            const subtype = typeof event?.event?.message_type === 'string'
+              ? event.event.message_type
+              : typeof event?.event?.type === 'string'
+                ? event.event.type
+                : 'unknown';
+            streamEventSubtypes[subtype] = (streamEventSubtypes[subtype] || 0) + 1;
+          }
           lastStreamEventAt = eventAt;
           if (firstStreamEventAt === null) {
             firstStreamEventAt = eventAt;
