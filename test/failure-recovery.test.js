@@ -21,7 +21,7 @@ async function killProcess(pid) {
     process.kill(pid, 'SIGKILL');
     await sleep(500);
   } catch (err) {
-    // Process already terminated
+    if (err.code !== 'ESRCH') throw err;
   }
 }
 
@@ -43,7 +43,7 @@ async function testFailureRecovery() {
   });
 
   let testResidentId = null;
-  let testAgentId = null;
+  let recoveredServer = null;
 
   try {
     // Initialize server
@@ -150,7 +150,7 @@ async function testFailureRecovery() {
     
     // Create a new server instance (simulating restart)
     console.log('\nStep 8: Starting new server instance (recovery)...');
-    const recoveredServer = new HouseServer({
+    recoveredServer = new HouseServer({
       port: PORT,
       dataDir: dataDir,
       runtime: {
@@ -224,7 +224,13 @@ async function testFailureRecovery() {
     } catch (shutdownError) {
       console.error('Shutdown error:', shutdownError.message);
     }
-    
+    if (recoveredServer) {
+      try {
+        await recoveredServer.stop();
+      } catch (shutdownError) {
+        console.error('Recovered server shutdown error:', shutdownError.message);
+      }
+    }
     
     process.exit(1);
   }
