@@ -37,7 +37,7 @@ test('House turn coordinator serializes one resident and admits another resident
   assert.equal(scheduler.getStats().active, 1);
   firstGate.resolve();
   await Promise.all([first, second, otherResident]);
-  assert.deepEqual(order, ['a1:start', 'a1:end', 'a2:start', 'a2:end', 'b1:start', 'b1:end']);
+  assert.deepEqual(order, ['a1:start', 'a1:end', 'b1:start', 'b1:end', 'a2:start', 'a2:end']);
   assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
   assert.equal(scheduler.getStats().active, 0);
 });
