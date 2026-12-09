@@ -136,3 +136,54 @@ test('Letta stream normalizer maps provider events to adapter-neutral runtime ki
   assert.equal(error.errorMessage, 'Provider stream failed');
   assert.equal('privatePayload' in error, false);
 });
+
+
+test('Letta normalizer preserves typed-slice identity for the transcript accumulator', () => {
+  const assistant = normalizeLettaStreamEvent({
+    type: 'assistant',
+    uuid: 'shared-message',
+    otid: 'assistant-slice-2',
+    seqId: 42,
+    runId: 'assistant-run',
+    content: 'l',
+  });
+
+  assert.equal(assistant.messageId, 'shared-message');
+  assert.equal(assistant.messageOtid, 'assistant-slice-2');
+  assert.equal(assistant.sequenceId, 42);
+  assert.equal(assistant.runId, 'assistant-run');
+  assert.deepEqual(assistant.transcriptMessage, {
+    type: 'assistant',
+    content: 'l',
+    uuid: 'shared-message',
+    otid: 'assistant-slice-2',
+    seqId: 42,
+    runId: 'assistant-run',
+  });
+  assert.equal(Object.isFrozen(assistant.transcriptMessage), true);
+
+  const raw = normalizeLettaStreamEvent({
+    type: 'stream_event',
+    uuid: 'shared-message',
+    event: {
+      type: 'content_block_delta',
+      delta: { type: 'text_delta', text: 'l' },
+      id: 'shared-message',
+      otid: 'assistant-slice-2',
+      seq_id: 42,
+      run_id: 'assistant-run',
+    },
+  });
+  assert.deepEqual(raw.transcriptMessage, {
+    type: 'stream_event',
+    event: {
+      message_type: 'assistant_message',
+      content: 'l',
+      id: 'shared-message',
+      otid: 'assistant-slice-2',
+      seq_id: 42,
+      run_id: 'assistant-run',
+    },
+  });
+  assert.equal(Object.isFrozen(raw.transcriptMessage.event), true);
+});
