@@ -15,7 +15,7 @@ import { normalizeLettaStreamEvent } from './letta-stream-normalizer.js';
 import { createLettaApprovalRecoveryState } from './letta-approval-recovery.js';
 import { createLettaToolApprovalCallback } from './letta-tool-approval.js';
 import { InferenceScheduler } from '../inference/inference-scheduler.js';
-import { getRuntimeAssociation } from './association.js';
+import { getRuntimeAssociation, setRuntimeAssociation } from './association.js';
 import { createRuntimeEventEmitter } from './events.js';
 import { LettaExecutionHandle } from './letta-execution-handle.js';
 import {
@@ -533,9 +533,10 @@ export class LettaRuntime {
     try {
       if (this.shutdownInProgress) throw new Error('House runtime is shutting down');
 
-      const conversationId = sessionData.conversationId;
-      if (!conversationId) {
-        throw new Error(`No runtime conversation is mapped for resident ${residentId}`);
+      const houseConversationId = options.houseConversationId || null;
+      const isolatedConversation = options.isolatedConversation === true;
+      if (isolatedConversation && (!houseConversationId || typeof houseConversationId !== 'string')) {
+        throw new Error('Isolated runtime conversations require the House conversation ID');
       }
 
       const tools = this.toolExecutor?.getSDKTools(residentId, {
@@ -575,11 +576,60 @@ export class LettaRuntime {
         return { allowed: true };
       });
 
-      const providerSession = this.client.resumeSession(conversationId, {
+      const sessionOptions = {
         tools,
         permissionMode: 'standard',
         canUseTool,
-      });
+      };
+      let conversationId = sessionData.conversationId;
+      let providerSession;
+      if (isolatedConversation) {
+        const residentRecord = this.storage?.getResident(residentId);
+        const association = getRuntimeAssociation(residentRecord?.runtime_info, this.adapterId);
+        const mappedConversationId = association?.data?.conversations?.[houseConversationId];
+        if (mappedConversationId) {
+          conversationId = mappedConversationId;
+          providerSession = this.client.resumeSession(conversationId, sessionOptions);
+        } else {
+          // A new Letta conversation retains the resident agent's identity and
+          // shared memory blocks, but starts with an independent message
+          // history. Autonomy therefore cannot leave its instructions in the
+          // owner's ordinary chat context.
+          if (typeof this.client.createSession !== 'function') {
+            throw new Error('Runtime client does not support isolated resident conversations');
+          }
+          providerSession = await this.client.createSession(sessionData.agentId, sessionOptions);
+          await providerSession.ready?.();
+          conversationId = providerSession.conversationId;
+          if (typeof conversationId !== 'string' || !conversationId) {
+            throw new Error('Letta did not return the ID of the isolated autonomy conversation');
+          }
+          if (!association || typeof this.storage?.updateResident !== 'function') {
+            throw new Error('House cannot durably associate the isolated runtime conversation');
+          }
+          const latestResident = this.storage.getResident(residentId);
+          const latestAssociation = getRuntimeAssociation(latestResident?.runtime_info, this.adapterId);
+          if (!latestAssociation) {
+            throw new Error('Resident runtime association disappeared while creating an isolated conversation');
+          }
+          const updatedRuntimeInfo = setRuntimeAssociation(latestResident.runtime_info, this.adapterId, {
+            runtime_id: latestAssociation.runtime_id,
+            data: {
+              ...latestAssociation.data,
+              conversations: {
+                ...(latestAssociation.data.conversations || {}),
+                [houseConversationId]: conversationId,
+              },
+            },
+          });
+          this.storage.updateResident(residentId, { runtime_info: updatedRuntimeInfo });
+        }
+      } else {
+        if (!conversationId) {
+          throw new Error(`No runtime conversation is mapped for resident ${residentId}`);
+        }
+        providerSession = this.client.resumeSession(conversationId, sessionOptions);
+      }
       // The Letta SDK session is wrapped immediately. House/runtime lifecycle
       // code holds a provider-neutral execution handle; only this adapter
       // constructs and interprets the Letta-specific protocol.
@@ -942,7 +992,7 @@ export class LettaRuntime {
         if (canRetain) {
           this.runtimeRecoverySessions.set(residentId, {
             session,
-            conversationId: sessionData.conversationId,
+            conversationId,
             activeRunIds,
             observedAt: new Date().toISOString(),
             status: recoveryStatus?.busy === true ? 'busy' : 'unknown',
