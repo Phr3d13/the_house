@@ -112,6 +112,7 @@ export class LettaRuntime {
    */
   constructor(options = {}) {
     this.contractVersion = 1;
+    this.adapterId = 'letta';
     this.model = options.model || 'ollama/qwen3:0.6b';
     this.dataDir = options.dataDir || './data';
     this.storage = options.storage || null;
