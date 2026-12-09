@@ -89,7 +89,8 @@ export const ActionScheduleSchema = z.object({
   expiresAt: z.string().optional(),
   
   /**
-   * Optional timezone (IANA timezone name)
+   * Reserved for future timezone-aware scheduling. Recurring expressions are
+   * currently evaluated in UTC; this field does not change their timezone.
    */
   timezone: z.string().optional()
 }).superRefine((schedule, context) => {
