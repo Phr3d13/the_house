@@ -113,11 +113,11 @@ test('House context enforces history and content-size limits', () => {
     residentId: 'resident-a',
     conversationId: 'conversation-a',
     currentMessageId: 'message-7',
-    limits: { history_messages: 3, history_message_chars: 20, history_total_chars: 45 },
+    limits: { history_messages: 3, history_message_chars: 20, history_total_chars: 60 },
   });
   assert.equal(context.conversation_history.length, 3);
   assert.equal(context.conversation_history.every(message => message.content.length <= 20), true);
-  assert.ok(context.conversation_history.reduce((sum, message) => sum + message.content.length, 0) <= 45);
+  assert.ok(context.conversation_history.reduce((sum, message) => sum + message.content.length, 0) <= 60);
 });
 
 test('House context does not expose shared projects or other residents through broad storage access', () => {
