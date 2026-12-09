@@ -40,7 +40,7 @@ The cleanest path is to extract responsibilities in layers rather than replace t
 
 These are confirmed source-level coupling points; they are not all immediate bugs, and should be addressed in dependency order.
 
-1. **Hard-coded runtime provenance in House persistence.** `HouseAPI.addConversationMessage()` writes `metadata.runtime.adapter: 'letta'` when it persists a completed response. This must become adapter-neutral metadata supplied through a House runtime result/descriptor, with no Letta default in the API.
+1. **Resolved — hard-coded runtime provenance in House persistence.** `HouseAPI.addConversationMessage()` now writes `metadata.runtime.adapter` from the adapter's `adapterId` descriptor, falling back to `unspecified`; `LettaRuntime` identifies itself as `letta`. The conversation-turn test now uses `test-native-adapter` and asserts that House persists the supplied descriptor rather than a hard-coded Letta value. The owner has not yet run the suite against this newest change.
 2. **Letta-shaped runtime association in resident records.** The adapter and server use `runtime_info.agentId` and `runtime_info.conversationId`. House should store an opaque, namespaced backend association, while keeping the House resident ID and House conversation IDs canonical.
 3. **Letta-shaped public adapter methods.** `createResident()` returns `agentId` and `conversationId`; `resumeResident()` accepts an agent ID; `generateResponse()` returns Letta IDs alongside content. These are currently hidden behind a House contract but the contract itself preserves Letta vocabulary.
 4. **Model catalog delegated to Letta.** The API calls `runtime.listAvailableModels()`; a future House model catalog should query inference backends directly and distinguish installed model, provider-advertised model, runtime compatibility, tool compatibility, and successful use.
@@ -49,11 +49,9 @@ These are confirmed source-level coupling points; they are not all immediate bug
 
 ## Extraction order
 
-### A. Neutralize House Core metadata first
+### A. Neutralize House Core metadata — first step completed
 
-Replace hard-coded `adapter: 'letta'` persistence with an adapter-neutral runtime descriptor/result. Preserve backend-specific identifiers only in a namespaced opaque association. Add tests that use a fake non-Letta adapter and assert no Letta-specific keys appear in canonical House messages or turn records.
-
-This is a small, high-value cleanup and avoids baking more Letta assumptions into new House data.
+House conversation provenance now reads the generic `adapterId` descriptor instead of hard-coding `letta`. A fake `test-native-adapter` is used in the canonical conversation persistence test. This removes one concrete leak, but does not yet remove Letta-shaped IDs or runtime associations from resident records and API provisioning paths.
 
 ### B. Strengthen the House turn contract
 
@@ -79,6 +77,10 @@ Once direct inference is stable, build a minimal House Resident Runtime that ass
 - Do not expose private reasoning as ordinary conversation content.
 - Do not add a second independent tool authorization system.
 - No new external service, subscription, credential, or model download is required for the first extraction steps.
+
+## Latest code change
+
+The House API no longer hard-codes `adapter: 'letta'` when persisting assistant message metadata. `LettaRuntime` declares `adapterId = 'letta'`; injected adapters may declare their own ID. The canonical conversation test now asserts a fake adapter ID is persisted. This change is committed but has not yet been tested by the owner.
 
 ## Source locations inspected
 
