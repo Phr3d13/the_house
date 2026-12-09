@@ -20,7 +20,7 @@ The smoke test:
 
 The `/api/ps` check is a guard, not a cross-process lock. Run only during a quiet maintenance window when no House resident turn is active. A separate process can still begin inference after the check.
 
-The smoke test does **not** attempt cancellation against a real provider. The current Ollama HTTP adapter cannot obtain an explicit backend cancellation acknowledgement, so it correctly treats cancellation after dispatch as uncertain. Cancellation semantics remain covered by deterministic fake-adapter tests.
+For predictable bounded output on reasoning-capable models such as Qwen3, the smoke test explicitly sends Ollama's `think: false` request setting. This prevents a small output-token budget from being consumed entirely by a private reasoning phase before any user-facing answer is emitted. The general adapter leaves this setting unspecified unless its caller opts in. If Ollama completes with reasoning but no assistant content, the adapter now reports a specific `ollama_empty_response` failure instead of allowing the runtime to surface a generic empty-response error.\n\nThe smoke test does **not** attempt cancellation against a real provider. The current Ollama HTTP adapter cannot obtain an explicit backend cancellation acknowledgement, so it correctly treats cancellation after dispatch as uncertain. Cancellation semantics remain covered by deterministic fake-adapter tests.
 
 ## Run
 
