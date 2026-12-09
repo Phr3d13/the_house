@@ -304,3 +304,36 @@ test('concurrent owner recovery requests share one backend abort', async () => {
   assert.equal(runtime.runtimeRecoverySessions.has('resident-recovery-single-flight'), false);
   assert.equal(runtime.runtimeRecoveryCancellationPromises.has('resident-recovery-single-flight'), false);
 });
+
+test('shutdown preflight preserves owner recovery access while a pre-existing run remains active', async () => {
+  let processing = true;
+  let abortCalls = 0;
+  let closeCalls = 0;
+  const session = {
+    async getDeviceStatus() {
+      return { isProcessing: processing, raw: { active_run_ids: ['shutdown-preflight-run'] } };
+    },
+    async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
+    async close() { closeCalls += 1; },
+  };
+  const runtime = new LettaRuntime();
+  runtime.runtimeRecoverySessions.set('resident-shutdown-preflight', {
+    session,
+    conversationId: 'conversation-shutdown-preflight',
+    activeRunIds: ['shutdown-preflight-run'],
+    observedAt: new Date().toISOString(),
+    status: 'busy',
+  });
+
+  await assert.rejects(
+    runtime.assertShutdownReady(),
+    /shutdown blocked.*unresolved runtime recovery state/i,
+  );
+  assert.equal(abortCalls, 0, 'shutdown preflight must not cancel the existing run');
+  assert.equal(closeCalls, 0, 'shutdown preflight must retain the recovery session');
+
+  processing = false;
+  assert.equal(await runtime.assertShutdownReady(), true);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-shutdown-preflight'), false);
+  assert.equal(closeCalls, 1, 'an already-idle recovery session can be safely released');
+});
