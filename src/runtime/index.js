@@ -412,8 +412,8 @@ export class LettaRuntime {
     let sendCompletedAt = null;
     let firstStreamEventAt = null;
     let firstStreamEventType = null;
-    let firstNonAssistantEventAt = null;
-    let firstNonAssistantEventType = null;
+    let firstNonContentEventAt = null;
+    let firstNonContentEventType = null;
     let lastStreamEventAt = null;
     let streamEventCount = 0;
     let streamRoundCount = 0;
@@ -425,8 +425,8 @@ export class LettaRuntime {
       first_event_type: firstStreamEventType,
       first_event_after_turn_ms: firstStreamEventAt === null ? null : firstStreamEventAt - turnStartedAt,
       first_event_after_send_ms: firstStreamEventAt === null || sendCompletedAt === null ? null : firstStreamEventAt - sendCompletedAt,
-      first_non_assistant_event_type: firstNonAssistantEventType,
-      first_non_assistant_event_after_turn_ms: firstNonAssistantEventAt === null ? null : firstNonAssistantEventAt - turnStartedAt,
+      first_non_content_event_type: firstNonContentEventType,
+      first_non_content_event_after_turn_ms: firstNonContentEventAt === null ? null : firstNonContentEventAt - turnStartedAt,
       first_assistant_content_after_turn_ms: firstAssistantAt === null ? null : firstAssistantAt - turnStartedAt,
       first_assistant_content_after_send_ms: firstAssistantAt === null || sendCompletedAt === null ? null : firstAssistantAt - sendCompletedAt,
       last_event_after_turn_ms: lastStreamEventAt === null ? null : lastStreamEventAt - turnStartedAt,
@@ -626,10 +626,10 @@ export class LettaRuntime {
               `[House runtime] Turn ${turnId} first stream event (${firstStreamEventType}) after ${firstStreamEventAt - turnStartedAt}ms (${sendCompletedAt === null ? 'before send accepted' : `${firstStreamEventAt - sendCompletedAt}ms after send accepted`})`
             );
           }
-          if (firstNonAssistantEventAt === null &&
+          if (firstNonContentEventAt === null &&
               !(event.type === 'assistant' && typeof event.content === 'string' && event.content.length > 0)) {
-            firstNonAssistantEventAt = eventAt;
-            firstNonAssistantEventType = eventType;
+            firstNonContentEventAt = eventAt;
+            firstNonContentEventType = eventType;
           }
           const eventRunId = typeof event?.runId === 'string'
             ? event.runId
