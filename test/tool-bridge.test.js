@@ -327,3 +327,38 @@ test('direct resident-bound builtin execution cannot bypass capability revocatio
   assert.equal(denied.success, false);
   assert.match(denied.error, /disabled or unavailable/);
 });
+
+
+test('resident-bound execution denies built-ins without an explicit House capability', async () => {
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: () => true,
+      addAgencyActivity: () => {},
+    },
+  });
+
+  const denied = await executor.executeTool('builtin-log', {
+    message: 'This must not reach the host logger',
+  }, 'resident-alpha');
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /not exposed as a resident capability/);
+
+  const available = executor.getAvailableTools('resident-alpha');
+  assert.deepEqual(available.map(tool => tool.id), ['builtin-datetime', 'builtin-systemInfo']);
+});
+
+test('resident available-tool discovery reflects capability revocation', () => {
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: (id) => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_residentId, capability) => capability === 'house_datetime',
+    },
+  });
+
+  assert.deepEqual(
+    executor.getAvailableTools('resident-alpha').map(tool => tool.id),
+    ['builtin-datetime'],
+  );
+  assert.equal(executor.getAvailableTools().length, 3, 'owner-level discovery retains all built-ins');
+});
