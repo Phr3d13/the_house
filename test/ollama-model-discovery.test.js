@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OllamaModelDiscovery } from '../src/providers/ollama-model-discovery.js';
+
+function response(body, ok = true, status = 200) {
+  return { ok, status, async json() { return body; } };
+}
+
+test('discovers installed model metadata and separates advertised from allocated context', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url, options });
+    if (url.endsWith('/api/tags')) return response({ models: [
+      { name: 'qwen3:0.6b', digest: 'abc', size: 123, details: { family: 'qwen3' } },
+    ] });
+    if (url.endsWith('/api/ps')) return response({ models: [
+      { name: 'qwen3:0.6b', context_length: 8192, processor: '100% GPU' },
+    ] });
+    if (url.endsWith('/api/show')) return response({
+      details: { family: 'qwen3', parameter_size: '0.8B', quantization_level: 'Q4_K_M' },
+      capabilities: ['completion', 'tools', 'thinking'],
+      model_info: { 'qwen3.context_length': 40960 },
+    });
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const discovery = new OllamaModelDiscovery({ fetchImpl });
+  const result = await discovery.discover();
+  assert.equal(result.success, true);
+  assert.equal(result.models.length, 1);
+  assert.deepEqual(result.models[0].capabilities, ['completion', 'tools', 'thinking']);
+  assert.equal(result.models[0].advertised_context_length, 40960);
+  assert.equal(result.models[0].allocated_context_length, 8192);
+  assert.equal(result.models[0].loaded, true);
+  assert.equal(result.models[0].architecture, 'qwen3');
+  assert.equal(calls.length, 3);
+  assert.equal(calls.find(call => call.url.endsWith('/api/show')).options.method, 'POST');
+});
+
+test('retains installed models when individual metadata inspection fails', async () => {
+  const fetchImpl = async url => {
+    if (url.endsWith('/api/tags')) return response({ models: [{ name: 'broken:model' }] });
+    if (url.endsWith('/api/ps')) return response({ models: [] });
+    return response({ error: 'not found' }, false, 404);
+  };
+  const result = await new OllamaModelDiscovery({ fetchImpl }).discover();
+  assert.equal(result.models.length, 1);
+  assert.equal(result.models[0].name, 'broken:model');
+  assert.equal(result.models[0].advertised_context_length, null);
+  assert.match(result.models[0].inspection_error, /HTTP 404/);
+});
+
+test('fails discovery when installed-model inventory is unavailable', async () => {
+  const fetchImpl = async () => response({}, false, 503);
+  const discovery = new OllamaModelDiscovery({ fetchImpl });
+  await assert.rejects(discovery.discover(), /HTTP 503/);
+});
