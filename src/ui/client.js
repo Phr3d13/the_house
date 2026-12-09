@@ -436,8 +436,8 @@ async function sendMessage() {
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
-        setResidentThinking(false);
         isSending = false;
+        setResidentThinking(false);
         sendBtn.disabled = isLoadingResident || !selectedResidentId;
         messageInput.focus();
     }
