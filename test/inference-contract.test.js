@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  INFERENCE_ADAPTER_CONTRACT_VERSION, INFERENCE_EVENT_SCHEMA_VERSION,
+  normalizeInferenceRequest, normalizeInferenceEvent,
+  assertInferenceAdapter, assertInferenceExecutionHandle,
+} from '../src/inference/contract.js';
+
+const makeRequest = (overrides = {}) => ({
+  request_id: 'inference-1', turn_id: 'turn-1', resident_id: 'resident-1',
+  model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+  messages: [{ role: 'system', content: 'Be useful.' }, { role: 'user', content: 'Hello.' }],
+  options: { temperature: 0.4, top_p: 0.9, max_output_tokens: 128, stop: ['END'] },
+  deadline_at: '2026-12-09T15:00:00.000Z', ...overrides,
+});
+const makeEvent = (type, sequence, data, overrides = {}) => ({
+  schema_version: INFERENCE_EVENT_SCHEMA_VERSION, request_id: 'inference-1',
+  sequence, type, occurred_at: '2026-12-09T14:00:00.000Z', data, ...overrides,
+});
+
+test('request is normalized and frozen without provider session or resident identity leakage', () => {
+  const controller = new AbortController();
+  const normalized = normalizeInferenceRequest(makeRequest({ signal: controller.signal }));
+  assert.equal(normalized.contract_version, INFERENCE_ADAPTER_CONTRACT_VERSION);
+  assert.equal(normalized.model.model_id, 'qwen3:4b');
+  assert.equal(normalized.signal, controller.signal);
+  assert.equal(Object.isFrozen(normalized), true);
+  assert.equal(Object.isFrozen(normalized.messages[0]), true);
+  assert.equal(Object.hasOwn(normalized, 'session_id'), false);
+  assert.equal(Object.hasOwn(normalized, 'agent_id'), false);
+});
+
+test('request rejects missing identity, malformed messages, deadlines and generation options', () => {
+  assert.throws(() => normalizeInferenceRequest({}), /request_id/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({ messages: [] })), /non-empty array/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({ messages: [{ role: 'developer', content: 'x' }] })), /unsupported role/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({ deadline_at: 'tomorrow' })), /valid ISO-8601/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({ options: { temperature: 3 } })), /temperature/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({ options: { max_output_tokens: 0 } })), /max_output_tokens/);
+});
+
+test('content, usage and completed events normalize while stripping provider fields', () => {
+  const delta = normalizeInferenceEvent(makeEvent('content.delta', 1, { text: 'Hello', raw_provider_payload: 'hidden' }), { requestId: 'inference-1', expectedSequence: 1 });
+  assert.deepEqual(delta.data, { text: 'Hello' });
+  assert.equal(Object.hasOwn(delta, 'raw_provider_payload'), false);
+  assert.deepEqual(normalizeInferenceEvent(makeEvent('usage', 2, { input_tokens: 12, output_tokens: 4, total_tokens: 16, provider_metadata: 'hidden' })).data, { input_tokens: 12, output_tokens: 4, total_tokens: 16 });
+  assert.deepEqual(normalizeInferenceEvent(makeEvent('completed', 3, { finish_reason: 'stop' })).data, { finish_reason: 'stop' });
+});
+
+test('failed and cancelled events have explicit semantics', () => {
+  assert.deepEqual(normalizeInferenceEvent(makeEvent('failed', 1, { code: 'unavailable', message: 'Backend unavailable', retryable: true, raw: 'hidden' })).data, { code: 'unavailable', message: 'Backend unavailable', retryable: true });
+  assert.deepEqual(normalizeInferenceEvent(makeEvent('cancelled', 1, { confirmed: false, reason: 'transport interrupted', provider_state: 'hidden' })).data, { confirmed: false, reason: 'transport interrupted' });
+});
+
+test('event validation rejects mismatched correlation, sequence and malformed payloads', () => {
+  assert.throws(() => normalizeInferenceEvent(makeEvent('content.delta', 1, { text: 'x' }), { requestId: 'other' }), /does not match/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('content.delta', 2, { text: 'x' }), { expectedSequence: 1 }), /sequence must be 1/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('content.delta', 1, { text: '' })), /non-empty text/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('usage', 1, { output_tokens: -1 })), /non-negative/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('raw-provider-event', 1, {})), /Unsupported inference event type/);
+});
+
+test('fake adapter returns a validated async event stream and explicit cancellation result', async () => {
+  const adapter = {
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      assert.equal(req.request_id, 'inference-1');
+      return {
+        events: (async function* () {
+          yield makeEvent('content.delta', 1, { text: 'Hello' });
+          yield makeEvent('completed', 2, { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  assert.equal(assertInferenceAdapter(adapter), adapter);
+  const handle = assertInferenceExecutionHandle(await adapter.startInference(normalizeInferenceRequest(makeRequest())));
+  const received = [];
+  for await (const raw of handle.events) received.push(normalizeInferenceEvent(raw, { requestId: 'inference-1', expectedSequence: received.length + 1 }));
+  assert.deepEqual(received.map(item => item.type), ['content.delta', 'completed']);
+  assert.equal(await handle.cancel(), false);
+  assert.equal(await handle.close(), true);
+});
+
+test('adapter and execution handle validators fail closed', () => {
+  assert.throws(() => assertInferenceAdapter({ contractVersion: 1 }), /startInference/);
+  assert.throws(() => assertInferenceAdapter({ contractVersion: 2, startInference() {} }), /contractVersion/);
+  assert.throws(() => assertInferenceExecutionHandle({ events: [] }), /AsyncIterable/);
+  assert.throws(() => assertInferenceExecutionHandle({ events: (async function* () {})(), close() {} }), /cancel/);
+});
