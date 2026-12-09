@@ -18,7 +18,12 @@ function createApi(runtime) {
     },
     getConversationMessage(id) { return messages.find(message => message.id === id) || null; },
     getConversationTurn(id) { return turns.get(id) || null; },
-    listConversationMessages(conversationId) { return messages.filter(message => message.conversation_id === conversationId); },
+    countConversationMessages(conversationId) { return messages.filter(message => message.conversation_id === conversationId).length; },
+    listActiveConversationTurns(conversationId) { return [...turns.values()].filter(turn => turn.conversation_id === conversationId && ['pending', 'running'].includes(turn.status)); },
+    listConversationMessages(conversationId, options = {}) {
+      const all = messages.filter(message => message.conversation_id === conversationId);
+      return all.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
     getConversationTurnByIdempotencyKey(residentId, key) { return [...turns.values()].find(turn => turn.resident_id === residentId && turn.idempotency_key === key) || null; },
     createConversationTurn(input) {
       const existing = [...turns.values()].find(turn => turn.resident_id === input.resident_id && turn.idempotency_key === input.idempotency_key);
