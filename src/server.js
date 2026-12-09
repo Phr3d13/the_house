@@ -681,7 +681,9 @@ export class HouseServer {
     const activeTurnsCancelled = await attempt('Active runtime turn cancellation', async () => {
       const activeRequests = this.runtime?.activeTurnRequestIds;
       if (!activeRequests || typeof activeRequests.entries !== 'function') return;
-      const entries = [...activeRequests.entries()];
+      const entries = [...activeRequests.entries()].filter(([, requestId]) =>
+        typeof requestId === 'string' && requestId.length > 0,
+      );
       const outcomes = await Promise.all(entries.map(async ([residentId, requestId]) => {
         if (typeof this.runtime?.cancelResidentTurn !== 'function') {
           throw new Error('Runtime adapter cannot cancel an active House turn');
