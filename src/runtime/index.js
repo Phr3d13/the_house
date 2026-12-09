@@ -683,10 +683,12 @@ export class LettaRuntime {
 
     // Give active turns a brief opportunity to finish, then explicitly
     // abort any remaining SDK sessions before closing the shared client.
-    const activeTurns = Array.from(this.activeTurnSessions.values());
-    if (activeTurns.length > 0) {
+    if (this.activeTurnSessions.size > 0) {
       await new Promise(resolve => setTimeout(resolve, 500));
     }
+    // Re-read after the grace period: turns that completed naturally should
+    // not receive a stale abort attempt against an already-closed SDK session.
+    const activeTurns = Array.from(this.activeTurnSessions.values());
     const abortResults = await Promise.all(activeTurns.map(session => abortSessionWithin(session)));
     if (abortResults.some(result => !result)) {
       // Keep every session, queue, client, and process handle intact. House
