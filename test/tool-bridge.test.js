@@ -453,7 +453,7 @@ test('custom tool updates cannot change registry identity or creation timestamp'
   assert.equal(registry.getTool(created.id).id, created.id);
   assert.equal(registry.getTool('tool-deadbeef'), null);
 
-  const persisted = parseSDKToolResult(await readFile(path.join(dataDir, 'tools', `${created.id}.json`), 'utf8'));
+  const persisted = JSON.parse(await readFile(path.join(dataDir, 'tools', `${created.id}.json`), 'utf8'));
   assert.equal(persisted.id, created.id);
   assert.equal(persisted.createdAt, created.createdAt);
 });
