@@ -491,10 +491,21 @@ export class HouseServer {
       if (this.server?.listening) {
         this.server.closeAllConnections?.();
       }
+      // Never release the runtime or database while the HTTP listener may
+      // still be accepting requests. Preserve the listener handle and all
+      // House resources so shutdown can be retried after the close failure
+      // is resolved.
+      if (this.server?.listening) {
+        this.shuttingDown = false;
+        throw new AggregateError(
+          failures,
+          'House shutdown is incomplete: HTTP listener is still active; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
+        );
+      }
     }
     this.server = null;
-    // The listener is closed even if a later runtime/scheduler cleanup phase
-    // fails. Keep this flag truthful so a retry cannot mistake it for serving.
+    // The listener is confirmed closed before any runtime or storage resource
+    // can be released.
     this.isRunning = false;
 
     // Stop future scheduled triggers and drain already accepted scheduler
