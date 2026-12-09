@@ -4,7 +4,7 @@
  */
 
 import { HouseServer } from '../src/server.js';
-import fetch from 'node-fetch';
+import { houseFetch, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { randomUUID } from 'crypto';
@@ -29,6 +29,7 @@ async function testRuntimeIntegration() {
   
   // Create server with Letta runtime
   const server = new HouseServer({
+    ownerApiKey: TEST_OWNER_API_KEY,
     port: PORT,
     dataDir: TEST_DATA_DIR,
     runtime: {
@@ -52,7 +53,7 @@ async function testRuntimeIntegration() {
     
     // Create a resident
     console.log('\nStep 3: Creating resident...');
-    const residentResponse = await fetch(`${BASE_URL}/api/v1/residents`, {
+    const residentResponse = await houseFetch(`${BASE_URL}/api/v1/residents`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -72,7 +73,7 @@ async function testRuntimeIntegration() {
     
     // Test runtime attachment
     console.log('\nStep 4: Attaching runtime to resident...');
-    const attachResponse = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/runtime-attach`, {
+    const attachResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/runtime-attach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -88,7 +89,7 @@ async function testRuntimeIntegration() {
     // Test sending a message
     console.log('\nStep 5: Sending a message to resident...');
     const messagePromise = (async () => {
-      const response = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/message`, {
+      const response = await houseFetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -132,7 +133,7 @@ async function testRuntimeIntegration() {
     
     // Test sending another message (with attached runtime)
     console.log('\nStep 5.6: Sending another message (runtime still attached)...');
-    const messageResponse2 = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/message`, {
+    const messageResponse2 = await houseFetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -152,7 +153,7 @@ async function testRuntimeIntegration() {
     
     // Test runtime detachment
     console.log('\nStep 6: Detaching runtime from resident...');
-    const detachResponse = await fetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/runtime-detach`, {
+    const detachResponse = await houseFetch(`${BASE_URL}/api/v1/residents/${resident.data.id}/runtime-detach`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
