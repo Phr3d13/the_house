@@ -177,3 +177,53 @@ test('HouseServer retains runtime ownership and database lease when runtime shut
   assert.equal(server.isInitialized, false);
   assert.equal(server.shuttingDown, false);
 });
+
+
+async function createInterruptedTurnDatabase(dataDir) {
+  const storage = new DatabaseStorage(join(dataDir, 'house.db'));
+  await storage.initialize();
+  storage.createResident({ id: 'runtime-recovery-resident', name: 'Recovery Resident', system_prompt: 'Test', state: {} });
+  storage.createConversation({ id: 'runtime-recovery-conversation', resident_id: 'runtime-recovery-resident' });
+  const turn = storage.createConversationTurn({
+    resident_id: 'runtime-recovery-resident',
+    conversation_id: 'runtime-recovery-conversation',
+    idempotency_key: 'runtime-recovery-turn',
+    user_message: { id: 'runtime-recovery-message', content: 'A turn from the previous process' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+  await storage.close();
+  return turn.turn.id;
+}
+
+test('HouseServer does not interrupt durable turns when runtime startup cannot establish backend ownership', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-recovery-failure-'));
+  const turnId = await createInterruptedTurnDatabase(dataDir);
+  const adapter = makeLifecycleAdapter();
+  adapter.initialize = async () => { throw new Error('prior House-owned Letta process is still present'); };
+  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await assert.rejects(server.initialize(), /prior House-owned Letta process is still present/);
+  const inspection = new DatabaseStorage(join(dataDir, 'house.db'));
+  await inspection.initialize();
+  assert.equal(inspection.getConversationTurn(turnId).status, 'running');
+  await inspection.close();
+});
+
+test('HouseServer reconciles unfinished turns only after runtime initialization succeeds', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-recovery-success-'));
+  const turnId = await createInterruptedTurnDatabase(dataDir);
+  const adapter = makeLifecycleAdapter();
+  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  assert.equal(server.storage.getConversationTurn(turnId).status, 'interrupted');
+  await server.stop();
+});
