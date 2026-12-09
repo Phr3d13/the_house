@@ -149,3 +149,37 @@ test('scheduled tool calls use the schedule resident identity, not a payload ove
   assert.equal(result.success, true);
   assert.equal(invokedResidentId, 'resident-owner');
 });
+
+
+test('scheduler shutdown waits for an already accepted manual action', async () => {
+  const registry = createRegistry();
+  let releaseAction;
+  const actionGate = new Promise(resolve => { releaseAction = resolve; });
+  let actionCompleted = false;
+  const scheduler = new ActionScheduler({
+    scheduleRegistry: registry,
+    toolExecutor: {
+      async executeTool() {
+        await actionGate;
+        actionCompleted = true;
+        return { success: true, data: 'finished' };
+      },
+    },
+  });
+
+  const action = scheduler.triggerSchedule({
+    id: 'schedule-drain',
+    name: 'long-running action',
+    residentId: 'resident-a',
+    action: { type: 'call-tool', payload: { toolId: 'test-tool', arguments: {} } },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const stopping = scheduler.stop();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(actionCompleted, false);
+
+  releaseAction();
+  await Promise.all([action, stopping]);
+  assert.equal(actionCompleted, true);
+  assert.equal(scheduler.activeOperations.size, 0);
+});
