@@ -1,3 +1,5 @@
+import { mergeModelCatalogs } from "../providers/model-catalog.js";
+
 /**
  * The House Client
  * Simple web UI for managing and chatting with AI residents
@@ -76,17 +78,17 @@ let availableModels = [];
 let modelOptionDetails = new Map();
 
 async function loadModels() {
-    const discovered = new Map();
-    // Keep Letta's own catalog as the compatibility baseline. House's
-    // provider discovery supplements it with local Ollama inventory and
-    // capability metadata; it does not replace the runtime catalog.
+    let runtimeData = {};
+    let ollamaData = {};
+
+    // Runtime availability is the compatibility baseline. Provider metadata
+    // supplements it, but cannot prove that Letta can load a model or use
+    // House tools with it.
     try {
         const response = await apiFetch(`${API_BASE_URL}/models`);
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Runtime model catalog unavailable");
-        const data = result.data || {};
-        const handles = data.availableHandles?.length ? data.availableHandles : data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
-        for (const handle of handles) discovered.set(handle, { handle, source: "runtime" });
+        runtimeData = result.data || {};
     } catch (error) {
         console.warn("Runtime model catalog unavailable:", error.message);
     }
@@ -95,26 +97,14 @@ async function loadModels() {
         const response = await apiFetch(`${API_BASE_URL}/providers/ollama/models`);
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Ollama model discovery failed");
-        for (const model of result.data?.models || []) {
-            const handle = `ollama/${model.name}`;
-            const capabilities = Array.isArray(model.capabilities) ? model.capabilities : [];
-            discovered.set(handle, {
-                handle,
-                source: "ollama",
-                capabilities,
-                thinking: model.thinking,
-                advertisedContext: model.advertised_context_length,
-                allocatedContext: model.allocated_context_length,
-                loaded: model.loaded,
-                inspectionError: model.inspection_error,
-            });
-        }
+        ollamaData = result.data || {};
     } catch (error) {
         console.warn("House Ollama model discovery unavailable:", error.message);
     }
 
-    modelOptionDetails = discovered;
-    availableModels = [...discovered.keys()];
+    const catalog = mergeModelCatalogs(runtimeData, ollamaData);
+    modelOptionDetails = new Map(catalog.map(model => [model.handle, model]));
+    availableModels = catalog.map(model => model.handle);
     if (!availableModels.length) availableModels = ["ollama/qwen3:0.6b"];
 
     for (const select of [defaultModelSelect, editModelSelect]) {
@@ -124,17 +114,23 @@ async function loadModels() {
             const option = document.createElement("option");
             option.value = model;
             const detail = modelOptionDetails.get(model);
-            const capabilityLabel = detail?.source === "ollama" && detail.capabilities.length
-                ? ` · ${detail.capabilities.join(", ")}`
+            const providerCapabilities = detail?.ollama?.capabilities || [];
+            const statusLabel = detail?.runtimeAvailable
+                ? "runtime catalog"
+                : (detail?.ollama ? "Ollama installed · runtime compatibility unverified" : "fallback");
+            const capabilityLabel = providerCapabilities.length
+                ? ` · Ollama advertises: ${providerCapabilities.join(", ")}`
                 : "";
-            option.textContent = `${model}${capabilityLabel}`;
-            if (detail?.source === "ollama") {
+            option.textContent = `${model} · ${statusLabel}${capabilityLabel}`;
+            if (detail?.ollama) {
                 const facts = [
-                    detail.loaded ? "Currently loaded" : "Not currently loaded",
-                    detail.advertisedContext ? `Advertised context: ${detail.advertisedContext.toLocaleString()}` : null,
-                    detail.allocatedContext ? `Allocated context: ${detail.allocatedContext.toLocaleString()}` : null,
-                    detail.thinking ? `Thinking: ${(Array.isArray(detail.thinking.values) ? detail.thinking.values : []).join(", ")} (default: ${detail.thinking.default ?? "unspecified"})` : null,
-                    detail.inspectionError ? `Metadata inspection: ${detail.inspectionError}` : null,
+                    detail.runtimeAvailable ? "Listed by runtime catalog" : "Not listed by runtime catalog; compatibility unverified",
+                    detail.ollama.loaded ? "Currently loaded" : "Not currently loaded",
+                    detail.ollama.advertisedContext ? `Advertised context: ${detail.ollama.advertisedContext.toLocaleString()}` : null,
+                    detail.ollama.allocatedContext ? `Allocated context: ${detail.ollama.allocatedContext.toLocaleString()}` : null,
+                    detail.ollama.thinking ? `Ollama thinking metadata: ${(Array.isArray(detail.ollama.thinking.values) ? detail.ollama.thinking.values : []).join(", ")} (default: ${detail.ollama.thinking.default ?? "unspecified"})` : null,
+                    detail.ollama.capabilities.length ? `Ollama-advertised capabilities (not runtime-verified): ${detail.ollama.capabilities.join(", ")}` : null,
+                    detail.ollama.inspectionError ? `Metadata inspection: ${detail.ollama.inspectionError}` : null,
                 ].filter(Boolean);
                 option.title = facts.join(" · ");
             }
