@@ -1002,9 +1002,11 @@ export class HouseAPI {
           timestamp: new Date().toISOString(),
         };
       }
+      const retryableCancellationRace = /not the active runtime session|crossed the runtime dispatch boundary|cancellation is already in progress/i
+        .test(result?.reason || '');
       return {
         success: false,
-        code: 'AGENCY_CYCLE_NOT_CANCELLED',
+        code: retryableCancellationRace ? 'AGENCY_CYCLE_NOT_CANCELLABLE' : 'AGENCY_CYCLE_NOT_CANCELLED',
         error: result?.reason || 'The active runtime turn could not be cancelled',
       };
     }
