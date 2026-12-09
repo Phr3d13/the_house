@@ -485,6 +485,17 @@ export class HouseServer {
       runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
     }
 
+    // The database lease and durable House state must remain available when
+    // the runtime cannot prove that its work has stopped. Leave the server
+    // initialized (but no longer listening) so stop() can be retried safely.
+    if (!runtimeStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: runtime ownership is unresolved; storage and the database lease were intentionally kept open. Retry shutdown after resolving the runtime stop failure.',
+      );
+    }
+
     if (this.storage.db) {
       await attempt('Resident shutdown marking', async () => {
         const result = this.storage.markAllShutdownReady();
