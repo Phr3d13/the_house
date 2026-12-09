@@ -450,3 +450,20 @@ This is an isolated implementation, not a production runtime selection. It is no
 The runtime's provisioning/restoration methods create only an ephemeral resident-ready marker; its persisted adapter association is empty because there is no backend session identifier to persist. House remains the source of resident identity and system prompt. Unconfirmed post-dispatch cancellation is translated into the House uncertain-outcome signal rather than being marked as a confirmed cancellation.
 
 Validation is pending owner execution of the local test suite. The tests use a fake broker; they do not contact Ollama or exercise a live resident.
+
+
+## House-owned resident context assembly
+
+`src/context/resident-context.js` builds a versioned, bounded context package in House Core before inference admission. The API supplies the resident ID, conversation ID, and current persisted user-message ID. The assembler verifies that the conversation belongs to that resident and then includes:
+
+- The resident's canonical name and system prompt.
+- The current conversation's summary and a bounded window of up to 24 prior user/assistant messages (the current turn's user message is supplied separately).
+- Up to 12 resident-owned fact, preference, and working-note memories.
+- Up to 8 active resident-owned goals.
+- Up to 12 resident-owned pending, in-progress, or blocked tasks.
+
+The package uses character limits per message/field and a total history-character budget. It excludes tool/system transcript messages, completed/cancelled goals and tasks, conversation-entry memories, memory metadata/provenance, other residents' records, and shared project/room context. Shared visibility is intentionally not guessed while the broader resident privacy model remains unsettled.
+
+Only runtimes explicitly declaring `requiresHouseContext = true` receive this package. The native text runtime consumes it and no longer queries House storage directly. Letta's current request path is unchanged and does not receive this context envelope. The native runtime turns the structured resident-owned context into a clearly labeled background system message, then appends prior conversation messages and the current user message in order.
+
+The context builder and API handoff have focused tests. Validation is pending the owner's local test run; no live Ollama request or resident turn has been made.
