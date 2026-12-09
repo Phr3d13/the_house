@@ -95,6 +95,31 @@ Clients (web / desktop / mobile / AR / API)
 
 Letta remains an optional runtime adapter during migration. It is not a required layer in the target architecture.
 
+## House-owned turn coordinator
+
+`HouseTurnCoordinator` now owns per-resident FIFO admission for House API
+turns and acquires the single HouseServer-owned global inference permit.
+Runtime provisioning/restoration occurs before admission so the inference
+permit is not held while preparing a resident session. Once admitted, House
+passes an execution context containing an abort signal, the admission
+confirmation, a pre-dispatch cancellation callback, and
+`markDispatched()`.
+
+Adapters must not create a second queue or acquire a second inference permit
+when this context is supplied. They perform provider-specific preflight, then
+call `markDispatched()` immediately before sending provider work. Before that
+boundary House can safely cancel the request by aborting the execution signal;
+after it, cancellation must use the adapter's backend-confirmed cancellation
+path. The Letta adapter retains its legacy queue only for direct callers that
+do not come through House API.
+
+Deactivation first prevents new turns, cancels queued/pre-dispatch House work,
+then asks the adapter to cancel any dispatched SDK session and waits for the
+House coordinator to become idle. This keeps admission ownership in House
+while provider-specific session and backend cancellation remain inside the
+adapter. The House turn ID—not the user-message ID—is now the runtime request
+and cancellation correlation ID.
+
 ## Current extraction boundary: turn admission
 
 The global inference admission scheduler now lives in the House namespace at
