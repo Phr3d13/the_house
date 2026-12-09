@@ -421,8 +421,8 @@ test('native profile handles a resident conversation through the normal House AP
     ].join('\n'));
   });
   await new Promise(resolve => ollama.listen(0, '127.0.0.1', resolve));
-  const priorOllamaHost = process.env.OLLAMA_HOST;
-  process.env.OLLAMA_HOST = `http://127.0.0.1:${ollama.address().port}`;
+  const priorOllamaHost = process.env.HOUSE_OLLAMA_BASE_URL;
+  process.env.HOUSE_OLLAMA_BASE_URL = `http://127.0.0.1:${ollama.address().port}`;
   const server = new HouseServer({
     dataDir,
     runtimeProfile: 'house-text',
@@ -431,8 +431,8 @@ test('native profile handles a resident conversation through the normal House AP
   t.after(async () => {
     if (server.storage.db) await server.stop().catch(() => server.storage.close());
     await new Promise(resolve => ollama.close(resolve));
-    if (priorOllamaHost === undefined) delete process.env.OLLAMA_HOST;
-    else process.env.OLLAMA_HOST = priorOllamaHost;
+    if (priorOllamaHost === undefined) delete process.env.HOUSE_OLLAMA_BASE_URL;
+    else process.env.HOUSE_OLLAMA_BASE_URL = priorOllamaHost;
     await rm(dataDir, { recursive: true, force: true });
   });
 
