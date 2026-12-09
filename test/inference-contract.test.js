@@ -110,3 +110,28 @@ test('cancellation helper accepts only explicit true confirmation', async () => 
   assert.equal(await cancelInferenceConfirmed({ ...base, cancel: async () => undefined }), false);
   assert.equal(await cancelInferenceConfirmed({ ...base, cancel: async () => { throw new Error('transport lost'); } }), false);
 });
+
+
+test('inference contract bounds tool definitions and normalizes House-neutral tool calls', () => {
+  const tool = {
+    type: 'function',
+    function: {
+      name: 'house_datetime',
+      description: 'Read the House clock.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    },
+  };
+  const normalized = normalizeInferenceRequest(makeRequest({ tools: [tool] }));
+  assert.deepEqual(normalized.tools, [tool]);
+  assert.equal(Object.isFrozen(normalized.tools), true);
+  assert.deepEqual(normalizeInferenceEvent(makeEvent('tool.call', 1, {
+    id: 'call-1', name: 'house_datetime', arguments: {},
+    provider_payload: 'must not escape',
+  })).data, { id: 'call-1', name: 'house_datetime', arguments: {} });
+  assert.throws(() => normalizeInferenceEvent(makeEvent('tool.call', 1, {
+    id: 'call-1', name: 'house_datetime', arguments: 'not-an-object',
+  })), /arguments must be an object/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({
+    tools: [{ type: 'shell', function: { name: 'run' } }],
+  })), /function definition/);
+});
