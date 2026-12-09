@@ -4,7 +4,7 @@
  */
 
 import { HouseServer, houseFetch } from './helpers/server.js';
-import { isHouseOwnedProcess } from './helpers/processVerification.js';
+import { isHouseOwnedProcess, isLettaAppServer } from './helpers/processVerification.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -129,8 +129,8 @@ async function testFailureRecovery() {
     if (!Number.isInteger(appServerPid) || appServerPid <= 0 || !runtimeId) {
       throw new Error('Refusing to kill app-server: PID or House runtime identity is missing');
     }
-    if (!(await isHouseOwnedProcess(appServerPid, runtimeId))) {
-      throw new Error(`Refusing to kill PID ${appServerPid}: it is not verified as this test server's House-owned app-server`);
+    if (!(await isLettaAppServer(appServerPid)) || !(await isHouseOwnedProcess(appServerPid, runtimeId))) {
+      throw new Error(`Refusing to kill PID ${appServerPid}: it is not verified as this test server's House-owned Letta app-server`);
     }
     
     console.log(`Killing verified House-owned app-server PID ${appServerPid}...`);
