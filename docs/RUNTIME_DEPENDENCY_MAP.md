@@ -21,7 +21,7 @@ The cleanest path is to extract responsibilities in layers rather than replace t
 | Runtime process identity and process ownership | `processManager.js` | House identity file/runtime ID is House-related; process discovery, verification and termination are specifically Letta app-server logic. | Split House runtime identity from backend-specific process supervisor |
 | Letta app-server lifecycle and connection | `LettaRuntime` + `processManager.js` | Starts/stops Letta app-server and constructs remote `LettaAgentClient`. | Letta adapter only; native runtime should not need it |
 | Resident provisioning and session association | `LettaRuntime.createResident()/resumeResident()` | Creates Letta agent, applies model settings/context window, lists/retrieves Letta conversations and stores agent/conversation IDs in runtime association. | House provisioning service plus adapter-owned opaque backend association |
-| Per-resident turn serialization | `HouseTurnCoordinator` (`src/turn/turn-coordinator.js`) | House API turns use House-owned FIFO admission. Letta retains active SDK session tracking and its compatibility queue only for direct, non-House callers. | Continue removing adapter-specific pending-request lifecycle while preserving backend cancellation, recovery, deactivation drain, and direct-call compatibility |
+| Per-resident turn serialization | `HouseTurnCoordinator` (`src/turn/turn-coordinator.js`) | House API turns use House-owned FIFO admission. Letta retains active SDK session tracking and a pending-request/queue compatibility path only for direct, non-House callers. House-admitted turns do not enter the adapter pending-request registry. | Continue removing adapter-specific pending-request lifecycle while preserving backend cancellation, recovery, deactivation drain, and direct-call compatibility |
 | Global inference admission | `HouseServer` + `src/inference/inference-scheduler.js` | House owns the shared permit scheduler and injects it into adapters; HouseTurnCoordinator acquires one permit per admitted turn. | House Inference Broker adds model/resource-aware routing and telemetry |
 | Runtime/provider busy-state inspection | `LettaRuntime` via SDK session | Calls `getDeviceStatus()` before send to avoid interleaving with pre-existing work. | Backend adapter reports normalized availability; House decides admission |
 | Model/provider catalog | `LettaRuntime.listAvailableModels()` via Letta SDK | Current API model list is delegated through runtime. | House model catalog + provider adapters |
@@ -95,7 +95,7 @@ Once direct inference is stable, build a minimal House Resident Runtime that ass
 - `src/server.js`: runtime selection, initialization, resident resumption, shutdown.
 - `src/runtime/contract.js`: current versioned adapter contract.
 - `src/runtime/default-adapter.js`: lazy default Letta adapter factory.
-- `src/runtime/index.js`: Letta SDK adapter, session lifecycle, direct-call compatibility queue, streaming, tool bridge, provider cancellation, recovery and model operations.
+- `src/runtime/index.js`: Letta SDK adapter, active provider-session lifecycle, direct-call-only pending-request/queue compatibility, streaming, tool bridge, provider cancellation, recovery and model operations.
 - `src/runtime/processManager.js`: House identity plus Letta app-server process supervision.
 - `src/runtime/inference-scheduler.js`: current inference admission primitive.
 - `src/api/v1.js`: canonical message/turn pipeline, agency cycles, runtime cancellation, model/configuration endpoints.
