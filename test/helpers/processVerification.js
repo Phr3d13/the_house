@@ -10,12 +10,9 @@ import { exec } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { promisify } from 'util';
-import { setHouseDataDir, readProcessIdentityFile, verifyProcessOwnershipForCleanup, getHouseIdentity, getHouseRuntimeId, getProcessStartTime } from '../../src/runtime/processManager.js';
+import { readProcessIdentityFile, verifyProcessOwnershipForCleanup, getProcessStartTime } from '../../src/runtime/processManager.js';
 
 const execAsync = promisify(exec);
-
-// Set House data directory for process verification to work
-setHouseDataDir('./data');
 
 /**
  * Check if a process is a Letta app-server
