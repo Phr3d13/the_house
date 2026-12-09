@@ -112,7 +112,7 @@ test('uncertain running turns retain their evidence and record restart reconcili
   );
   assert.equal(uncertain.status, 'running');
   assert.match(uncertain.error, /run-123/);
-  assert.equal(storage.listActiveConversationTurns('conversation-turn-test')[0].outcome_uncertain, undefined);
+  assert.match(storage.listActiveConversationTurns('conversation-turn-test')[0].error, /run-123/);
   assert.equal(storage.recoverInterruptedConversationTurns(), 1);
   const recovered = storage.getConversationTurn(created.turn.id);
   assert.equal(recovered.status, 'interrupted');
