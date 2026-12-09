@@ -284,3 +284,6 @@ This first transport is owner-only because the current public HTTP principal mod
 ### Browser event-stream integration
 
 The House browser client now opens the owner-authenticated SSE stream and uses normalized events to update activity: `turn.started` displays the generic thinking state; `assistant.content.delta` changes it to forming a response only after actual assistant content; terminal events trigger prompt canonical conversation-state reconciliation. The client retains a 15-second read-only state refresh as a recovery fallback rather than polling every 1.5 seconds. Response activity is retained across fallback refreshes until a terminal event arrives. The browser does not render raw provider events or treat event delivery as canonical message persistence.
+
+
+The browser now also renders `assistant.content.delta` events as a transient assistant message using `textContent` (never HTML interpretation). Deltas are grouped by House turn ID and sequence-deduplicated. When the matching canonical assistant message appears in a House conversation snapshot, the transient bubble is removed; completed turns receive a bounded reconciliation window because the adapter's terminal event precedes canonical message persistence. Failed or cancelled turns discard uncommitted partial bubbles. The transient UI is never treated as stored conversation history.
