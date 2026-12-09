@@ -833,11 +833,10 @@ export class LettaRuntime {
       }
     }
     if (unresolved.length > 0) {
-        const turnIds = unresolved.map(turn => turn.id).join(', ');
-        throw new Error(
-          `Runtime shutdown blocked: unresolved House conversation turn(s) remain: ${turnIds}; runtime resources remain available for safe reconciliation and retry`
-        );
-      }
+      const turnIds = unresolved.map(turn => turn.id).join(', ');
+      throw new Error(
+        `Runtime shutdown blocked: unresolved House conversation turn(s) remain: ${turnIds}; runtime resources remain available for safe reconciliation and retry`
+      );
     }
 
     // Close the SDK client before stopping its app-server. A failed close is
