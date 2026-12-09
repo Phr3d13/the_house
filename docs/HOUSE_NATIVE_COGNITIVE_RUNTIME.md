@@ -540,3 +540,28 @@ records, and execution-time revocation. Existing Letta tool exposure remains
 unchanged. The native runtime is still not the production default, and no
 existing resident has been migrated.
 
+
+
+#### Native capability continuation failure-path coverage
+
+The bounded continuation now has focused regression coverage for the principal
+failure boundaries:
+
+- A denied or revoked capability result is serialized as a House tool result
+  and returned to the model; denial is not silently converted into success.
+- Cancellation observed after inference but before capability execution
+  prevents the capability executor from being called.
+- The original absolute deadline and cancellation signal are propagated to
+  the continuation request rather than reset for a fresh time budget.
+- A provider failure during continuation releases the runtime's per-resident
+  active-turn guard, allowing a later independent turn to proceed.
+- Existing tests continue to reject unavailable, unknown, argument-bearing,
+  multiple, or continuation-stage capability calls.
+
+These tests exercise the native runtime boundary with deterministic fake
+brokers. They do not claim to prove backend cancellation acknowledgement or
+provider timeout behavior; those remain the responsibility of the inference
+broker and adapter contracts. The real Ollama smoke test remains a separate
+happy-path check of one function call and one continuation. The native runtime
+is still not selected by the production server and no existing resident has
+been migrated.
