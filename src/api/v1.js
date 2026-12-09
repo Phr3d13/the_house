@@ -1983,6 +1983,35 @@ export class HouseAPI {
   }
 
   /**
+   * Return the durable capability-call journal for one turn in this conversation.
+   * The journal is an owner-auditable execution record, not a replay interface.
+   */
+  listConversationTurnToolCalls(conversationId, turnId) {
+    const conversation = this.storage.getConversation(conversationId);
+    if (!conversation) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const turn = this.storage.getConversationTurn(turnId);
+    if (!turn || turn.conversation_id !== conversationId) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Turn not found in this conversation',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const calls = this.storage.listConversationTurnToolCalls(turnId);
+    return ApiResponseSchema.parse({
+      success: true,
+      data: { conversation_id: conversationId, turn_id: turnId, calls },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
    * Cancel one active House conversation turn after the runtime confirms that
    * the matching backend run has been aborted.
    * POST /api/v1/conversations/{conversation_id}/turns/{turn_id}/cancel
