@@ -147,6 +147,11 @@ export class HouseTurnCoordinator {
     return Boolean(request && request.admitted && request.phase === 'active');
   }
 
+  getTurnExecutionPhase(turnId) {
+    const request = this.requests.get(turnId);
+    return request?.lease.getSnapshot().phase || null;
+  }
+
   getResidentStats(residentId) {
     const requests = [...this.requests.values()].filter(request => request.residentId === residentId);
     return {
