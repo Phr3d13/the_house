@@ -210,3 +210,6 @@ These boundaries imply that the future Inference Broker should not inherit a res
 
 
 **Important integration constraint:** `HouseTurnCoordinator` currently acquires the global `InferenceScheduler` for canonical House turns, while the standalone broker acquires it for its own invocations. Production wiring must establish one authoritative permit acquisition (lease transfer/borrowing or a deliberate ownership move). Calling this broker from an already-admitted House turn without such a change would double-queue and can deadlock at concurrency one.
+
+
+**Admission handoff implemented:** the coordinator passes a one-shot House-owned admission lease into its runtime execution context. The broker can claim/release the permit without reacquiring; coordinator cleanup is an idempotent fallback. Standalone broker requests still acquire normally. This removes the concurrency-one double-acquisition hazard. A later inference request within the same turn must acquire a fresh permit.
