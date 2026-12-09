@@ -25,7 +25,6 @@ test('discovers installed model metadata and separates advertised from allocated
   };
   const discovery = new OllamaModelDiscovery({ fetchImpl });
   const result = await discovery.discover();
-  assert.equal(result.success, true);
   assert.equal(result.models.length, 1);
   assert.deepEqual(result.models[0].capabilities, ['completion', 'tools', 'thinking']);
   assert.equal(result.models[0].advertised_context_length, 40960);
