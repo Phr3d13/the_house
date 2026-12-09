@@ -19,7 +19,7 @@ import { HouseTurnExecutionLease } from '../src/turn/execution-lease.js';
 const MODEL = process.env.HOUSE_SMOKE_MODEL?.trim();
 const BASE_URL = process.env.HOUSE_OLLAMA_URL || 'http://127.0.0.1:11434';
 const DEADLINE_MS = 180_000;
-const OUTPUT_TOKENS = 256;
+const OUTPUT_TOKENS = 160;
 
 function fail(message) { throw new Error(message); }
 
