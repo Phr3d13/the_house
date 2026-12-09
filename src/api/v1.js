@@ -1831,7 +1831,7 @@ export class HouseAPI {
             user_message: userMessage,
             assistant_message: null,
             status: cancelledTurn?.status || 'cancelled',
-            dispatch_state: runtimeDispatchState,
+            dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
             cancelled: true,
             error: cancelledTurn?.error || 'Cancelled by House owner',
           },
@@ -1855,7 +1855,7 @@ export class HouseAPI {
             status: uncertainTurn?.status || 'running',
             error: uncertainTurn?.error || runtimeError.message,
             outcome_uncertain: true,
-            dispatch_state: runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
+            dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
           },
           timestamp: new Date().toISOString(),
         });
