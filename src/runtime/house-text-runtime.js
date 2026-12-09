@@ -176,13 +176,28 @@ export class HouseTextResidentRuntime {
     const toolCalls = [];
     const active = { turnId, residentId };
     this.activeTurns.set(residentId, active);
+    const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
+    const forwardContent = async event => {
+      if (event.type === 'content.delta') {
+        content += event.data.text;
+        if (typeof request.event_reporter === 'function') {
+          await request.event_reporter('assistant.content.delta', { text: event.data.text });
+        }
+      } else if (event.type === 'tool.call') {
+        if (toolCalls.length >= 1) {
+          throw new Error('House native runtime permits at most one capability call per turn');
+        }
+        toolCalls.push(event.data);
+      }
+    };
     try {
       if (executionContext.signal.aborted) {
         throw executionContext.signal.reason || new Error('House turn cancelled before inference dispatch');
       }
-      // The broker invokes this only after request validation and admission,
-      // immediately before the provider adapter begins dispatch.
-      const result = await this.broker.execute({
+      // The transferred coordinator permit admits the first model invocation.
+      // The broker releases it on completion; a continuation must acquire a
+      // fresh scheduler permit rather than reusing the one-shot lease.
+      const firstResult = await this.broker.execute({
         request_id: turnId,
         turn_id: turnId,
         resident_id: residentId,
@@ -190,31 +205,17 @@ export class HouseTextResidentRuntime {
         messages,
         options: inferenceOptions,
         tools,
-        deadline_at: typeof options.deadline_at === 'string' ? options.deadline_at : null,
+        deadline_at: deadlineAt,
         signal: executionContext.signal,
       }, {
         admissionLease: executionContext.inferenceAdmission,
         onDispatch: executionContext.markDispatched,
-        onEvent: async event => {
-          if (event.type === 'content.delta') {
-            content += event.data.text;
-            if (typeof request.event_reporter === 'function') {
-              await request.event_reporter('assistant.content.delta', { text: event.data.text });
-            }
-          } else if (event.type === 'tool.call') {
-            if (toolCalls.length >= 1) {
-              throw new Error('House native runtime permits at most one capability call per turn');
-            }
-            toolCalls.push(event.data);
-          }
-        },
+        onEvent: forwardContent,
       });
-      if (result.status !== 'completed') {
+      if (firstResult.status !== 'completed') {
         throw new Error('House text inference did not complete');
       }
-      if (toolCalls.length > 1) {
-        throw new Error('House native runtime permits at most one capability call per turn');
-      }
+
       if (toolCalls.length === 1) {
         const call = toolCalls[0];
         if (call.name !== 'house_datetime' || Object.keys(call.arguments).length !== 0) {
@@ -224,17 +225,65 @@ export class HouseTextResidentRuntime {
             !availableCapabilities.includes('house_datetime')) {
           throw new Error('House date/time capability is not available to this resident');
         }
+        if (executionContext.signal.aborted) {
+          throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
+        }
+
+        // This is the House authorization boundary. The model's request is
+        // data only; the executor performs authorization and its execution-time
+        // revocation check immediately before invoking the capability.
         const capabilityResult = await capabilityExecutor('house_datetime', {});
-        const toolText = capabilityResult?.success === true && typeof capabilityResult.data === 'string'
-          ? `The current date and time is ${capabilityResult.data}.`
-          : `I couldn't access the House date/time capability: ${capabilityResult?.error || 'execution was denied'}.`;
-        content = content ? `${content.trim()}\n\n${toolText}` : toolText;
-        if (typeof request.event_reporter === 'function') {
-          await request.event_reporter('assistant.content.delta', { text: toolText });
+        messages.push({
+          role: 'assistant',
+          content: '',
+          tool_calls: [{
+            id: call.id,
+            name: call.name,
+            arguments: call.arguments,
+          }],
+        });
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          name: call.name,
+          content: JSON.stringify(capabilityResult?.success === true
+            ? { success: true, data: capabilityResult.data }
+            : { success: false, error: capabilityResult?.error || 'execution was denied' }),
+        });
+
+        if (executionContext.signal.aborted) {
+          throw executionContext.signal.reason || new Error('House turn cancelled before continuation');
+        }
+        const continuationContentBefore = content.length;
+        const continuationResult = await this.broker.execute({
+          request_id: `${turnId}:continuation:1`,
+          turn_id: turnId,
+          resident_id: residentId,
+          model: this.model,
+          messages,
+          options: inferenceOptions,
+          // No tools are offered on continuation. A second call is rejected
+          // defensively below even if a provider violates that request.
+          tools: [],
+          deadline_at: deadlineAt,
+          signal: executionContext.signal,
+        }, {
+          // The first invocation already transitioned the House turn to
+          // dispatched. This second invocation obtains a fresh broker permit.
+          onEvent: async event => {
+            if (event.type === 'tool.call') {
+              throw new Error('House native runtime refuses additional capability calls in this turn');
+            }
+            await forwardContent(event);
+          },
+        });
+        if (continuationResult.status !== 'completed' || content.length === continuationContentBefore) {
+          throw new Error('House native tool continuation completed without a final assistant response');
         }
       }
+
       if (!content.trim()) {
-        throw new Error('House text inference completed without assistant text or an authorized capability result');
+        throw new Error('House text inference completed without assistant text');
       }
       return Object.freeze({
         content,
@@ -242,7 +291,10 @@ export class HouseTextResidentRuntime {
           runtime: 'house-text',
           inference_provider: this.model.provider_id,
           model: this.model.model_id,
-          ...(toolCalls.length ? { tool_calls: toolCalls.map(call => call.name) } : {}),
+          ...(toolCalls.length ? {
+            tool_calls: toolCalls.map(call => call.name),
+            inference_invocations: 2,
+          } : {}),
         }),
       });
     } catch (error) {
