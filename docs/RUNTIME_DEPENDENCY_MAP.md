@@ -45,7 +45,7 @@ These are confirmed source-level coupling points; they are not all immediate bug
 3. **Letta-shaped public adapter methods.** `createResident()` returns `agentId` and `conversationId`; `resumeResident()` accepts an agent ID; `generateResponse()` returns Letta IDs alongside content. These are currently hidden behind a House contract but the contract itself preserves Letta vocabulary.
 4. **Model catalog delegated to Letta.** The API calls `runtime.listAvailableModels()`; a future House model catalog should query inference backends directly and distinguish installed model, provider-advertised model, runtime compatibility, tool compatibility, and successful use.
 5. **Letta process manager is a mixed boundary.** House identity generation is reusable House infrastructure; app-server PID discovery, command construction, process verification and shutdown are Letta adapter infrastructure. Split these rather than renaming the entire file.
-6. **Letta SDK event/protocol knowledge in the runtime implementation.** Raw assistant/reasoning event handling, session resume mechanics, SDK message IDs, and run correlation still live in `LettaRuntime`; terminal result classification lives in the stream normalizer, while approval-conflict continuation policy lives in `src/runtime/letta-approval-recovery.js`. Device status normalization and the `abort_message` request/acknowledgement have moved behind `LettaExecutionHandle`. None of these provider-specific details may become public House event or persistence schemas.
+6. **Letta SDK event/protocol knowledge in the runtime implementation.** Raw assistant/reasoning event handling, session resume mechanics, SDK message IDs, and run correlation still live in `LettaRuntime`; terminal result classification lives in the stream normalizer, while approval-conflict continuation policy lives in `src/runtime/letta-approval-recovery.js`. Device status normalization and the `abort_message` request/acknowledgement have moved behind `LettaExecutionHandle`. Letta's approval callback response shape is isolated in `src/runtime/letta-tool-approval.js`; the actual authorization decision remains House-owned. None of these provider-specific details may become public House event or persistence schemas.
 
 ## Extraction order
 
@@ -155,3 +155,16 @@ resident/session adapter without changing live resident bindings.
 ### Letta stream delta normalization boundary
 
 Raw Letta SDK content-block deltas are now extracted through `src/runtime/letta-stream-normalizer.js`. The adapter consumes a small normalized `{ kind, text }` value rather than importing the SDK extraction helper directly in the main runtime integration. This is an incremental seam only: the broader Letta stream loop still owns approval-conflict continuation, run correlation, terminal-result interpretation, and SDK event classification. No raw provider event is promoted to a House event or persistence schema. The new normalizer tests are included in the local `npm test` script.
+
+
+### Letta tool approval protocol boundary
+
+The Letta SDK's `canUseTool` callback response shape is now isolated in
+`src/runtime/letta-tool-approval.js`. The module translates a House
+authorization decision into the SDK's `allow`/`deny` protocol. It does not
+decide whether a capability is authorized: the House runtime still checks
+that the tool was supplied by the House ToolExecutor and that the resident's
+current capability grant is enabled. The tool execution closure independently
+re-checks authorization immediately before execution, preserving revocation
+semantics. A native runtime should call the same House authorization/execution
+services directly and must not inherit Letta's approval protocol.
