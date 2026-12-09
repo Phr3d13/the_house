@@ -104,7 +104,8 @@ test('resident turn refuses to dispatch when Letta reports an already-processing
     /already processing.*local-run-1.*House did not dispatch turn/i,
   );
   assert.equal(sendCalls, 0, 'House must not dispatch while Letta reports an active run');
-  assert.equal(closed, true, 'the short-lived SDK session must still be closed');
+  assert.equal(closed, false, 'the recovery session must remain open for an explicit owner action');
+  assert.equal(runtime.runtimeRecoverySessions.get('resident-house-1')?.activeRunIds[0], 'local-run-1');
   assert.equal(runtime.activeTurnSessions.has('resident-house-1'), false);
   assert.equal(runtime.activeTurnRequestIds.has('resident-house-1'), false);
   assert.equal(runtime.turnQueues.has('resident-house-1'), false);
@@ -289,9 +290,12 @@ test('resident turn aborts its correlated Letta run when the stream fails before
   let abortCalls = 0;
   let closed = false;
   const runtime = createRuntimeWithSession(() => ({
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
     async send() {},
-    async abort() {
+    async sendCommand() {
       abortCalls += 1;
+      return { type: 'abort_message_response', success: true, aborted: true };
     },
     async *stream() {
       yield { type: 'reasoning', content: 'working', runId: 'local-run-owned-by-turn' };
@@ -315,9 +319,12 @@ test('resident turn aborts its correlated Letta run when the stream fails before
 test('resident turn captures active run IDs from loop status before stream failure', async () => {
   let abortCalls = 0;
   const runtime = createRuntimeWithSession(() => ({
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
     async send() {},
-    async abort() {
+    async sendCommand() {
       abortCalls += 1;
+      return { type: 'abort_message_response', success: true, aborted: true };
     },
     async *stream() {
       yield {
@@ -517,9 +524,12 @@ test('deleting a resident aborts its active turn and clears the runtime mapping'
       return new Promise((resolve, reject) => { rejectSend = reject; });
     },
     async *stream() {},
-    async abort() {
+    agentId: 'agent-local-test',
+    conversationId: 'conv-test',
+    async sendCommand() {
       abortCalls += 1;
       rejectSend?.(new Error('SDK session aborted by resident deactivation'));
+      return { type: 'abort_message_response', success: true, aborted: true };
     },
     close() { closed = true; },
   }));
