@@ -62,3 +62,30 @@ Neither test proves:
 - That the actual live Tester resident has been migrated.
 
 Letta remains the default production runtime. Jarvis and Dum-E remain untouched.
+
+
+## Model identity and tuning metadata
+
+House Ollama discovery also records selected, descriptive fields from
+`/api/show` model metadata:
+
+- `model_metadata.basename`, `finetune`, `version`, and `license`.
+- `declared_tuning`, normalized only when Ollama's declared
+  `general.finetune` value is exactly `Thinking` or `Instruct`.
+- Advertised `capabilities` and the separate `thinking` control metadata,
+  when the provider returns it.
+
+These dimensions must remain separate. A model declared as `Instruct` may
+still advertise the `thinking` capability; that does not establish whether
+thinking can be disabled for that particular model. Likewise, a `Thinking`
+declaration is provider metadata, not a House guarantee about the text a
+model will emit. House does not infer a tuning variant from a model tag/name,
+and unknown finetune labels are preserved without classification.
+
+Runtime availability remains a separate compatibility signal. Provider
+metadata does not prove that a runtime can load the model, that its controls
+are honored, or that it performs well for a particular task. The real
+multi-turn smoke test remains the evidence for the specific local
+`qwen3:4b-instruct` configuration: it recalled Tester’s name/preference and
+the earlier blue-sky exchange across two separate inference requests. That
+result is an observed test, not a permanent model guarantee.
