@@ -21,6 +21,8 @@ export class AutonomyScheduler {
     this.isStopping = false;
     this.tickPromise = null;
     this.activeResidents = new Set();
+    this.stopPromise = null;
+    this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
   }
 
   start() {
@@ -40,13 +42,100 @@ export class AutonomyScheduler {
   }
 
   async stop() {
+    if (this.stopPromise) return this.stopPromise;
+    const operation = this.#stop();
+    this.stopPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.stopPromise === operation) this.stopPromise = null;
+    }
+  }
+
+  async #stop() {
+    // Stop future wakeups first. A tick already in progress remains owned by
+    // this scheduler until its accepted cycle is cancelled or settles.
     this.isStopping = true;
     this.isRunning = false;
     if (this.timer) {
       this.clearIntervalFn(this.timer);
       this.timer = null;
     }
-    if (this.tickPromise) await this.tickPromise;
+
+    const activeResidents = [...this.activeResidents];
+    if (activeResidents.length > 0 && typeof this.api.cancelAgencyCycle === 'function') {
+      const outcomes = await Promise.all(activeResidents.map(residentId =>
+        this.#cancelActiveCycle(residentId),
+      ));
+      const failures = outcomes.filter(outcome => outcome?.success === false);
+      if (failures.length > 0) {
+        throw new AggregateError(
+          failures.map(outcome => new Error(outcome.error || 'Autonomy cycle cancellation failed')),
+          'Autonomy scheduler could not confirm cancellation of every active cycle',
+        );
+      }
+    }
+
+    // Do not release runtime or storage ownership while a scheduled cycle is
+    // still unwinding and persisting its terminal House turn outcome.
+    const pending = this.tickPromise;
+    if (pending) {
+      let timeout;
+      try {
+        await Promise.race([
+          pending,
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error(
+                `Autonomy scheduler did not drain within ${this.stopTimeoutMs}ms after shutdown cancellation`,
+              )),
+              this.stopTimeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
+
+  async #cancelActiveCycle(residentId) {
+    const deadline = Date.now() + this.stopTimeoutMs;
+    let lastError = null;
+    while (this.activeResidents.has(residentId)) {
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Could not reach a cancellable state for autonomy cycle ${residentId} before shutdown deadline${lastError ? `: ${lastError}` : ''}`,
+        );
+      }
+
+      let result;
+      try {
+        result = await this.api.cancelAgencyCycle(residentId, {
+          reason: 'House server shutdown',
+        });
+      } catch (error) {
+        throw new Error(
+          `Could not cancel autonomy cycle for resident ${residentId}: ${error.message}`,
+          { cause: error },
+        );
+      }
+
+      if (result?.success) return result;
+      lastError = result?.error || result?.code || 'cancellation was not confirmed';
+      if (result?.code !== 'NO_AGENCY_CYCLE' &&
+          result?.code !== 'AGENCY_CYCLE_NOT_CANCELLABLE') {
+        throw new Error(
+          `Could not cancel autonomy cycle for resident ${residentId}: ${lastError}`,
+        );
+      }
+
+      // The scheduler claims the wake before the API has necessarily persisted
+      // its durable turn. Retry this short startup window rather than mistaking
+      // it for an un-cancellable active runtime operation.
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return { success: true, data: { already_settled: true } };
   }
 
   async tick() {
