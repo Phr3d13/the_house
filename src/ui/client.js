@@ -502,10 +502,17 @@ async function selectResident(residentId) {
  * resident's conversation.
  */
 async function loadConversations(residentId, revision = residentSelectionRevision) {
+    const selectionStartedAt = performance.now();
+    let discoveryFetchMs = null;
+    let discoveryParseMs = null;
     try {
+        const discoveryFetchStartedAt = performance.now();
         const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`, { cache: "no-store" });
+        discoveryFetchMs = performance.now() - discoveryFetchStartedAt;
         if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
+        const discoveryParseStartedAt = performance.now();
         const result = await response.json();
+        discoveryParseMs = performance.now() - discoveryParseStartedAt;
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
         conversations = result.data || [];
         if (conversations.length > 0) {
@@ -514,6 +521,12 @@ async function loadConversations(residentId, revision = residentSelectionRevisio
             activeConversationId = null;
             showEmptyState("No conversation yet. Send a message to start one.");
         }
+        console.info("[House UI timing] Resident selection", {
+            conversationCount: conversations.length,
+            discoveryFetchMs: Math.round(discoveryFetchMs),
+            discoveryParseMs: Math.round(discoveryParseMs),
+            selectionToHistoryReadyMs: Math.round(performance.now() - selectionStartedAt),
+        });
     } catch (error) {
         if (revision !== residentSelectionRevision) return;
         console.error("Error loading conversations:", error);
@@ -539,9 +552,13 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     }
 
     try {
+        const historyFetchStartedAt = performance.now();
         const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/state?limit=100`, { cache: "no-store" });
+        const historyFetchMs = performance.now() - historyFetchStartedAt;
         if (!response.ok) throw new Error(`Failed to fetch conversation state: ${response.status}`);
+        const historyParseStartedAt = performance.now();
         const result = await response.json();
+        const historyParseMs = performance.now() - historyParseStartedAt;
         if (revision !== residentSelectionRevision) return;
         const state = result.data || {};
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
@@ -549,16 +566,25 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         reconcileResidentRuntimeStatus(residentId, activeTurn);
         updateTurnControls();
         const messages = state.messages || [];
+        const renderStartedAt = performance.now();
         if (messages.length === 0) {
             showEmptyState("This conversation is empty. Send a message to begin.");
         } else {
             messages.forEach(message => renderMessage(message));
         }
+        const historyRenderMs = performance.now() - renderStartedAt;
         setResidentThinking(
             Boolean(activeTurn),
             liveResidentActivity.get(selectedResidentId) || "thinking"
         );
         scrollToBottom();
+        console.info("[House UI timing] Conversation history", {
+            messageCount: messages.length,
+            historyFetchMs: Math.round(historyFetchMs),
+            historyParseMs: Math.round(historyParseMs),
+            historyRenderMs: Math.round(historyRenderMs),
+            historyReadyMs: Math.round(performance.now() - historyFetchStartedAt),
+        });
     } catch (error) {
         if (revision !== residentSelectionRevision) return;
         console.error("Error loading messages:", error);
