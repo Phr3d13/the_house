@@ -89,6 +89,7 @@ export class HouseServer {
     this.activeRequests = 0;
     this.shuttingDown = false;
     this.signalHandlers = null;
+    this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
     // Runtime integration (Letta)
     this.runtimeAdapter = options.runtimeAdapter || null;
@@ -151,8 +152,17 @@ export class HouseServer {
       // a fresh scheduler; adapters may consume it but must not close it.
       if (this.inferenceScheduler.closed) {
         this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+      }
+      // A graceful stop closes House turn admission. Recreate the coordinator
+      // on a later start so the same HouseServer instance remains restartable.
+      if (this.turnCoordinator.closed) {
+        this.turnCoordinator = new HouseTurnCoordinator({
+          inferenceScheduler: this.inferenceScheduler,
+        });
+      } else {
         this.turnCoordinator.inferenceScheduler = this.inferenceScheduler;
       }
+      this.api.turnCoordinator = this.turnCoordinator;
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
       if (this.runtimeProfile === 'house-text' && !this.runtimeAdapter && !this.runtime) {
@@ -643,15 +653,77 @@ export class HouseServer {
       ? await attempt('Action scheduler shutdown', () => this.actionScheduler.stop())
       : true;
     const schedulerStopped = autonomySchedulerStopped && actionSchedulerStopped;
-    while (this.activeRequests > 0) {
-      console.log(`[House server] Waiting for ${this.activeRequests} active request(s) to finish...`);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
     if (!schedulerStopped) {
       this.shuttingDown = false;
       throw new AggregateError(
         failures,
         'House shutdown is incomplete: scheduled work is unresolved; runtime and storage were intentionally kept available. Retry shutdown after scheduled work settles.',
+      );
+    }
+
+    // Close House admission before draining accepted requests. This cancels
+    // turns still waiting in the resident/global inference queues and prevents
+    // requests that are still preparing context from dispatching after shutdown.
+    const coordinatorClosed = await attempt('House turn admission shutdown', async () => {
+      this.turnCoordinator?.close(new Error('House server is shutting down'));
+    });
+    if (!coordinatorClosed) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: House turn admission could not be closed; runtime and storage were intentionally kept available.',
+      );
+    }
+
+    // Active provider turns must be cancelled before waiting for their HTTP
+    // callers to settle. Waiting first can leave an autonomy/chat turn sitting
+    // inside its normal inference timeout while runtime.stop() is unreachable.
+    const activeTurnsCancelled = await attempt('Active runtime turn cancellation', async () => {
+      const activeRequests = this.runtime?.activeTurnRequestIds;
+      if (!activeRequests || typeof activeRequests.entries !== 'function') return;
+      const entries = [...activeRequests.entries()];
+      const outcomes = await Promise.all(entries.map(async ([residentId, requestId]) => {
+        if (typeof this.runtime?.cancelResidentTurn !== 'function') {
+          throw new Error('Runtime adapter cannot cancel an active House turn');
+        }
+        const result = await this.runtime.cancelResidentTurn(residentId, requestId);
+        if (!result?.cancelled && activeRequests.get(residentId) === requestId) {
+          throw new Error(
+            result?.reason || `Runtime did not confirm cancellation for resident ${residentId}`,
+          );
+        }
+        return result;
+      }));
+      return outcomes;
+    });
+    if (!activeTurnsCancelled) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: one or more active runtime turns could not be safely cancelled; runtime and storage were intentionally kept available. Retry shutdown after resolving the active turn.',
+      );
+    }
+
+    // Cancellation has been confirmed and queued turns have been rejected.
+    // Allow their API handlers to persist terminal outcomes before runtime or
+    // database ownership is released. A stuck handler fails closed on timeout.
+    const requestsDrained = await attempt('Accepted request drain', async () => {
+      const deadline = Date.now() + this.shutdownDrainTimeoutMs;
+      while (this.activeRequests > 0) {
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `Timed out waiting for ${this.activeRequests} accepted request(s) to persist their outcomes`,
+          );
+        }
+        console.log(`[House server] Waiting for ${this.activeRequests} active request(s) to finish...`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    });
+    if (!requestsDrained) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: accepted requests did not drain; runtime and storage were intentionally kept available. Retry shutdown after the requests settle.',
       );
     }
 
