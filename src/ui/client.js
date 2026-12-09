@@ -40,6 +40,10 @@ async function apiFetch(input, init = {}) {
     }
     // The key is not persisted in browser storage or sent with ordinary API
     // requests. The server retains it only as an HttpOnly session cookie.
+    // The initial session probe may have run before this login completed. Start
+    // the owner-only approval watcher now that this browser has a valid session,
+    // so approvals requested during the current visit are surfaced immediately.
+    startToolApprovalWatch();
     return fetch(input, options);
 }
 
