@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
+import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
 test('runtime cancellation is scoped to the active House turn ID', async () => {
   let streamStarted;
@@ -806,4 +808,75 @@ test('the House inference scheduler admits only one resident turn at a time by d
   assert.equal((await second).content, 'resident-scheduler-b');
   assert.deepEqual(sendCalls, ['resident-scheduler-a', 'resident-scheduler-b']);
   assert.equal(runtime.inferenceScheduler.getStats().active, 0);
+});
+
+
+test('House-admitted turns do not enter the adapter pending-request registry', async () => {
+  let streamStarted;
+  const streamIsStarted = new Promise(resolve => { streamStarted = resolve; });
+  let releaseStream;
+  const streamGate = new Promise(resolve => { releaseStream = resolve; });
+  let abortCalls = 0;
+  const session = {
+    async send() {},
+    async sendCommand(command) {
+      assert.equal(command.type, 'abort_message');
+      abortCalls += 1;
+      return { success: true, aborted: true };
+    },
+    async close() {},
+    async *stream() {
+      streamStarted();
+      await streamGate;
+      yield { type: 'error', message: 'SDK session aborted' };
+    },
+  };
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const runtime = new LettaRuntime({
+    inferenceScheduler: scheduler,
+    storage: { getResident: () => ({ id: 'resident-house-owned-turn', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-house-owned-turn', {
+    agentId: 'agent-house-owned-turn',
+    conversationId: 'conversation-house-owned-turn',
+  });
+
+  const turn = coordinator.runTurn(
+    { turnId: 'house-owned-turn-001', residentId: 'resident-house-owned-turn' },
+    executionContext => runtime.generateResponse(
+      'resident-house-owned-turn',
+      'A House-coordinated turn',
+      'user',
+      {
+        requestId: executionContext.turnId,
+        houseAdmission: true,
+        executionContext,
+      },
+    ),
+  ).then(value => ({ value }), error => ({ error }));
+
+  await streamIsStarted;
+  assert.equal(
+    runtime.pendingTurnRequests.has('resident-house-owned-turn'),
+    false,
+    'House owns pending/admission state; the adapter tracks only the active provider session',
+  );
+  assert.equal(runtime.activeTurnRequestIds.get('resident-house-owned-turn'), 'house-owned-turn-001');
+
+  const cancellation = await runtime.cancelResidentTurn('resident-house-owned-turn', 'house-owned-turn-001');
+  assert.equal(cancellation.cancelled, true);
+  assert.equal(abortCalls, 1);
+
+  releaseStream();
+  const outcome = await turn;
+  assert.ok(outcome.error);
+  assert.equal(outcome.error.houseRuntimeCancelled, true);
+  assert.equal(runtime.activeTurnSessions.has('resident-house-owned-turn'), false);
+  assert.equal(runtime.activeTurnRequestIds.has('resident-house-owned-turn'), false);
+  assert.equal(runtime.pendingTurnRequests.has('resident-house-owned-turn'), false);
+  assert.deepEqual(scheduler.getStats(), { closed: false, active: 0, queued: 0, maxConcurrent: 1 });
+  scheduler.close();
 });
