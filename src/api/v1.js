@@ -1718,7 +1718,7 @@ export class HouseAPI {
           options: runtimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
-          ...(this.toolExecutor ? {
+          ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? {
             available_capabilities: this.storage.isResidentCapabilityEnabled?.(residentId, 'house_datetime')
               ? ['house_datetime'] : [],
             capability_executor: async (capability, args = {}) => {
