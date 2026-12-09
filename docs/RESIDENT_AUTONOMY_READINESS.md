@@ -249,3 +249,11 @@ Conclusion: the apparent all-residents-active state is a lifecycle-label interpr
 - Regression tests cover resident submission, durable reload, capability revocation, payload bounds, one-way review state, owner-only HTTP access, and the guarantee that approval does not make a proposal executable.
 
 Still outstanding before resident-authored tools can execute: a separately reviewed implementation/artifact model, controlled execution backend, explicit resource and capability grants, revocation semantics for installed implementations, and runtime isolation/sandboxing. Do not interpret proposal approval as permission to run arbitrary JavaScript or shell commands.
+
+
+### Proposal review provenance and validation hardening — 2026-12-08
+
+- Owner review decisions persist the authenticated House owner subject alongside the decision timestamp and review note. Older proposal records remain readable with a null reviewer until reviewed.
+- Per-proposal review operations are serialized so concurrent owner requests cannot race an approval and rejection into inconsistent in-memory/on-disk state.
+- Proposal parameter metadata accepts only bounded JSON values (finite numbers, plain objects/arrays, bounded nesting and node count) and retains the 32 KB serialized-size limit. This is still descriptive metadata, not an executable schema or implementation.
+- The HTTP review route passes the authenticated House principal into the registry; the registry refuses a review without a non-empty owner identity. Approval still does not install or enable code.
