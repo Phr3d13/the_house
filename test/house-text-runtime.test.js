@@ -458,3 +458,188 @@ test('native runtime refuses a second capability request during continuation', a
   assert.equal(executions, 1);
   await runtime.stop();
 });
+
+
+test('native runtime returns a denied House capability result to the continuation', async () => {
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-denied', name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        assert.match(request.messages.at(-1).content, /capability has been revoked/);
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I cannot access the date and time capability.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-denied' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-denied',
+    resident_id: 'resident-denied',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-denied', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => ({ success: false, error: 'capability has been revoked' }),
+    execution_context: executionContext().context,
+  });
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].messages.at(-1).content, /capability has been revoked/);
+  assert.equal(result.content, 'I cannot access the date and time capability.');
+  await runtime.stop();
+});
+
+test('native runtime does not execute a capability if cancellation arrives after inference', async () => {
+  const controller = new AbortController();
+  let invocations = 0;
+  let executions = 0;
+  const broker = {
+    async execute(request, options) {
+      invocations += 1;
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(),
+        data: { id: 'call-cancelled', name: 'house_datetime', arguments: {} },
+      });
+      controller.abort(new Error('owner cancelled before capability execution'));
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-cancelled' });
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-cancelled-tool',
+    resident_id: 'resident-cancelled',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-cancelled', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => { executions += 1; return { success: true, data: 'time' }; },
+    execution_context: Object.freeze({
+      signal: controller.signal,
+      inferenceAdmission: new HouseInferenceAdmissionLease(() => {}),
+      markDispatched() {},
+    }),
+  }), /owner cancelled before capability execution/);
+  assert.equal(invocations, 1);
+  assert.equal(executions, 0);
+  assert.equal(runtime.activeTurns.has('resident-cancelled'), false);
+  await runtime.stop();
+});
+
+test('native runtime releases its resident turn guard after continuation failure', async () => {
+  let invocations = 0;
+  const broker = {
+    async execute(request, options) {
+      invocations += 1;
+      options.onDispatch?.();
+      if (invocations === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-continuation-failure', name: 'house_datetime', arguments: {} },
+        });
+        return { status: 'completed' };
+      }
+      if (invocations === 2) throw new Error('continuation provider unavailable');
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: 'Recovered on the next turn.' },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-recovery' });
+  const request = {
+    resident_id: 'resident-recovery',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-recovery', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => ({ success: true, data: 'time' }),
+  };
+  await assert.rejects(runtime.executeTurn({
+    ...request,
+    turn_id: 'turn-continuation-fails',
+    execution_context: executionContext().context,
+  }), /continuation provider unavailable/);
+  assert.equal(runtime.activeTurns.has('resident-recovery'), false);
+  const recovered = await runtime.executeTurn({
+    ...request,
+    turn_id: 'turn-after-failure',
+    available_capabilities: [],
+    execution_context: executionContext().context,
+  });
+  assert.equal(recovered.content, 'Recovered on the next turn.');
+  assert.equal(runtime.activeTurns.has('resident-recovery'), false);
+  await runtime.stop();
+});
+
+test('native runtime preserves the absolute deadline and cancellation signal for continuation', async () => {
+  const controller = new AbortController();
+  const deadlineAt = new Date(Date.now() + 60000).toISOString();
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-deadline', name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'Deadline retained.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-deadline' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-deadline',
+    resident_id: 'resident-deadline',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-deadline', 'conversation-1'),
+    input: { role: 'user', content: 'What time is it?' },
+    options: { deadline_at: deadlineAt },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => ({ success: true, data: 'time' }),
+    execution_context: Object.freeze({
+      signal: controller.signal,
+      inferenceAdmission: new HouseInferenceAdmissionLease(() => {}),
+      markDispatched() {},
+    }),
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].deadline_at, deadlineAt);
+  assert.equal(requests[1].deadline_at, deadlineAt);
+  assert.equal(requests[0].signal, controller.signal);
+  assert.equal(requests[1].signal, controller.signal);
+  assert.equal(result.content, 'Deadline retained.');
+  await runtime.stop();
+});
