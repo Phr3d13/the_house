@@ -21,19 +21,19 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   const defaults = api.getResidentAutonomy('resident-autonomy');
   assert.equal(defaults.success, true);
   assert.equal(defaults.data.enabled, false);
-  assert.equal(defaults.data.interval_minutes, 60);
+  assert.equal(defaults.data.interval_minutes, 360);
   assert.equal(defaults.data.next_wake_at, null);
 
-  assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 5 }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 30 }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
 
   const enabled = api.updateResidentAutonomy('resident-autonomy', {
-    enabled: true, interval_minutes: 30, timeout_ms: 45000,
+    enabled: true, interval_minutes: 120, timeout_ms: 45000,
   });
   assert.equal(enabled.success, true);
   assert.equal(enabled.data.enabled, true);
-  assert.equal(enabled.data.interval_minutes, 30);
+  assert.equal(enabled.data.interval_minutes, 120);
   assert.equal(enabled.data.timeout_ms, 45000);
   assert.ok(Date.parse(enabled.data.next_wake_at) > Date.now());
 
