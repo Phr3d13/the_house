@@ -256,7 +256,7 @@ export class ToolRegistry {
       // Null means all residents are eligible, but the House capability
       // control is still checked at execution time. An unmapped builtin is
       // owner-only and must not be advertised as resident-accessible.
-      allowedResidentIds: RESIDENT_BUILTIN_CAPABILITIES.has(`builtin-${name}`) ? null : []
+      allowedResidentIds: Object.hasOwn(RESIDENT_BUILTIN_CAPABILITIES, `builtin-${name}`) ? null : []
     }));
   }
 
