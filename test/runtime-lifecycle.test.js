@@ -130,18 +130,31 @@ test('deactivation cannot detach a resident mapping while a durable uncertain tu
 test('runtime detach awaits cleanup and retains the persisted association when cleanup fails', async () => {
   let runtimeInfo = { agentId: 'agent-detach-test', conversationId: 'conversation-detach-test' };
   let failCleanup = true;
+  let unresolved = true;
+  let deleteCalls = 0;
   const runtime = {
     async deleteResident() {
+      deleteCalls += 1;
       if (failCleanup) throw new Error('unresolved runtime work');
     },
   };
   const storage = {
     getResident: id => ({ id, runtime_info: runtimeInfo }),
     getServerInstance: () => ({ runtime }),
+    listActiveConversationTurnsForResident: () => unresolved
+      ? [{ id: 'house-turn-detach-pending', status: 'running' }]
+      : [],
     updateResident(id, updates) { runtimeInfo = updates.runtime_info; },
   };
   const api = new HouseAPI(storage);
 
+  const blocked = await api.detachRuntime('resident-detach-test');
+  assert.equal(blocked.success, false);
+  assert.match(blocked.error, /unresolved House conversation turn/);
+  assert.equal(deleteCalls, 0, 'runtime cleanup must not bypass a durable active turn');
+  assert.equal(runtimeInfo.agentId, 'agent-detach-test');
+
+  unresolved = false;
   const failed = await api.detachRuntime('resident-detach-test');
   assert.equal(failed.success, false);
   assert.match(failed.error, /unresolved runtime work/);
