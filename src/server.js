@@ -565,10 +565,10 @@ export class HouseServer {
    * Stop the server and release owned resources.
    *
    * Shutdown order:
-   * 1. Stop accepting new HTTP requests.
-   * 2. Stop scheduled triggers and drain accepted requests.
-   * 3. Stop the runtime after its in-flight callers have drained.
-   * 4. Persist shutdown state and close the database lease.
+   * 1. Stop accepting new HTTP connections without waiting for active handlers.
+   * 2. Stop scheduled triggers and close House turn admission.
+   * 3. Cancel dispatched turns, then drain accepted handlers and HTTP sockets.
+   * 4. Stop the runtime, persist shutdown state, and close the database lease.
    * Cleanup continues after individual phase failures.
    */
   async stop() {
