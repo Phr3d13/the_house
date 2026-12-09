@@ -10,7 +10,11 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
   let abortCalls = 0;
   const session = {
     async send() {},
-    async abort() { abortCalls += 1; },
+    async sendCommand(command) {
+      assert.equal(command.type, 'abort_message');
+      abortCalls += 1;
+      return { success: true, aborted: true };
+    },
     async close() {},
     async *stream() {
       streamStarted();
