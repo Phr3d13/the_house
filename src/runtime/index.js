@@ -589,7 +589,7 @@ export class LettaRuntime {
 
       // A resumed conversation may still be processing work that this House
       // turn did not start (for example, a prior disconnected session or an
-      // external Letta client). Check the server's authoritative device state
+      // external Letta client). Check the provider's authoritative execution state
       // before dispatching. Never abort such a run automatically: it may not
       // belong to this House request.
       const deviceStatus = await readExecutionStatus(session, { timeoutMs: 10000 });
@@ -1115,9 +1115,9 @@ export class LettaRuntime {
   }
 
   /**
-   * Abort only the currently active SDK session whose request ID matches the
-   * House-owned conversation turn. This prevents a cancel request for one
-   * turn from aborting a different queued/current turn for the same resident.
+   * Cancel only the currently active provider execution handle whose request ID
+   * matches the House-owned conversation turn. This prevents a cancellation
+   * request for one turn from affecting another turn for the same resident.
    */
   async cancelResidentTurn(residentId, requestId) {
     const queued = this.pendingTurnRequests.get(residentId)?.get(requestId);
@@ -1206,10 +1206,10 @@ export class LettaRuntime {
   }
 
   /**
-   * Explicit owner recovery. Re-check the live device state immediately before
-   * aborting and require the observed active run IDs to match the original
-   * observation. Letta's abort_message is conversation-scoped, so this remains
-   * an explicit, narrowly gated owner action rather than automatic cleanup.
+   * Explicit owner recovery. Re-check provider status immediately before
+   * cancellation and require the observed operation IDs to match the original
+   * observation. The provider adapter owns cancellation scope and protocol;
+   * House requires explicit confirmation and never performs automatic cleanup.
    */
   async cancelResidentRuntimeRecovery(residentId) {
     const existing = this.runtimeRecoveryCancellationPromises.get(residentId);
@@ -1268,17 +1268,17 @@ export class LettaRuntime {
     const aborted = await cancelExecutionConfirmed(recovery.session, 5000);
     if (!aborted) {
       recovery.status = 'unknown';
-      return { cancelled: false, reason: 'Letta did not confirm cancellation' };
+      return { cancelled: false, reason: 'Provider did not confirm cancellation' };
     }
     try {
       const after = await readExecutionStatus(recovery.session, { timeoutMs: 5000 });
       if (after?.busy !== false) {
         recovery.status = after?.busy === true ? 'busy' : 'unknown';
-        return { cancelled: false, reason: 'Letta acknowledged the abort, but the runtime has not confirmed an idle state' };
+        return { cancelled: false, reason: 'Provider acknowledged cancellation, but the runtime has not confirmed an idle state' };
       }
     } catch {
       recovery.status = 'unknown';
-      return { cancelled: false, reason: 'Letta acknowledged the abort, but House could not verify that the runtime is idle' };
+      return { cancelled: false, reason: 'Provider acknowledged cancellation, but House could not verify that the runtime is idle' };
     }
     const closed = await closeExecutionHandle(recovery.session);
     if (!closed) {
