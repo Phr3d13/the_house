@@ -129,11 +129,18 @@ export class HouseServer {
           console.error('[House server] Runtime cleanup after initialization failure failed:', stopError);
         }
       }
-      if (runtimeStopped) this.runtime = null;
-      try {
-        await this.storage.close();
-      } catch (closeError) {
-        console.error('[House server] Storage cleanup after initialization failure failed:', closeError);
+      if (runtimeStopped) {
+        this.runtime = null;
+        try {
+          await this.storage.close();
+        } catch (closeError) {
+          console.error('[House server] Storage cleanup after initialization failure failed:', closeError);
+        }
+      } else {
+        // Keep the database lease and storage connection alive when runtime
+        // cleanup is ambiguous. Closing storage here could let another House
+        // instance claim the installation while its Letta process is active.
+        console.error('[House server] Storage lease retained because runtime cleanup could not be confirmed');
       }
       throw error;
     }
