@@ -323,3 +323,21 @@ test('House keeps a turn running when the runtime outcome cannot be confirmed', 
   assert.equal(retry.data.outcome_uncertain, true);
   assert.equal(retry.data.duplicate, true);
 });
+
+
+test('House refuses resident deletion while durable turns remain unresolved', async () => {
+  let deleteCalls = 0;
+  const storage = {
+    getResident: id => id === 'resident-with-uncertain-turn' ? { id, status: 'active' } : null,
+    deactivateResident: id => ({ id, status: 'deactivated' }),
+    listActiveConversationTurnsForResident: id => id === 'resident-with-uncertain-turn'
+      ? [{ id: 'unresolved-turn-1', status: 'running', error: 'backend cancellation unconfirmed' }]
+      : [],
+    deleteResident() { deleteCalls += 1; return true; },
+  };
+  const api = new HouseAPI(storage);
+  const result = await api.deleteResident('resident-with-uncertain-turn');
+  assert.equal(result.success, false);
+  assert.match(result.error, /unresolved House conversation turn.*unresolved-turn-1/);
+  assert.equal(deleteCalls, 0, 'resident deletion must not cascade away unresolved turn history');
+});
