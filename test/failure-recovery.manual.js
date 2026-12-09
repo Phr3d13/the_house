@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('failure-recovery.manual.js');
+
 /**
  * Failure Recovery Test
  * Tests runtime recovery from failures
