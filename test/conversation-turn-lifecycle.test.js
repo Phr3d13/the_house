@@ -43,12 +43,19 @@ test('conversation turn persistence is atomic, idempotent, and terminally record
   const started = storage.startConversationTurn(first.turn.id);
   assert.equal(started.started, true);
   assert.equal(storage.startConversationTurn(first.turn.id).started, false);
+  assert.equal(storage.countConversationMessages('conversation-turn-test'), 1);
+  assert.deepEqual(
+    storage.listActiveConversationTurns('conversation-turn-test').map(turn => turn.id),
+    [first.turn.id],
+  );
 
   const completed = storage.completeConversationTurn(first.turn.id, {
     id: 'assistant-turn-001', content: 'Hello back', metadata: { reply_to_message_id: 'user-turn-001' },
   });
   assert.equal(completed.turn.status, 'completed');
   assert.equal(completed.turn.assistant_message_id, 'assistant-turn-001');
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
+  assert.equal(storage.countConversationMessages('conversation-turn-test'), 2);
   assert.equal(storage.listConversationMessages('conversation-turn-test').length, 2);
   assert.equal(storage.getConversationTurn(first.turn.id).status, 'completed');
 });
