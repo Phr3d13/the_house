@@ -557,6 +557,10 @@ export class LettaRuntime {
       let content = '';
       let streamError = null;
       const runtimeMessageIds = [];
+      // SDK stream recovery/replay can surface the same assistant message event
+      // more than once. Ignore only byte-identical repeats with the same UUID;
+      // distinct chunks/messages must still be concatenated in order.
+      const seenAssistantEvents = new Map();
       let recoveringApproval = false;
       let recoverySawActivity = false;
       let recoveryIdleStatusCount = 0;
@@ -626,12 +630,19 @@ export class LettaRuntime {
           }
 
           if (event.type === 'assistant' && typeof event.content === 'string') {
+            const eventId = typeof event.uuid === 'string' ? event.uuid : null;
+            if (eventId && seenAssistantEvents.get(eventId) === event.content) {
+              continue;
+            }
+            if (eventId) {
+              seenAssistantEvents.set(eventId, event.content);
+              if (!runtimeMessageIds.includes(eventId)) runtimeMessageIds.push(eventId);
+            }
             if (!firstAssistantAt && event.content.length > 0) {
               firstAssistantAt = Date.now();
               console.log(`[House runtime] Turn ${turnId} first assistant content after ${firstAssistantAt - turnStartedAt}ms`);
             }
             content += event.content;
-            if (event.uuid) runtimeMessageIds.push(event.uuid);
             if (recoveringApproval && event.content.length > 0) recoverySawActivity = true;
           } else if (event.type === 'reasoning' || event.type === 'tool_call' ||
                      event.type === 'tool_result' || event.type === 'stream_event') {
