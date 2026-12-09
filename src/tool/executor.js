@@ -433,6 +433,11 @@ export class ToolExecutor {
           if (args[key] !== undefined) updates[key] = args[key];
         }
         data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
+      } else if (capability === 'house_propose_tool') {
+        if (!this.toolRegistry || typeof this.toolRegistry.createToolProposal !== 'function') {
+          throw new Error('House tool proposal service is unavailable');
+        }
+        data = await this.toolRegistry.createToolProposal(residentId, args);
       } else {
         throw new Error(`Unsupported resident capability: ${capability}`);
       }
@@ -537,6 +542,22 @@ export class ToolExecutor {
           next_action: { type: 'string' },
           status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
         }, required: ['checkpoint_id'],
+      }],
+      ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
       }],
     ];
 
