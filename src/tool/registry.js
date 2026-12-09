@@ -11,7 +11,7 @@ import { validateTool, ToolSchema } from './schemas.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-import { builtinTools } from './executor.js';
+import { builtinTools, RESIDENT_BUILTIN_CAPABILITIES } from './executor.js';
 
 /**
  * Tool Registry
@@ -253,7 +253,10 @@ export class ToolRegistry {
       description: tool.description,
       parameters: tool.parameters,
       enabled: true,
-      allowedResidentIds: null
+      // Null means all residents are eligible, but the House capability
+      // control is still checked at execution time. An unmapped builtin is
+      // owner-only and must not be advertised as resident-accessible.
+      allowedResidentIds: RESIDENT_BUILTIN_CAPABILITIES.has(`builtin-${name}`) ? null : []
     }));
   }
 
