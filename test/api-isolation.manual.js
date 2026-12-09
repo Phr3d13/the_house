@@ -1,5 +1,4 @@
-import { requireManualTestOptIn } from './manual-opt-in.js';
-requireManualTestOptIn('api-isolation.manual.js');
+import './manual-opt-in.js';
 
 /**
  * API Test Isolation Tests
