@@ -269,6 +269,25 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
     turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
     arguments: {}, status: 'succeeded', result: { success: true, data: '2026-12-09T12:00:00.000Z' },
   });
+  for (const [callId, finalStatus] of [
+    ['journal-call-not-executed', 'not_executed'],
+    ['journal-call-uncertain', 'uncertain'],
+    ['journal-call-failed', 'failed'],
+  ]) {
+    server.storage.recordConversationTurnToolCall({
+      turn_id: created.turn.id, call_id: callId, capability: 'house_datetime',
+      arguments: {}, status: 'requested',
+    });
+    server.storage.recordConversationTurnToolCall({
+      turn_id: created.turn.id, call_id: callId, capability: 'house_datetime',
+      arguments: {}, status: 'executing',
+    });
+    server.storage.recordConversationTurnToolCall({
+      turn_id: created.turn.id, call_id: callId, capability: 'house_datetime',
+      arguments: {}, status: finalStatus,
+      ...(finalStatus === 'failed' ? { error: 'Simulated failure', result: { success: false } } : {}),
+    });
+  }
 
   const endpoint = baseUrl + '/api/v1/conversations/' + conversation.id + '/turns/' + created.turn.id + '/tool-calls';
   const unauthorized = await fetch(endpoint);
@@ -282,6 +301,18 @@ test('native tool-call journal is owner-authenticated and scoped to its conversa
   assert.equal(result.data.calls.length, 1);
   assert.equal(result.data.calls[0].status, 'succeeded');
   assert.deepEqual(result.data.calls[0].result, { success: true, data: '2026-12-09T12:00:00.000Z' });
+  assert.equal(result.data.automatic_retry, false);
+  const byId = Object.fromEntries(result.data.calls.map(call => [call.call_id, call]));
+  assert.equal(byId['journal-call-1'].reconciliation.classification, 'execution_confirmed');
+  assert.equal(byId['journal-call-1'].reconciliation.automatic_resolution, false);
+  assert.equal(byId['journal-call-not-executed'].reconciliation.classification, 'execution_not_started');
+  assert.equal(byId['journal-call-not-executed'].reconciliation.owner_review_required, false);
+  assert.equal(byId['journal-call-uncertain'].reconciliation.classification, 'outcome_unknown');
+  assert.equal(byId['journal-call-uncertain'].reconciliation.owner_review_required, true);
+  assert.match(byId['journal-call-uncertain'].reconciliation.recommended_review, /Do not retry/);
+  assert.equal(byId['journal-call-uncertain'].reconciliation.automatic_retry, false);
+  assert.equal(byId['journal-call-failed'].reconciliation.classification, 'execution_reported_failure');
+  assert.equal(byId['journal-call-failed'].reconciliation.owner_review_required, true);
 
   const mismatched = await fetch(
     baseUrl + '/api/v1/conversations/' + otherConversation.id + '/turns/' + created.turn.id + '/tool-calls',
