@@ -35,6 +35,10 @@ test("keeps runtime availability distinct from Ollama-advertised capabilities an
   assert.equal(thinkingModel.ollama.declaredTuning, "thinking");
   assert.equal(thinkingModel.ollama.modelMetadata.finetune, "Thinking");
   assert.deepEqual(thinkingModel.ollama.thinking, { values: [false, true], default: false });
+  assert.deepEqual(thinkingModel.ollama.thinkingControl, {
+    supported: true, values: [false, true], configurable: true,
+    canDisable: true, canEnable: true, default: false,
+  });
 
   assert.equal(instructModel.runtimeAvailable, false);
   assert.equal(instructModel.ollama.declaredTuning, "instruct");
@@ -42,6 +46,10 @@ test("keeps runtime availability distinct from Ollama-advertised capabilities an
   // Instruct tuning does not erase independently advertised thinking support.
   assert.ok(instructModel.ollama.capabilities.includes("thinking"));
   assert.deepEqual(instructModel.ollama.thinking, { values: [false, true], default: false });
+  assert.deepEqual(instructModel.ollama.thinkingControl, {
+    supported: true, values: [false, true], configurable: true,
+    canDisable: true, canEnable: true, default: false,
+  });
 
   assert.equal(providerOnlyModel.runtimeAvailable, false);
   assert.deepEqual(providerOnlyModel.ollama.capabilities, ["completion", "tools"]);
@@ -61,6 +69,7 @@ test("falls back to runtime entries and ignores malformed provider entries", () 
       ollama: {
         capabilities: [],
         thinking: null,
+        thinkingControl: null,
         modelMetadata: { basename: null, finetune: null, version: null, license: null },
         declaredTuning: null,
         advertisedContext: null,
