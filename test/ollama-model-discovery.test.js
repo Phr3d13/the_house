@@ -19,6 +19,7 @@ test('discovers installed model metadata and separates advertised from allocated
     if (url.endsWith('/api/show')) return response({
       details: { family: 'qwen3', parameter_size: '0.8B', quantization_level: 'Q4_K_M' },
       capabilities: ['completion', 'tools', 'thinking'],
+      thinking: { values: [false, true], default: false },
       model_info: { 'qwen3.context_length': 40960 },
     });
     throw new Error(`Unexpected URL: ${url}`);
@@ -27,6 +28,7 @@ test('discovers installed model metadata and separates advertised from allocated
   const result = await discovery.discover();
   assert.equal(result.models.length, 1);
   assert.deepEqual(result.models[0].capabilities, ['completion', 'tools', 'thinking']);
+  assert.deepEqual(result.models[0].thinking, { values: [false, true], default: false });
   assert.equal(result.models[0].advertised_context_length, 40960);
   assert.equal(result.models[0].allocated_context_length, 8192);
   assert.equal(result.models[0].size_vram, 123456789);
