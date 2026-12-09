@@ -1,3 +1,6 @@
+import { requireManualTestOptIn } from './manual-opt-in.js';
+requireManualTestOptIn('comprehensive.manual.js');
+
 /**
  * Comprehensive Integration Tests
  * Tests parallel House instances, orphan detection, unrelated process protection,
