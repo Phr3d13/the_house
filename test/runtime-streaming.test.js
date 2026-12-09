@@ -639,6 +639,9 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
     type: 'assistant',
     content: 'DECISION: Wait.\nREVIEW: No useful task was ready.',
     uuid: 'runtime-message-replayed',
+    otid: 'runtime-message-replayed-slice',
+    seqId: 1,
+    runId: 'runtime-replay-run',
   };
   const runtime = createRuntimeWithSession(() => ({
     async send() {},
@@ -649,6 +652,8 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
         type: 'assistant',
         content: ' CHANGE: None.\nNEXT: Review again at the next opportunity.',
         uuid: 'runtime-message-followup',
+        seqId: 2,
+        runId: 'runtime-replay-run',
       };
       yield { type: 'result', success: true, result: 'ignored when streamed text exists' };
     },
@@ -672,6 +677,123 @@ test('resident turn ignores byte-identical replayed assistant events with the sa
   ]);
 });
 
+
+test('resident turn preserves identical text from distinct typed slices sharing one UUID', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield {
+        type: 'assistant',
+        content: 'l',
+        uuid: 'shared-message',
+        otid: 'assistant-slice-1',
+        seqId: 41,
+        runId: 'typed-slice-run',
+      };
+      yield {
+        type: 'assistant',
+        content: 'l',
+        uuid: 'shared-message',
+        otid: 'assistant-slice-2',
+        seqId: 42,
+        runId: 'typed-slice-run',
+      };
+      yield { type: 'result', success: true, result: 'll' };
+    },
+    close() {},
+  }));
+
+  const reply = await runtime.generateResponse('resident-house-1', 'Repeat the character');
+  assert.equal(reply.content, 'll');
+  assert.deepEqual(reply.runtimeMessageIds, ['shared-message']);
+});
+
+test('resident turn preserves repeated chunks within one typed slice and suppresses only replayed sequence positions', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      const first = {
+        type: 'assistant',
+        content: 'l',
+        uuid: 'shared-message',
+        otid: 'assistant-slice',
+        seqId: 7,
+        runId: 'same-slice-run',
+      };
+      yield first;
+      yield { ...first };
+      yield { ...first, content: 'l', seqId: 8 };
+      yield { type: 'result', success: true, result: 'll' };
+    },
+    close() {},
+  }));
+
+  const reply = await runtime.generateResponse('resident-house-1', 'Repeat the character');
+  assert.equal(reply.content, 'll');
+});
+
+test('resident turn reconciles raw and cooked assistant events through one replay cursor', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield {
+        type: 'stream_event',
+        uuid: 'shared-message',
+        otid: 'assistant-slice',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'hello' },
+          id: 'shared-message',
+          otid: 'assistant-slice',
+          run_id: 'cross-path-run',
+          seq_id: 12,
+        },
+      };
+      yield {
+        type: 'assistant',
+        content: 'hello',
+        uuid: 'shared-message',
+        otid: 'assistant-slice',
+        runId: 'cross-path-run',
+        seqId: 12,
+      };
+      yield { type: 'result', success: true, result: 'hello' };
+    },
+    close() {},
+  }));
+
+  const reply = await runtime.generateResponse('resident-house-1', 'Say hello');
+  assert.equal(reply.content, 'hello');
+});
+
+test('resident turn treats sequence cursors independently across distinct runs', async () => {
+  const runtime = createRuntimeWithSession(() => ({
+    async send() {},
+    async *stream() {
+      yield {
+        type: 'assistant',
+        content: 'a',
+        uuid: 'shared-message',
+        otid: 'assistant-slice',
+        runId: 'first-run',
+        seqId: 41,
+      };
+      yield {
+        type: 'assistant',
+        content: 'b',
+        uuid: 'shared-message',
+        otid: 'assistant-slice',
+        runId: 'second-run',
+        seqId: 1,
+      };
+      yield { type: 'result', success: true, result: 'ab' };
+    },
+    close() {},
+  }));
+
+  const reply = await runtime.generateResponse('resident-house-1', 'Continue across runs');
+  assert.equal(reply.content, 'ab');
+});
 
 test('resident autonomy cycle fails closed when the model returns its instructions verbatim three times', async () => {
   const prompt = 'SCHEDULED AUTONOMY CYCLE: inspect your own goals. DECISION: state act or wait.';
