@@ -160,10 +160,19 @@ export class HouseAPI {
           // Failed provisioning leaves no usable session to stop.
         }
       }
-      if (this.runtime?.activeSessions?.has(residentId) || this.runtime?.activeTurnSessions?.has(residentId)) {
-        await this.runtime.deleteResident(residentId);
-      }
       if (this.turnCoordinator) {
+        // If a provider session has crossed dispatch, request backend-confirmed
+        // cancellation first. Pre-dispatch requests were already aborted above.
+        const activeRequestId = this.runtime?.activeTurnRequestIds?.get(residentId);
+        if (this.runtime?.activeTurnSessions?.has(residentId) &&
+            activeRequestId &&
+            typeof this.runtime.cancelResidentTurn === 'function') {
+          const cancellation = await this.runtime.cancelResidentTurn(residentId, activeRequestId);
+          if (!cancellation?.cancelled) {
+            throw new Error(cancellation?.reason || `Could not confirm active turn cancellation for resident ${residentId}`);
+          }
+        }
+
         let timeout;
         try {
           await Promise.race([
@@ -178,6 +187,33 @@ export class HouseAPI {
         } finally {
           clearTimeout(timeout);
         }
+
+        // Let House persist the coordinator's cancelled/terminal turn outcome
+        // before the adapter checks the durable ledger and detaches its session.
+        if (typeof this.storage.listActiveConversationTurnsForResident === 'function') {
+          let terminalTimeout;
+          try {
+            await Promise.race([
+              (async () => {
+                while (this.storage.listActiveConversationTurnsForResident(residentId).length > 0) {
+                  await new Promise(resolve => setTimeout(resolve, 25));
+                }
+              })(),
+              new Promise((_, reject) => {
+                terminalTimeout = setTimeout(
+                  () => reject(new Error(`Resident ${residentId} still has unresolved House turns after cancellation`)),
+                  10000,
+                );
+              }),
+            ]);
+          } finally {
+            clearTimeout(terminalTimeout);
+          }
+        }
+      }
+
+      if (this.runtime?.activeSessions?.has(residentId) || this.runtime?.activeTurnSessions?.has(residentId)) {
+        await this.runtime.deleteResident(residentId);
       }
     })();
 
