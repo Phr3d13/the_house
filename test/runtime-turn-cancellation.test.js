@@ -53,7 +53,11 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
   assert.equal(wrongTurn.cancelled, false);
   assert.equal(abortCalls, 0);
 
-  const cancellation = await runtime.cancelResidentTurn('resident-cancel-test', 'house-turn-cancel-001');
+  const cancellation = await runtime.cancelResidentTurn(
+    'resident-cancel-test',
+    'house-turn-cancel-001',
+    'House server shutdown',
+  );
   assert.equal(cancellation.cancelled, true);
   assert.equal(abortCalls, 1);
 
@@ -62,6 +66,7 @@ test('runtime cancellation is scoped to the active House turn ID', async () => {
   assert.ok(outcome.error);
   assert.match(outcome.error.message, /cancelled by owner/i);
   assert.equal(outcome.error.houseRuntimeCancelled, true);
+  assert.equal(outcome.error.houseRuntimeCancellationReason, 'House server shutdown');
   assert.equal(runtime.activeTurnSessions.has('resident-cancel-test'), false);
   assert.equal(runtime.activeTurnRequestIds.has('resident-cancel-test'), false);
 });
