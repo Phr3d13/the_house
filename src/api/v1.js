@@ -1872,6 +1872,7 @@ export class HouseAPI {
           assistant_message: null,
           status: failedTurn.status,
           error: failedTurn.error,
+          dispatch_state: 'not_dispatched',
         },
         timestamp: new Date().toISOString(),
       });
