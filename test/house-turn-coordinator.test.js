@@ -122,6 +122,31 @@ test('House turn coordinator labels late shutdown admissions as cancelled', asyn
   scheduler.close();
 });
 
+test('House turn coordinator exposes admitted pre-dispatch phase and aborts it on close', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let executionSignal;
+  const turn = coordinator.runTurn(
+    { turnId: 'admitted-before-dispatch', residentId: 'resident-a' },
+    context => new Promise((_, reject) => {
+      executionSignal = context.signal;
+      context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
+    }),
+  );
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(coordinator.getTurnExecutionPhase('admitted-before-dispatch'), 'admitted');
+  coordinator.close(new Error('House server is shutting down'));
+  assert.equal(executionSignal.aborted, true);
+  await assert.rejects(
+    turn,
+    error => error.houseRuntimeCancelled === true &&
+      error.houseRuntimeCancellationReason === 'House server is shutting down',
+  );
+  assert.equal(coordinator.getTurnExecutionPhase('admitted-before-dispatch'), null);
+  scheduler.close();
+});
+
 test('House turn coordinator close rejects queued work but does not interrupt admitted work', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
