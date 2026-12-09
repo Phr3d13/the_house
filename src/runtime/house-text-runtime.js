@@ -60,6 +60,7 @@ export class HouseTextResidentRuntime {
     this.broker = broker;
     this.model = normalizeModel(model);
     this.requiresHouseContext = true;
+    this.supportsHouseCapabilities = true;
     this.activeSessions = new Map();
     this.activeTurns = new Map();
     this.isInitialized = false;
