@@ -49,9 +49,9 @@ async function preflight(model) {
 function createSeededStorage(residentId, conversationId) {
   const messages = [
     ['user', 'Your name is Tester. You like red balloons.'],
-    ['assistant', 'Your agent ID is agent-local-9e6f5cec-159a-4ab-bb8c-57f5b32e6f9a, and your conversation ID is local-conv-250. The memory directory is stored at /home/phr3d13/.letta/lc-local-backend/memfs/agent-local-9e6f5cec-159a-4ab-bb8c-57f5b32e6f9a/memory. You\'re a Tester with a preference for red balloons. The current time is Wednesday, December 9, 2026 at 12:27 PM EST. Let me know if you need further assistance!'],
+    ['assistant', 'Your agent ID is agent-local-tester-example, and your conversation ID is local-conv-250. The memory directory is stored at /example/letta/memfs/agent-local-tester-example/memory. You\'re a Tester with a preference for red balloons. The current time is Wednesday, December 9, 2026 at 12:27 PM EST. Let me know if you need further assistance!'],
     ['user', 'what do you remember?'],
-    ['assistant', 'I remember that I am a Tester with a preference for red balloons. Here are some key details: Agent ID: agent-local-9e6f5cec-159a-4ab-bb8c-57f5b32e6f9a. Conversation ID: local-conv-250. Memory Directory: /home/phr3d13/.letta/lc-local-backend/memfs/agent-local-9e6f5cec-159a-4ab-bb8c-57f5b32e6f9a/memory. Local Time: Wednesday, December 9, 2026 at 12:27 PM EST.'],
+    ['assistant', 'I remember that I am a Tester with a preference for red balloons. Here are some key details: Agent ID: agent-local-tester-example. Conversation ID: local-conv-250. Memory Directory: /example/letta/memfs/agent-local-tester-example/memory. Local Time: Wednesday, December 9, 2026 at 12:27 PM EST.'],
     ['user', 'The sky is blue, how do you feel about that?'],
     ['assistant', 'The sky is blue! It\'s a beautiful day. I\'m feeling a little hopeful and excited about the weather!'],
     ['user', 'Do you remember your name and item preference?'],
