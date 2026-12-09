@@ -354,3 +354,20 @@ The browser keeps distinct status domains separate:
 SSE reconnects do not replay the in-memory event stream. The browser therefore discards incomplete transient text on reconnect and reconciles activity and turn controls from House snapshots rather than appending potentially incomplete deltas.
 
 The owner UI distinguishes an unresolved running turn (runtime outcome/cancellation not confirmed) from a normally cancellable active turn; it does not present an unsafe Stop action for an unresolved turn. The resident composer is disabled for deactivated residents, while their existing conversations remain viewable. The lifecycle sidebar label is refreshed independently of live activity.
+
+
+### Provider execution handle extraction
+
+The Letta adapter now wraps each SDK conversation session in
+`LettaExecutionHandle` before retaining it in active-turn or recovery state.
+The wrapper provides a narrow surface for status inspection, send, stream,
+backend-confirmed cancellation, best-effort local interruption, and cleanup.
+The Letta-specific `abort_message` protocol and status normalization live
+inside that wrapper rather than being repeated through turn/recovery code.
+
+This is an incremental adapter-internal seam. It does not yet make provider
+execution interchangeable: the Letta adapter still constructs the handle and
+interprets Letta stream events. The next step is to define a House-owned
+provider execution handle contract and implement this Letta wrapper against
+that contract. No resident runtime association, model, conversation, or
+autonomy setting is changed by this extraction.
