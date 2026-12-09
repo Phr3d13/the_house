@@ -12,7 +12,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { setTimeout } from 'timers/promises';
 import { getProcessRuntimeId, getLettaAppServerPIDs, isHouseOwnedProcess } from './helpers/processVerification.js';
 
-const TEST_DATA_DIR = resolve('./test/data/comprehensive');
+const TEST_DATA_DIR = resolve('./test/data/comprehensive', `run-${uuidv4()}`);
 
 // Helper function to check if port is in use
 async function isPortFree(port) {
