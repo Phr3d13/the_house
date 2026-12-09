@@ -56,46 +56,6 @@ async function* iterateWithTimeout(iterable, timeoutPromise) {
   }
 }
 
-async function cancelExecutionConfirmed(session, timeoutMs = 5000) {
-  if (typeof session?.abortConfirmed === 'function') {
-    return session.abortConfirmed(timeoutMs);
-  }
-  if (typeof session?.sendCommand !== 'function' &&
-      typeof session?.abort !== 'function') return false;
-  let timer;
-  try {
-    // The SDK's public abort() resolves void and does not expose the
-    // App Server's { success, aborted } acknowledgement. It is therefore a
-    // cancellation request, not proof that the backend stopped the run.
-    // Fail closed unless the lower-level protocol response is available.
-    if (typeof session.sendCommand !== 'function' ||
-        typeof session.conversationId !== 'string') return false;
-    const abortRequest = session.sendCommand({
-      type: 'abort_message',
-      runtime: {
-        agent_id: session.agentId ?? null,
-        conversation_id: session.conversationId,
-      },
-    }, {
-      responseType: 'abort_message_response',
-      timeoutMs,
-    }).then(response => response?.success === true && response?.aborted === true);
-    return await Promise.race([
-      abortRequest,
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`SDK abort did not settle within ${timeoutMs}ms`)),
-          timeoutMs,
-        );
-      }),
-    ]);
-  } catch (error) {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Letta Runtime Integration
  * Manages Letta agent lifecycle for House residents with safe process management
