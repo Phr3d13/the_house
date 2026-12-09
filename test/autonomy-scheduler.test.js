@@ -329,6 +329,52 @@ test('autonomy scheduler cancels an active cycle before draining on shutdown', a
   assert.deepEqual(scheduler.getStats().active_residents, []);
 });
 
+test('autonomy shutdown retries the brief gap before the durable turn is registered', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let releaseCycle;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const cycleGate = new Promise(resolve => { releaseCycle = resolve; });
+  let cancellationAttempts = 0;
+  const storage = {
+    listResidents: () => [{ id: 'resident-shutdown-race', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      markStarted();
+      await cycleGate;
+      return { success: true, data: { status: 'cancelled', error: 'House server shutdown' } };
+    },
+    async cancelAgencyCycle() {
+      cancellationAttempts += 1;
+      if (cancellationAttempts === 1) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_NOT_CANCELLABLE',
+          error: 'The agency cycle has not persisted its House turn yet',
+        };
+      }
+      releaseCycle();
+      return { success: true, data: { status: 'cancelled' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await started;
+  await scheduler.stop();
+
+  assert.equal(cancellationAttempts, 2);
+  assert.equal(settings.last_status, 'cancelled');
+  assert.equal(scheduler.getStats().running, false);
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
+
 test('autonomy cycles are labeled as House-scheduled rather than owner-triggered', async () => {
   const activities = [];
   const storage = {
