@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OllamaInferenceAdapter, mapOllamaInferenceOptions } from '../src/inference/ollama-adapter.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
+
+const request = (overrides = {}) => ({
+  request_id: 'ollama-1',
+  turn_id: 'turn-1',
+  resident_id: 'resident-1',
+  model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+  messages: [{ role: 'system', content: 'Be concise.' }, { role: 'user', content: 'Hello' }],
+  options: { temperature: 0.2, top_p: 0.8, max_output_tokens: 64, stop: ['END'] },
+  ...overrides,
+});
+
+function ndjsonResponse(chunks, status = 200) {
+  const body = chunks.map(chunk => JSON.stringify(chunk)).join('\n') + '\n';
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/x-ndjson' },
+  });
+}
+
+test('Ollama adapter maps normalized requests to local /api/chat and emits normalized events', async () => {
+  let called;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options) => {
+      called = { url, options };
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Hello ' }, done: false },
+        { message: { role: 'assistant', content: 'there.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 12, eval_count: 3 },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request());
+  assert.equal(called.url, 'http://127.0.0.1:11434/api/chat');
+  assert.equal(called.options.method, 'POST');
+  const body = JSON.parse(called.options.body);
+  assert.equal(body.model, 'qwen3:4b');
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.options, { temperature: 0.2, top_p: 0.8, num_predict: 64, stop: ['END'] });
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'content.delta', 'usage', 'completed']);
+  assert.equal(result.events[0].data.text, 'Hello ');
+  assert.deepEqual(result.events[2].data, { input_tokens: 12, output_tokens: 3, total_tokens: 15 });
+});
+
+test('Ollama adapter translates HTTP errors into normalized failures', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({ error: 'model not found' }), {
+      status: 404, headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_http_404' && /model not found/.test(error.message) && error.retryable === false,
+  );
+});
+
+test('Ollama adapter turns transport failures into retryable normalized failures', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => { throw new Error('connection refused'); },
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_transport_error' && error.retryable === true,
+  );
+});
+
+test('Ollama adapter fails closed for tool-role messages and remote endpoints', async () => {
+  assert.throws(() => new OllamaInferenceAdapter({ baseUrl: 'https://example.com' }), /local HTTP endpoint/);
+  const adapter = new OllamaInferenceAdapter();
+  await assert.rejects(adapter.startInference(request({
+    messages: [{ role: 'tool', content: 'not supported' }],
+  })), /does not support tool-role/);
+});
+
+test('Ollama generation option mapping is provider-local', () => {
+  assert.deepEqual(mapOllamaInferenceOptions({ temperature: 0.5, max_output_tokens: 50 }), {
+    temperature: 0.5, num_predict: 50,
+  });
+});
+
+test('Ollama cancellation does not claim backend confirmation', async () => {
+  let abortSeen = false;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, { signal }) => {
+      signal.addEventListener('abort', () => { abortSeen = true; });
+      return await new Promise(() => {});
+    },
+  });
+  const handle = await adapter.startInference(request());
+  assert.equal(await handle.cancel(), false);
+  assert.equal(abortSeen, true);
+  await handle.close();
+});
