@@ -583,8 +583,11 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'Runtime did not confirm backend cancellation within 5000ms' };
     }
     const currentRequestId = this.activeTurnRequestIds.get(residentId);
-    if (currentRequestId && currentRequestId !== requestId) {
-      return { cancelled: false, reason: 'A different resident turn became active before cancellation completed' };
+    if (currentRequestId !== requestId) {
+      if (this.turnCancellationAttempts.get(residentId) === attempt) {
+        this.turnCancellationAttempts.delete(residentId);
+      }
+      return { cancelled: false, reason: 'Turn finished before cancellation could be confirmed' };
     }
     this.cancelledTurns.set(residentId, requestId);
     if (!this.turnQueues.has(residentId) && this.turnCancellationAttempts.get(residentId) === attempt) {
@@ -809,6 +812,7 @@ export class LettaRuntime {
     // stopped successfully. Durable associations remain in House storage.
     this.activeTurnRequestIds.clear();
     this.cancelledTurns.clear();
+    this.turnCancellationAttempts.clear();
     this.turnQueues.clear();
     this.activeSessions.clear();
 
