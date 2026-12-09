@@ -100,8 +100,10 @@ test('resident turn waits for its asynchronous SDK session close before releasin
   assert.equal(runtime.turnQueues.has('resident-close-test'), true);
   const activeHandle = runtime.activeTurnSessions.get('resident-close-test');
   assert.notEqual(activeHandle, session, 'runtime bookkeeping must retain the provider-neutral handle, not the raw SDK session');
-  assert.equal(activeHandle.conversationId, session.conversationId ?? null);
-  assert.equal(typeof activeHandle.abortConfirmed, 'function');
+  assert.equal(activeHandle.conversationId, undefined, 'provider conversation IDs must remain private');
+  assert.equal(activeHandle.agentId, undefined, 'provider agent IDs must remain private');
+  assert.equal(typeof activeHandle.getStatus, 'function');
+  assert.equal(typeof activeHandle.cancel, 'function');
 
   finishClose();
   const result = await turn;
