@@ -164,6 +164,36 @@ test('autonomy scheduler preserves nested conversation-turn errors', async () =>
   assert.equal(settings.last_error, 'Runtime completed without producing assistant text');
 });
 
+test('agency activity retains the underlying failed conversation-turn error', async () => {
+  const activities = [];
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getConversationTurnByIdempotencyKey: () => null,
+    listConversations: () => [{ id: 'conversation-failed' }],
+    addAgencyActivity: value => activities.push(value),
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  api.addConversationMessage = async () => ({
+    success: true,
+    data: {
+      status: 'failed',
+      error: 'Runtime turn exceeded its 60000ms timeout',
+      turn: { id: 'turn-failed', status: 'failed', error: 'Runtime turn exceeded its 60000ms timeout' },
+    },
+  });
+
+  const result = await api.runAgencyCycle('resident-failed', {}, {
+    idempotency_key: 'autonomy-failed-test',
+    source: 'autonomy',
+    wake_reason: 'scheduled',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'failed');
+  assert.equal(activities[0].status, 'failed');
+  assert.equal(activities[0].details.error, 'Runtime turn exceeded its 60000ms timeout');
+});
+
 test('autonomy scheduler serializes ticks and drains an accepted cycle on stop', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
