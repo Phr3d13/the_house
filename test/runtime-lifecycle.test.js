@@ -8,7 +8,6 @@ test('runtime stop releases a partially initialized SDK client after confirmed t
   runtime.client = {
     async close() { closeCalls += 1; },
   };
-  runtime.activeTurnSessions.set('resident-a', { async abort() {} });
   runtime.activeTurnRequestIds.set('resident-a', 'turn-a');
   runtime.cancelledTurns.set('resident-a', 'turn-a');
   runtime.turnQueues.set('resident-a', Promise.resolve());
