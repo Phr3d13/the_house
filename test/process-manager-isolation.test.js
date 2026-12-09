@@ -24,13 +24,15 @@ test('process identity and runtime paths remain isolated per House data director
   await Promise.all([mkdir(dataDirA), mkdir(dataDirB)]);
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const [identityA1, identityA2] = await Promise.all([
-    getHouseIdentity(dataDirA),
-    getHouseIdentity(dataDirA),
-  ]);
+  // Exercise many simultaneous first-use calls against the same empty
+  // data directory. Every caller must observe the one complete stable ID.
+  const identitiesA = await Promise.all(
+    Array.from({ length: 24 }, () => getHouseIdentity(dataDirA)),
+  );
+  const identityA1 = identitiesA[0];
   const identityB = await getHouseIdentity(dataDirB);
 
-  assert.equal(identityA1, identityA2);
+  assert.ok(identitiesA.every(identity => identity === identityA1));
   assert.notEqual(identityA1, identityB);
   const runtimeIdA1 = getHouseRuntimeId(identityA1);
   const runtimeIdA2 = getHouseRuntimeId(identityA1);
