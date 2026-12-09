@@ -92,6 +92,7 @@ function hasActiveUiWork() {
         Boolean(activeTurnId) ||
         activeTurnOutcomeUncertain ||
         isCancellingTurn ||
+        Boolean(messageInput.value.trim()) ||
         modalOpen;
 }
 
