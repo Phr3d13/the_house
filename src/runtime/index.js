@@ -91,7 +91,8 @@ export class LettaRuntime {
     this.runtimeRecoveryCancellationPromises = new Map(); // residentId -> single-flight owner recovery cancellation
     this.activeTurnRequestIds = new Map(); // residentId -> House conversation turn ID
     this.cancelledTurns = new Map(); // residentId -> backend-confirmed owner cancellation
-    this.turnCancellationAttempts = new Map(); // residentId -> { requestId, promise }
+    this.cancelledTurnReasons = new Map(); // residentId -> { requestId, reason }
+    this.turnCancellationAttempts = new Map(); // residentId -> { requestId, promise, reason }
     this.isInitialized = false;
     this.houseIdentity = null;
     this.runtimeId = null;
@@ -950,15 +951,22 @@ export class LettaRuntime {
       if (options.requestId && cancellationAttempt?.requestId === options.requestId) {
         const cancellationConfirmed = await cancellationAttempt.promise.catch(() => false);
         if (cancellationConfirmed) {
-          const cancellationError = new Error('Turn cancelled by owner');
+          const reason = cancellationAttempt.reason || 'Cancelled by House owner';
+          const cancellationError = new Error(reason);
           cancellationError.houseRuntimeCancelled = true;
+          cancellationError.houseRuntimeCancellationReason = reason;
           throw cancellationError;
         }
       }
       // Owner cancellation is a House-level outcome, not an SDK-specific error.
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
-        const cancellationError = new Error('Turn cancelled by owner');
+        const reasonRecord = this.cancelledTurnReasons.get(residentId);
+        const reason = reasonRecord?.requestId === options.requestId
+          ? reasonRecord.reason
+          : 'Cancelled by House owner';
+        const cancellationError = new Error(reason);
         cancellationError.houseRuntimeCancelled = true;
+        cancellationError.houseRuntimeCancellationReason = reason;
         throw cancellationError;
       }
       // SDK aborts commonly reject the in-flight send/stream operation. If
@@ -1065,6 +1073,10 @@ export class LettaRuntime {
       }
       if (options.requestId && this.cancelledTurns.get(residentId) === options.requestId) {
         this.cancelledTurns.delete(residentId);
+        const reasonRecord = this.cancelledTurnReasons.get(residentId);
+        if (reasonRecord?.requestId === options.requestId) {
+          this.cancelledTurnReasons.delete(residentId);
+        }
       }
       const cancellationAttempt = this.turnCancellationAttempts.get(residentId);
       if (options.requestId && cancellationAttempt?.requestId === options.requestId) {
@@ -1149,16 +1161,20 @@ export class LettaRuntime {
    * matches the House-owned conversation turn. This prevents a cancellation
    * request for one turn from affecting another turn for the same resident.
    */
-  async cancelResidentTurn(residentId, requestId) {
+  async cancelResidentTurn(residentId, requestId, reason = 'Cancelled by House owner') {
+    const cancellationReason = typeof reason === 'string' && reason.trim()
+      ? reason.trim().slice(0, 300)
+      : 'Cancelled by House owner';
     const queued = this.pendingTurnRequests.get(residentId)?.get(requestId);
     if (queued && !queued.dispatched) {
       if (!queued.signal?.aborted) {
         if (queued.controller) {
-          const cancellation = new Error('Turn cancelled by House owner before runtime dispatch');
+          const cancellation = new Error(cancellationReason);
           cancellation.houseRuntimeCancelled = true;
+          cancellation.houseRuntimeCancellationReason = cancellationReason;
           queued.controller.abort(cancellation);
         } else if (typeof queued.cancelBeforeDispatch === 'function') {
-          if (!queued.cancelBeforeDispatch()) {
+          if (!queued.cancelBeforeDispatch(cancellationReason)) {
             return { cancelled: false, reason: 'Turn crossed the runtime dispatch boundary' };
           }
         } else {
@@ -1177,7 +1193,11 @@ export class LettaRuntime {
       return { cancelled: false, reason: 'A different turn cancellation is already in progress' };
     }
     if (!attempt) {
-      attempt = { requestId, promise: cancelExecutionConfirmed(session, 5000) };
+      attempt = {
+        requestId,
+        reason: cancellationReason,
+        promise: cancelExecutionConfirmed(session, 5000),
+      };
       this.turnCancellationAttempts.set(residentId, attempt);
     }
     const aborted = await attempt.promise.catch(() => false);
@@ -1199,6 +1219,10 @@ export class LettaRuntime {
     // so that registry cannot be used to decide whether the active turn has
     // consumed the marker. generateResponse()'s finally block owns cleanup.
     this.cancelledTurns.set(residentId, requestId);
+    this.cancelledTurnReasons.set(residentId, {
+      requestId,
+      reason: attempt.reason || cancellationReason,
+    });
     return { cancelled: true, requestId };
   }
 
