@@ -499,3 +499,33 @@ Dum-E. The next migration step still requires explicit runtime selection for a
 disposable test resident and a rollback path before any existing resident is
 considered.
 
+### First House-native capability execution
+
+The native inference contract now includes a provider-neutral `tool.call` event
+and bounded function definitions. The Ollama adapter translates Ollama function
+calls into that event; it does not execute them.
+
+The first native capability slice is deliberately narrow:
+
+- The native runtime offers only `house_datetime`, and only when House reports
+  that capability enabled for the resident.
+- House API mediates the call through the existing `ToolExecutor` and creates
+  the trusted resident principal from the canonical House resident ID.
+- `ToolExecutor.executeResidentCapability()` performs the existing resident
+  authorization and rechecks the persisted capability control immediately
+  before execution. Revocation after inference dispatch therefore denies the
+  call.
+- The capability is read-only and takes no arguments. The runtime permits at
+  most one capability call per turn and rejects unknown names, arguments, and
+  multiple calls before executing any of them.
+- The date/time result (or House denial message) becomes the turn's assistant
+  response. This initial slice does not yet send tool results back through a
+  second inference request, support multi-step tool loops, or expose mutating
+  capabilities.
+
+Tests cover provider-neutral event validation, Ollama function-call
+normalization, native runtime bounds, canonical API execution, durable activity
+records, and execution-time revocation. Existing Letta tool exposure remains
+unchanged. The native runtime is still not the production default, and no
+existing resident has been migrated.
+
