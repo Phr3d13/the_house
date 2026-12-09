@@ -30,8 +30,7 @@ async function fixedCommand(command, args) {
 
 function localOllamaBase(value) {
   let url;
-  const candidate = value || 'http://127.0.0.1:11434';
-  try { url = new URL(candidate.includes('://') ? candidate : `http://${candidate}`); }
+  try { url = new URL(value || 'http://127.0.0.1:11434'); }
   catch { return null; }
   if (!['http:', 'https:'].includes(url.protocol) ||
       !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
@@ -180,7 +179,7 @@ export function createDiagnosticTools(options = {}) {
         services: {
           house_core: { running: true, pid: process.pid },
           ollama: { process_detected: names.has('ollama') || names.has('ollama_llama_server') },
-          letta: options.getRuntimeStatus ? options.getRuntimeStatus() : { process_detected: [...names].some(name => name.includes('letta')) },
+          letta: { process_detected: [...names].some(name => name.includes('letta')) },
         },
       };
     },

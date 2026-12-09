@@ -1418,13 +1418,10 @@ async function loadToolApprovals() {
 toolApprovalsBtn?.addEventListener("click", async () => {
     toolApprovalsModal.classList.remove("hidden");
     await loadToolApprovals();
-    if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
-    toolApprovalRefreshTimer = setInterval(loadToolApprovals, 2000);
+    startToolApprovalWatch();
 });
 function closeToolApprovals() {
     toolApprovalsModal?.classList.add("hidden");
-    if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
-    toolApprovalRefreshTimer = null;
 }
 closeToolApprovalsBtn?.addEventListener("click", closeToolApprovals);
 toolApprovalsModal?.addEventListener("click", event => {
@@ -1451,8 +1448,8 @@ async function pollToolApprovalQueue() {
             ? `Tool Approvals (${pending.length})` : "Tool Approvals";
         if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
             toolApprovalsModal.classList.remove("hidden");
-            await loadToolApprovals();
         }
+        if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
     } catch {
         // A transient browser/network failure does not affect server-side fail-closed behavior.
     }
