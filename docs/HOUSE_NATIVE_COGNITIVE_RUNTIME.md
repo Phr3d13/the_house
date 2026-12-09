@@ -382,3 +382,8 @@ provider adapter: `LettaRuntime` still owns app-server/session creation and
 interprets Letta stream events. The next step is to separate inference request
 execution and stream normalization behind a backend adapter, leaving resident
 provisioning/session management as a replaceable integration layer.
+
+
+### Letta stream delta normalization boundary
+
+Raw Letta SDK content-block deltas are now extracted through `src/runtime/letta-stream-normalizer.js`. The adapter consumes a small normalized `{ kind, text }` value rather than importing the SDK extraction helper directly in the main runtime integration. This is an incremental seam only: the broader Letta stream loop still owns approval-conflict continuation, run correlation, terminal-result interpretation, and SDK event classification. No raw provider event is promoted to a House event or persistence schema. The new normalizer tests are included in the local `npm test` script.
