@@ -433,6 +433,9 @@ export class LettaRuntime {
     let session;
     let resident;
     let releasePermit = null;
+    // Keep the selected provider conversation ID in the outer turn scope so
+    // recovery records the exact isolated conversation if execution fails.
+    let conversationId = sessionData.conversationId;
     try {
       if (signal.aborted) throw signal.reason || new Error('Turn cancelled before runtime dispatch');
       if (!houseAdmission) {
@@ -581,7 +584,6 @@ export class LettaRuntime {
         permissionMode: 'standard',
         canUseTool,
       };
-      let conversationId = sessionData.conversationId;
       let providerSession;
       if (isolatedConversation) {
         const residentRecord = this.storage?.getResident(residentId);
