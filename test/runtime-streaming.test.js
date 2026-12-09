@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
+import { LettaExecutionHandle } from '../src/runtime/letta-execution-handle.js';
 
 function createRuntimeWithSession(sessionFactory) {
   const runtime = new LettaRuntime();
@@ -409,7 +410,7 @@ test('owner cancellation is not reported as successful when the app-server decli
       };
     },
   };
-  runtime.activeTurnSessions.set('resident-house-1', session);
+  runtime.activeTurnSessions.set('resident-house-1', new LettaExecutionHandle(session));
   runtime.activeTurnRequestIds.set('resident-house-1', 'house-turn-1');
 
   const result = await runtime.cancelResidentTurn('resident-house-1', 'house-turn-1');
