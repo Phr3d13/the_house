@@ -267,7 +267,7 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
       adapterId: 'test-adapter',
       activeSessions: new Map([['resident-turn-test', {}]]),
       async executeTurn(request) {
-        await request.event_emitter('assistant.content.delta', { text: 'Hello back' });
+        await request.event_emitter('assistant.content.delta', { text: 'Hello back' }, { sourceKind: 'runtime_adapter' });
         return { content: 'Hello back', adapter_metadata: { opaque: true } };
       },
     },
