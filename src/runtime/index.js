@@ -743,7 +743,7 @@ export class LettaRuntime {
             throw new Error('House runtime is shutting down');
           }
 
-          if (eventType === 'result') {
+          if (normalizedEvent.kind === 'terminal') {
             const outcome = normalizedEvent.terminalOutcome;
             const terminalAction = approvalRecovery.observeTerminalOutcome(outcome);
             if (terminalAction === 'recover') {
@@ -757,7 +757,7 @@ export class LettaRuntime {
             break;
           }
 
-          if (approvalRecovery.recovering && eventType === 'loop_status' &&
+          if (approvalRecovery.recovering && normalizedEvent.kind === 'loop_status' &&
               normalizedEvent.status === 'WAITING_ON_INPUT') {
             if (approvalRecovery.observeEvent({ type: eventType, status: normalizedEvent.status })) {
               break;
