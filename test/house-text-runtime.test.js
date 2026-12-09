@@ -258,14 +258,25 @@ test('native runtime offers and executes only its House-mediated datetime capabi
     async execute(request, options) {
       calls.push(request);
       options.onDispatch?.();
-      await options.onEvent({
-        schema_version: 1,
-        request_id: request.request_id,
-        sequence: 1,
-        type: 'tool.call',
-        occurred_at: new Date().toISOString(),
-        data: { id: 'call-1', name: 'house_datetime', arguments: {} },
-      });
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: { id: 'call-1', name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'House reports that the clock is 2026-12-09T17:00:00.000Z.' },
+        });
+      }
       return { status: 'completed' };
     },
   };
@@ -288,9 +299,11 @@ test('native runtime offers and executes only its House-mediated datetime capabi
     execution_context: execution.context,
   });
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), ['house_datetime']);
+  assert.deepEqual(calls[1].tools, []);
   assert.deepEqual(invoked, [{ name: 'house_datetime', args: {} }]);
-  assert.equal(result.content, 'The current date and time is 2026-12-09T17:00:00.000Z.');
+  assert.equal(result.content, 'House reports that the clock is 2026-12-09T17:00:00.000Z.');
   assert.deepEqual(result.adapter_metadata.tool_calls, ['house_datetime']);
+  assert.equal(result.adapter_metadata.inference_invocations, 2);
   await runtime.stop();
 });
 
