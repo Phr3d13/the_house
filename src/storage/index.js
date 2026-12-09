@@ -1171,6 +1171,16 @@ export class DatabaseStorage {
     return this.getConversationTurn(id);
   }
 
+  cancelConversationTurn(id, reason = 'Cancelled by House owner') {
+    this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'cancelled', error = :error,
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status = 'running'
+    `).run({ ':id': id, ':error': String(reason || 'Cancelled by House owner') });
+    return this.getConversationTurn(id);
+  }
+
   recoverInterruptedConversationTurns() {
     const result = this.db.prepare(`
       UPDATE conversation_turns
