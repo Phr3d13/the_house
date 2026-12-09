@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
+import { LettaExecutionHandle } from '../src/runtime/letta-execution-handle.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
@@ -97,7 +98,7 @@ test('runtime shutdown can be retried after an unresolved turn later confirms ca
     },
     async close() {},
   };
-  runtime.activeTurnSessions.set('resident-retry', session);
+  runtime.activeTurnSessions.set('resident-retry', new LettaExecutionHandle(session));
   runtime.activeSessions.set('resident-retry', { agentId: 'agent-retry' });
   runtime.turnQueues.set('resident-retry', Promise.resolve());
 
