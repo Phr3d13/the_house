@@ -40,6 +40,15 @@ function validateStringArray(args, field) {
   }
 }
 
+function toSDKToolResult(result) {
+  // Letta Agent SDK 0.8.90 requires AgentToolResult objects. Returning a
+  // JSON string makes its external-tool dispatcher fail at result.content.map().
+  return {
+    content: [{ type: 'text', text: JSON.stringify(result) }],
+    ...(result?.success === false ? { isError: true } : {}),
+  };
+}
+
 function requireActiveResident(storage, residentId) {
   const resident = storage?.getResident(residentId);
   if (!resident || resident.id !== residentId) throw new Error('Resident not found');
@@ -470,7 +479,7 @@ export class ToolExecutor {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
           if (typeof this.storage?.isResidentCapabilityEnabled !== 'function' || !this.storage.isResidentCapabilityEnabled(residentId, 'house_datetime')) throw new Error('Resident capability has been revoked: house_datetime');
           const result = await this.executeTool('builtin-datetime', args, residentId);
-          return JSON.stringify(result);
+          return toSDKToolResult(result);
         },
       },
       {
@@ -482,7 +491,7 @@ export class ToolExecutor {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
           if (typeof this.storage?.isResidentCapabilityEnabled !== 'function' || !this.storage.isResidentCapabilityEnabled(residentId, 'house_system_info')) throw new Error('Resident capability has been revoked: house_system_info');
           const result = await this.executeTool('builtin-systemInfo', args, residentId);
-          return JSON.stringify(result);
+          return toSDKToolResult(result);
         },
       },
     ];
@@ -573,18 +582,17 @@ export class ToolExecutor {
           // attempt to close work. A rejected mutation still consumes budget.
           if (mutatingCapabilities.has(name)) {
             if (mutationCount >= maxMutations) {
-              return JSON.stringify({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
             }
             mutationCount += 1;
           }
           if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
-            return JSON.stringify({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
           }
           if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
-            return JSON.stringify({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
           }
-          const result = await this.executeResidentCapability(residentId, name, args, residentPrincipal);
-          return JSON.stringify(result);
+          return toSDKToolResult(await this.executeResidentCapability(residentId, name, args, residentPrincipal));
         },
       });
     }
