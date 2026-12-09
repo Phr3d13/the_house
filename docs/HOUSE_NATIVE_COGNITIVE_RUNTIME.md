@@ -133,13 +133,14 @@ adapter-level tests and callers.
 
 This remains a transitional boundary, but House now owns per-resident FIFO
 serialization, queued/pre-dispatch cancellation, and global inference permit
-acquisition for House API turns. The Letta adapter retains active SDK session
-tracking, backend-confirmed active cancellation, and a compatibility queue
-only for direct callers that bypass House API. The next extraction should
-remove the adapter's remaining House-shaped pending-request lifecycle and
-make the execution lease/cancellation boundary explicit in the provider-neutral
-adapter contract. Preserve FIFO fairness, deactivation draining, shutdown
-recovery, and uncertain-outcome protection.
+acquisition for House API turns. House-admitted turns no longer enter the
+Letta adapter's pending-request registry. The adapter retains active SDK
+session tracking, backend-confirmed active cancellation, and a pending-request
+plus compatibility queue only for direct callers that bypass House API. The
+next extraction should make the execution lease/cancellation boundary an
+explicit provider-neutral adapter contract, then decide whether the direct-call
+compatibility queue can be retired. Preserve FIFO fairness, deactivation
+draining, shutdown recovery, and uncertain-outcome protection.
 
 ## Stable House contracts
 
