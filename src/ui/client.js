@@ -579,7 +579,7 @@ async function sendMessage() {
 
 async function cancelActiveTurn() {
     if (isCancellingTurn) return;
-    const recovering = !activeTurnId && runtimeRecoveryStatus === 'busy';
+    const recovering = !activeTurnId && ['busy', 'unknown'].includes(runtimeRecoveryStatus);
     if (recovering) {
         const residentId = selectedResidentId;
         if (!residentId) return;
