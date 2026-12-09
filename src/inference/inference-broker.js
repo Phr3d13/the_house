@@ -194,11 +194,14 @@ export class HouseInferenceBroker {
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
       externalSignal?.removeEventListener('abort', abortFromExternal);
-      if (iterator && typeof iterator.return === 'function') {
-        // A terminal event is yielded before an async generator has necessarily
-        // completed its own finally/cleanup path. Await iterator closure before
-        // releasing the inference permit so the next request cannot overlap
-        // backend stream teardown.
+      if (iterator && typeof iterator.return === 'function' && !controller.signal.aborted) {
+        // On a normal terminal event, close the suspended generator and await
+        // its finally/cleanup path before releasing admission. When the request
+        // is aborted, iterator.return() may queue behind a pending iterator.next()
+        // that cannot settle until the transport is closed. In that case, close
+        // the handle below to abort the transport, but do not await generator
+        // return: backend cancellation is separately confirmed (or marked
+        // uncertain) by the cancellation path.
         try { await iterator.return(); } catch { /* preserve the primary outcome */ }
       }
       if (handle) {
