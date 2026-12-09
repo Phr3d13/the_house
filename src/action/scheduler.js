@@ -25,6 +25,9 @@ export class ActionScheduler {
     this.checkInterval = null;
     this.checkIntervalMs = 60000; // Check every minute by default
     this.activeSchedules = new Map(); // Track running schedules
+    this.activeOperations = new Set(); // Work that must drain before storage closes
+    this.checkPromise = null;
+    this.isStopping = false;
   }
 
   /**
@@ -38,6 +41,7 @@ export class ActionScheduler {
     }
 
     this.runtime = options.runtime || this.runtime;
+    this.isStopping = false;
     this.checkIntervalMs = options.checkIntervalMs || this.checkIntervalMs;
 
     this.isRunning = true;
@@ -51,10 +55,7 @@ export class ActionScheduler {
    * Stop the scheduler
    */
   async stop() {
-    if (!this.isRunning) {
-      return;
-    }
-
+    this.isStopping = true;
     this.isRunning = false;
 
     if (this.checkInterval) {
@@ -62,7 +63,51 @@ export class ActionScheduler {
       this.checkInterval = null;
     }
 
+    // A timer callback or manually triggered schedule may already be using
+    // House storage/runtime. Do not close those resources until it has settled.
+    if (this.activeOperations.size > 0) {
+      let timeout;
+      try {
+        await Promise.race([
+          Promise.allSettled(Array.from(this.activeOperations)),
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error('Action scheduler shutdown blocked: active scheduled work did not drain within 10000ms')),
+              10000,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    if (this.activeOperations.size > 0) {
+      throw new Error('Action scheduler shutdown blocked: scheduled work remains active');
+    }
     console.log('Action scheduler stopped');
+  }
+
+  #trackOperation(operation) {
+    const promise = Promise.resolve().then(operation);
+    this.activeOperations.add(promise);
+    promise.then(
+      () => this.activeOperations.delete(promise),
+      () => this.activeOperations.delete(promise),
+    );
+    return promise;
+  }
+
+  #runScheduledCheck() {
+    if (!this.isRunning || this.isStopping) return Promise.resolve();
+    if (this.checkPromise) return this.checkPromise;
+    const promise = this.#trackOperation(() => this.#checkForDueSchedules());
+    this.checkPromise = promise;
+    promise.then(
+      () => { if (this.checkPromise === promise) this.checkPromise = null; },
+      () => { if (this.checkPromise === promise) this.checkPromise = null; },
+    );
+    return promise;
   }
 
   /**
@@ -70,11 +115,11 @@ export class ActionScheduler {
    */
   #startChecking() {
     this.checkInterval = setInterval(() => {
-      this.#checkForDueSchedules();
+      void this.#runScheduledCheck().catch(error => console.error(`[Action scheduler] Scheduled check failed: ${error.message}`));
     }, this.checkIntervalMs);
 
     // Also check once immediately
-    this.#checkForDueSchedules();
+    void this.#runScheduledCheck().catch(error => console.error(`[Action scheduler] Initial scheduled check failed: ${error.message}`));
   }
 
   /**
@@ -89,6 +134,7 @@ export class ActionScheduler {
     const dueSchedules = this.scheduleRegistry.getDueSchedules(now);
 
     for (const schedule of dueSchedules) {
+      if (!this.isRunning || this.isStopping) break;
       try {
         await this.#triggerSchedule(schedule);
       } catch (error) {
@@ -103,15 +149,13 @@ export class ActionScheduler {
    * @returns {Object} Trigger result
    */
   async triggerSchedule(schedule) {
-    console.log(`Manually triggering schedule: ${schedule.name} (${schedule.id})`);
-
-    // Execute the action
-    const result = await this.#executeAction(schedule.action, schedule.residentId);
-
-    // Update schedule stats
-    await this.scheduleRegistry.incrementTriggerCount(schedule.id);
-
-    return result;
+    if (this.isStopping) throw new Error('Action scheduler is stopping and cannot accept new work');
+    return this.#trackOperation(async () => {
+      console.log(`Manually triggering schedule: ${schedule.name} (${schedule.id})`);
+      const result = await this.#executeAction(schedule.action, schedule.residentId);
+      await this.scheduleRegistry.incrementTriggerCount(schedule.id);
+      return result;
+    });
   }
 
   /**
