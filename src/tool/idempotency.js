@@ -41,7 +41,10 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
 });
 
 export function getCapabilityExecutionPolicy(capability) {
-  return RESIDENT_CAPABILITY_EXECUTION_POLICIES[capability] || null;
+  return typeof capability === 'string' &&
+    Object.hasOwn(RESIDENT_CAPABILITY_EXECUTION_POLICIES, capability)
+    ? RESIDENT_CAPABILITY_EXECUTION_POLICIES[capability]
+    : null;
 }
 
 /**
