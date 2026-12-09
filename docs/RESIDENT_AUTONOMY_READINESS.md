@@ -237,3 +237,15 @@ Chat timeout findings:
 Added server diagnostics to separate resident runtime preparation/resume latency, SDK send acceptance, first assistant content, total turn duration, and failure/timeout outcome. These logs deliberately record timing and identifiers, not prompt or response content.
 
 Conclusion: the apparent all-residents-active state is a lifecycle-label interpretation, not evidence of message fan-out. The selection race could misroute a fast send to the previously selected resident and is now guarded in both UIs. The observed early timeout is not explained by an explicit timeout in either UI or the normal House chat path; inspect the new House runtime logs and the Letta App Server/Ollama logs during one controlled turn to identify whether the delay/failure occurs before send acceptance, before first assistant content, or after streaming begins. Browser UIs still do not stream partial output.
+
+## Resident-authored tool proposal boundary — 2026-12-08
+
+- Added the House-owned `house_propose_tool` resident capability. A resident can submit a bounded proposal containing a name, description, rationale, and JSON parameter schema.
+- Proposal records are persisted separately under `tool-proposals/`; they are not custom tool definitions and contain no executable source.
+- Proposal payloads are bounded (field lengths, at most 100 required parameter names, and a 32 KB parameter-schema limit). The proposing resident ID is derived from the trusted resident-bound SDK closure, not model-supplied arguments.
+- The proposal capability is revocable through the normal House resident capability controls and is counted against an agency cycle's mutation budget.
+- Added owner-authenticated routes: `GET /api/tools/proposals`, `GET /api/tools/proposals/:id`, and `POST /api/tools/proposals/:id/review`. Review decisions are limited to approve/reject and only pending proposals can be reviewed.
+- Approval means “approved for a separate implementation review,” not “installed.” It does not create a tool definition, expose a new SDK tool, or execute code. The existing executable registry remains separate.
+- Regression tests cover resident submission, durable reload, capability revocation, payload bounds, one-way review state, owner-only HTTP access, and the guarantee that approval does not make a proposal executable.
+
+Still outstanding before resident-authored tools can execute: a separately reviewed implementation/artifact model, controlled execution backend, explicit resource and capability grants, revocation semantics for installed implementations, and runtime isolation/sandboxing. Do not interpret proposal approval as permission to run arbitrary JavaScript or shell commands.
