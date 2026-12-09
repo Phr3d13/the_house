@@ -87,3 +87,46 @@ test('resident deactivation refuses to discard its runtime mapping when turn abo
   assert.equal(runtime.activeSessions.get('resident-active-turn'), sessionData);
   assert.equal(runtime.activeTurnSessions.has('resident-active-turn'), true);
 });
+
+
+test('a failed owner cancellation does not disguise a concurrent stream failure as cancelled', async () => {
+  let rejectAbort;
+  let releaseStream;
+  const streamGate = new Promise(resolve => { releaseStream = resolve; });
+  const abortGate = new Promise(resolve => { rejectAbort = resolve; });
+  const session = {
+    async send() {},
+    async sendCommand() { return abortGate; },
+    async close() {},
+    async *stream() {
+      await streamGate;
+      throw new Error('stream failed independently');
+    },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-cancel-race', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-cancel-race', {
+    agentId: 'agent-cancel-race', conversationId: 'conversation-cancel-race',
+  });
+
+  const turn = runtime.generateResponse('resident-cancel-race', 'Test cancellation race', 'user', {
+    requestId: 'house-turn-cancel-race',
+  });
+  for (let attempt = 0; attempt < 20 && !runtime.activeTurnSessions.has('resident-cancel-race'); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  const cancellation = runtime.cancelResidentTurn('resident-cancel-race', 'house-turn-cancel-race');
+  releaseStream();
+  rejectAbort({ type: 'abort_message_response', success: true, aborted: false });
+
+  const result = await cancellation;
+  assert.equal(result.cancelled, false);
+  await assert.rejects(turn, error =>
+    error.message === 'stream failed independently' && error.houseRuntimeOutcomeUncertain === true,
+  );
+  assert.equal(runtime.cancelledTurns.has('resident-cancel-race'), false);
+  assert.equal(runtime.turnCancellationAttempts.has('resident-cancel-race'), false);
+});
