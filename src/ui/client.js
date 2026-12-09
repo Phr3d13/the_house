@@ -415,12 +415,12 @@ function renderMessage(message) {
 
 function updateTurnControls() {
     if (stopBtn) {
-        const recovering = !activeTurnId && runtimeRecoveryStatus === 'busy';
+        const recovering = !activeTurnId && ['busy', 'unknown'].includes(runtimeRecoveryStatus);
         stopBtn.hidden = !activeTurnId && !recovering;
         stopBtn.disabled = isCancellingTurn || (!activeTurnId && !recovering);
         stopBtn.textContent = isCancellingTurn
             ? (recovering ? "Recovering…" : "Stopping…")
-            : (recovering ? "Recover stuck run" : "Stop");
+            : (recovering ? (runtimeRecoveryStatus === "unknown" ? "Check runtime recovery" : "Recover stuck run") : "Stop");
         stopBtn.title = recovering
             ? "Explicitly cancel the pre-existing runtime operation blocking this resident."
             : "Stop the active House conversation turn.";
