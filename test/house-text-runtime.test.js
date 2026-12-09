@@ -173,6 +173,15 @@ test('native text runtime validates its bounded text-only contract', async () =>
     resident_id: 'resident-1',
     input: { role: 'user', content: 'Hello' },
   }), /admitted House execution context/);
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-bad-context',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-other',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'Hello' },
+    execution_context: execution.context,
+  }), /valid House-assembled resident context package/);
+  assert.equal(broker.calls.length, 0);
   await runtime.stop();
 });
 
