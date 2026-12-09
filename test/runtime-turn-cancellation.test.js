@@ -516,6 +516,61 @@ test('recovery ownership is retained when synchronous session cleanup fails', as
 });
 
 
+test('a turn can be cancelled after acquiring a slot but before session.send dispatches it', async () => {
+  let statusStarted;
+  const statusIsStarted = new Promise(resolve => { statusStarted = resolve; });
+  let finishStatus;
+  const statusGate = new Promise(resolve => { finishStatus = resolve; });
+  let sendCalls = 0;
+  let abortCalls = 0;
+  let closeCalls = 0;
+  const session = {
+    async getDeviceStatus() {
+      statusStarted();
+      await statusGate;
+      return { isProcessing: false };
+    },
+    async send() { sendCalls += 1; },
+    async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
+    async close() { closeCalls += 1; },
+    async *stream() {
+      yield { type: 'assistant', content: 'This must not be reached' };
+      yield { type: 'result', success: true };
+    },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-pre-dispatch', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = { resumeSession: () => session };
+  runtime.activeSessions.set('resident-pre-dispatch', {
+    agentId: 'agent-pre-dispatch',
+    conversationId: 'conversation-pre-dispatch',
+  });
+
+  const turn = runtime.generateResponse('resident-pre-dispatch', 'Wait for status', 'user', {
+    requestId: 'house-turn-pre-dispatch',
+  }).then(value => ({ value }), error => ({ error }));
+  await statusIsStarted;
+
+  const cancellation = await runtime.cancelResidentTurn('resident-pre-dispatch', 'house-turn-pre-dispatch');
+  assert.deepEqual(cancellation, {
+    cancelled: true,
+    requestId: 'house-turn-pre-dispatch',
+    dispatched: false,
+  });
+
+  finishStatus();
+  const outcome = await turn;
+  assert.equal(outcome.error?.houseRuntimeCancelled, true);
+  assert.equal(sendCalls, 0, 'pre-dispatch cancellation must not call session.send()');
+  assert.equal(abortCalls, 0, 'pre-dispatch cancellation must not send abort_message');
+  assert.equal(closeCalls, 1);
+  assert.equal(runtime.inferenceScheduler.getStats().active, 0);
+  assert.equal(runtime.pendingTurnRequests.has('resident-pre-dispatch'), false);
+});
+
+
 test('a turn queued behind another turn for the same resident can be cancelled without dispatch', async () => {
   let streamStarted;
   const started = new Promise(resolve => { streamStarted = resolve; });
