@@ -905,10 +905,11 @@ export class HouseServer {
       if (path.startsWith('conversations/') && path.endsWith('/state') && method === 'GET') {
         const match = path.match(/^conversations\/([^/]+)\/state$/);
         if (match) {
-          return { statusCode: 200, body: this.api.getConversationState(match[1], {
+          const result = this.api.getConversationState(match[1], {
             limit: parseInt(query.limit) || 100,
-            offset: parseInt(query.offset) || 0,
-          }) };
+            ...(query.offset !== undefined ? { offset: parseInt(query.offset) || 0 } : {}),
+          });
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
 
