@@ -486,7 +486,6 @@ export class ToolExecutor {
         parameters: builtinTools.datetime.parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
-          if (typeof this.storage?.isResidentCapabilityEnabled !== 'function' || !this.storage.isResidentCapabilityEnabled(residentId, 'house_datetime')) throw new Error('Resident capability has been revoked: house_datetime');
           const result = await this.executeTool('builtin-datetime', args, residentId);
           return toSDKToolResult(result);
         },
@@ -498,7 +497,6 @@ export class ToolExecutor {
         parameters: builtinTools.systemInfo.parameters,
         execute: async (toolCallId, args = {}, signal) => {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
-          if (typeof this.storage?.isResidentCapabilityEnabled !== 'function' || !this.storage.isResidentCapabilityEnabled(residentId, 'house_system_info')) throw new Error('Resident capability has been revoked: house_system_info');
           const result = await this.executeTool('builtin-systemInfo', args, residentId);
           return toSDKToolResult(result);
         },
