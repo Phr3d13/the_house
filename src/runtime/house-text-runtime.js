@@ -39,7 +39,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_save_memory',
-      description: 'Save a meaningful fact, preference, experience, realization, or lesson to your own durable House Memory Palace. Use when explicitly asked to remember something or when you independently judge it worth retaining. Do not save trivial details.',
+      description: 'Save a durable memory in your own House Memory Palace. Always honor an explicit owner request to remember something. Otherwise save only durable, reliable, novel information with clear future usefulness, such as stable preferences, ongoing project decisions, consequential experiences, or reusable lessons. Do not save routine conversation, temporary details, speculation, duplicates, or sensitive personal information without explicit permission. Store a concise takeaway, not a transcript, and explain why it will matter later.',
       parameters: Object.freeze({
         type: 'object',
         properties: Object.freeze({
