@@ -1914,8 +1914,8 @@ export class HouseAPI {
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
           ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? {
-            available_capabilities: this.storage.isResidentCapabilityEnabled?.(residentId, 'house_datetime')
-              ? ['house_datetime'] : [],
+            available_capabilities: ['house_datetime', 'house_save_memory']
+              .filter(capability => this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true),
             capability_executor: async (capability, args = {}) => {
               if (capability !== 'house_datetime') {
                 return { success: false, error: `Native capability is not exposed by this runtime: ${capability}` };
@@ -1932,7 +1932,7 @@ export class HouseAPI {
           ...(this.runtime?.adapterId === 'house-text' ? {
             tool_step_reporter: step => {
               if (step?.turn_id !== turn.id || typeof step.call_id !== 'string' ||
-                  step.capability !== 'house_datetime') {
+                  !['house_datetime', 'house_save_memory'].includes(step.capability)) {
                 throw new Error('House rejected an invalid native tool journal record');
               }
               return this.storage.recordConversationTurnToolCall(step);
