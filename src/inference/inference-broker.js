@@ -113,16 +113,18 @@ export class HouseInferenceBroker {
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
+      let acquiredFromScheduler = false;
       if (admissionLease) {
         release = assertHouseInferenceAdmissionLease(admissionLease).claim();
       } else {
         await onAdmissionState?.('waiting');
         release = await this.scheduler.acquire({ signal: controller.signal });
-        await onAdmissionState?.('admitted');
+        acquiredFromScheduler = true;
       }
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
+      if (acquiredFromScheduler) await onAdmissionState?.('admitted');
 
       const adapterRequest = normalizeInferenceRequest({
         ...normalized,
