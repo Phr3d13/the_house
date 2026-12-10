@@ -230,7 +230,7 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\]\)/);
   assert.match(source, /function renderToolCallNotice\(call\)/);
   assert.match(source, /dataset\.toolCallId = call\.call_id/);
-  assert.match(source, /Jarvis used \\u0024\{capability\}\./);
+  assert.ok(source.includes("Jarvis used ${capability}."));
   assert.match(source, /userMessage\.after\(notice\)/);
   assert.match(source, /tool-use-notice/);
 });
