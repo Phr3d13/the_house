@@ -107,7 +107,7 @@ export class ModelResidencyManager {
     const active = [...this.active.values()].some(item => item.modelKey === modelKey);
     if (active) return this.defaultKeepAlive;
     const lease = [...this.leases.values()].find(item => item.modelKey === modelKey);
-    if (!lease) return '0';
+    if (!lease) return '0s';
     const remaining = Math.max(0, lease.expiresAt - Date.now());
     return `${Math.ceil(remaining / 1000)}s`;
   }
