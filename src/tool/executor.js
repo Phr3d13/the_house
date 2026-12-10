@@ -409,8 +409,10 @@ export class ToolExecutor {
             version: 1,
           },
         });
-        recordActivity('memory_saved', 'succeeded', 'Resident saved a durable memory', {
-          memory_id: data.id, memory_type: memoryType,
+        recordActivity('note', 'succeeded', 'Resident saved a durable memory', {
+          event_type: 'memory_saved',
+          memory_id: data.id,
+          memory_type: memoryType,
         });
       } else if (capability === 'house_system_resources') {
         if (!this.diagnostics?.systemResources) throw new Error('System diagnostics provider is unavailable');
