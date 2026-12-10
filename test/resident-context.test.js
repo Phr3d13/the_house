@@ -19,14 +19,21 @@ function makeStorage(overrides = {}) {
     { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Current user message' },
     { id: 'tool', conversation_id: 'conversation-a', role: 'tool', content: 'Tool output must not enter context' },
     { id: 'system', conversation_id: 'conversation-a', role: 'system', content: 'Internal system note' },
+    { id: 'prior-message', conversation_id: 'conversation-prior', role: 'assistant', content: 'We previously decided to keep the original experience history.' },
   ];
   return {
     getResident: id => id === resident.id ? resident : null,
     getConversation: id => id === conversation.id ? conversation : null,
-    countConversationMessages: () => messages.length,
+    listConversations: () => [
+      conversation,
+      { id: 'conversation-prior', resident_id: 'resident-a', summary: 'Earlier decision about preserving history.' },
+    ],
+    countConversationMessages: id => messages.filter(message => message.conversation_id === id).length,
     listConversationMessages: (id, options = {}) => messages
       .filter(message => message.conversation_id === id)
       .slice(options.offset || 0, (options.offset || 0) + (options.limit || 50)),
+    listAgencyActivity: () => [],
+    listWorkCheckpoints: () => [],
     listMemories: id => [
       { id: 'memory-a', resident_id: id, type: 'preference', content: 'Prefers direct answers.' },
       { id: 'memory-secret-other', resident_id: 'resident-b', type: 'fact', content: 'Other resident private fact.' },
@@ -67,6 +74,9 @@ test('House context includes bounded prior conversation and resident-owned conte
   ]);
   assert.deepEqual(context.goals.map(goal => goal.title), ['Learn']);
   assert.deepEqual(context.tasks.map(task => task.title), ['Build context']);
+  assert.ok(context.recent_experiences.some(item => item.content.includes('original experience history')));
+  assert.equal(context.recent_experiences.some(item => item.content.includes('Current user message')), false);
+  assert.equal(context.included.recent_experiences, context.recent_experiences.length);
   const serialized = JSON.stringify(context);
   assert.equal(serialized.includes('Current user message'), false);
   assert.equal(serialized.includes('Tool output'), false);
@@ -77,6 +87,7 @@ test('House context includes bounded prior conversation and resident-owned conte
   assert.equal(serialized.includes('Completed task'), false);
   assert.equal(Object.isFrozen(context), true);
   assert.equal(Object.isFrozen(context.conversation_history), true);
+  assert.equal(Object.isFrozen(context.recent_experiences), true);
 });
 
 test('House context rejects a conversation belonging to another resident', () => {
