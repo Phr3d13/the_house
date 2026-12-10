@@ -679,3 +679,50 @@ test('every clean Letta owner chat gets its own provider conversation', async (t
     'the bounded bootstrap is recorded only after provider dispatch is accepted',
   );
 });
+
+
+test('autonomy scheduler invokes the separate dreaming coordinator after a completed cycle', async () => {
+  const now = new Date('2026-12-10T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-10T11:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-dreaming', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  let resolveDream;
+  const dreamInvoked = new Promise(resolve => { resolveDream = resolve; });
+  const dreamCalls = [];
+  const dreamingCoordinator = {
+    async runIfDue(residentId) {
+      dreamCalls.push(residentId);
+      resolveDream();
+      return { status: 'skipped', reason: 'not_enough_new_experience' };
+    },
+  };
+  const api = {
+    async runAgencyCycle() {
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api,
+    dreamingCoordinator,
+    now: () => now,
+    setIntervalFn: () => ({ unref() {} }),
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await dreamInvoked;
+  await scheduler.tickPromise;
+  await scheduler.stop();
+
+  assert.deepEqual(dreamCalls, ['resident-dreaming']);
+  assert.equal(settings.last_status, 'completed');
+});
