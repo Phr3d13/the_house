@@ -1252,6 +1252,7 @@ function getOrCreateLiveStream(payload) {
             text: "",
             statusLabel: "Thinking…",
             active: true,
+            terminalStatus: null,
             lastSequence: 0,
             element: null,
             cleanupTimer: null,
@@ -1322,12 +1323,25 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
     }
 
     const active = ["pending", "running"].includes(turn.status);
-    stream.active = active;
-    if (active && turn.error) {
-        stream.statusLabel = "Turn outcome uncertain · partial output preserved";
+    const terminalAlreadyObserved = ["completed", "failed", "cancelled", "interrupted"]
+        .includes(stream.terminalStatus);
+    if (active && !terminalAlreadyObserved) {
+        stream.active = true;
+        if (turn.error) {
+            stream.terminalStatus = "uncertain";
+            stream.statusLabel = "Turn outcome uncertain · partial output preserved";
+        } else if (!stream.text) {
+            stream.statusLabel = "Thinking…";
+        } else if (["Thinking…", "Restoring saved live output…"].includes(stream.statusLabel)) {
+            stream.statusLabel = "Resuming live response…";
+        }
     } else if (active) {
-        stream.statusLabel = stream.text ? "Resuming live response…" : "Thinking…";
+        // A slower snapshot must not resurrect a turn that this browser has
+        // already observed reaching a terminal state.
+        stream.active = false;
     } else {
+        stream.active = false;
+        stream.terminalStatus = turn.status;
         stream.statusLabel = ({
             interrupted: "Response interrupted · partial output preserved",
             failed: "Response failed · partial output preserved",
@@ -1521,6 +1535,7 @@ function connectHouseEventStream() {
         const stream = liveTurnStreams.get(payload.turn_id);
         if (stream?.text) {
             stream.active = false;
+            stream.terminalStatus = "uncertain";
             stream.statusLabel = "Turn outcome uncertain · partial output preserved";
             stream.error = payload.data?.error || null;
             renderLiveStream(stream);
@@ -1554,6 +1569,7 @@ function connectHouseEventStream() {
             const stream = liveTurnStreams.get(payload.turn_id);
             if (type !== "turn.completed" && stream?.text) {
                 stream.active = false;
+                stream.terminalStatus = type === "turn.cancelled" ? "cancelled" : "failed";
                 stream.statusLabel = type === "turn.cancelled"
                     ? "Response stopped · partial output preserved"
                     : "Response failed · partial output preserved";
@@ -1562,6 +1578,7 @@ function connectHouseEventStream() {
                 removeLiveStream(payload.turn_id);
             } else if (stream) {
                 stream.active = false;
+                stream.terminalStatus = "completed";
                 stream.statusLabel = stream.text ? "Finishing response…" : "Finishing…";
                 if (payload.resident_id === selectedResidentId &&
                     payload.conversation_id === activeConversationId) renderLiveStream(stream);
