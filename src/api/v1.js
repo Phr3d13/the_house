@@ -2005,7 +2005,7 @@ export class HouseAPI {
           turn_id: turn.id,
           resident_id: residentId,
           conversation_id,
-          input: { role: 'user', content: content || 'Please inspect the attached image.', ...(images ? { images } : {}) },
+          input: { role: 'user', content: content.trim() ? content : 'Please inspect the attached image.', ...(images ? { images } : {}) },
           options: runtimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
