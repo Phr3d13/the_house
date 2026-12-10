@@ -1706,10 +1706,15 @@ export class HouseAPI {
         const match = typeof image === 'string'
           ? image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
           : null;
-        if (!match || image.length > 8 * 1024 * 1024) {
-          return ApiResponseSchema.parse({ success: false, error: 'Images must be JPEG, PNG, or WebP data URLs no larger than 6 MiB each', timestamp });
+        if (!match) {
+          return ApiResponseSchema.parse({ success: false, error: 'Images must be JPEG, PNG, or WebP data URLs', timestamp });
         }
-        totalImageBytes += Math.floor(match[2].length * 3 / 4);
+        const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
+        const decodedBytes = Math.floor(match[2].length * 3 / 4) - padding;
+        if (decodedBytes > 6 * 1024 * 1024) {
+          return ApiResponseSchema.parse({ success: false, error: 'Each image must not exceed 6 MiB decoded size', timestamp });
+        }
+        totalImageBytes += decodedBytes;
       }
       if (totalImageBytes > 8 * 1024 * 1024) {
         return ApiResponseSchema.parse({ success: false, error: 'Combined image size exceeds 8 MiB', timestamp });
