@@ -8,6 +8,7 @@ import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
+import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -409,6 +410,34 @@ export class ToolExecutor {
             type: memory.type,
             content: typeof memory.content === 'string' ? memory.content.slice(0, 3000) : '',
             ...(memory.created_at ? { created_at: memory.created_at } : {}),
+          }));
+      } else if (capability === 'house_search_experiences') {
+        if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
+          throw new Error('Experience search query must be 2 to 200 characters');
+        }
+        const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
+        const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0 });
+        const needle = args.query.trim().toLocaleLowerCase();
+        data = (timeline?.events || [])
+          .filter(item => {
+            const searchable = [
+              item.content,
+              item.kind,
+              item.source,
+              JSON.stringify(item.metadata || {}),
+            ].join(' ').toLocaleLowerCase();
+            return searchable.includes(needle);
+          })
+          .slice(0, limit)
+          .map(item => ({
+            id: item.id,
+            kind: item.kind,
+            source: item.source,
+            source_id: item.source_id,
+            conversation_id: item.conversation_id,
+            occurred_at: item.occurred_at,
+            content: String(item.content || '').slice(0, 3000),
+            metadata: item.metadata || {},
           }));
       } else if (capability === 'house_search_experiences') {
         if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
