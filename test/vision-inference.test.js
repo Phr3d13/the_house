@@ -27,6 +27,13 @@ test('inference contract rejects image data on non-user messages', () => {
   })), /images must contain 1 to 4 images on a user message/);
 });
 
+test('inference contract rejects images larger than 6 MiB decoded', () => {
+  const oversized = `data:image/png;base64,${'A'.repeat(8 * 1024 * 1024 + 4)}`;
+  assert.throws(() => normalizeInferenceRequest(inferenceRequest({
+    messages: [{ role: 'user', content: 'Look', images: [oversized] }],
+  })), /6 MiB decoded image limit/);
+});
+
 test('inference contract rejects unsupported image data URLs', () => {
   assert.throws(() => normalizeInferenceRequest(inferenceRequest({
     messages: [{ role: 'user', content: 'Look', images: ['data:image/svg+xml;base64,PHN2Zz4='] }],
