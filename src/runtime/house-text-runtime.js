@@ -360,12 +360,28 @@ export class HouseTextResidentRuntime {
           signal: turnSignal,
         }, {
           ...(admissionLease ? { admissionLease } : {}),
-          ...(inferenceInvocations === 0 ? {
-            onDispatch: () => {
+          onAdmissionState: async state => {
+            if (typeof request.event_reporter === 'function') {
+              await request.event_reporter('turn.progress', {
+                status: state === 'waiting' ? 'waiting_for_model_slot' : 'model_slot_acquired',
+                phase: 'inference',
+                invocation: inferenceInvocations + 1,
+              });
+            }
+          },
+          onDispatch: async () => {
+            if (inferenceInvocations === 0) {
               active.dispatched = true;
               executionContext.markDispatched();
-            },
-          } : {}),
+            }
+            if (typeof request.event_reporter === 'function') {
+              await request.event_reporter('turn.progress', {
+                status: 'model_processing',
+                phase: 'inference',
+                invocation: inferenceInvocations + 1,
+              });
+            }
+          },
           onEvent: async event => {
             if (event.type === 'content.delta') {
               content += event.data.text;
