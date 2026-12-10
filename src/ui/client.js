@@ -627,8 +627,8 @@ function renderResidentList() {
  */
 async function selectResident(residentId) {
     const revision = ++residentSelectionRevision;
-    selectedResidentId = residentId;
     applyResidentPalette(null);
+    selectedResidentId = residentId;
     activeConversationId = null;
     activeTurnId = null;
     activeTurnOutcomeUncertain = false;
