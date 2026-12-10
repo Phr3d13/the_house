@@ -40,10 +40,25 @@ test('inference contract rejects unsupported image data URLs', () => {
   })), /JPEG, PNG, or WebP/);
 });
 
+test('Ollama adapter refuses image input for models without declared vision capability', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response('{"capabilities":["completion","tools"]}', {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const request = normalizeInferenceRequest(inferenceRequest());
+  await assert.rejects(adapter.startInference(request), /does not declare vision support/);
+});
+
 test('Ollama adapter forwards image bytes using the native chat images field', async () => {
   let postedBody;
   const adapter = new OllamaInferenceAdapter({
-    fetchImpl: async (_url, options) => {
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/api/show')) {
+        return new Response('{"capabilities":["completion","vision"]}', {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
       postedBody = JSON.parse(options.body);
       return new Response('{"message":{"content":"A picture."},"done":true}\n', {
         status: 200,
