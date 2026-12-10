@@ -337,7 +337,7 @@ export class HouseTextResidentRuntime {
     if (!input || input.role !== 'user' ||
         typeof input.content !== 'string' ||
         (!input.content.trim() && (!Array.isArray(input.images) || input.images.length === 0))) {
-      throw new TypeError('House text runtime requires user text or at least one image');
+      throw new TypeError('House text runtime requires one non-empty user text input or at least one image');
     }
     if (!this.activeSessions.has(residentId)) {
       throw new Error(`House resident is not provisioned in text runtime: ${residentId}`);
