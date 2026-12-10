@@ -6,6 +6,8 @@
  * and other residents' information are excluded until their visibility rules
  * are explicitly defined.
  */
+import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
+
 const DEFAULT_LIMITS = Object.freeze({
   history_messages: 24,
   history_message_chars: 6000,
@@ -16,6 +18,8 @@ const DEFAULT_LIMITS = Object.freeze({
   goal_field_chars: 2000,
   tasks: 12,
   task_field_chars: 1500,
+  recent_experiences: 8,
+  experience_chars: 1800,
 });
 
 function boundedText(value, maxChars) {
@@ -138,6 +142,35 @@ export function buildHouseResidentContext({
       }))
     : [];
 
+  // Episodic recall supplements derived memories with a small, recent slice
+  // of the resident's original House experiences. Exclude the active
+  // conversation because its history is already supplied above.
+  const experienceLimit = positiveLimit(
+    limits.recent_experiences, DEFAULT_LIMITS.recent_experiences, 20
+  );
+  const experienceChars = positiveLimit(
+    limits.experience_chars, DEFAULT_LIMITS.experience_chars, 6000
+  );
+  const hasTimelineStorage = [
+    'listConversations', 'countConversationMessages', 'listConversationMessages',
+    'listAgencyActivity', 'listWorkCheckpoints',
+  ].every(method => typeof storage[method] === 'function');
+  const timeline = hasTimelineStorage
+    ? buildResidentExperienceTimeline(storage, residentId, { limit: 200, offset: 0 })
+    : null;
+  const recentExperiences = (timeline?.events || [])
+    .filter(item => item.conversation_id !== conversationId)
+    .filter(item => item.kind !== 'conversation_message' ||
+      ['user', 'assistant'].includes(item.metadata?.role))
+    .slice(0, experienceLimit)
+    .map(item => ({
+      kind: item.kind,
+      source_id: item.source_id,
+      ...(item.occurred_at ? { occurred_at: item.occurred_at } : {}),
+      content: boundedText(item.content, experienceChars),
+    }))
+    .filter(item => item.content);
+
   return Object.freeze({
     version: 1,
     resident: Object.freeze({
@@ -153,11 +186,13 @@ export function buildHouseResidentContext({
     memories: freezeRows(memories),
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
+    recent_experiences: freezeRows(recentExperiences),
     included: Object.freeze({
       history_messages: history.length,
       memories: memories.length,
       goals: goals.length,
       tasks: tasks.length,
+      recent_experiences: recentExperiences.length,
     }),
   });
 }
