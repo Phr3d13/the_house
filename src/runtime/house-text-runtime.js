@@ -277,7 +277,7 @@ export class HouseTextResidentRuntime {
       await reportToolStep({ status: 'executing' });
       let capabilityResult;
       try {
-        capabilityResult = await capabilityExecutor(call.name, call.arguments);
+        capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal);
       } catch (error) {
         try {
           await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
