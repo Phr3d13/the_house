@@ -98,60 +98,53 @@ export class OllamaInferenceAdapter {
     if (!vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
   }
 
+  /** Discover installed models and provider-declared capabilities without loading them. */
+  async listModels() {
+    const [tagsResponse, runningResponse] = await Promise.all([
+      this.fetch(this.baseUrl + '/api/tags', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) }),
+      this.fetch(this.baseUrl + '/api/ps', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) }).catch(() => null),
+    ]);
+    if (!tagsResponse.ok) throw new Error('Ollama model inventory returned HTTP ' + tagsResponse.status);
+    const tags = await tagsResponse.json();
+    const running = runningResponse?.ok ? await runningResponse.json() : { models: [] };
+    if (!Array.isArray(tags.models)) throw new Error('Ollama model inventory returned an invalid installed-model list');
+    const loaded = new Set((Array.isArray(running.models) ? running.models : []).flatMap(model => [model?.name, model?.model]).filter(Boolean));
+    const profiles = [];
+    const installed = tags.models.slice(0, 200);
+    for (let offset = 0; offset < installed.length; offset += 4) {
+      const batch = await Promise.all(installed.slice(offset, offset + 4).map(async model => {
+        const modelId = model?.name;
+        if (typeof modelId !== 'string' || !modelId.trim()) return null;
+        try {
+          const cached = this.visionCapabilityCache.get(modelId);
+          let capabilities = cached && Date.now() - cached.checkedAt < 5 * 60 * 1000 ? cached.capabilities || [] : null;
+          if (!capabilities) {
+            const response = await this.fetch(this.baseUrl + '/api/show', {
+              method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({ model: modelId, verbose: false }), signal: AbortSignal.timeout(5000),
+            });
+            if (!response.ok) throw new Error('Ollama model inspection returned HTTP ' + response.status);
+            const metadata = await response.json();
+            capabilities = Array.isArray(metadata.capabilities) ? metadata.capabilities : [];
+            this.visionCapabilityCache.set(modelId, { vision: capabilities.includes('vision'), capabilities, checkedAt: Date.now() });
+          }
+          return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
+            loaded: loaded.has(modelId), capabilities: [...capabilities] };
+        } catch (error) {
+          return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
+            loaded: loaded.has(modelId), capabilities: [], inspection_error: error.message };
+        }
+      }));
+      profiles.push(...batch.filter(Boolean));
+    }
+    return profiles.sort((left, right) => Number(right.loaded) - Number(left.loaded) ||
+      (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
+      left.model_id.localeCompare(right.model_id));
+  }
+
   /** Discover installed models whose provider-declared capabilities include vision. */
   async listModelsWithCapabilities() {
-    const [tagsResponse, runningResponse] = await Promise.all([
-      this.fetch(`${this.baseUrl}/api/tags`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(2500) }),
-      this.fetch(`${this.baseUrl}/api/ps`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(2500) }),
-    ]);
-    if (!tagsResponse.ok) throw new Error(`Ollama model inventory returned HTTP ${tagsResponse.status}`);
-    const tags = await tagsResponse.json();
-    const running = runningResponse.ok ? await runningResponse.json() : { models: [] };
-    const loaded = new Set((Array.isArray(running.models) ? running.models : [])
-      .flatMap(model => [model?.name, model?.model]).filter(Boolean));
-    const installed = (Array.isArray(tags.models) ? tags.models : []).slice(0, 200);
-    const profiles = [];
-    // Keep provider metadata requests bounded just like House model inventory.
-    for (let offset = 0; offset < installed.length; offset += 4) {
-      profiles.push(...await Promise.all(installed.slice(offset, offset + 4).map(async model => {
-      const modelId = model?.name;
-      if (typeof modelId !== 'string' || !modelId) return null;
-      try {
-        const cached = this.visionCapabilityCache.get(modelId);
-        let capabilities = cached && Date.now() - cached.checkedAt < 5 * 60 * 1000
-          ? cached.capabilities || [] : null;
-        if (!capabilities) {
-          const response = await this.fetch(`${this.baseUrl}/api/show`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', accept: 'application/json' },
-            body: JSON.stringify({ model: modelId, verbose: false }),
-            signal: AbortSignal.timeout(2500),
-          });
-          if (!response.ok) return null;
-          const metadata = await response.json();
-          capabilities = Array.isArray(metadata.capabilities) ? metadata.capabilities : [];
-          this.visionCapabilityCache.set(modelId, {
-            vision: capabilities.includes('vision'), capabilities, checkedAt: Date.now(),
-          });
-        }
-        if (!capabilities.includes('vision')) return null;
-        return {
-          provider_id: this.providerId,
-          model_id: modelId,
-          size_bytes: Number.isFinite(model.size) ? model.size : null,
-          loaded: loaded.has(modelId),
-          capabilities: [...capabilities],
-        };
-      } catch {
-        return null;
-      }
-      })));
-    }
-    return profiles.filter(Boolean).sort((left, right) =>
-      Number(right.loaded) - Number(left.loaded) ||
-      (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
-      left.model_id.localeCompare(right.model_id)
-    );
+    return (await this.listModels()).filter(model => model.capabilities.includes('vision'));
   }
 
   /**
