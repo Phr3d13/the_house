@@ -575,3 +575,33 @@ test('failed turns expose their last durable assistant output in conversation sn
   assert.equal(snapshot.partial_turns[0].stream_content, 'Partial answer');
   assert.equal(snapshot.partial_turns[0].error, 'Provider disconnected');
 });
+
+
+test('House does not broadcast assistant text when its durable checkpoint write fails', async (t) => {
+  const storage = await createFixture(t);
+  storage.appendConversationTurnStreamDelta = () => {
+    throw new Error('simulated database write failure');
+  };
+  const events = [];
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn(request) {
+        await request.event_reporter('assistant.content.delta', { text: 'Uncheckpointed text' });
+        return { content: 'Uncheckpointed text' };
+      },
+    },
+    eventBus: { async publish(event) { events.push(event); } },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Test checkpoint failure',
+  }, { idempotency_key: 'stream-checkpoint-failure' });
+
+  assert.equal(result.data.status, 'failed');
+  assert.match(result.data.error, /could not durably checkpoint assistant output/i);
+  assert.deepEqual(events.map(event => event.type), ['turn.started', 'turn.failed']);
+  assert.equal(events.some(event => event.data?.text === 'Uncheckpointed text'), false);
+});
