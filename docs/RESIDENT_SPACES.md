@@ -56,9 +56,9 @@ A document has a stable ID, scope (`personal` or `house`), creator/owner identit
 
 The first usable slice should expose bounded House tools:
 
-- `house_save_scratch`, `house_list_scratch`, `house_search_scratch`, `house_delete_scratch`
-- `house_create_document`, `house_read_document`, `house_list_documents`, `house_search_documents`, `house_update_document`, `house_delete_document`
-- Explicit sharing operations to publish a personal document/note into House Space and to list/search/read House Space items.
+- `house_save_scratch`, `house_list_scratch`, `house_search_scratch`, `house_update_scratch`, `house_delete_scratch`
+- `house_create_document`, `house_read_document`, `house_list_documents`, `house_search_documents`, `house_update_document`, `house_delete_document`, `house_item_history`
+- `house_publish_to_house_space` explicitly copies a personal document or scratch note into House Space; the shared copy has its own Git history.
 
 Tool schemas and descriptions must clearly distinguish private defaults from explicit shared publication. Mutations are resident-authorized and execution-time checked. Do not add generic filesystem or shell access.
 
@@ -116,7 +116,7 @@ The first resident-tool/storage slice is implemented on the active development b
 - House Space items are readable by all residents. The creator alone may update or delete their item; a separate owner-admin override is not implemented yet.
 - Disposable scratch notes are stored outside Git under `<dataDir>/spaces/ephemeral/<resident-id>`, default to 24 hours, and accept a bounded TTL of 1–720 hours. Expired notes are removed during retrieval and by a House-managed cleanup pass every 30 minutes. They are deliberately excluded from durable Git history.
 - Persistent scratch notes are Git-versioned. Deleting one removes it from the current tree but does not erase prior Git commits.
-- Resident capabilities are registered and wired through both Letta SDK tools and House-native tool schemas. Every operation is still checked against the bound resident principal and the live capability enablement state.
+- Twelve resident-space capabilities are registered and wired through both Letta SDK tools and House-native tool schemas. Every operation is still checked against the bound resident principal and the live capability enablement state.
 - Search is currently bounded lexical matching over at most 100 current items per request; it is not semantic search.
 - The resident-facing capability layer is implemented, but dedicated Personal Space and House Space WebUI destinations, owner administration, version restore, collections, and backup/restore integration remain future work.
 - Git is invoked using fixed argument arrays through Node's process API, never a shell. If Git is unavailable, a durable space operation fails with an explicit error; House startup itself does not require Git to initialize.
