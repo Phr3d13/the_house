@@ -453,7 +453,12 @@ test('native runtime fails closed for unavailable, unknown, or malformed capabil
 
 test('native runtime forwards workspace image bytes ephemerally to the next vision inference', async () => {
   const requests=[],journalResults=[],image='data:image/png;base64,aGVsbG8=';
-  const broker={async execute(request,options){
+  const broker={
+    async prepareVisionHandoff({ model }) {
+      return { switched: false, selected_model: model, lease: null, reason: 'assigned_model_already_supports_vision' };
+    },
+    releaseResidencyLease() { return true; },
+    async execute(request,options){
     requests.push(request);options.onDispatch?.();
     if(requests.length===1)await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read',arguments:{path:'diagram.png'}}});
     else{
