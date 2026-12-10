@@ -362,11 +362,15 @@ export class HouseTextResidentRuntime {
           ...(admissionLease ? { admissionLease } : {}),
           onAdmissionState: async state => {
             if (typeof request.event_reporter === 'function') {
-              await request.event_reporter('turn.progress', {
-                status: state === 'waiting' ? 'waiting_for_model_slot' : 'model_slot_acquired',
-                phase: 'inference',
-                invocation: inferenceInvocations + 1,
-              });
+              try {
+                await request.event_reporter('turn.progress', {
+                  status: state === 'waiting' ? 'waiting_for_model_slot' : 'model_slot_acquired',
+                  phase: 'inference',
+                  invocation: inferenceInvocations + 1,
+                });
+              } catch (error) {
+                console.warn('[House runtime] Could not publish inference admission progress:', error.message);
+              }
             }
           },
           onDispatch: async () => {
@@ -375,11 +379,15 @@ export class HouseTextResidentRuntime {
               executionContext.markDispatched();
             }
             if (typeof request.event_reporter === 'function') {
-              await request.event_reporter('turn.progress', {
-                status: 'model_processing',
-                phase: 'inference',
-                invocation: inferenceInvocations + 1,
-              });
+              try {
+                await request.event_reporter('turn.progress', {
+                  status: 'model_processing',
+                  phase: 'inference',
+                  invocation: inferenceInvocations + 1,
+                });
+              } catch (error) {
+                console.warn('[House runtime] Could not publish inference dispatch progress:', error.message);
+              }
             }
           },
           onEvent: async event => {
