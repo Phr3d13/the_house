@@ -940,7 +940,11 @@ export class HouseServer {
    * Read request body
    */
   async readRequestBody(req) {
-    const maxBodyBytes = 1024 * 1024;
+    // Image-bearing conversation messages need room for bounded base64 data.
+    // Keep every other endpoint at the original 1 MiB ceiling.
+    const isConversationMessage = req.method === 'POST' &&
+      /^\/api\/v1\/conversations\/[^/]+\/messages$/.test(new URL(req.url, 'http://localhost').pathname);
+    const maxBodyBytes = isConversationMessage ? 12 * 1024 * 1024 : 1024 * 1024;
     return new Promise((resolve, reject) => {
       let body = '';
       let receivedBytes = 0;
