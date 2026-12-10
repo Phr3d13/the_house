@@ -735,7 +735,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         } else {
             messages.forEach(message => renderMessage(message));
         }
-        renderActiveStreamsForResident(residentId);
+        restoreConversationStreamCheckpoints(state, residentId);
         const historyRenderMs = performance.now() - renderStartedAt;
         setResidentThinking(
             Boolean(activeTurn),
@@ -801,7 +801,7 @@ async function syncConversationState() {
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
-        renderActiveStreamsForResident(residentId);
+        restoreConversationStreamCheckpoints(state, residentId);
         updateTurnControls();
         setResidentThinking(
             Boolean(activeTurn),
@@ -1287,6 +1287,51 @@ function renderActiveStreamsForResident(residentId) {
     }
 }
 
+/**
+ * Restore the server-persisted stream checkpoint into the transient live bubble.
+ * Sequence comparison prevents a slower snapshot response from overwriting
+ * newer deltas that arrived over SSE while the request was in flight.
+ */
+function restoreDurableTurnStream(turn, residentId, conversationId = activeConversationId) {
+    if (!turn || typeof turn.id !== "string") return null;
+    const stream = getOrCreateLiveStream({
+        turn_id: turn.id,
+        resident_id: residentId,
+        conversation_id: turn.conversation_id || conversationId,
+    });
+    if (!stream) return null;
+
+    const sequence = Number(turn.stream_sequence) || 0;
+    if (sequence >= stream.lastSequence) {
+        stream.text = typeof turn.stream_content === "string" ? turn.stream_content : "";
+        stream.lastSequence = sequence;
+    }
+
+    const active = ["pending", "running"].includes(turn.status);
+    stream.active = active;
+    if (active) {
+        stream.statusLabel = stream.text ? "Resuming live response…" : "Thinking…";
+    } else {
+        stream.statusLabel = ({
+            interrupted: "Response interrupted · partial output preserved",
+            failed: "Response failed · partial output preserved",
+            cancelled: "Response stopped · partial output preserved",
+        })[turn.status] || "Partial response preserved";
+    }
+    if (turn.error) stream.error = turn.error;
+    return stream;
+}
+
+function restoreConversationStreamCheckpoints(state, residentId) {
+    for (const turn of state?.active_turns || []) {
+        restoreDurableTurnStream(turn, residentId);
+    }
+    for (const turn of state?.partial_turns || []) {
+        restoreDurableTurnStream(turn, residentId);
+    }
+    renderActiveStreamsForResident(residentId);
+}
+
 function removeLiveStream(turnId) {
     const stream = liveTurnStreams.get(turnId);
     if (!stream) return;
@@ -1319,11 +1364,7 @@ function reconcileResidentRuntimeStatus(residentId, activeTurn) {
         if (!liveResidentActivity.has(residentId)) liveResidentActivity.set(residentId, "thinking");
         // Rebuild a visible placeholder from canonical active-turn state after
         // a page load or SSE reconnect that missed the original turn.started.
-        const stream = getOrCreateLiveStream({
-            turn_id: activeTurn.id,
-            resident_id: residentId,
-            conversation_id: activeConversationId,
-        });
+        const stream = restoreDurableTurnStream(activeTurn, residentId, activeConversationId);
         if (stream && !stream.text) stream.statusLabel = "Thinking…";
         return;
     }
@@ -1461,7 +1502,15 @@ function connectHouseEventStream() {
     source.addEventListener("turn.uncertain", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
-        removeLiveStream(payload.turn_id);
+        const stream = liveTurnStreams.get(payload.turn_id);
+        if (stream?.text) {
+            stream.active = false;
+            stream.statusLabel = "Turn outcome uncertain · partial output preserved";
+            stream.error = payload.data?.error || null;
+            renderLiveStream(stream);
+        } else {
+            removeLiveStream(payload.turn_id);
+        }
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
         liveResidentActivity.delete(payload.resident_id);
@@ -1487,7 +1536,13 @@ function connectHouseEventStream() {
                 setResidentThinking(false);
             }
             const stream = liveTurnStreams.get(payload.turn_id);
-            if (type !== "turn.completed") {
+            if (type !== "turn.completed" && stream?.text) {
+                stream.active = false;
+                stream.statusLabel = type === "turn.cancelled"
+                    ? "Response stopped · partial output preserved"
+                    : "Response failed · partial output preserved";
+                renderLiveStream(stream);
+            } else if (type !== "turn.completed") {
                 removeLiveStream(payload.turn_id);
             } else if (stream) {
                 stream.active = false;
@@ -1541,13 +1596,13 @@ function connectHouseEventStream() {
 
     source.onopen = () => {
         setHouseEventStreamStatus("connected");
-        // EventSource does not replay the bounded in-memory event history.
-        // After a reconnect, a partial transient bubble cannot be safely
-        // continued because one or more deltas may have been missed.
+        // The server checkpoints each assistant delta. Keep the visible prefix
+        // while the canonical snapshot refreshes it to the latest durable
+        // sequence; never throw away text merely because SSE reconnected.
         if (eventStreamHasOpened) {
-            for (const [turnId, stream] of liveTurnStreams) {
-                liveResidentActivity.set(stream.residentId, "thinking");
-                removeLiveStream(turnId);
+            for (const stream of liveTurnStreams.values()) {
+                if (stream.active) stream.statusLabel = "Restoring saved live output…";
+                renderLiveStream(stream);
             }
         }
         eventStreamHasOpened = true;
