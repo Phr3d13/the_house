@@ -461,6 +461,11 @@ export class HouseTextResidentRuntime {
   async stop() {
     this.stopped = true;
     this.isInitialized = false;
+    const activeTurns = [...this.activeTurns.values()];
+    for (const active of activeTurns) {
+      if (!active.signal.aborted) active.controller.abort(new Error('House native runtime is stopping'));
+    }
+    await Promise.all(activeTurns.map(active => active.finished));
     this.activeSessions.clear();
     this.activeTurns.clear();
   }
