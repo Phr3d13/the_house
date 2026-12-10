@@ -36,6 +36,8 @@ test('browser rechecks UI fingerprints promptly after focus and during normal us
   assert.match(clientSource, /window\.setInterval\(\(\) => \{ void checkClientVersion\(\); maybeReloadForClientUpdate\(\); \}, 10_000\)/);
   assert.match(clientSource, /window\.addEventListener\("focus", \(\) => \{[\s\S]{0,120}checkClientVersion\(\)/);
   assert.match(clientSource, /fetch\("\/client-version", \{\s*cache: "no-store"/);
+  assert.doesNotMatch(clientSource, /if \(!HOUSE_CLIENT_VERSION\) return/);
+  assert.match(clientSource, /HOUSE_CLIENT_VERSION && result\.version === HOUSE_CLIENT_VERSION/);
 });
 
 test('browser detects stale UI assets and defers automatic reload during active work', () => {
