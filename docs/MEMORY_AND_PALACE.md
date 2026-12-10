@@ -18,6 +18,7 @@ A derived memory must never replace or silently rewrite its source experience. R
 - Search remains resident-scoped in the SQL predicate.
 - The web client has a read-only Memory Palace view grouped into shelves by canonical memory type.
 - A bounded, read-only resident experience timeline projects original conversation messages, conversation summaries, agency activity, and work checkpoints through `GET /api/v1/residents/{id}/experiences`.
+- Native House-context turns now receive a small, bounded slice of recent prior experiences alongside derived memories. The active conversation is excluded because its messages are already supplied as conversation history; non-user/assistant transcript messages are not injected.
 - Timeline entries retain stable source IDs and source-kind metadata; the endpoint enforces resident scope and bounded pagination.
 - Dreaming-derived memories use the canonical `working_note` type and carry their semantic subtype in `metadata.dreaming_type`.
 - Dreaming provenance remains in `metadata.source_ids`.
@@ -28,7 +29,8 @@ A derived memory must never replace or silently rewrite its source experience. R
 - Resident-facing episodic retrieval across original conversations, turns, activity, checkpoints, and tool results.
 - Background Dreaming scheduling, durable cursors, idempotency, retries, or review workflow.
 - Editable resident-controlled spatial arrangements or persistent Palace rooms/locations.
-- Automatic injection of retrieved memories into every resident turn.
+- Relevance-ranked episodic search across the full original history; the current context slice is recent-event recall, not semantic retrieval.
+- Automatic injection of retrieved derived memories into every runtime turn; this first context integration applies to runtimes that explicitly request House context.
 
 ## Design requirements
 
@@ -44,7 +46,7 @@ A derived memory must never replace or silently rewrite its source experience. R
 ## Planned progression
 
 1. Expand timeline coverage to durable conversation turns, tool outcomes, and other significant event sources, with explicit lifecycle distinctions.
-2. Add hybrid memory retrieval and resident-context integration.
+2. Expand recent episodic context into relevance-ranked resident recall, then add hybrid memory retrieval.
 3. Add durable Dreaming runs, cursors, retry safety, and manual owner-controlled triggering.
 4. Add House-owned Palace layout records and resident-authorized organization operations.
 5. Expand the Palace from 2D shelves to richer spatial clients while preserving the same APIs.
