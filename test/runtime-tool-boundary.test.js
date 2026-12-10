@@ -30,6 +30,12 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
     },
   };
 
+  const agencyCycleTools = toolExecutor.getSDKTools(residentId, { agencyCycle: true });
+  assert.ok(
+    !agencyCycleTools.some(tool => tool.name === 'house_dream'),
+    'automated planning cycles must not recursively initiate a separate dreaming pass',
+  );
+
   const runtime = new LettaRuntime({ storage, toolExecutor });
   runtime.isInitialized = true;
   runtime.client = {
