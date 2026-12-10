@@ -33,7 +33,7 @@ test('owner capability revocation persists and disables already-issued resident 
 
   const defaults = api.listResidentCapabilities(residentId);
   assert.equal(defaults.success, true);
-  assert.equal(defaults.data.length, 18);
+  assert.equal(defaults.data.length, 19);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
   for (const capability of [
     'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
@@ -47,7 +47,7 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.ok(inventoryTool, 'resident session should receive the inventory tool');
   const initialInventory = parseSDKToolResult(await inventoryTool.execute('inventory-initial', {}));
   assert.equal(initialInventory.success, true);
-  assert.equal(initialInventory.data.length, 18);
+  assert.equal(initialInventory.data.length, 19);
   assert.ok(initialInventory.data.every(item => item.registered && item.exposed_to_session));
   assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').enabled, true);
 
