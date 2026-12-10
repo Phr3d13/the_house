@@ -776,8 +776,13 @@ test('native runtime preserves the absolute deadline and cancellation signal for
   assert.equal(requests.length, 2);
   assert.equal(requests[0].deadline_at, deadlineAt);
   assert.equal(requests[1].deadline_at, deadlineAt);
-  assert.equal(requests[0].signal, controller.signal);
-  assert.equal(requests[1].signal, controller.signal);
+  assert.ok(requests[0].signal instanceof AbortSignal);
+  assert.ok(requests[1].signal instanceof AbortSignal);
+  assert.equal(requests[0].signal.aborted, false);
+  assert.equal(requests[1].signal.aborted, false);
+  controller.abort(new Error('test cancellation'));
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(requests[1].signal.aborted, true);
   assert.equal(result.content, 'Deadline retained.');
   await runtime.stop();
 });
