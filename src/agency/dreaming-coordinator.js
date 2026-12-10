@@ -226,7 +226,9 @@ export class DreamingCoordinator {
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
       });
-      this.storage.addAgencyActivity?.({
+      try {
+        try {
+        this.storage.addAgencyActivity?.({
         resident_id: residentId,
         activity_type: 'note',
         status: 'completed',
@@ -238,7 +240,10 @@ export class DreamingCoordinator {
           timeline_truncated: timeline.truncated_sources,
           reflected_at: completedAt,
         },
-      });
+        });
+      } catch (activityError) {
+        console.error(`[House dreaming] Could not record completion activity for resident ${residentId}: ${activityError.message}`);
+      }
       return { status: 'completed', ...result, timeline_truncated: timeline.truncated_sources };
     } catch (error) {
       const latest = this.storage.getResidentAutonomySettings(residentId);
@@ -256,7 +261,10 @@ export class DreamingCoordinator {
           ? 'Resident dreaming reflection was cancelled'
           : 'Resident dreaming reflection failed',
         details: { source: 'house-dreaming', error: error.message },
-      });
+        });
+      } catch (activityError) {
+        console.error(`[House dreaming] Could not record failure activity for resident ${residentId}: ${activityError.message}`);
+      }
       if (controller.signal.aborted) {
         return { status: 'cancelled', error: error.message };
       }
