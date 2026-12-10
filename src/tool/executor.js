@@ -728,9 +728,19 @@ export class ToolExecutor {
           expectedReturnMs: args.expected_return_ms,
           requestedMs: args.requested_ms,
         });
-        data = result;
+        data = {
+          ...result,
+          operation: 'warm_lease',
+          leased_model: assignedModel,
+          assigned_model: assignedModel,
+          model_switch_performed: false,
+          model_load_requested: false,
+          meaning: result.granted
+            ? 'House granted a temporary warm lease for the assigned model only. No model was selected, loaded, or switched.'
+            : 'House did not grant a warm lease. No model was selected, loaded, or switched.',
+        };
         recordActivity('model_residency_request', result.granted ? 'granted' : 'denied',
-          result.granted ? 'House granted a temporary model residency lease' : 'House declined a temporary model residency lease',
+          result.granted ? 'House granted a temporary warm lease for the assigned model' : 'House declined a temporary warm lease for the assigned model',
           { model: assignedModel, reason: args.reason, lease_id: result.lease?.id || null, denial_reason: result.reason || null });
       } else if (capability === 'house_system_resources') {
         if (!this.diagnostics?.systemResources) throw new Error('System diagnostics provider is unavailable');
@@ -910,7 +920,7 @@ export class ToolExecutor {
     let mutationCount = 0;
     const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_propose_color_palette', 'house_request_model_residency', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
     const definitions = [
-      ['house_request_model_residency', 'ACTUALLY INVOKE this capability before beginning a planned temporary handoff away from your assigned model; do not merely narrate that you intend to request a lease. Requests a short-lived House-managed warm lease for your currently assigned model while you temporarily hand off to another capability (for example, vision). Explain why you expect to return soon and provide an estimated return time. Wait for the real grant/denial result before proceeding. House may grant, shorten, or deny the request based on lease capacity and resource policy. A grant is temporary and never guarantees VRAM placement.', {
+      ['house_request_model_residency', 'Request a short-lived warm lease for your currently assigned model before an intentional resident-initiated temporary handoff. This only asks House/provider to keep that assigned model warm; it does not select, load, or switch to another model. Do not use this for image inspection or vision: House automatically selects and runs a vision-capable specialist when needed. Explain why you expect to return soon and provide an estimated return time. Wait for the actual grant/denial result. A grant does not guarantee VRAM placement or mean that a model handoff occurred.', {
         type: 'object', properties: {
           reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why this is a temporary handoff and why preserving this model helps.' },
           expected_return_ms: { type: 'integer', minimum: 1000, maximum: 300000, description: 'Your honest estimate for returning to this model, in milliseconds.' },
