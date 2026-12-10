@@ -1290,7 +1290,7 @@ function setHouseEventStreamStatus(state, detail = "") {
     const lastEvent = houseEventLastAt
         ? `Last event: ${houseEventLastAt.toLocaleTimeString()} (${houseEventLastType || "unknown"})`
         : "No House events received in this browser session yet.";
-    indicator.title = [detail || `Event stream ${state}.`, lastEvent].join("\\n");
+    indicator.title = [detail || `Event stream ${state}.`, lastEvent].join("\n");
 }
 
 function noteHouseEventReceived(type) {
