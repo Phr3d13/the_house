@@ -12,7 +12,7 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_web_search', 'house_web_read',
   'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_delete_scratch',
   'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
-  'house_update_document', 'house_delete_document', 'house_publish_to_house_space',
+  'house_update_document', 'house_delete_document', 'house_publish_to_house_space', 'house_item_history',
 ]);
 export const RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT = Object.freeze([
   'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
