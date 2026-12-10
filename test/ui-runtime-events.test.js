@@ -244,3 +244,12 @@ test('server admin chat loads and reviews resident-authored palette proposals', 
   assert.match(source, /Palette approved\./);
   assert.match(source, /Palette declined\./);
 });
+
+test('server admin chat applies the approved resident palette and resets between residents', () => {
+  assert.match(source, /function applyResidentPalette\(palette\)/);
+  assert.match(source, /--house-user-message/);
+  assert.match(source, /--house-assistant-message/);
+  assert.match(source, /applyResidentPalette\(result\.data\?\.active_palette \|\| null\)/);
+  assert.match(source, /applyResidentPalette\(null\);[\s\S]*?selectedResidentId = residentId/);
+  assert.match(source, /await loadResidentPaletteProposals\(residentId, revision\)/);
+});
