@@ -2,7 +2,7 @@
  * House-owned, permission-scoped context assembly for resident turns.
  *
  * This first version deliberately exposes only the current resident's own
- * identity, conversation, memories, goals, and tasks. Shared-room/project data
+ * identity, conversation, goals, and tasks. Shared-room/project data
  * and other residents' information are excluded until their visibility rules
  * are explicitly defined.
  */
@@ -12,8 +12,6 @@ const DEFAULT_LIMITS = Object.freeze({
   history_messages: 24,
   history_message_chars: 6000,
   history_total_chars: 18000,
-  memories: 12,
-  memory_chars: 3000,
   goals: 8,
   goal_field_chars: 2000,
   tasks: 12,
@@ -68,53 +66,6 @@ export function buildHouseResidentContext({
   const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
   const historyMessageChars = positiveLimit(limits.history_message_chars, DEFAULT_LIMITS.history_message_chars, 20000);
   const historyTotalChars = positiveLimit(limits.history_total_chars, DEFAULT_LIMITS.history_total_chars, 50000);
-  const memoryLimit = positiveLimit(limits.memories, DEFAULT_LIMITS.memories, 50);
-  const memoryChars = positiveLimit(limits.memory_chars, DEFAULT_LIMITS.memory_chars, 10000);
-  const goalLimit = positiveLimit(limits.goals, DEFAULT_LIMITS.goals, 30);
-  const goalFieldChars = positiveLimit(limits.goal_field_chars, DEFAULT_LIMITS.goal_field_chars, 5000);
-  const taskLimit = positiveLimit(limits.tasks, DEFAULT_LIMITS.tasks, 50);
-  const taskFieldChars = positiveLimit(limits.task_field_chars, DEFAULT_LIMITS.task_field_chars, 5000);
-
-  const totalMessages = typeof storage.countConversationMessages === 'function'
-    ? storage.countConversationMessages(conversationId)
-    : null;
-  const offset = Number.isSafeInteger(totalMessages)
-    ? Math.max(0, totalMessages - (historyLimit + 1))
-    : 0;
-  const rawHistory = storage.listConversationMessages(conversationId, {
-    limit: historyLimit + 1,
-    offset,
-  });
-  let remainingHistoryChars = historyTotalChars;
-  const history = [];
-  for (const message of rawHistory || []) {
-    if (!message || message.id === currentMessageId ||
-        !['user', 'assistant'].includes(message.role) ||
-        typeof message.content !== 'string') continue;
-    if (remainingHistoryChars <= 0) break;
-    const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
-    if (!content) continue;
-    history.push({
-      role: message.role,
-      content,
-      ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}),
-    });
-    remainingHistoryChars -= content.length;
-  }
-
-  const allowedMemoryTypes = new Set(['fact', 'preference', 'working_note']);
-  const memories = typeof storage.listMemories === 'function'
-    ? storage.listMemories(residentId, { limit: memoryLimit * 3 })
-      .filter(memory => memory && memory.resident_id === residentId && allowedMemoryTypes.has(memory.type))
-      .slice(0, memoryLimit)
-      .map(memory => ({
-        type: memory.type,
-        content: boundedText(memory.content, memoryChars),
-        ...(typeof memory.created_at === 'string' ? { created_at: memory.created_at } : {}),
-      }))
-      .filter(memory => memory.content)
-    : [];
-
   const goals = typeof storage.listGoals === 'function'
     ? storage.listGoals(residentId, { status: 'active', limit: goalLimit })
       .filter(goal => goal && goal.resident_id === residentId && goal.status === 'active')
@@ -142,35 +93,6 @@ export function buildHouseResidentContext({
       }))
     : [];
 
-  // Episodic recall supplements derived memories with a small, recent slice
-  // of the resident's original House experiences. Exclude the active
-  // conversation because its history is already supplied above.
-  const experienceLimit = positiveLimit(
-    limits.recent_experiences, DEFAULT_LIMITS.recent_experiences, 20
-  );
-  const experienceChars = positiveLimit(
-    limits.experience_chars, DEFAULT_LIMITS.experience_chars, 6000
-  );
-  const hasTimelineStorage = [
-    'listConversations', 'countConversationMessages', 'listConversationMessages',
-    'listAgencyActivity', 'listWorkCheckpoints',
-  ].every(method => typeof storage[method] === 'function');
-  const timeline = hasTimelineStorage
-    ? buildResidentExperienceTimeline(storage, residentId, { limit: 200, offset: 0 })
-    : null;
-  const recentExperiences = (timeline?.events || [])
-    .filter(item => item.conversation_id !== conversationId)
-    .filter(item => item.kind !== 'conversation_message' ||
-      ['user', 'assistant'].includes(item.metadata?.role))
-    .slice(0, experienceLimit)
-    .map(item => ({
-      kind: item.kind,
-      source_id: item.source_id,
-      ...(item.occurred_at ? { occurred_at: item.occurred_at } : {}),
-      content: boundedText(item.content, experienceChars),
-    }))
-    .filter(item => item.content);
-
   return Object.freeze({
     version: 1,
     resident: Object.freeze({
@@ -183,13 +105,11 @@ export function buildHouseResidentContext({
       ...(conversation.summary ? { summary: boundedText(conversation.summary, 4000) } : {}),
     }),
     conversation_history: freezeRows(history),
-    memories: freezeRows(memories),
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
     recent_experiences: freezeRows(recentExperiences),
     included: Object.freeze({
       history_messages: history.length,
-      memories: memories.length,
       goals: goals.length,
       tasks: tasks.length,
       recent_experiences: recentExperiences.length,
