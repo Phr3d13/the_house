@@ -87,10 +87,10 @@ test('a recovery cancellation already in progress is visible and cannot be start
   assert.match(source, /"A runtime recovery cancellation is already in progress\."/);
 });
 
-test('SSE reconnect discards incomplete transient deltas before canonical reconciliation', () => {
-  assert.match(source, /let eventStreamHasOpened = false/);
-  assert.match(source, /if \(eventStreamHasOpened\) \{[\s\S]*?removeLiveStream\(turnId\)/);
-  assert.match(source, /liveResidentActivity\.set\(stream\.residentId, "thinking"\)/);
+test('SSE reconnect preserves the visible prefix while restoring the durable server checkpoint', () => {
+  assert.match(source, /Restoring saved live output…/);
+  assert.match(source, /restoreConversationStreamCheckpoints\(state, residentId\)/);
+  assert.doesNotMatch(source, /if \(eventStreamHasOpened\) \{[\s\S]*?removeLiveStream\(turnId\)/);
 });
 
 test('resident sidebar labels lifecycle separately from presence and runtime health', () => {
@@ -169,4 +169,21 @@ test('canonical active-turn snapshots rebuild live placeholders after missed SSE
   assert.match(source, /Rebuild a visible placeholder from canonical active-turn state/);
   assert.match(source, /turn_id: activeTurn\.id,[\s\S]*?resident_id: residentId,[\s\S]*?conversation_id: activeConversationId/);
   assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\);[\s\S]*?renderActiveStreamsForResident\(residentId\)/);
+});
+
+
+test('browser restores streamed text and sequence from active and interrupted turn snapshots', () => {
+  assert.match(source, /function restoreDurableTurnStream\(turn, residentId, conversationId = activeConversationId\)/);
+  assert.match(source, /turn\.stream_sequence/);
+  assert.match(source, /turn\.stream_content/);
+  assert.match(source, /if \(sequence >= stream\.lastSequence\)/);
+  assert.match(source, /for \(const turn of state\?\.active_turns \|\| \[\]\)/);
+  assert.match(source, /for \(const turn of state\?\.partial_turns \|\| \[\]\)/);
+});
+
+test('browser retains partial output after failed, cancelled, or uncertain turns', () => {
+  assert.match(source, /Turn outcome uncertain · partial output preserved/);
+  assert.match(source, /Response stopped · partial output preserved/);
+  assert.match(source, /Response failed · partial output preserved/);
+  assert.match(source, /if \(type !== "turn\.completed" && stream\?\.text\)/);
 });
