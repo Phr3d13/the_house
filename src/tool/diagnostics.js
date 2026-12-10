@@ -38,6 +38,74 @@ function localOllamaBase(value) {
   return url.origin;
 }
 
+async function ollamaPost(base, endpoint, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(new URL(endpoint, base), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!response.ok) return { available: false, reason: `http_${response.status}` };
+    return { available: true, data: await response.json() };
+  } catch (error) {
+    return { available: false, reason: error.name === 'AbortError' ? 'request_timeout' : 'service_unreachable' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function modelCapabilityProfile(showResult) {
+  if (!showResult.available) {
+    return { available: false, source: 'ollama_api_show', reason: showResult.reason };
+  }
+  const data = showResult.data || {};
+  const declared = Array.isArray(data.capabilities)
+    ? [...new Set(data.capabilities.filter(value => typeof value === 'string'))]
+    : [];
+  const modelInfo = data.model_info && typeof data.model_info === 'object' ? data.model_info : {};
+  const findNumeric = (suffix) => {
+    const entry = Object.entries(modelInfo).find(([key, value]) =>
+      key.endsWith(suffix) && Number.isFinite(Number(value)));
+    return entry ? Number(entry[1]) : null;
+  };
+  const architecture = typeof data.details?.family === 'string'
+    ? data.details.family
+    : Object.entries(modelInfo).find(([key, value]) => key.endsWith('. ಯarchitecture') && typeof value === 'string')?.[1] || null;
+  return {
+    available: true,
+    source: 'ollama_api_show',
+    confidence: 'provider_declared',
+    declared_capabilities: declared,
+    native: {
+      text_generation: declared.includes('completion'),
+      tool_calling: declared.includes('tools'),
+      vision: declared.includes('vision'),
+      thinking: declared.includes('thinking'),
+      embeddings: declared.includes('embedding'),
+    },
+    context_length_tokens: findNumeric('.context_length'),
+    parameter_count: findNumeric('.parameter_count'),
+    architecture,
+  };
+}
+
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 async function ollamaGet(base, endpoint) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -138,8 +206,11 @@ export function createDiagnosticTools(options = {}) {
       if (!tags.available) return { available: false, reason: tags.reason, loaded_models: [], installed_models: [] };
       const loaded = new Map((running.available ? running.data.models || [] : [])
         .map(model => [model.name, model]));
-      const installed = (tags.data.models || []).slice(0, 200).map(model => {
+      const models = (tags.data.models || []).slice(0, 200);
+      const installed = await mapWithConcurrency(models, 4, async model => {
         const active = loaded.get(model.name);
+        // /api/show reads metadata only; it does not load the model into memory.
+        const show = await ollamaPost(ollamaBase, '/api/show', { model: model.name, verbose: false });
         return {
           name: model.name,
           size_bytes: Number.isFinite(model.size) ? model.size : null,
@@ -148,6 +219,7 @@ export function createDiagnosticTools(options = {}) {
           parameter_size: model.details?.parameter_size || null,
           quantization: model.details?.quantization_level || null,
           loaded: Boolean(active),
+          capability_profile: modelCapabilityProfile(show),
           ...(active ? {
             loaded_size_bytes: Number.isFinite(active.size) ? active.size : null,
             vram_bytes: Number.isFinite(active.size_vram) ? active.size_vram : null,
