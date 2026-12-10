@@ -468,7 +468,7 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
       assert.equal(request.model.model_id, 'gemma3:4b');
       assert.deepEqual(request.tools, []);
       const toolMessage=request.messages.find(message=>message.role==='tool');
-      assert.match(toolMessage.content,/image\\/png/);assert.doesNotMatch(toolMessage.content,/aGVsbG8=/);
+      assert.match(toolMessage.content,/image\/png/);assert.doesNotMatch(toolMessage.content,/aGVsbG8=/);
       const imageMessage=request.messages.find(message=>message.role==='user'&&message.images);
       assert.deepEqual(imageMessage.images,[image]);
       await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'content.delta',occurred_at:new Date().toISOString(),data:{text:'A diagram with three connected boxes.'}});
