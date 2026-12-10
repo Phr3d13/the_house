@@ -219,7 +219,7 @@ export class HouseServer {
 
       // Pass runtime to API for attach/detach operations.
       this.api.runtime = this.runtime;
-      this.toolExecutor.setResidencyManager?.(this.runtime?.broker?.residencyManager || null);
+      this.toolExecutor.setResidencyBroker?.(this.runtime?.broker || null);
 
       // The native runtime exposes House's shared inference broker and selected
       // model. Keep reflection provider-independent at the coordinator boundary;
