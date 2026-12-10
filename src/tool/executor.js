@@ -47,6 +47,12 @@ function validateStringArray(args, field) {
 }
 
 function toSDKToolResult(result) {
+  if (Array.isArray(result?.ephemeral_images) && result.ephemeral_images.length) {
+    result = {
+      success: false,
+      error: 'This runtime adapter cannot forward workspace images to model inference. Use the House-native vision runtime.',
+    };
+  }
   const { ephemeral_images: _ephemeralImages, ...safeResult } = result || {};
   return { content: [{ type: 'text', text: JSON.stringify(safeResult) }],
     ...(result?.success === false ? { isError: true } : {}) };
