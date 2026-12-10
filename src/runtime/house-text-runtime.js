@@ -340,6 +340,7 @@ export class HouseTextResidentRuntime {
 
       let inferenceInvocations = 0;
       let finalInvocationContentLength = 0;
+      let lastThinkingProgressAt = 0;
       let nextRequestId = turnId;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
@@ -391,7 +392,23 @@ export class HouseTextResidentRuntime {
             }
           },
           onEvent: async event => {
-            if (event.type === 'content.delta') {
+            if (event.type === 'activity' && event.data.kind === 'thinking') {
+              const now = Date.now();
+              if (now - lastThinkingProgressAt >= 2000) {
+                lastThinkingProgressAt = now;
+                if (typeof request.event_reporter === 'function') {
+                  try {
+                    await request.event_reporter('turn.progress', {
+                      status: 'model_thinking',
+                      phase: 'inference',
+                      invocation: inferenceInvocations + 1,
+                    });
+                  } catch (error) {
+                    console.warn('[House runtime] Could not publish model-thinking progress:', error.message);
+                  }
+                }
+              }
+            } else if (event.type === 'content.delta') {
               content += event.data.text;
               invocationContent.push(event.data.text);
               if (typeof request.event_reporter === 'function') {
