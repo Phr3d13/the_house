@@ -384,6 +384,25 @@ export class LettaRuntime {
     const sessionData = this.activeSessions.get(residentId);
     if (!sessionData) throw new Error(`No active session for resident ${residentId}`);
 
+    // A completed stream can race the provider's device-status transition to
+    // idle. If the prior turn retained a recovery handle, reconcile that exact
+    // conversation before opening another SDK session or attempting dispatch.
+    const existingRecovery = this.runtimeRecoverySessions.get(residentId);
+    if (existingRecovery) {
+      const recoveryState = await this.getResidentRuntimeRecovery(residentId);
+      if (recoveryState.available) {
+        const detail = recoveryState.status === 'busy'
+          ? 'already processing work'
+          : 'has unresolved processing state';
+        const busyError = new Error(
+          `Resident runtime is ${detail}; House did not dispatch turn ${options.requestId || 'untracked'}. An owner recovery action is available.`
+        );
+        busyError.houseRuntimeBusyRecovery = true;
+        busyError.houseRuntimeRecoveryStatus = recoveryState.status;
+        throw busyError;
+      }
+    }
+
     // House API turns arrive with an admission context from HouseTurnCoordinator.
     // Direct adapter callers retain the compatibility queue below.
     const houseAdmission = options.houseAdmission === true;
@@ -929,6 +948,35 @@ export class LettaRuntime {
         const cancellationError = new Error('Turn cancelled by owner');
         cancellationError.houseRuntimeCancelled = true;
         throw cancellationError;
+      }
+
+      // A terminal stream result is authoritative for this House turn, but the
+      // provider may briefly continue reporting the conversation as busy while
+      // its execution state settles. Preserve the exact session as a recovery
+      // handle when Letta still reports active work; the next House turn will
+      // re-check it and proceed automatically if it has become idle. Never
+      // abort that work automatically.
+      try {
+        const terminalStatus = await readExecutionStatus(session, { timeoutMs: 5000 });
+        if (terminalStatus.busy === true) {
+          this.runtimeRecoverySessions.set(residentId, {
+            session,
+            conversationId,
+            activeRunIds: terminalStatus.operationIds,
+            observedAt: new Date().toISOString(),
+            status: 'busy',
+          });
+          preserveRecoverySession = true;
+          console.warn(
+            `[House runtime] Turn ${turnId} reached a terminal result, but Letta still reports active work; retaining the recovery handle for resident ${residentId}`
+          );
+        }
+      } catch (statusError) {
+        // Do not turn a successfully completed resident response into a failed
+        // House turn because an optional post-terminal status probe failed.
+        console.warn(
+          `[House runtime] Could not verify post-terminal provider status for turn ${turnId}: ${statusError?.message || statusError}`
+        );
       }
 
       console.log(`[House runtime] Turn ${turnId} stream diagnostics: ${JSON.stringify(getStreamDiagnostics())}`);
