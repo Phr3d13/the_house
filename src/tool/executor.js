@@ -152,6 +152,7 @@ export class ToolExecutor {
     this.workspace = options.workspace || null;
     this.spaces = options.spaces || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
+    this.residencyManager = options.residencyManager || null;
     this.executedTools = new Map(); // Track execution history
   }
 
@@ -167,6 +168,10 @@ export class ToolExecutor {
 
   setStorage(storage) {
     this.storage = storage || null;
+  }
+
+  setResidencyManager(manager) {
+    this.residencyManager = manager || null;
   }
 
   setDreamingCoordinator(coordinator) {
@@ -698,6 +703,24 @@ export class ToolExecutor {
           memory_id: data.id,
           memory_type: memoryType,
         });
+      } else if (capability === 'house_request_model_residency') {
+        if (!this.residencyManager?.requestLease) throw new Error('House model residency manager is unavailable');
+        const configuration = resident.state?.configuration || {};
+        const assignedModel = configuration.model || resident.configuration?.model;
+        if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) {
+          throw new Error('Resident has no explicit provider/model assignment; cannot request a residency lease');
+        }
+        const result = this.residencyManager.requestLease({
+          modelKey: assignedModel,
+          residentId,
+          reason: args.reason,
+          expectedReturnMs: args.expected_return_ms,
+          requestedMs: args.requested_ms,
+        });
+        data = result;
+        recordActivity('model_residency_request', result.granted ? 'granted' : 'denied',
+          result.granted ? 'House granted a temporary model residency lease' : 'House declined a temporary model residency lease',
+          { model: assignedModel, reason: args.reason, lease_id: result.lease?.id || null, denial_reason: result.reason || null });
       } else if (capability === 'house_system_resources') {
         if (!this.diagnostics?.systemResources) throw new Error('System diagnostics provider is unavailable');
         data = await this.diagnostics.systemResources();
@@ -869,8 +892,15 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_propose_color_palette', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_propose_color_palette', 'house_request_model_residency', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
     const definitions = [
+      ['house_request_model_residency', 'Request a short-lived House-managed warm lease for your currently assigned model while you temporarily hand off to another capability (for example, vision). Explain why you expect to return soon and provide an estimated return time. House may grant, shorten, or deny the request based on lease capacity and resource policy. A grant is temporary and never guarantees VRAM placement.', {
+        type: 'object', properties: {
+          reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why this is a temporary handoff and why preserving this model helps.' },
+          expected_return_ms: { type: 'integer', minimum: 1000, maximum: 300000, description: 'Your honest estimate for returning to this model, in milliseconds.' },
+          requested_ms: { type: 'integer', minimum: 1000, maximum: 300000, description: 'Optional requested lease duration in milliseconds; House applies its own hard cap.' },
+        }, required: ['reason', 'expected_return_ms'],
+      }],
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
       }],
