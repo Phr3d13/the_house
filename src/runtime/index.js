@@ -399,6 +399,9 @@ export class LettaRuntime {
         );
         busyError.houseRuntimeBusyRecovery = true;
         busyError.houseRuntimeRecoveryStatus = recoveryState.status;
+        console.warn(
+          `[House runtime] Deferring turn ${requestId} for resident ${residentId}; retained provider state is ${recoveryState.status}`
+        );
         throw busyError;
       }
     }
@@ -967,8 +970,11 @@ export class LettaRuntime {
             status: 'busy',
           });
           preserveRecoverySession = true;
+          const activeRunSummary = terminalStatus.operationIds.length
+            ? ` (active run(s): ${terminalStatus.operationIds.join(', ')})`
+            : '';
           console.warn(
-            `[House runtime] Turn ${turnId} reached a terminal result, but Letta still reports active work; retaining the recovery handle for resident ${residentId}`
+            `[House runtime] Turn ${turnId} reached a terminal result, but Letta still reports active work${activeRunSummary}; retaining the recovery handle for resident ${residentId}`
           );
         }
       } catch (statusError) {
