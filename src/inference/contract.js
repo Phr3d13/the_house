@@ -31,7 +31,7 @@ export function normalizeInferenceRequest(request) {
       normalized.images = Object.freeze(message.images.map((image, imageIndex) => {
         if (typeof image !== 'string') throw new TypeError(`Inference message ${i} image ${imageIndex} must be a data URL`);
         const match = image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/);
-        if (!match || image.length > 6 * 1024 * 1024) {
+        if (!match || image.length > 8 * 1024 * 1024) {
           throw new TypeError(`Inference message ${i} image ${imageIndex} must be a JPEG, PNG, or WebP data URL no larger than 6 MiB`);
         }
         totalImageBytes += Math.floor(match[2].length * 3 / 4);
