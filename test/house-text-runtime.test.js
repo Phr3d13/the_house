@@ -987,3 +987,58 @@ test('native runtime cancellation resolves a pending owner approval without back
   assert.equal(runtime.activeTurns.has('resident-approval-cancel'), false);
   await runtime.stop();
 });
+
+
+test('native runtime permits substantial bounded tool workflows beyond the former five-call limit', async () => {
+  let executions = 0;
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      const index = requests.length;
+      options.onDispatch?.();
+      if (index <= 6) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: { id: `stress-call-${index}`, name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'Completed all six checks.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-stress-budget' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-stress-budget',
+    resident_id: 'resident-stress-budget',
+    conversation_id: 'conversation-stress-budget',
+    house_context: houseContext('resident-stress-budget', 'conversation-stress-budget'),
+    input: { role: 'user', content: 'Perform six separate checks.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: `check-${executions}` };
+    },
+    execution_context: executionContext().context,
+  });
+  assert.equal(executions, 6);
+  assert.equal(requests.length, 7);
+  assert.equal(result.content, 'Completed all six checks.');
+  assert.equal(result.adapter_metadata.tool_calls.length, 6);
+  assert.equal(result.adapter_metadata.inference_invocations, 7);
+  await runtime.stop();
+});
