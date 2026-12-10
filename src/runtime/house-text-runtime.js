@@ -234,7 +234,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
   }),
   house_publish_to_house_space: Object.freeze({
     type: 'function',
-    function: Object.freeze({ name: 'house_publish_to_house_space', description: 'Publish a copy of your private Personal Space document into shared House Space.',
+    function: Object.freeze({ name: 'house_publish_to_house_space', description: 'Publish a copy of your private Personal Space document or scratch note into shared House Space.',
       parameters: Object.freeze({ type: 'object', properties: Object.freeze({ item_id: Object.freeze({ type: 'string' }) }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
   }),
   house_datetime: Object.freeze({
