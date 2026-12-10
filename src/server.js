@@ -225,6 +225,7 @@ export class HouseServer {
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
+      this.toolExecutor.setDreamingCoordinator(this.dreamingCoordinator);
       if (!this.dreamingCoordinator) {
         console.warn(`[House dreaming] Scheduled dreaming unavailable for runtime adapter: ${this.runtime?.adapterId || 'unknown'}`);
       }
