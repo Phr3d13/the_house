@@ -118,7 +118,11 @@ test('resident-initiated dreaming bypasses scheduled autonomy, interval, and exp
     minExperiences: 5,
   });
 
-  const result = await coordinator.runManual('resident-a');
+  const result = await coordinator.runManual('resident-a', {
+    conversation_id: 'conversation-manual',
+    turn_id: 'turn-manual',
+    source_message_id: 'message-manual',
+  });
 
   assert.equal(result.status, 'completed');
   assert.equal(result.trigger, 'manual');
@@ -127,6 +131,9 @@ test('resident-initiated dreaming bypasses scheduled autonomy, interval, and exp
   assert.equal(storage.memories.length, 1);
   assert.equal(storage.getResidentAutonomySettings('resident-a').enabled, false);
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_trigger, 'manual');
+  assert.equal(storage.activities[0].details.conversation_id, 'conversation-manual');
+  assert.equal(storage.activities[0].details.turn_id, 'turn-manual');
+  assert.equal(storage.activities[0].details.source_message_id, 'message-manual');
   assert.deepEqual(
     storage.activities.map(activity => [activity.status, activity.details.trigger]),
     [['started', 'manual'], ['completed', 'manual']],
