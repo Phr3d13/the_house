@@ -131,6 +131,7 @@ export class HouseServer {
       diagnostics: createDiagnosticTools({
         dataDir: this.dataDir,
         getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
+        getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
       }),
       workspace: createWorkspaceTools({
         rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || resolve(SERVER_SOURCE_DIR, '..'),
