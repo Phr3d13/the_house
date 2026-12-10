@@ -1382,7 +1382,7 @@ export class DatabaseStorage {
       const transitions = {
         executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        failed: { from: 'requested', set: "status = 'failed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        failed: { from: 'executing', where: "status IN ('requested', 'executing')", set: "status = 'failed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         not_executed: { from: 'requested', set: "status = 'not_executed', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
       };
@@ -1396,7 +1396,7 @@ export class DatabaseStorage {
       const updated = this.db.prepare(`
         UPDATE conversation_turn_tool_calls
         SET ${transition.set}
-        WHERE turn_id = :turn_id AND call_id = :call_id AND status = :from
+        WHERE turn_id = :turn_id AND call_id = :call_id AND ${transition.where || 'status = :from'}
       `).run(params);
       if (Number(updated.changes) !== 1) {
         throw new Error(`Invalid native tool journal transition to ${status} for call ${call_id}`);
