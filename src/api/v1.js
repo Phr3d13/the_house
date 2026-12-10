@@ -2265,7 +2265,7 @@ export class HouseAPI {
           explanation: 'Execution began, but House did not durably record a terminal result. The external effect may or may not have occurred.',
           recommended_review: 'Inspect the target system and available evidence. Do not retry until the possible prior effect has been assessed.',
         },
-      }[call.status] || {
+      }[status] || {
         classification: 'unrecognized_status',
         owner_review_required: true,
         explanation: 'House does not recognize this journal status.',
