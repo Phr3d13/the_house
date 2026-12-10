@@ -368,10 +368,12 @@ export class HouseTextResidentRuntime {
     // Letta historically selected the model from each resident's saved
     // configuration. Preserve that behavior in House-native mode instead of
     // silently substituting the server-wide fallback model.
-    const effectiveModel = typeof houseContext.resident.model === 'string' &&
+    const assignedModel = typeof houseContext.resident.model === 'string' &&
         houseContext.resident.model.trim()
       ? normalizeModel(houseContext.resident.model)
       : this.model;
+    let effectiveModel = assignedModel;
+    let visionHandoff = null;
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
     const identityGuidance = `\n\nRESIDENT IDENTITY AND SPEAKER GROUNDING: You are the House resident named ${houseContext.resident.name}. The owner is the person speaking to you; you are not the owner. Keep first-person references (I, me, my) anchored to yourself and second-person references (you, your) anchored to the person being addressed in the conversation. Do not reflexively mirror or swap pronouns, possessives, experiences, or goals. When the owner explicitly attributes an experience, decision, or journey to you, do not reframe it as the owner's experience or describe yourself as merely accompanying them. If a reference is genuinely ambiguous and the distinction matters, ask rather than guess.`;
@@ -565,6 +567,23 @@ export class HouseTextResidentRuntime {
       while (inferenceInvocations < maxInferenceInvocations) {
         const invocationCalls = [];
         const invocationContent = [];
+        const turnHasImages = messages.some(message => Array.isArray(message.images) && message.images.length > 0);
+        if (turnHasImages && !visionHandoff) {
+          visionHandoff = await this.broker.prepareVisionHandoff({
+            residentId,
+            model: assignedModel,
+            requiresTools: tools.length > 0,
+          });
+          effectiveModel = visionHandoff.selected_model;
+          if (visionHandoff.switched && typeof request.event_reporter === 'function') {
+            await request.event_reporter('turn.progress', {
+              status: 'vision_model_handoff',
+              phase: 'model_handoff',
+              model: effectiveModel.model_id,
+              returning_to: assignedModel.model_id,
+            });
+          }
+        }
         active.inferenceInFlight = true;
         let result;
         try {
@@ -725,8 +744,15 @@ export class HouseTextResidentRuntime {
         content,
         adapter_metadata: Object.freeze({
           runtime: 'house-text',
-          inference_provider: effectiveModel.provider_id,
-          model: effectiveModel.model_id,
+          inference_provider: assignedModel.provider_id,
+          model: assignedModel.model_id,
+          ...(visionHandoff?.switched ? {
+            vision_handoff: Object.freeze({
+              selected_model: visionHandoff.selected_model.model_id,
+              returned_to: assignedModel.model_id,
+              lease_id: visionHandoff.lease?.id || null,
+            }),
+          } : {}),
           ...(toolCalls.length ? {
             tool_calls: [...toolCalls],
             inference_invocations: inferenceInvocations,
@@ -740,6 +766,18 @@ export class HouseTextResidentRuntime {
       }
       throw error;
     } finally {
+      if (visionHandoff?.lease?.id) {
+        this.broker.releaseResidencyLease(visionHandoff.lease.id, residentId);
+      }
+      if (visionHandoff?.switched && typeof request.event_reporter === 'function') {
+        try {
+          await request.event_reporter('turn.progress', {
+            status: 'vision_model_returned',
+            phase: 'model_handoff',
+            model: assignedModel.model_id,
+          });
+        } catch { /* progress reporting must not mask the turn outcome */ }
+      }
       if (this.activeTurns.get(residentId) === active) this.activeTurns.delete(residentId);
       active.resolveFinished();
     }
