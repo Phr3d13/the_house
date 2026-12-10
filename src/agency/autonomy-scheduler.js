@@ -23,6 +23,14 @@ export class AutonomyScheduler {
     this.activeResidents = new Set();
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
+    this.dreamingCoordinator = options.dreamingCoordinator || null;
+  }
+
+  setDreamingCoordinator(coordinator) {
+    if (coordinator !== null && typeof coordinator?.runIfDue !== 'function') {
+      throw new TypeError('Dreaming coordinator must expose runIfDue()');
+    }
+    this.dreamingCoordinator = coordinator;
   }
 
   start() {
@@ -60,6 +68,12 @@ export class AutonomyScheduler {
     if (this.timer) {
       this.clearIntervalFn(this.timer);
       this.timer = null;
+    }
+
+    // Dreaming uses the same House inference broker but is a distinct bounded
+    // operation. Abort it before waiting for the scheduler tick to drain.
+    if (this.dreamingCoordinator && typeof this.dreamingCoordinator.cancelAll === 'function') {
+      await this.dreamingCoordinator.cancelAll('House server shutdown');
     }
 
     const activeResidents = [...this.activeResidents];
@@ -201,6 +215,20 @@ export class AutonomyScheduler {
           last_status: cycleStatus,
           last_error: cycleError,
         });
+
+        // Reflection is deliberately separate from the planning prompt and is
+        // throttled by DreamingCoordinator. A failed dream never retroactively
+        // changes the outcome of the completed autonomy turn.
+        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator) {
+          try {
+            const dream = await this.dreamingCoordinator.runIfDue(resident.id);
+            if (dream?.status === 'completed') {
+              console.log(`[Autonomy scheduler] Resident ${resident.id} completed a dreaming pass (${dream.memory_count} memories)`);
+            }
+          } catch (dreamError) {
+            console.error(`[Autonomy scheduler] Resident ${resident.id} dreaming failed: ${dreamError.message}`);
+          }
+        }
       } catch (error) {
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         this.storage.updateResidentAutonomySettings(resident.id, {
