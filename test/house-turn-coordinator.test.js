@@ -219,3 +219,17 @@ test('coordinator transfers its single scheduler permit to the inference broker'
   });
   assert.equal(scheduler.getStats().active, 0);
 });
+
+test('House turn coordinator reports resident and inference queue phases in order', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const phases = [];
+  await coordinator.runTurn({
+    turnId: 'phase-reporting-turn',
+    residentId: 'resident-phase',
+    onPhase: phase => phases.push(phase),
+  }, async () => 'done');
+  assert.deepEqual(phases, ['resident_queue', 'inference_queue', 'active']);
+  assert.equal(coordinator.getStats().active, 0);
+  assert.equal(scheduler.getStats().active, 0);
+});
