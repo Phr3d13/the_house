@@ -187,3 +187,14 @@ test('browser retains partial output after failed, cancelled, or uncertain turns
   assert.match(source, /Response failed · partial output preserved/);
   assert.match(source, /if \(type !== "turn\.completed" && stream\?\.text\)/);
 });
+
+
+test('a live-state refresh requested during another refresh is not dropped', () => {
+  assert.match(source, /let conversationSyncRequested = false/);
+  assert.match(source, /if \(conversationSyncInFlight\) \{\s*conversationSyncRequested = true;\s*return;/);
+  assert.match(source, /if \(conversationSyncRequested && !document\.hidden\) \{[\s\S]*?queueMicrotask\(\(\) => \{ void syncConversationState\(\); \}\)/);
+});
+
+test('a live message bubble replaces the duplicate generic thinking indicator', () => {
+  assert.match(source, /if \(active && chatContainer\.querySelector\("\.live-stream-message"\)\) \{\s*indicator\?\.remove\(\);\s*return;/);
+});
