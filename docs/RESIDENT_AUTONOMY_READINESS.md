@@ -257,3 +257,21 @@ Still outstanding before resident-authored tools can execute: a separately revie
 - Per-proposal review operations are serialized so concurrent owner requests cannot race an approval and rejection into inconsistent in-memory/on-disk state.
 - Proposal input and persisted records reject unknown top-level fields (including attempted source/code fields). Parameter metadata accepts only bounded JSON values (finite numbers, plain objects/arrays, bounded nesting and node count) and retains the 32 KB serialized-size limit. This is still descriptive metadata, not an executable schema or implementation.
 - The HTTP review route passes the authenticated House principal into the registry; the registry refuses a review without a non-empty owner identity. Approval still does not install or enable code.
+
+
+## Bounded resident workspace tools — 2026-12-09
+
+Implemented the first practical project-inspection capability set:
+
+- house_workspace_list: list a directory beneath the configured workspace root.
+- house_workspace_read: read a bounded UTF-8 text file.
+- house_workspace_search: search text within a bounded workspace scan.
+- The workspace root is HOUSE_WORKSPACE_ROOT, falling back to the server process working directory. It is one root per House server instance.
+- These capabilities are read-only and require an explicit owner grant for each resident. New workspace grants default disabled and remain revocable through the existing durable capability controls; every call rechecks the grant at execution time.
+- Paths are relative only. Absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded.
+- Reads are limited to 128 KiB. Search is limited to 1,500 files, 16 MiB scanned, and 50 matches. Search skips files larger than 512 KiB.
+- File contents and search results are treated as untrusted project data. No file writes, shell execution, arbitrary filesystem access, or network access are provided.
+
+This is the read-only foundation for project understanding. It does not yet provide code modification, command execution, test execution, or autonomous task completion. Those require separate bounded capabilities and review.
+
+Regression coverage is added in test/workspace-tools.test.js, and the new test is included in the default npm test command. Local execution has not been performed in this environment; validate on the target machine before enabling the capabilities.
