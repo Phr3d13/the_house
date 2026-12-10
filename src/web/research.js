@@ -43,7 +43,7 @@ function isPrivateIp(address) {
       return true;
     }
     // Reject IPv4-mapped IPv6 forms such as ::ffff:127.0.0.1 as well.
-    const mapped = normalized.match(/^::ffff:(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)$/);
+    const mapped = normalized.match(/^::ffff:(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
     if (mapped) return isPrivateIp(mapped.slice(1).join('.'));
     const hexMapped = normalized.match(/^::ffff:([0-9a-f]{4}):([0-9a-f]{4})$/);
     if (hexMapped) {
@@ -167,31 +167,31 @@ function decodeEntities(value) {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
-    .replace(/&#(\\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
     .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)));
 }
 
 function stripHtml(value) {
   return decodeEntities(
     value
-      .replace(/<!--[\\s\\S]*?-->/g, ' ')
-      .replace(/<(script|style|noscript|template|svg|canvas|iframe|object|embed|form|nav|footer|aside)\\b[\\s\\S]*?<\\/\\1>/gi, ' ')
-      .replace(/<(br|hr)\\s*\\/?>/gi, '\\n')
-      .replace(/<\\/(p|div|section|article|main|header|h[1-6]|li|tr|blockquote|pre|table)>/gi, '\\n')
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<(script|style|noscript|template|svg|canvas|iframe|object|embed|form|nav|footer|aside)\b[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<(br|hr)\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|section|article|main|header|h[1-6]|li|tr|blockquote|pre|table)>/gi, '\n')
       .replace(/<[^>]+>/g, ' ')
   )
-    .replace(/\\r/g, '')
-    .replace(/[ \\t\\f\\v]+/g, ' ')
-    .replace(/\\n[ \\t]+/g, '\\n')
-    .replace(/\\n{3,}/g, '\\n\\n')
+    .replace(/\r/g, '')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 function pickReadableRegion(html) {
   const candidates = [
-    /<article\\b[\\s\\S]*?<\\/article>/i,
-    /<main\\b[\\s\\S]*?<\\/main>/i,
-    /<body\\b[\\s\\S]*?<\\/body>/i,
+    /<article\b[\s\S]*?<\/article>/i,
+    /<main\b[\s\S]*?<\/main>/i,
+    /<body\b[\s\S]*?<\/body>/i,
   ];
   for (const pattern of candidates) {
     const match = html.match(pattern);
@@ -201,26 +201,26 @@ function pickReadableRegion(html) {
 }
 
 function extractTitle(html) {
-  const title = html.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1];
+  const title = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1];
   return title ? stripHtml(title).slice(0, 500) : null;
 }
 
 function extractMetaDescription(html) {
-  const match = html.match(/<meta\\b[^>]*(?:name|property)=["'](?:description|og:description)["'][^>]*>/i);
-  const content = match?.[0]?.match(/content=["']([\\s\\S]*?)["']/i)?.[1];
-  return content ? decodeEntities(content).replace(/\\s+/g, ' ').trim().slice(0, 1000) : null;
+  const match = html.match(/<meta\b[^>]*(?:name|property)=["'](?:description|og:description)["'][^>]*>/i);
+  const content = match?.[0]?.match(/content=["']([\s\S]*?)["']/i)?.[1];
+  return content ? decodeEntities(content).replace(/\s+/g, ' ').trim().slice(0, 1000) : null;
 }
 
 function extractLinks(html, baseUrl) {
   const links = [];
   const seen = new Set();
-  const pattern = /<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
+  const pattern = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let match;
   while ((match = pattern.exec(html)) && links.length < 50) {
     try {
       const url = new URL(decodeEntities(match[1]), baseUrl);
       if (!['http:', 'https:'].includes(url.protocol) || seen.has(url.href)) continue;
-      const text = stripHtml(match[2]).replace(/\\s+/g, ' ').trim();
+      const text = stripHtml(match[2]).replace(/\s+/g, ' ').trim();
       if (!text) continue;
       seen.add(url.href);
       links.push({ text: text.slice(0, 300), url: url.href });
@@ -242,16 +242,16 @@ function decodeSearchUrl(rawUrl) {
 
 export function parseDuckDuckGo(html) {
   const results = [];
-  const anchors = [...html.matchAll(/<a\\b[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+  const anchors = [...html.matchAll(/<a\b[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
   for (const anchor of anchors) {
     const url = decodeSearchUrl(anchor[1]);
-    if (!/^https?:\\/\\//i.test(url)) continue;
-    const title = stripHtml(anchor[2]).replace(/\\s+/g, ' ').trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = stripHtml(anchor[2]).replace(/\s+/g, ' ').trim();
     if (!title) continue;
     const start = anchor.index + anchor[0].length;
     const tail = html.slice(start, start + 4000);
-    const snippet = stripHtml(tail.match(/<a\\b[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\\s\\S]*?)<\\/a>/i)?.[1] || '')
-      .replace(/\\s+/g, ' ').trim();
+    const snippet = stripHtml(tail.match(/<a\b[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/a>/i)?.[1] || '')
+      .replace(/\s+/g, ' ').trim();
     results.push({ title: title.slice(0, 500), url, snippet: snippet.slice(0, 1000), source: 'duckduckgo' });
     if (results.length >= MAX_SEARCH_RESULTS) break;
   }
@@ -260,14 +260,14 @@ export function parseDuckDuckGo(html) {
 
 export function parseBing(html) {
   const results = [];
-  for (const block of html.matchAll(/<li\\b[^>]*class=["'][^"']*b_algo[^"']*["'][^>]*>([\\s\\S]*?)<\\/li>/gi)) {
-    const anchor = block[1].match(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/i);
+  for (const block of html.matchAll(/<li\b[^>]*class=["'][^"']*b_algo[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi)) {
+    const anchor = block[1].match(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
     if (!anchor) continue;
     const url = decodeEntities(anchor[1]);
-    if (!/^https?:\\/\\//i.test(url)) continue;
-    const title = stripHtml(anchor[2]).replace(/\\s+/g, ' ').trim();
-    const snippet = stripHtml(block[1].match(/<p\\b[^>]*>([\\s\\S]*?)<\\/p>/i)?.[1] || '')
-      .replace(/\\s+/g, ' ').trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = stripHtml(anchor[2]).replace(/\s+/g, ' ').trim();
+    const snippet = stripHtml(block[1].match(/<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[1] || '')
+      .replace(/\s+/g, ' ').trim();
     if (title) results.push({ title: title.slice(0, 500), url, snippet: snippet.slice(0, 1000), source: 'bing' });
     if (results.length >= MAX_SEARCH_RESULTS) break;
   }
@@ -310,11 +310,11 @@ export async function readPublicWeb(url, { maxChars = MAX_PAGE_CHARS, signal } =
   const safeMaxChars = Number.isInteger(maxChars) ? Math.max(1000, Math.min(maxChars, MAX_PAGE_CHARS)) : MAX_PAGE_CHARS;
   const { response, url: finalUrl } = await fetchPublic(url, { signal });
   const contentType = response.headers.get('content-type') || '';
-  if (!/(text\\/html|application\\/xhtml\\+xml|text\\/plain)/i.test(contentType)) {
+  if (!/(text\/html|application\/xhtml\+xml|text\/plain)/i.test(contentType)) {
     throw new Error(`Web page is not readable text/HTML (content-type: ${contentType || 'unknown'})`);
   }
   const raw = await readBoundedBody(response);
-  const region = /text\\/plain/i.test(contentType) ? raw : pickReadableRegion(raw);
+  const region = /text\/plain/i.test(contentType) ? raw : pickReadableRegion(raw);
   const text = stripHtml(region).slice(0, safeMaxChars);
   if (!text) throw new Error('Web page contained no readable text');
   return {
