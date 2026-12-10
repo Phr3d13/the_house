@@ -1139,3 +1139,70 @@ test('native runtime fallback schemas include resident memory and experience ret
   ]);
   await runtime.stop();
 });
+
+test('native runtime continues the text turn when optional image analysis fails', async () => {
+  const requests = [];
+  const broker = {
+    async prepareVisionHandoff() {
+      return {
+        switched: true,
+        original_model: 'ollama/text-model',
+        selected_model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+        lease: null,
+        reason: 'original_model_was_not_loaded',
+      };
+    },
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        const failure = new Error('Failed to load image or audio file');
+        failure.code = 'ollama_http_400';
+        throw failure;
+      }
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: { text: 'I could not inspect the image, but I can still help with the text request.' },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/text-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-vision-fallback' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-vision-fallback',
+    resident_id: 'resident-vision-fallback',
+    conversation_id: 'conversation-vision-fallback',
+    house_context: houseContext('resident-vision-fallback', 'conversation-vision-fallback'),
+    input: {
+      role: 'user',
+      content: 'Please help with this request.',
+      images: ['data:image/png;base64,aGVsbG8='],
+    },
+    execution_context: executionContext().context,
+  });
+  assert.equal(requests.length, 2, 'the original resident model gets a text-only continuation');
+  assert.deepEqual(requests[1].messages.at(-1), {
+    role: 'system',
+    content: assert.match(requests[1].messages.at(-1).content, /status.*failed/s),
+  });
+  assert.match(requests[1].messages.at(-1).content, /could not be analyzed/);
+  assert.match(requests[1].messages.at(-1).content, /contents are unverified/);
+  assert.equal(result.content, 'I could not inspect the image, but I can still help with the text request.');
+  assert.deepEqual(result.adapter_metadata.sensory_evidence, [{
+    kind: 'image',
+    source: 'direct conversation attachment',
+    index: 1,
+    mime_type: 'image/png',
+    byte_length: 5,
+    model: 'gemma3:4b',
+    status: 'failed',
+    error_code: 'ollama_http_400',
+  }]);
+  await runtime.stop();
+});
