@@ -50,7 +50,8 @@ test('model inventory includes Ollama-declared capabilities and context metadata
     },
     context_length_tokens: 32768,
     parameter_count: 4000000000,
-    architecture: 'qwen2',\n    family: 'qwen',
+    architecture: 'qwen2',
+    family: 'qwen',
   });
   assert.ok(requests.some(request => request.path === '/api/show' && request.method === 'POST'));
 });
