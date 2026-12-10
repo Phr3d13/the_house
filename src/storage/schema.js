@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.10.0';
+export const SCHEMA_VERSION = '1.11.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -534,13 +534,27 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
     `,
   },
+  {
+    version: '1.11.0',
+    up: `
+      -- Preserve the requested/executing execution boundary while exposing
+      -- whether a diagnostic invocation is currently waiting for owner approval.
+      ALTER TABLE conversation_turn_tool_calls
+        ADD COLUMN awaiting_approval INTEGER NOT NULL DEFAULT 0
+        CHECK(awaiting_approval IN (0, 1));
+    `,
+    down: `
+      -- SQLite cannot drop this column on all supported builds; down migration
+      -- is intentionally a no-op. Forward migrations remain authoritative.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.10.0',
+      version: '1.11.0',
     },
   },
 ];
