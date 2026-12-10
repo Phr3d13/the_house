@@ -355,7 +355,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -475,6 +475,11 @@ export class ToolExecutor {
         const existing = await this.spaces.read({ scope, residentId, item_id: args.item_id });
         if (!existing || existing.kind !== 'document') throw new Error('Document not found in the requested space');
         data = await this.spaces.delete({ scope, residentId, item_id: args.item_id });
+      } else if (capability === 'house_item_history') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        data = await this.spaces.history({ scope, residentId, item_id: args.item_id, limit: args.limit });
       } else if (capability === 'house_publish_to_house_space') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
@@ -930,6 +935,12 @@ export class ToolExecutor {
       }],
       ['house_delete_document', 'Delete a document from Personal Space or House Space. Git history retains earlier versions.', {
         type: 'object', properties: { scope: { type: 'string', enum: ['personal', 'house'] }, item_id: { type: 'string' } }, required: ['item_id'],
+      }],
+      ['house_item_history', 'Inspect Git version history for a persistent scratch note or document. Disposable scratch notes have no Git history.', {
+        type: 'object', properties: {
+          scope: { type: 'string', enum: ['personal', 'house'] },
+          item_id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 },
+        }, required: ['item_id'],
       }],
       ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
