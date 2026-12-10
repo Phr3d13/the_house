@@ -28,7 +28,6 @@ const SENSITIVE_FILE_NAMES = new Set([
   'secrets.json', 'auth.json', 'tokens.json', 'authorized_keys', 'known_hosts',
 ]);
 const SENSITIVE_SUFFIXES = ['.env', '.pem', '.key', '.crt', '.cer', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.sqlite3', '.db'];
-const SENSITIVE_NAME_PARTS = ['secret', 'credential', 'password', 'token'];
 
 function isWithinRoot(root, candidate) {
   const rel = path.relative(root, candidate);
@@ -54,7 +53,7 @@ function isSensitiveFile(name) {
   const lower = name.toLowerCase();
   return SENSITIVE_FILE_NAMES.has(lower) ||
     SENSITIVE_SUFFIXES.some(suffix => lower.endsWith(suffix)) ||
-    SENSITIVE_NAME_PARTS.some(part => lower.includes(part)) ||
+    /(^|[._-])(secret|secrets|credential|credentials|password|token|tokens)([._-]|$)/.test(lower) ||
     /^\.env(?:\.|$)/i.test(name);
 }
 
