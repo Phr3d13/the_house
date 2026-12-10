@@ -6,6 +6,7 @@ import {
   normalizeInferenceRequest,
 } from './contract.js';
 import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
+import { ModelResidencyManager } from './model-residency-manager.js';
 
 
 function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
@@ -39,14 +40,21 @@ function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
  * manage resident sessions, or authorize tools.
  */
 export class HouseInferenceBroker {
-  constructor({ scheduler, adapters = [], idleTimeoutMs = 10 * 60 * 1000 } = {}) {
+  constructor({ scheduler, adapters = [], idleTimeoutMs = 10 * 60 * 1000, residencyManager = new ModelResidencyManager() } = {}) {
     if (!scheduler || typeof scheduler.acquire !== 'function') {
       throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
     }
     if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 0) {
       throw new TypeError('Inference idleTimeoutMs must be a non-negative safe integer');
     }
+    if (!residencyManager || typeof residencyManager.beginInference !== 'function' ||
+        typeof residencyManager.endInference !== 'function' ||
+        typeof residencyManager.requestLease !== 'function' ||
+        typeof residencyManager.getKeepAlive !== 'function') {
+      throw new TypeError('HouseInferenceBroker requires a valid model residency manager');
+    }
     this.scheduler = scheduler;
+    this.residencyManager = residencyManager;
     this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
     this.closed = false;
@@ -67,6 +75,18 @@ export class HouseInferenceBroker {
     return adapter;
   }
 
+  requestResidencyLease(request) {
+    return this.residencyManager.requestLease(request);
+  }
+
+  releaseResidencyLease(leaseId, residentId) {
+    return this.residencyManager.releaseLease(leaseId, residentId);
+  }
+
+  getResidencyStatus() {
+    return this.residencyManager.getStatus();
+  }
+
   async execute(request, { onEvent, onDispatch, onAdmissionState, admissionLease = null } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
@@ -79,7 +99,15 @@ export class HouseInferenceBroker {
       throw new TypeError('Inference onAdmissionState must be a function');
     }
 
-    const normalized = normalizeInferenceRequest(request);
+    const initial = normalizeInferenceRequest(request);
+    const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
+    const normalized = normalizeInferenceRequest({
+      ...initial,
+      options: {
+        ...initial.options,
+        keep_alive: initial.options.keep_alive ?? this.residencyManager.getKeepAlive(modelKey),
+      },
+    });
     const adapter = this.adapters.get(normalized.model.provider_id);
     if (!adapter) throw new Error(`No inference adapter registered for provider: ${normalized.model.provider_id}`);
 
@@ -134,6 +162,7 @@ export class HouseInferenceBroker {
       // immediately before the provider adapter begins its request.
       await onDispatch?.();
       dispatched = true;
+      this.residencyManager.beginInference(modelKey, normalized.request_id);
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
       iterator = handle.events[Symbol.asyncIterator]();
 
@@ -238,6 +267,7 @@ export class HouseInferenceBroker {
       if (handle) {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
       }
+      this.residencyManager.endInference(normalized.request_id);
       release?.();
     }
   }
@@ -260,6 +290,7 @@ export class HouseInferenceBroker {
       closed: this.closed,
       registered_providers: this.adapters.size,
       scheduler: this.scheduler.getStats?.() ?? null,
+      residency: this.residencyManager.getStatus(),
     });
   }
 }
