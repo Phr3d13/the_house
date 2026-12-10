@@ -523,7 +523,8 @@ export class ToolExecutor {
           capability: registeredCapability,
           registered: true,
           enabled: this.storage.isResidentCapabilityEnabled(residentId, registeredCapability),
-          exposed_to_session: true,
+          exposed_to_session: registeredCapability !== 'house_dream' ||
+            typeof this.dreamingCoordinator?.runManual === 'function',
         }));
       } else if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
@@ -781,6 +782,9 @@ export class ToolExecutor {
     ];
 
     for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
       // Dreaming is a separate reflection phase after a completed planning cycle;
       // do not let an autonomy planning prompt recursively launch another dream.
       if (agencyCycle && name === 'house_dream') continue;
