@@ -115,6 +115,7 @@ export class OllamaInferenceAdapter {
       options: mapOptions(request.options),
     };
     if (request.tools?.length) body.tools = request.tools;
+    if (request.response_format !== undefined) body.format = request.response_format;
     if (this.think !== undefined) body.think = this.think;
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
