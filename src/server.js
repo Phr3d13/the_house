@@ -25,6 +25,7 @@ import { createWorkspaceTools } from './tool/workspace.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
+import { DreamingCoordinator } from './agency/dreaming-coordinator.js';
 import { InferenceScheduler } from './inference/inference-scheduler.js';
 import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
@@ -139,6 +140,7 @@ export class HouseServer {
     });
     // Autonomy is a separate House-owned wake loop. All residents remain
     // opted out until the owner explicitly enables it per resident.
+    this.dreamingCoordinator = null;
     this.autonomyScheduler = new AutonomyScheduler({
       storage: this.storage,
       api: this.api,
@@ -211,6 +213,21 @@ export class HouseServer {
 
       // Pass runtime to API for attach/detach operations.
       this.api.runtime = this.runtime;
+
+      // The native runtime exposes House's shared inference broker and selected
+      // model. Keep reflection provider-independent at the coordinator boundary;
+      // legacy adapters without this broker simply do not run scheduled dreaming.
+      this.dreamingCoordinator = this.runtime?.broker && this.runtime?.model
+        ? new DreamingCoordinator({
+            storage: this.storage,
+            broker: this.runtime.broker,
+            model: this.runtime.model,
+          })
+        : null;
+      this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
+      if (!this.dreamingCoordinator) {
+        console.warn(`[House dreaming] Scheduled dreaming unavailable for runtime adapter: ${this.runtime?.adapterId || 'unknown'}`);
+      }
 
       // Resume residents with existing runtime_info (restart scenario).
       await this.#resumeResidents();
