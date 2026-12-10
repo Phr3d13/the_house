@@ -1058,7 +1058,7 @@ async function sendMessage() {
             showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || canonicalTurn?.error || "Unknown runtime error"}`);
         } else if (turnStatus === "stored") {
             showSystemMessage(turn.error || "Your message is saved in The House. The resident runtime is not currently available.");
-        } else if (!turn.assistant_message) {
+        } else if (!turn.assistant_message && turnStatus !== "running") {
             showSystemMessage("Your message is saved. The resident has not returned a reply yet.");
         }
         if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
