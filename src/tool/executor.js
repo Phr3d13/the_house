@@ -355,7 +355,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -568,6 +568,73 @@ export class ToolExecutor {
             ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
             : 'Search covered the currently available bounded House experience timeline.',
         };
+      } else if (capability === 'house_list_autonomy_sessions') {
+        const conversations = this.storage.listConversations(residentId, {
+          includeAutonomy: true, limit: 200, offset: 0,
+        }).filter(item => item.kind === 'autonomy');
+        const sessions = [];
+        for (const conversation of conversations) {
+          const messages = this.storage.listConversationMessages(conversation.id, { limit: 200, offset: 0 });
+          for (const message of messages) {
+            if (message.role !== 'user' || message.metadata?.source !== 'house-autonomy-cycle') continue;
+            const turn = this.storage.getConversationTurn(message.id);
+            if (!turn || turn.resident_id !== residentId) continue;
+            sessions.push({
+              session_id: turn.id, turn_id: turn.id, conversation_id: conversation.id,
+              status: turn.status, created_at: turn.created_at, started_at: turn.started_at,
+              finished_at: turn.finished_at, wake_reason: message.metadata?.wake_reason || null,
+              prompt_preview: String(message.content || '').slice(0, 500),
+            });
+          }
+        }
+        sessions.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+        data = { sessions: sessions.slice(0, 50), truncated: sessions.length > 50 || conversations.length >= 200,
+          scanned_conversations: conversations.length };
+      } else if (capability === 'house_read_autonomy_session') {
+        if (typeof args.turn_id !== 'string' || !args.turn_id.trim()) throw new Error('turn_id is required');
+        const turn = this.storage.getConversationTurn(args.turn_id);
+        if (!turn || turn.resident_id !== residentId) throw new Error('Autonomy session not found for this resident');
+        const conversation = this.storage.getConversation(turn.conversation_id);
+        if (!conversation || conversation.resident_id !== residentId || conversation.kind !== 'autonomy') {
+          throw new Error('Turn is not part of this resident autonomy history');
+        }
+        const count = this.storage.countConversationMessages(conversation.id);
+        const messages = this.storage.listConversationMessages(conversation.id, {
+          limit: Math.min(count, 5000), offset: Math.max(0, count - 5000),
+        }).filter(message => message.id === turn.user_message_id || message.id === turn.assistant_message_id);
+        data = { session_id: turn.id, turn, messages, note: count > 5000 ? 'Conversation history was bounded to the latest 5000 messages.' : null };
+      } else if (capability === 'house_list_dreaming_sessions') {
+        const activities = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 })
+          .filter(item => item.activity_type === 'note' && item.details?.source === 'house-dreaming');
+        const grouped = new Map();
+        for (const activity of activities) {
+          const sessionId = activity.details.run_id || activity.id;
+          if (!grouped.has(sessionId)) grouped.set(sessionId, []);
+          grouped.get(sessionId).push(activity);
+        }
+        const sessions = [...grouped.entries()].map(([session_id, events]) => {
+          const terminal = events.find(item => ['completed', 'partial', 'failed', 'cancelled'].includes(item.status));
+          const started = events.find(item => item.status === 'started');
+          const latest = [...events].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+          return { session_id, trigger: latest?.details?.trigger || null,
+            status: terminal?.status || latest?.status || 'unknown',
+            started_at: started?.created_at || events[events.length - 1]?.created_at || null,
+            finished_at: terminal?.created_at || null,
+            experience_count: terminal?.details?.experience_count ?? started?.details?.experience_count ?? null,
+            memory_count: terminal?.details?.memory_count ?? null,
+            event_count: events.length };
+        }).sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')));
+        data = { sessions: sessions.slice(0, 100), truncated: activities.length >= 1000 || sessions.length > 100 };
+      } else if (capability === 'house_read_dreaming_session') {
+        if (typeof args.session_id !== 'string' || !args.session_id.trim()) throw new Error('session_id is required');
+        const activities = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 })
+          .filter(item => item.activity_type === 'note' && item.details?.source === 'house-dreaming' &&
+            (item.details.run_id === args.session_id || (!item.details.run_id && item.id === args.session_id)));
+        if (!activities.length) throw new Error('Dreaming session not found for this resident');
+        data = { session_id: args.session_id, events: activities.map(item => ({
+          id: item.id, status: item.status, summary: item.summary, created_at: item.created_at,
+          details: item.details,
+        })) };
       } else if (capability === 'house_dream') {
         if (!this.dreamingCoordinator || typeof this.dreamingCoordinator.runManual !== 'function') {
           throw new Error('House dreaming is unavailable for the active runtime');
