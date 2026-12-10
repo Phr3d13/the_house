@@ -255,8 +255,7 @@ test('Ollama adapter forwards structured JSON response formats to /api/chat', as
     body = JSON.parse(options.body);
     return ndjsonResponse([{ message: { role: 'assistant', content: '[]' }, done: false }, { done: true }]);
   }});
-  const handle = await adapter.startInference(request({ response_format: schema }));
-  for await (const _event of handle.events) { /* consume */ }
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await broker.execute(request({ response_format: schema }));
   assert.deepEqual(body.format, schema);
-  await handle.close();
 });
