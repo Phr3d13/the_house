@@ -334,8 +334,10 @@ export class HouseTextResidentRuntime {
         typeof residentId !== 'string' || !residentId.trim()) {
       throw new TypeError('House text runtime requires House turn and resident IDs');
     }
-    if (!input || input.role !== 'user' || typeof input.content !== 'string' || !input.content.trim()) {
-      throw new TypeError('House text runtime currently accepts one non-empty user text input');
+    if (!input || input.role !== 'user' ||
+        typeof input.content !== 'string' ||
+        (!input.content.trim() && (!Array.isArray(input.images) || input.images.length === 0))) {
+      throw new TypeError('House text runtime requires user text or at least one image');
     }
     if (!this.activeSessions.has(residentId)) {
       throw new Error(`House resident is not provisioned in text runtime: ${residentId}`);
@@ -389,7 +391,7 @@ export class HouseTextResidentRuntime {
         role: message.role,
         content: message.content,
       })),
-      { role: 'user', content: input.content },
+      { role: 'user', content: input.content || 'Please inspect the attached image.', ...(input.images ? { images: input.images } : {}) },
     ];
     const options = request.options || {};
     const capabilityExecutor = request.capability_executor;
