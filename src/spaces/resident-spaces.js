@@ -373,7 +373,7 @@ export class ResidentSpaces {
     const source = await this.read({ scope: 'personal', residentId, item_id });
     if (!source) throw new Error('Personal Space item not found');
     return this.create({
-      scope: 'house', kind: source.kind, title: source.title, description: source.description,
+      scope: 'house', residentId, kind: source.kind, title: source.title, description: source.description,
       content: source.content, tags: source.tags,
       source: { scope: 'personal', resident_id: residentId, item_id: source.id, revision: source.revision },
     });
