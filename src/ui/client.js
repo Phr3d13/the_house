@@ -8,36 +8,69 @@ import { mergeModelCatalogs } from "./model-catalog.js";
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
 let ownerLoginInProgress = null;
+let resolveOwnerLogin = null;
+
+const ownerLoginModal = document.getElementById("ownerLoginModal");
+const ownerLoginForm = document.getElementById("ownerLoginForm");
+const ownerApiKeyInput = document.getElementById("ownerApiKey");
+const ownerLoginError = document.getElementById("ownerLoginError");
+const ownerLoginSubmit = document.getElementById("ownerLoginSubmit");
+
+function requestOwnerLogin() {
+    if (!ownerLoginInProgress) {
+        ownerLoginInProgress = new Promise(resolve => { resolveOwnerLogin = resolve; });
+        ownerLoginError.textContent = "";
+        ownerLoginModal.classList.remove("hidden");
+        requestAnimationFrame(() => ownerApiKeyInput.focus());
+    }
+    return ownerLoginInProgress;
+}
+
+ownerLoginForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const apiKey = ownerApiKeyInput.value;
+    if (!apiKey) return;
+
+    ownerLoginSubmit.disabled = true;
+    ownerLoginError.textContent = "Signing in…";
+    try {
+        const login = await fetch("/api/auth/login", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ api_key: apiKey })
+        });
+        const result = await login.json().catch(() => ({}));
+        if (!login.ok || result.success !== true) {
+            throw new Error(result.error || "House owner authentication failed");
+        }
+
+        // The raw key exists only in this form and this one login request.
+        // The server replaces it with an HttpOnly session cookie.
+        ownerApiKeyInput.value = "";
+        ownerLoginError.textContent = "";
+        ownerLoginModal.classList.add("hidden");
+        const resolve = resolveOwnerLogin;
+        resolveOwnerLogin = null;
+        if (resolve) resolve(true);
+    } catch (error) {
+        ownerLoginError.textContent = error.message;
+        ownerApiKeyInput.focus();
+        ownerApiKeyInput.select();
+    } finally {
+        ownerLoginSubmit.disabled = false;
+    }
+});
 
 async function apiFetch(input, init = {}) {
     const options = { ...init, credentials: "same-origin" };
     let response = await fetch(input, options);
     if (response.status !== 401 || input === "/api/auth/login") return response;
 
-    if (!ownerLoginInProgress) {
-        ownerLoginInProgress = (async () => {
-            const key = window.prompt("Enter the House owner API key to unlock this browser session:");
-            if (!key) return false;
-            const login = await fetch("/api/auth/login", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ api_key: key })
-            });
-            if (!login.ok) {
-                const result = await login.json().catch(() => ({}));
-                throw new Error(result.error || "House owner authentication failed");
-            }
-            return true;
-        })().finally(() => { ownerLoginInProgress = null; });
-    }
+    const authenticated = await requestOwnerLogin();
+    if (!authenticated) return response;
 
-    try {
-        if (!await ownerLoginInProgress) return response;
-    } catch (error) {
-        window.alert(error.message);
-        return response;
-    }
+    ownerLoginInProgress = null;
     // The key is not persisted in browser storage or sent with ordinary API
     // requests. The server retains it only as an HttpOnly session cookie.
     // The initial session probe may have run before this login completed. Start
