@@ -1679,7 +1679,7 @@ export class HouseAPI {
    * @returns {Object} Created message
    */
   async addConversationMessage(conversation_id, body = {}, options = {}) {
-    const { role, content, metadata } = body;
+    const { role, content, metadata, images } = body;
     const timestamp = new Date().toISOString();
 
     if (!['user', 'assistant', 'system', 'tool'].includes(role)) {
@@ -1689,12 +1689,31 @@ export class HouseAPI {
         timestamp,
       });
     }
-    if (typeof content !== 'string' || !content.trim()) {
+    const hasImages = Array.isArray(images) && images.length > 0;
+    if (typeof content !== 'string' || (!content.trim() && !hasImages)) {
       return ApiResponseSchema.parse({
         success: false,
-        error: 'Message content must be a non-empty string',
+        error: 'Message content or at least one image is required',
         timestamp,
       });
+    }
+    if (images !== undefined) {
+      if (role !== 'user' || !Array.isArray(images) || images.length < 1 || images.length > 4) {
+        return ApiResponseSchema.parse({ success: false, error: 'A user message may include between 1 and 4 images', timestamp });
+      }
+      let totalImageBytes = 0;
+      for (const image of images) {
+        const match = typeof image === 'string'
+          ? image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
+          : null;
+        if (!match || image.length > 6 * 1024 * 1024) {
+          return ApiResponseSchema.parse({ success: false, error: 'Images must be JPEG, PNG, or WebP data URLs no larger than 6 MiB each', timestamp });
+        }
+        totalImageBytes += Math.floor(match[2].length * 3 / 4);
+      }
+      if (totalImageBytes > 8 * 1024 * 1024) {
+        return ApiResponseSchema.parse({ success: false, error: 'Combined image size exceeds 8 MiB', timestamp });
+      }
     }
 
     const conversation = this.storage.getConversation(conversation_id);
@@ -1761,9 +1780,15 @@ export class HouseAPI {
         idempotency_key: idempotencyKey,
         user_message: {
           id: body.id || createId(),
-          content,
+          content: content.trim() ? content : 'Please inspect the attached image.',
           metadata: {
             ...(metadata && typeof metadata === 'object' ? metadata : {}),
+            ...(images ? { attachments: images.map((image, index) => ({
+              type: 'image',
+              index,
+              mime_type: image.slice(5, image.indexOf(';')),
+              delivery: 'current_turn_only',
+            })) } : {}),
             source: metadata?.source || 'house_api',
             created_at: timestamp,
           },
@@ -1980,7 +2005,7 @@ export class HouseAPI {
           turn_id: turn.id,
           resident_id: residentId,
           conversation_id,
-          input: { role: 'user', content },
+          input: { role: 'user', content: content || 'Please inspect the attached image.', ...(images ? { images } : {}) },
           options: runtimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
