@@ -258,6 +258,14 @@ export class HouseTextResidentRuntime {
             ...step,
           });
         }
+        if (typeof request.event_reporter === 'function') {
+          await request.event_reporter('tool.call.status', {
+            call_id: call.id,
+            capability: call.name,
+            status: step.status,
+            ...(step.error ? { error: String(step.error).slice(0, 500) } : {}),
+          });
+        }
       };
 
       await reportToolStep({ status: 'requested' });
