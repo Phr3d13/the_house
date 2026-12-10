@@ -16,8 +16,11 @@ export async function createDefaultRuntimeAdapter(options = {}) {
         import('../inference/ollama-adapter.js'),
       ]);
     const model = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? options.model ?? 'ollama/qwen3:4b-instruct';
+    const idleTimeoutMs = options.inferenceIdleTimeoutMs ??
+      Number(process.env.HOUSE_INFERENCE_IDLE_TIMEOUT_MS ?? 10 * 60 * 1000);
     const broker = new HouseInferenceBroker({
       scheduler: options.inferenceScheduler,
+      idleTimeoutMs,
       adapters: [new OllamaInferenceAdapter({ baseUrl: process.env.HOUSE_OLLAMA_BASE_URL || 'http://127.0.0.1:11434' })],
     });
     const runtime = new HouseTextResidentRuntime({ broker, model });
