@@ -1926,6 +1926,11 @@ export class HouseAPI {
                 args,
                 createResidentPrincipal(residentId),
                 executionContext.signal,
+                {
+                  conversation_id,
+                  turn_id: turn.id,
+                  source_message_id: userMessage.id,
+                },
               );
             },
           } : {}),
