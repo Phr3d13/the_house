@@ -459,3 +459,85 @@ test('native profile handles a resident conversation through the normal House AP
   assert.equal(server.runtime.adapterId, 'house-text');
   await server.stop();
 });
+
+
+test('House native runtime accepts an existing House database without rewriting Letta associations or resident history', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-native-existing-db-'));
+  const databasePath = join(dataDir, 'house.db');
+  const priorStorage = new DatabaseStorage(databasePath);
+  await priorStorage.initialize();
+  const resident = priorStorage.createResident({
+    id: 'existing-native-resident',
+    name: 'Existing Resident',
+    system_prompt: 'Preserve this resident.',
+    state: { configuration: { model: 'ollama/qwen3:4b-instruct' } },
+  });
+  const conversation = priorStorage.createConversation({
+    id: 'existing-native-conversation',
+    resident_id: resident.id,
+    summary: 'Existing conversation must remain available.',
+  });
+  priorStorage.createConversationMessage({
+    id: 'existing-native-message',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'Keep this original message.',
+    metadata: JSON.stringify({ source: 'migration-test' }),
+  });
+  const legacyRuntimeInfo = {
+    adapters: {
+      letta: {
+        runtime_id: 'legacy-letta-runtime',
+        data: { agent_id: 'legacy-agent', conversation_id: 'legacy-conversation' },
+      },
+    },
+    startedAt: '2026-12-01T00:00:00.000Z',
+  };
+  priorStorage.updateResident(resident.id, { runtime_info: legacyRuntimeInfo });
+  await priorStorage.close();
+
+  const nativeAdapter = {
+    contractVersion: 1,
+    adapterId: 'house-text',
+    runtimeId: 'test-house-native-runtime',
+    isInitialized: false,
+    activeSessions: new Map(),
+    async initialize() { this.isInitialized = true; },
+    async provisionResident(snapshot) {
+      this.activeSessions.set(snapshot.id, { resident_id: snapshot.id });
+      return { association: {} };
+    },
+    async restoreResident(id) {
+      this.activeSessions.set(id, { resident_id: id });
+      return { association: {} };
+    },
+    async executeTurn() { return { content: 'Native runtime is ready.' }; },
+    async deleteResident(id) { this.activeSessions.delete(id); },
+    async stop() { this.isInitialized = false; },
+  };
+  const server = new HouseServer({
+    dataDir,
+    runtimeProfile: 'house-text',
+    runtimeFactory: async options => {
+      assert.equal(options.runtimeProfile, 'house-text');
+      return nativeAdapter;
+    },
+  });
+
+  t.after(async () => {
+    if (server.storage.db) await server.storage.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  assert.equal(server.runtime, nativeAdapter);
+  assert.equal(server.storage.getResident(resident.id).name, 'Existing Resident');
+  assert.deepEqual(server.storage.getResident(resident.id).runtime_info, legacyRuntimeInfo);
+  assert.deepEqual(
+    server.storage.listConversationMessages(conversation.id).map(message => message.content),
+    ['Keep this original message.'],
+  );
+  assert.equal(server.storage.getConversation(conversation.id).summary, 'Existing conversation must remain available.');
+  assert.equal(nativeAdapter.activeSessions.has(resident.id), false,
+    'legacy Letta associations are not misinterpreted as native sessions; native provisioning remains lazy');
+});
