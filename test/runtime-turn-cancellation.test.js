@@ -193,6 +193,142 @@ test('a failed owner cancellation does not disguise a concurrent stream failure 
 });
 
 
+test('a terminal turn retains a busy provider handle and automatically releases it once idle', async () => {
+  let processing = false;
+  let resumeCalls = 0;
+  let firstSessionCloseCalls = 0;
+  let abortCalls = 0;
+  const firstSession = {
+    agentId: 'agent-terminal-busy',
+    conversationId: 'conversation-terminal-busy',
+    async getDeviceStatus() {
+      return {
+        isProcessing: processing,
+        raw: { active_run_ids: processing ? ['terminal-busy-run'] : [] },
+      };
+    },
+    async send() {},
+    async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
+    async close() { firstSessionCloseCalls += 1; },
+    async *stream() {
+      yield { type: 'assistant', content: 'The task is complete.' };
+      processing = true;
+      yield { type: 'result', success: true };
+    },
+  };
+  const secondSession = {
+    agentId: 'agent-terminal-busy',
+    conversationId: 'conversation-terminal-busy',
+    async getDeviceStatus() { return { isProcessing: false, raw: { active_run_ids: [] } }; },
+    async send() {},
+    async close() {},
+    async *stream() {
+      yield { type: 'assistant', content: 'The next task can proceed.' };
+      yield { type: 'result', success: true };
+    },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-terminal-busy', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession() {
+      resumeCalls += 1;
+      return resumeCalls === 1 ? firstSession : secondSession;
+    },
+  };
+  runtime.activeSessions.set('resident-terminal-busy', {
+    agentId: 'agent-terminal-busy',
+    conversationId: 'conversation-terminal-busy',
+  });
+
+  const first = await runtime.generateResponse(
+    'resident-terminal-busy',
+    'Complete the first task',
+    'user',
+    { requestId: 'terminal-busy-first-turn' },
+  );
+  assert.equal(first.content, 'The task is complete.');
+  assert.equal(runtime.runtimeRecoverySessions.get('resident-terminal-busy')?.session !== undefined, true);
+  assert.equal(firstSessionCloseCalls, 0, 'the still-busy provider handle must remain open for recovery');
+  assert.equal(abortCalls, 0, 'terminal busy detection must never cancel provider work automatically');
+
+  processing = false;
+  const second = await runtime.generateResponse(
+    'resident-terminal-busy',
+    'Start the next task',
+    'user',
+    { requestId: 'terminal-busy-second-turn' },
+  );
+  assert.equal(second.content, 'The next task can proceed.');
+  assert.equal(resumeCalls, 2);
+  assert.equal(firstSessionCloseCalls, 1, 'the prior recovery handle closes after provider confirms idle');
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-terminal-busy'), false);
+  assert.equal(abortCalls, 0);
+});
+
+test('a new turn does not open another SDK session while a retained provider run remains busy', async () => {
+  let resumeCalls = 0;
+  let processing = false;
+  let firstSessionCloseCalls = 0;
+  let abortCalls = 0;
+  const firstSession = {
+    agentId: 'agent-terminal-still-busy',
+    conversationId: 'conversation-terminal-still-busy',
+    async getDeviceStatus() {
+      return {
+        isProcessing: processing,
+        raw: { active_run_ids: processing ? ['still-busy-run'] : [] },
+      };
+    },
+    async send() {},
+    async sendCommand() { abortCalls += 1; return { success: true, aborted: true }; },
+    async close() { firstSessionCloseCalls += 1; },
+    async *stream() {
+      yield { type: 'assistant', content: 'The turn returned, but provider state is busy.' };
+      processing = true;
+      yield { type: 'result', success: true };
+    },
+  };
+  const runtime = new LettaRuntime({
+    storage: { getResident: () => ({ id: 'resident-terminal-still-busy', status: 'active' }) },
+  });
+  runtime.isInitialized = true;
+  runtime.client = {
+    resumeSession() {
+      resumeCalls += 1;
+      return firstSession;
+    },
+  };
+  runtime.activeSessions.set('resident-terminal-still-busy', {
+    agentId: 'agent-terminal-still-busy',
+    conversationId: 'conversation-terminal-still-busy',
+  });
+
+  await runtime.generateResponse(
+    'resident-terminal-still-busy',
+    'Complete this task',
+    'user',
+    { requestId: 'terminal-still-busy-first-turn' },
+  );
+  await assert.rejects(
+    runtime.generateResponse(
+      'resident-terminal-still-busy',
+      'Do not overlap provider work',
+      'user',
+      { requestId: 'terminal-still-busy-second-turn' },
+    ),
+    error => error.houseRuntimeBusyRecovery === true &&
+      error.houseRuntimeRecoveryStatus === 'busy' &&
+      /already processing work/i.test(error.message),
+  );
+
+  assert.equal(resumeCalls, 1, 'the busy recovery handle is checked before creating another SDK session');
+  assert.equal(firstSessionCloseCalls, 0);
+  assert.equal(runtime.runtimeRecoverySessions.has('resident-terminal-still-busy'), true);
+  assert.equal(abortCalls, 0, 'House must not cancel the retained run automatically');
+});
+
 test('pre-existing busy runtime work is retained for explicit owner recovery without automatic abort', async () => {
   let processing = true;
   let sendCalls = 0;
