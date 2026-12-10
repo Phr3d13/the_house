@@ -272,6 +272,29 @@ export class ResidentSpaces {
       .slice(0, Number.isInteger(limit) ? Math.max(1, Math.min(50, limit)) : 20);
   }
 
+  async history({ scope = 'personal', residentId, item_id, limit = 20 }) {
+    const id = validateId(item_id, 'item ID');
+    const current = await this.read({ scope, residentId, item_id: id });
+    if (!current) throw new Error('Space item not found');
+    if (!current.git_versioned) {
+      return { item_id: id, git_versioned: false, history: [], note: 'Disposable scratch notes are not stored in Git and have no version history.' };
+    }
+    const repo = this.#repoPath(scope, residentId);
+    const relativePath = this.#itemPath(id);
+    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 20;
+    const { stdout } = await this.#git(repo, [
+      'log', `-${safeLimit}`, '--format=%H%x09%aI%x09%s', '--', relativePath,
+    ]);
+    return {
+      item_id: id,
+      git_versioned: true,
+      history: stdout.trim() ? stdout.trim().split('\n').map(line => {
+        const [commit, committed_at, ...message] = line.split('\t');
+        return { commit, committed_at, message: message.join('\t') };
+      }) : [],
+    };
+  }
+
   async publish({ residentId, item_id }) {
     const source = await this.read({ scope: 'personal', residentId, item_id });
     if (!source) throw new Error('Personal Space item not found');
