@@ -447,3 +447,28 @@ test('native tool journal records owner approval waits without marking execution
   assert.equal(executing.status, 'executing');
   assert.equal(executing.awaiting_approval, 0);
 });
+
+
+test('House API preserves an uncertain turn when native backend cancellation is unconfirmed', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, resident, conversation, api } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'native-cancel-uncertain',
+    user_message: { id: 'native-cancel-uncertain-user', content: 'Long request', metadata: {} },
+  });
+  storage.startConversationTurn(created.turn.id);
+  api.runtime.cancelResidentTurn = async () => ({
+    cancelled: true,
+    backend_confirmed: false,
+    outcome_uncertain: true,
+  });
+  const result = await api.cancelConversationTurn(conversation.id, created.turn.id);
+  assert.equal(result.success, true);
+  assert.equal(result.data.cancelled, true);
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.backend_confirmed, false);
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'running');
+  assert.match(storage.getConversationTurn(created.turn.id).error, /did not confirm/);
+});
