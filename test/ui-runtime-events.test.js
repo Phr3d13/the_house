@@ -23,10 +23,14 @@ test('browser retains canonical-state reconciliation at a lower fallback frequen
   assert.doesNotMatch(source, /window\.setInterval\(syncConversationState, 1500\)/);
 });
 
-test('browser renders normalized assistant deltas as transient safe text', () => {
+test('browser renders normalized assistant deltas through the safe Markdown renderer', () => {
   assert.match(source, /const delta = payload\?\.data\?\.text/);
   assert.match(source, /stream\.text \+= delta/);
-  assert.match(source, /content\.textContent = stream\.text/);
+  assert.match(source, /renderMarkdown\(content, item\.text\)/);
+  assert.match(source, /function renderMarkdown\(container, source\)/);
+  assert.match(source, /document\.createTextNode/);
+  assert.match(source, /code\.textContent = codeLines\.join\("\\n"\)/);
+  assert.doesNotMatch(source, /container\.innerHTML\s*=\s*source/);
   assert.match(source, /message\.className = "message assistant live-stream-message"/);
   assert.match(source, /message\.dataset\.streamTurnId = stream\.turnId/);
 });
@@ -140,10 +144,13 @@ test('live assistant bubbles are scoped to the originating conversation', () => 
   assert.match(source, /stream\.conversationId === activeConversationId/);
 });
 
-test('the WebUI creates a live message placeholder when a House turn starts', () => {
+test('the WebUI creates a live message placeholder with content and status regions', () => {
   assert.match(source, /statusLabel: "Thinking…"/);
   assert.match(source, /message\.className = "message assistant live-stream-message"/);
-  assert.match(source, /message\.append\(status, content\)/);
+  assert.match(source, /content\.className = "message-content"/);
+  assert.match(source, /status\.className = "live-message-status"/);
+  assert.match(source, /message\.append\(content, status\)/);
+  assert.match(source, /function renderLiveStream\(stream\)/);
   assert.match(source, /const stream = getOrCreateLiveStream\(payload\);[\s\S]*?renderLiveStream\(stream\)/);
 });
 
@@ -172,11 +179,15 @@ test('canonical active-turn snapshots rebuild live placeholders after missed SSE
 });
 
 
-test('browser restores streamed text and sequence from active and interrupted turn snapshots', () => {
+test('browser restores streamed text and sequence while preserving recoverable segment boundaries', () => {
   assert.match(source, /function restoreDurableTurnStream\(turn, residentId, conversationId = activeConversationId\)/);
   assert.match(source, /turn\.stream_sequence/);
   assert.match(source, /turn\.stream_content/);
-  assert.match(source, /if \(sequence >= stream\.lastSequence\)/);
+  assert.match(source, /if \(sequence > stream\.lastSequence \|\| \(!stream\.text && checkpointText\)\)/);
+  assert.match(source, /checkpointText\.startsWith\(stream\.text\)/);
+  assert.match(source, /stream\.segments\[stream\.segments\.length - 1\] \+= checkpointText\.slice\(stream\.text\.length\)/);
+  assert.match(source, /stream\.segments = \[checkpointText\]/);
+  assert.match(source, /stream\.lastSequence = sequence/);
   assert.match(source, /for \(const turn of state\?\.active_turns \|\| \[\]\)/);
   assert.match(source, /for \(const turn of state\?\.partial_turns \|\| \[\]\)/);
 });
