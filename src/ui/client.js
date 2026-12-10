@@ -1002,7 +1002,8 @@ function renderMessage(message) {
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
-    if (message.role === "assistant" || message.role === "user") renderMarkdown(contentDiv, message.content);\n    else contentDiv.textContent = message.content;
+    if (message.role === "assistant" || message.role === "user") renderMarkdown(contentDiv, message.content);
+    else contentDiv.textContent = message.content;
 
     messageDiv.appendChild(contentDiv);
     chatContainer.appendChild(messageDiv);
