@@ -244,6 +244,8 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
       reason: 'The resident judged this stable preference useful for future conversations.',
     },
     createResidentPrincipal(resident.id),
+    null,
+    { conversation_id: 'conversation-source', turn_id: 'turn-source', source_message_id: 'message-source' },
   );
 
   assert.equal(result.success, true);
@@ -252,6 +254,9 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
   assert.equal(result.data.content, 'The owner prefers concise, direct technical instructions.');
   assert.equal(result.data.metadata.source, 'resident-directed');
   assert.match(result.data.metadata.save_reason, /stable preference/);
+  assert.equal(result.data.metadata.conversation_id, 'conversation-source');
+  assert.equal(result.data.metadata.turn_id, 'turn-source');
+  assert.equal(result.data.metadata.source_message_id, 'message-source');
   assert.equal(storage.listMemories(resident.id, {}).length, 1);
   assert.equal(storage.listAgencyActivity(resident.id, {}).some(item =>
     item.activity_type === 'memory_saved' && item.details.memory_id === result.data.id
