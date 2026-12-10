@@ -43,9 +43,9 @@ export function normalizeInferenceRequest(request) {
     return Object.freeze(normalized);
   });
   const tools = request.tools === undefined ? [] : request.tools;
-  // House's current capability catalog has 19 tools. Keep a finite ceiling
-  // while allowing the full catalog (and modest future growth) to reach providers.
-  if (!Array.isArray(tools) || tools.length > 32) throw new TypeError('Inference tools must be an array of at most 32 definitions');
+  // Keep a finite ceiling while allowing the expanded House capability catalog
+  // and resident-enabled additions to reach providers without silently dropping tools.
+  if (!Array.isArray(tools) || tools.length > 64) throw new TypeError('Inference tools must be an array of at most 64 definitions');
   const normalizedTools = tools.map((tool, index) => {
     if (!tool || tool.type !== 'function' || !tool.function || typeof tool.function !== 'object') {
       throw new TypeError(`Inference tool ${index} must be a function definition`);
