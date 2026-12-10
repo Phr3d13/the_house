@@ -1388,9 +1388,9 @@ function connectHouseEventStream() {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload?.resident_id || !payload?.turn_id) return;
-        liveResidentActivity.set(payload.resident_id, "thinking");
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
+        liveResidentActivity.set(payload.resident_id, "thinking");
         activeTurnOutcomeUncertain = false;
         // Resolve the turn ID and conversation from canonical House state.
         // Event IDs identify turns, but the selected chat may not be that turn's
@@ -1450,9 +1450,10 @@ function connectHouseEventStream() {
     source.addEventListener("turn.uncertain", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
-        liveResidentActivity.delete(payload.resident_id);
         removeLiveStream(payload.turn_id);
-        if (payload.resident_id !== selectedResidentId) return;
+        if (payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
+        liveResidentActivity.delete(payload.resident_id);
         activeTurnOutcomeUncertain = true;
         setResidentThinking(false);
         showSystemMessage(payload.data?.error ||
