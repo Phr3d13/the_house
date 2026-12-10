@@ -55,3 +55,13 @@ test('owner authentication uses an in-page password form compatible with browser
   assert.doesNotMatch(clientSource, /window\.prompt\("Enter the House owner API key/);
   assert.doesNotMatch(clientSource, /localStorage\.(?:setItem|getItem).*api.?key/i);
 });
+
+
+test('approval polling reauthenticates expired owner sessions and prevents overlapping polls', async () => {
+  assert.match(clientSource, /let toolApprovalPollInFlight = false/);
+  assert.match(clientSource, /if \(toolApprovalPollInFlight\) return/);
+  assert.match(clientSource, /const response = await apiFetch\(\`\$\{API_BASE_URL\}\/tool-approvals\`/);
+  assert.doesNotMatch(clientSource, /response\.status === 401\)[\s\S]{0,180}clearInterval\(toolApprovalRefreshTimer\)/);
+  assert.match(clientSource, /finally \{\s*toolApprovalPollInFlight = false;\s*\}/);
+  assert.match(clientSource, /startToolApprovalWatch\(\);/);
+});
