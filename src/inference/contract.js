@@ -82,6 +82,14 @@ export function normalizeInferenceRequest(request) {
     if (!Array.isArray(input.stop) || input.stop.some(item => typeof item !== 'string')) throw new TypeError('Inference stop must be an array of strings');
     options.stop = Object.freeze([...input.stop]);
   }
+  if (input.keep_alive !== undefined) {
+    const value = input.keep_alive;
+    if (!(typeof value === 'string' && /^\d+(ms|s|m|h)$/.test(value)) &&
+        !(typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
+      throw new TypeError('Inference keep_alive must be a non-negative duration string or number');
+    }
+    options.keep_alive = value;
+  }
   const responseFormat = request.response_format;
   if (responseFormat !== undefined && (!responseFormat || typeof responseFormat !== 'object' || Array.isArray(responseFormat) || JSON.stringify(responseFormat).length > 16000)) throw new TypeError('Inference response_format must be a bounded JSON schema object');
   return Object.freeze({
