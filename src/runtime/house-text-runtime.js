@@ -214,6 +214,15 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     function: Object.freeze({ name: 'house_delete_document', description: 'Delete a document from Personal Space or House Space; prior versions remain in Git history.',
       parameters: Object.freeze({ type: 'object', properties: Object.freeze({ scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }), item_id: Object.freeze({ type: 'string' }) }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
   }),
+  house_item_history: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_item_history', description: 'Inspect Git version history for a persistent Personal Space or House Space item.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({
+        scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }),
+        item_id: Object.freeze({ type: 'string' }),
+        limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 100 }),
+      }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
   house_publish_to_house_space: Object.freeze({
     type: 'function',
     function: Object.freeze({ name: 'house_publish_to_house_space', description: 'Publish a copy of your private Personal Space document into shared House Space.',
