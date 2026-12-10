@@ -597,49 +597,100 @@ export class HouseTextResidentRuntime {
           visionMessages.unshift(imageSystem);
           let visionObservations = '';
           let visionToolCallAttempted = false;
+          // Dispatch each image independently. This both limits payload size per
+          // provider request and makes a bad attachment identifiable without
+          // conflating it with another image in the same turn.
+          const imageTasks = [];
+          for (let messageIndex = 0; messageIndex < visionMessages.length; messageIndex += 1) {
+            const message = visionMessages[messageIndex];
+            if (!Array.isArray(message.images)) continue;
+            const source = message.content?.includes('workspace image')
+              ? 'workspace image' : 'direct conversation attachment';
+            for (let imageIndex = 0; imageIndex < message.images.length; imageIndex += 1) {
+              const dataUrl = message.images[imageIndex];
+              const match = typeof dataUrl === 'string'
+                ? dataUrl.match(/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
+                : null;
+              if (!match) throw new Error(`Vision input rejected: ${source} ${imageIndex + 1} has an unsupported image data URL`);
+              const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
+              imageTasks.push({
+                messageIndex, imageIndex, source, mime: `image/${match[1]}`,
+                bytes: Math.floor(match[2].length * 3 / 4) - padding,
+                dataUrl,
+              });
+            }
+          }
           active.inferenceInFlight = true;
           try {
-            const visionResult = await this.broker.execute({
-              request_id: `${turnId}:vision:${inferenceInvocations + 1}`,
-              turn_id: turnId,
-              resident_id: residentId,
-              model: visionHandoff.selected_model,
-              messages: visionMessages,
-              options: { ...inferenceOptions, max_output_tokens: Math.min(options.max_output_tokens || 1024, 1024) },
-              tools: [],
-              deadline_at: deadlineAt,
-              signal: turnSignal,
-            }, {
-              ...(admissionLease ? { admissionLease } : {}),
-              onDispatch: async () => {
-                if (inferenceInvocations === 0) {
-                  active.dispatched = true;
-                  executionContext.markDispatched();
+            for (let taskIndex = 0; taskIndex < imageTasks.length; taskIndex += 1) {
+              const task = imageTasks[taskIndex];
+              const isolatedMessages = visionMessages.map((message, index) => {
+                if (!Array.isArray(message.images)) return { ...message };
+                return {
+                  ...message,
+                  images: index === task.messageIndex ? [task.dataUrl] : undefined,
+                };
+              }).map(message => {
+                if (message.images === undefined) {
+                  const { images, ...withoutImages } = message;
+                  return withoutImages;
                 }
-                if (typeof request.event_reporter === 'function') {
-                  await request.event_reporter('turn.progress', {
-                    status: 'model_processing', phase: 'vision_analysis',
-                    invocation: inferenceInvocations + 1,
-                  });
+                return message;
+              });
+              let imageObservations = '';
+              try {
+                const visionResult = await this.broker.execute({
+                  request_id: `${turnId}:vision:${inferenceInvocations + taskIndex + 1}`,
+                  turn_id: turnId,
+                  resident_id: residentId,
+                  model: visionHandoff.selected_model,
+                  messages: isolatedMessages,
+                  options: { ...inferenceOptions, max_output_tokens: Math.min(options.max_output_tokens || 1024, 1024) },
+                  tools: [],
+                  deadline_at: deadlineAt,
+                  signal: turnSignal,
+                }, {
+                  ...(admissionLease && taskIndex === 0 ? { admissionLease } : {}),
+                  onDispatch: async () => {
+                    if (inferenceInvocations === 0 && taskIndex === 0) {
+                      active.dispatched = true;
+                      executionContext.markDispatched();
+                    }
+                    if (typeof request.event_reporter === 'function') {
+                      await request.event_reporter('turn.progress', {
+                        status: 'model_processing', phase: 'vision_analysis',
+                        invocation: inferenceInvocations + taskIndex + 1,
+                        image: taskIndex + 1, image_count: imageTasks.length,
+                      });
+                    }
+                  },
+                  onEvent: async event => {
+                    if (event.type === 'content.delta') imageObservations += event.data.text;
+                    else if (event.type === 'tool.call') visionToolCallAttempted = true;
+                  },
+                });
+                if (visionResult.status !== 'completed' || !imageObservations.trim()) {
+                  throw new Error('Vision specialist did not return usable image observations');
                 }
-              },
-              onEvent: async event => {
-                if (event.type === 'content.delta') visionObservations += event.data.text;
-                else if (event.type === 'tool.call') visionToolCallAttempted = true;
-              },
-            });
-            if (visionToolCallAttempted) {
-              throw new Error('Vision specialist attempted a tool call despite receiving no House tools');
-            }
-            if (visionResult.status !== 'completed' || !visionObservations.trim()) {
-              throw new Error('Vision specialist did not return usable image observations');
+              } catch (error) {
+                error.message = `Vision analysis failed for ${task.source} ${task.imageIndex + 1} (${task.mime}, ${task.bytes} bytes): ${error.message}`;
+                error.vision_image = Object.freeze({
+                  source: task.source, index: task.imageIndex + 1,
+                  mime_type: task.mime, byte_length: task.bytes,
+                });
+                throw error;
+              }
+              if (visionToolCallAttempted) {
+                throw new Error('Vision specialist attempted a tool call despite receiving no House tools');
+              }
+              visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes): ${imageObservations.trim()}\\n`;
+              inferenceInvocations += 1;
+              admissionLease = null;
             }
           } finally {
             active.inferenceInFlight = false;
             if (!turnSignal.aborted) active.backendCancellationConfirmed = true;
           }
-          admissionLease = null;
-          inferenceInvocations += 1;
           // Remove image payloads from the continuing resident context as soon
           // as specialist analysis completes. Only derived text crosses stages.
           for (const message of messages) delete message.images;
