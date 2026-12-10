@@ -2244,6 +2244,26 @@ export class HouseAPI {
       ? query.offset
       : Math.max(0, totalMessages - limit);
     const messages = this.storage.listConversationMessages(conversation_id, { limit, offset });
+    // Tool calls are durable House records. Include a compact, read-only
+    // projection alongside the messages so clients can reconstruct tool-use
+    // notices after a reload without exposing arguments or execution results.
+    const toolCalls = [];
+    for (const message of messages) {
+      if (message.role !== 'user') continue;
+      const turn = this.storage.getConversationTurn(message.id);
+      if (!turn || turn.conversation_id !== conversation_id) continue;
+      for (const call of this.storage.listConversationTurnToolCalls(turn.id)) {
+        toolCalls.push({
+          turn_id: turn.id,
+          user_message_id: turn.user_message_id,
+          call_id: call.call_id,
+          capability: call.capability,
+          status: call.awaiting_approval ? 'awaiting_approval' : call.status,
+          error: call.error || null,
+          created_at: call.created_at,
+        });
+      }
+    }
     const activeTurns = this.storage.listActiveConversationTurns(conversation_id).map(turn => ({
       id: turn.id,
       status: turn.status,
@@ -2272,6 +2292,7 @@ export class HouseAPI {
       data: {
         conversation_id,
         messages,
+        tool_calls: toolCalls,
         active_turns: activeTurns,
         partial_turns: partialTurns,
       },
