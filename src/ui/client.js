@@ -735,6 +735,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         } else {
             messages.forEach(message => renderMessage(message));
         }
+        renderActiveStreamsForResident(residentId);
         const historyRenderMs = performance.now() - renderStartedAt;
         setResidentThinking(
             Boolean(activeTurn),
@@ -797,6 +798,7 @@ async function syncConversationState() {
             activeConversationId !== latestConversation.id) return;
         const state = stateResult.data || {};
         (state.messages || []).forEach(renderMessage);
+        renderActiveStreamsForResident(residentId);
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
@@ -1226,25 +1228,31 @@ const liveTurnStreams = new Map();
 
 function getOrCreateLiveStream(payload) {
     if (!payload || typeof payload.turn_id !== "string" ||
-        typeof payload.resident_id !== "string") return null;
+        typeof payload.resident_id !== "string" ||
+        typeof payload.conversation_id !== "string") return null;
     let stream = liveTurnStreams.get(payload.turn_id);
     if (!stream) {
         stream = {
             turnId: payload.turn_id,
             residentId: payload.resident_id,
+            conversationId: payload.conversation_id,
             text: "",
+            statusLabel: "Thinking…",
+            active: true,
             lastSequence: 0,
             element: null,
             cleanupTimer: null,
         };
         liveTurnStreams.set(payload.turn_id, stream);
     }
-    if (stream.residentId !== payload.resident_id) return null;
+    if (stream.residentId !== payload.resident_id ||
+        stream.conversationId !== payload.conversation_id) return null;
     return stream;
 }
 
 function renderLiveStream(stream) {
-    if (!stream || stream.residentId !== selectedResidentId) return;
+    if (!stream || stream.residentId !== selectedResidentId ||
+        stream.conversationId !== activeConversationId) return;
     if (!stream.element || !stream.element.isConnected) {
         chatContainer.querySelector(".chat-empty-state")?.remove();
         const message = document.createElement("div");
@@ -1252,12 +1260,17 @@ function renderLiveStream(stream) {
         message.dataset.streamTurnId = stream.turnId;
         message.setAttribute("aria-live", "polite");
         message.setAttribute("aria-atomic", "false");
+        const status = document.createElement("div");
+        status.className = "live-message-status";
+        status.textContent = stream.statusLabel;
         const content = document.createElement("div");
         content.className = "message-content";
-        message.appendChild(content);
+        message.append(status, content);
         stream.element = message;
         chatContainer.appendChild(message);
     }
+    const status = stream.element.querySelector(".live-message-status");
+    if (status) status.textContent = stream.statusLabel;
     const content = stream.element.querySelector(".message-content");
     if (content) content.textContent = stream.text;
     scrollToBottom();
@@ -1265,7 +1278,9 @@ function renderLiveStream(stream) {
 
 function renderActiveStreamsForResident(residentId) {
     for (const stream of liveTurnStreams.values()) {
-        if (stream.residentId === residentId && stream.text) renderLiveStream(stream);
+        if (stream.residentId === residentId &&
+            stream.conversationId === activeConversationId &&
+            (stream.active || stream.text)) renderLiveStream(stream);
     }
 }
 
@@ -1280,7 +1295,9 @@ function removeLiveStream(turnId) {
 function reconcileLiveStreamWithMessage(message) {
     if (message?.role !== "assistant" || typeof message.content !== "string") return;
     for (const [turnId, stream] of liveTurnStreams) {
-        if (stream.residentId === selectedResidentId && stream.text === message.content) {
+        if (stream.residentId === selectedResidentId &&
+            stream.conversationId === message.conversation_id &&
+            stream.text && stream.text === message.content) {
             removeLiveStream(turnId);
         }
     }
@@ -1374,6 +1391,11 @@ function connectHouseEventStream() {
         // conversation (for example, a scheduled autonomy turn).
         runtimeRecoveryStatus = "none";
         setResidentThinking(true, "thinking");
+        const stream = getOrCreateLiveStream(payload);
+        if (stream) {
+            stream.statusLabel = "Thinking…";
+            renderLiveStream(stream);
+        }
         void syncConversationState();
     });
 
@@ -1385,6 +1407,16 @@ function connectHouseEventStream() {
         if (!["awaiting_approval", "executing", "succeeded", "failed"].includes(status)) return;
         liveResidentActivity.set(payload.resident_id, status);
         setResidentThinking(true, status);
+        const stream = getOrCreateLiveStream(payload);
+        if (stream) {
+            stream.statusLabel = ({
+                awaiting_approval: "Waiting for your approval…",
+                executing: "Using a House capability…",
+                succeeded: "Continuing…",
+                failed: "Continuing after a tool error…",
+            })[status] || "Working…";
+            renderLiveStream(stream);
+        }
         if (status === "awaiting_approval") void pollToolApprovalQueue();
     });
 
@@ -1398,6 +1430,7 @@ function connectHouseEventStream() {
         if (Number.isInteger(payload.sequence) && payload.sequence <= stream.lastSequence) return;
         if (Number.isInteger(payload.sequence)) stream.lastSequence = payload.sequence;
         stream.text += delta;
+        stream.statusLabel = "Writing…";
         liveResidentActivity.set(payload.resident_id, "responding");
         if (payload.resident_id === selectedResidentId) {
             setResidentThinking(true, "responding");
@@ -1434,6 +1467,10 @@ function connectHouseEventStream() {
             if (type !== "turn.completed") {
                 removeLiveStream(payload.turn_id);
             } else if (stream) {
+                stream.active = false;
+                stream.statusLabel = stream.text ? "Finishing response…" : "Finishing…";
+                if (payload.resident_id === selectedResidentId &&
+                    payload.conversation_id === activeConversationId) renderLiveStream(stream);
                 // The adapter emits completion just before House persists the
                 // returned assistant message. Give canonical storage time to
                 // catch up, then reconcile; never make the transient bubble
