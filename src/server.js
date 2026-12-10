@@ -1277,6 +1277,20 @@ export class HouseServer {
         }
       }
 
+      // Resident experience timeline (must come before general residents/ route)
+      if (path.startsWith('residents/') && path.endsWith('/experiences') && method === 'GET') {
+        const match = path.match(/^residents\/([^/]+)\/experiences$/);
+        if (match) {
+          return {
+            statusCode: 200,
+            body: this.api.listExperiences(match[1], {
+              limit: query.limit,
+              offset: query.offset,
+            }),
+          };
+        }
+      }
+
       // Memories (must come before general residents/ route)
       if (path.startsWith('residents/') && path.includes('/memories')) {
         // Extract resident ID from path: residents/{id}/memories
