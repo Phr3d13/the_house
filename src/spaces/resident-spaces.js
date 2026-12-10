@@ -1,0 +1,282 @@
+/**
+ * House-managed resident Personal Space and shared House Space.
+ *
+ * Durable items are stored in isolated Git repositories: one repository per
+ * resident and one repository for House Space. Disposable scratch notes live
+ * outside Git and expire automatically. Git is invoked with fixed argument
+ * arrays (never through a shell); repository paths are generated internally.
+ */
+import { execFile as execFileCallback } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const execFile = promisify(execFileCallback);
+const MAX_CONTENT = 100_000;
+const MAX_TITLE = 300;
+const MAX_TAGS = 30;
+const MAX_TTL_HOURS = 24 * 30;
+
+function validateId(value, label) {
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value)) {
+    throw new Error(`Invalid ${label}`);
+  }
+  return value;
+}
+
+function validateItem(input) {
+  if (!input || typeof input !== 'object') throw new Error('Item input is required');
+  if (typeof input.title !== 'string' || !input.title.trim() || input.title.length > MAX_TITLE) {
+    throw new Error(`Title is required and must be at most ${MAX_TITLE} characters`);
+  }
+  if (typeof input.content !== 'string' || !input.content.trim() || input.content.length > MAX_CONTENT) {
+    throw new Error(`Content is required and must be at most ${MAX_CONTENT} characters`);
+  }
+  const tags = input.tags ?? [];
+  if (!Array.isArray(tags) || tags.length > MAX_TAGS ||
+      tags.some(tag => typeof tag !== 'string' || !tag.trim() || tag.length > 80)) {
+    throw new Error('Tags must be an array of at most 30 non-empty strings (80 characters each)');
+  }
+  return { title: input.title.trim(), content: input.content, tags: [...new Set(tags.map(tag => tag.trim()))] };
+}
+
+export class ResidentSpaces {
+  constructor({ dataDir }) {
+    if (typeof dataDir !== 'string' || !dataDir.trim()) throw new TypeError('ResidentSpaces requires a House data directory');
+    this.root = path.resolve(dataDir, 'spaces');
+    this.gitRoot = path.join(this.root, 'git');
+    this.ephemeralRoot = path.join(this.root, 'ephemeral');
+    this.repoQueues = new Map();
+  }
+
+  #repoPath(scope, residentId) {
+    if (scope === 'house') return path.join(this.gitRoot, 'house');
+    if (scope !== 'personal') throw new Error('Space must be personal or house');
+    return path.join(this.gitRoot, 'personal', validateId(residentId, 'resident ID'));
+  }
+
+  async #withRepoLock(repo, work) {
+    const key = repo;
+    const previous = this.repoQueues.get(key) || Promise.resolve();
+    let release;
+    const current = new Promise(resolve => { release = resolve; });
+    this.repoQueues.set(key, previous.then(() => current));
+    await previous;
+    try { return await work(); }
+    finally {
+      release();
+      if (this.repoQueues.get(key) === current) this.repoQueues.delete(key);
+    }
+  }
+
+  async #git(repo, args) {
+    return execFile('git', args, { cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024 });
+  }
+
+  async #ensureRepo(repo) {
+    await fs.mkdir(repo, { recursive: true });
+    try { await fs.access(path.join(repo, '.git')); }
+    catch {
+      await execFile('git', ['init', '--quiet', '--initial-branch=main'], { cwd: repo, timeout: 15000 });
+      await this.#git(repo, ['config', 'user.name', 'The House']);
+      await this.#git(repo, ['config', 'user.email', 'house@localhost']);
+    }
+  }
+
+  #itemPath(id) {
+    return path.join('items', `${validateId(id, 'item ID')}.json`);
+  }
+
+  async #commit(repo, relativePath, message) {
+    await this.#git(repo, ['add', '--', relativePath]);
+    try {
+      await this.#git(repo, ['commit', '--quiet', '-m', message]);
+    } catch (error) {
+      // Git returns exit 1 when there is nothing new to commit.
+      if (!String(error.stderr || '').includes('nothing to commit')) throw error;
+    }
+    const { stdout } = await this.#git(repo, ['rev-parse', 'HEAD']);
+    return stdout.trim();
+  }
+
+  async #readDurable(scope, residentId, id) {
+    const repo = this.#repoPath(scope, residentId);
+    const relativePath = this.#itemPath(id);
+    try {
+      const raw = await fs.readFile(path.join(repo, relativePath), 'utf8');
+      return { repo, relativePath, item: JSON.parse(raw) };
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async create({ scope = 'personal', residentId, kind = 'document', ...input }) {
+    const normalized = validateItem(input);
+    if (!['document', 'scratch'].includes(kind)) throw new Error('Item kind must be document or scratch');
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const item = {
+      id, scope, ...(scope === 'personal' ? { resident_id: validateId(residentId, 'resident ID') } : {}),
+      kind, title: normalized.title, description: String(input.description || '').slice(0, 2000),
+      content: normalized.content, tags: normalized.tags,
+      created_at: now, updated_at: now, revision: 1,
+      ...(input.source ? { source: input.source } : {}),
+    };
+
+    if (kind === 'scratch' && input.disposable === true) {
+      const ttlHours = Number.isFinite(input.ttl_hours)
+        ? Math.max(1, Math.min(MAX_TTL_HOURS, Math.floor(input.ttl_hours))) : 24;
+      item.disposable = true;
+      item.expires_at = new Date(Date.now() + ttlHours * 3600000).toISOString();
+      const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
+      await fs.mkdir(directory, { recursive: true });
+      await fs.writeFile(path.join(directory, `${id}.json`), JSON.stringify(item, null, 2), { flag: 'wx', mode: 0o600 });
+      return { ...item, git_versioned: false };
+    }
+
+    const repo = this.#repoPath(scope, residentId);
+    const relativePath = this.#itemPath(id);
+    return this.#withRepoLock(repo, async () => {
+      await this.#ensureRepo(repo);
+      const absolutePath = path.join(repo, relativePath);
+      await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+      await fs.writeFile(absolutePath, JSON.stringify(item, null, 2), { flag: 'wx', mode: 0o600 });
+      const commit = await this.#commit(repo, relativePath, `Create ${kind}: ${normalized.title}`);
+      return { ...item, git_versioned: true, git_commit: commit };
+    });
+  }
+
+  async #purgeExpired(residentId) {
+    const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
+    let entries;
+    try { entries = await fs.readdir(directory, { withFileTypes: true }); }
+    catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    const now = Date.now();
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const file = path.join(directory, entry.name);
+      try {
+        const item = JSON.parse(await fs.readFile(file, 'utf8'));
+        if (!item.expires_at || Date.parse(item.expires_at) <= now) await fs.rm(file, { force: true });
+      } catch { await fs.rm(file, { force: true }); }
+    }
+  }
+
+  async list({ scope = 'personal', residentId, kind, limit = 30 } = {}) {
+    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 30;
+    if (scope === 'personal') await this.#purgeExpired(residentId);
+    const repo = this.#repoPath(scope, residentId);
+    const durable = [];
+    try {
+      const directory = path.join(repo, 'items');
+      for (const name of await fs.readdir(directory)) {
+        if (!/^[a-f0-9-]{36}\.json$/i.test(name)) continue;
+        try {
+          const item = JSON.parse(await fs.readFile(path.join(directory, name), 'utf8'));
+          if (!kind || item.kind === kind) durable.push({ ...item, git_versioned: true });
+        } catch {}
+      }
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const ephemeral = [];
+    if (scope === 'personal' && (!kind || kind === 'scratch')) {
+      const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
+      try {
+        for (const name of await fs.readdir(directory)) {
+          if (!name.endsWith('.json')) continue;
+          try {
+            const item = JSON.parse(await fs.readFile(path.join(directory, name), 'utf8'));
+            if (!kind || item.kind === kind) ephemeral.push({ ...item, git_versioned: false });
+          } catch {}
+        }
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    return [...durable, ...ephemeral].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, safeLimit);
+  }
+
+  async read({ scope = 'personal', residentId, item_id }) {
+    const id = validateId(item_id, 'item ID');
+    if (scope === 'personal') await this.#purgeExpired(residentId);
+    const durable = await this.#readDurable(scope, residentId, id);
+    if (durable) return { ...durable.item, git_versioned: true };
+    if (scope === 'personal') {
+      const file = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`);
+      try { return { ...JSON.parse(await fs.readFile(file, 'utf8')), git_versioned: false }; }
+      catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    }
+    return null;
+  }
+
+  async update({ scope = 'personal', residentId, item_id, ...updates }) {
+    const id = validateId(item_id, 'item ID');
+    const existing = await this.read({ scope, residentId, item_id: id });
+    if (!existing) throw new Error('Space item not found');
+    const normalized = validateItem({
+      title: updates.title ?? existing.title,
+      content: updates.content ?? existing.content,
+      tags: updates.tags ?? existing.tags,
+    });
+    const item = {
+      ...existing, title: normalized.title, content: normalized.content, tags: normalized.tags,
+      description: updates.description === undefined ? existing.description : String(updates.description).slice(0, 2000),
+      updated_at: new Date().toISOString(), revision: existing.revision + 1,
+    };
+    if (!existing.git_versioned) {
+      const file = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`);
+      await fs.writeFile(file, JSON.stringify(item, null, 2), { mode: 0o600 });
+      return { ...item, git_versioned: false };
+    }
+    const repo = this.#repoPath(scope, residentId);
+    const relativePath = this.#itemPath(id);
+    return this.#withRepoLock(repo, async () => {
+      await this.#ensureRepo(repo);
+      await fs.writeFile(path.join(repo, relativePath), JSON.stringify(item, null, 2), { mode: 0o600 });
+      const commit = await this.#commit(repo, relativePath, `Update ${item.kind}: ${item.title}`);
+      return { ...item, git_versioned: true, git_commit: commit };
+    });
+  }
+
+  async delete({ scope = 'personal', residentId, item_id }) {
+    const id = validateId(item_id, 'item ID');
+    const existing = await this.read({ scope, residentId, item_id: id });
+    if (!existing) return { deleted: false };
+    if (!existing.git_versioned) {
+      await fs.rm(path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`), { force: true });
+      return { deleted: true, git_versioned: false };
+    }
+    const repo = this.#repoPath(scope, residentId);
+    const relativePath = this.#itemPath(id);
+    return this.#withRepoLock(repo, async () => {
+      await this.#git(repo, ['rm', '--quiet', '--', relativePath]);
+      const commit = await this.#git(repo, ['commit', '--quiet', '-m', `Delete ${existing.kind}: ${existing.title}`]);
+      const head = await this.#git(repo, ['rev-parse', 'HEAD']);
+      return { deleted: true, git_versioned: true, git_commit: head.stdout.trim() };
+    });
+  }
+
+  async search({ scope = 'personal', residentId, query, limit = 20 } = {}) {
+    if (typeof query !== 'string' || query.trim().length < 2 || query.length > 200) {
+      throw new Error('Space search query must be 2 to 200 characters');
+    }
+    const terms = query.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const items = await this.list({ scope, residentId, limit: 100 });
+    return items.map(item => {
+      const text = `${item.title} ${item.description} ${item.tags.join(' ')} ${item.content}`.toLocaleLowerCase();
+      const matched = terms.filter(term => text.includes(term));
+      return { ...item, relevance: { matched_terms: matched, score: matched.length, coverage: matched.length / terms.length } };
+    }).filter(item => item.relevance.score > 0)
+      .sort((a, b) => b.relevance.score - a.relevance.score || b.updated_at.localeCompare(a.updated_at))
+      .slice(0, Number.isInteger(limit) ? Math.max(1, Math.min(50, limit)) : 20);
+  }
+
+  async publish({ residentId, item_id }) {
+    const source = await this.read({ scope: 'personal', residentId, item_id });
+    if (!source) throw new Error('Personal Space item not found');
+    return this.create({
+      scope: 'house', kind: source.kind, title: source.title, description: source.description,
+      content: source.content, tags: source.tags,
+      source: { scope: 'personal', resident_id: residentId, item_id: source.id, revision: source.revision },
+    });
+  }
+}
