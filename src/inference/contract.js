@@ -22,6 +22,23 @@ export function normalizeInferenceRequest(request) {
     if (!message || typeof message !== 'object' || !ROLES.has(message.role)) throw new TypeError(`Inference message ${i} has an unsupported role`);
     if (typeof message.content !== 'string') throw new TypeError(`Inference message ${i} content must be a string`);
     const normalized = { role: message.role, content: message.content };
+    if (message.images !== undefined) {
+      if (message.role !== 'user' || !Array.isArray(message.images) ||
+          message.images.length < 1 || message.images.length > 4) {
+        throw new TypeError(`Inference message ${i} images must contain 1 to 4 images on a user message`);
+      }
+      let totalImageBytes = 0;
+      normalized.images = Object.freeze(message.images.map((image, imageIndex) => {
+        if (typeof image !== 'string') throw new TypeError(`Inference message ${i} image ${imageIndex} must be a data URL`);
+        const match = image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/);
+        if (!match || image.length > 6 * 1024 * 1024) {
+          throw new TypeError(`Inference message ${i} image ${imageIndex} must be a JPEG, PNG, or WebP data URL no larger than 6 MiB`);
+        }
+        totalImageBytes += Math.floor(match[2].length * 3 / 4);
+        if (totalImageBytes > 8 * 1024 * 1024) throw new TypeError('Inference images exceed the 8 MiB combined limit');
+        return image;
+      }));
+    }
     if (message.role === 'assistant' && message.tool_calls !== undefined) {
       if (!Array.isArray(message.tool_calls) || message.tool_calls.length < 1 || message.tool_calls.length > 16) {
         throw new TypeError(`Inference message ${i} assistant tool_calls must contain 1 to 16 calls`);
