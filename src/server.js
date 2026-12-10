@@ -1018,7 +1018,12 @@ export class HouseServer {
       try {
         const html = await readFile(resolve(SERVER_SOURCE_DIR, '..', 'index.html'), 'utf-8');
         const version = await getUiClientVersion();
-        const versionedHtml = html.replace('<head>', `<head>\n    <meta name="house-client-version" content="${version}">`);
+        // Give every browser module URL the exact source fingerprint. This
+        // defeats stale module-map / intermediary cache entries even when a
+        // browser shell or bootstrapper keeps the same page origin.
+        const versionedHtml = html
+          .replace('<head>', `<head>\n    <meta name="house-client-version" content="${version}">`)
+          .replace('src="/src/ui/client.js"', `src="/src/ui/client.js?v=${version}"`);
         return {
           statusCode: 200,
           headers: {
@@ -1056,7 +1061,8 @@ export class HouseServer {
     // are initialized and the resident list is never fetched.
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
-        const clientScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8');
+        const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
+          .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
