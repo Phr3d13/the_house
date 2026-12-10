@@ -271,13 +271,22 @@ export class HouseTextResidentRuntime {
         throw turnSignal.reason || new Error('House turn cancelled before capability execution');
       }
 
-      // Commit the execution boundary before invoking the capability. If the
-      // process dies after this point, recovery marks the call uncertain and
-      // will not invoke it again automatically.
-      await reportToolStep({ status: 'executing' });
+      // The executor reports when owner approval is pending and when the
+      // capability actually crosses its execution boundary. This keeps the
+      // durable journal honest while a diagnostic request waits for the owner.
+      let executionStarted = false;
+      const lifecycle = {
+        onApprovalRequired: () => reportToolStep({ status: 'awaiting_approval' }),
+        onExecutionStarting: async () => {
+          if (executionStarted) return;
+          executionStarted = true;
+          await reportToolStep({ status: 'executing' });
+        },
+      };
       let capabilityResult;
       try {
-        capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal);
+        capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal, lifecycle);
+        if (!executionStarted) await lifecycle.onExecutionStarting();
       } catch (error) {
         try {
           await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
