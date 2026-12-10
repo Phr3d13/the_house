@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import { ToolRegistry } from '../src/tool/registry.js';
+import { ResidentSpaces } from '../src/spaces/resident-spaces.js';
 
 function parseSDKToolResult(result) {
   assert.ok(result && Array.isArray(result.content), 'SDK tools must return AgentToolResult.content');
@@ -34,6 +35,47 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
+});
+
+test('resident space capabilities keep private notes isolated and publish explicit copies', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'house-space-tools-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const spaces = new ResidentSpaces({ dataDir: root });
+  const executor = new ToolExecutor({ storage: residentStorage, spaces });
+  const tools = new Map(executor.getSDKTools('resident-alpha').map(tool => [tool.name, tool]));
+  const invoke = async (name, args) => parseSDKToolResult(await tools.get(name).execute(`call-${name}`, args));
+
+  const persistent = await invoke('house_save_scratch', {
+    title: 'A thought to revisit', content: 'This idea may become a document.',
+  });
+  assert.equal(persistent.success, true);
+  assert.equal(persistent.data.git_versioned, true);
+
+  const disposable = await invoke('house_save_scratch', {
+    title: 'Temporary thought', content: 'Useful only briefly.', disposable: true, ttl_hours: 3,
+  });
+  assert.equal(disposable.success, true);
+  assert.equal(disposable.data.git_versioned, false);
+
+  const document = await invoke('house_create_document', {
+    title: 'Research collection', content: 'A private research artifact.',
+  });
+  assert.equal(document.success, true);
+  assert.equal(document.data.scope, 'personal');
+  assert.equal(document.data.git_versioned, true);
+
+  const published = await invoke('house_publish_to_house_space', { item_id: document.data.id });
+  assert.equal(published.success, true);
+  assert.equal(published.data.scope, 'house');
+  assert.equal(published.data.source.item_id, document.data.id);
+
+  const shared = await invoke('house_read_document', { scope: 'house', item_id: published.data.id });
+  assert.equal(shared.success, true);
+  assert.equal(shared.data.content, document.data.content);
+
+  const listed = await invoke('house_list_scratch', {});
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.length, 2);
 });
 
 test('native runtime schemas mirror only the resident capabilities House enables', async () => {
