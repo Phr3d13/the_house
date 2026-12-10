@@ -400,7 +400,7 @@ export class LettaRuntime {
         busyError.houseRuntimeBusyRecovery = true;
         busyError.houseRuntimeRecoveryStatus = recoveryState.status;
         console.warn(
-          `[House runtime] Deferring turn ${requestId} for resident ${residentId}; retained provider state is ${recoveryState.status}`
+          `[House runtime] Deferring turn ${options.requestId || 'untracked'} for resident ${residentId}; retained provider state is ${recoveryState.status}`
         );
         throw busyError;
       }
