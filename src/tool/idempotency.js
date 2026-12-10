@@ -44,6 +44,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_search_scratch: REPEATABLE_READ,
   house_list_documents: REPEATABLE_READ,
   house_read_document: REPEATABLE_READ,
+  house_item_history: REPEATABLE_READ,
   house_search_documents: REPEATABLE_READ,
   house_list_memories: REPEATABLE_READ,
   house_search_memories: REPEATABLE_READ,
