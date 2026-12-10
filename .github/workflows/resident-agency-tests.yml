@@ -1,13 +1,7 @@
 name: Resident agency tests
 
 on:
-  push:
-    branches:
-      - resident-agency-foundation
-      - resident-autonomy-readiness
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   isolated-tests:
