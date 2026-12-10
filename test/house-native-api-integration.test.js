@@ -233,7 +233,14 @@ async function createNativeToolHarness(t, { beforeToolCall, failContinuation = f
   });
   const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
-  const toolExecutor = new ToolExecutor({ storage });
+  const toolExecutor = new ToolExecutor({
+    storage,
+    dreamingCoordinator: {
+      async runManual() {
+        return { status: 'completed', trigger: 'manual', source_count: 0, memory_count: 0 };
+      },
+    },
+  });
   const api = new HouseAPI(storage, {
     runtime, turnCoordinator: coordinator, toolExecutor,
   });
