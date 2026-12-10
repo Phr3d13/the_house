@@ -12,25 +12,24 @@ Keep three layers distinct:
 
 A derived memory must never replace or silently rewrite its source experience. Residents need both semantic recall (what did I learn?) and episodic recall (what actually happened?).
 
-## First implementation slice
+## Current retrieval implementation
 
-- The existing resident memory API supports bounded literal search over memory content and metadata.
-- Search remains resident-scoped in the SQL predicate.
-- The web client has a read-only Memory Palace view grouped into shelves by canonical memory type.
-- A bounded, read-only resident experience timeline projects original conversation messages, conversation summaries, agency activity, and work checkpoints through `GET /api/v1/residents/{id}/experiences`.
-- Native House-context turns now receive a small, bounded slice of recent prior experiences alongside derived memories. The active conversation is excluded because its messages are already supplied as conversation history; non-user/assistant transcript messages are not injected.
-- Timeline entries retain stable source IDs and source-kind metadata; the endpoint enforces resident scope and bounded pagination.
-- Dreaming-derived memories use the canonical `working_note` type and carry their semantic subtype in `metadata.dreaming_type`.
-- Dreaming provenance remains in `metadata.source_ids`.
+- Memory writes from resident-directed saves and Dreaming persist to the same resident-scoped `memories` table. Dreaming provenance is retained in `metadata.source_ids` and `metadata.dreaming_type`.
+- Memory search uses bounded lexical token matching and relevance ranking. Query terms need not be adjacent; exact phrase matches receive a ranking bonus. This is not vector or semantic search.
+- `house_search_memories` searches up to the 1000 most recent records for that resident and returns relevance details plus complete stored provenance metadata.
+- `house_list_memories` provides resident-scoped offset pagination, stable ordering, IDs, timestamps, types, content, and provenance. It is the browse path when a resident has no distinctive search phrase.
+- `house_search_experiences` applies the same lexical ranking to a broader bounded projection of original chat messages, autonomy conversations, summaries, agency activity, and work checkpoints. Current search bounds are 500 conversations, 100 recent messages per conversation, 1000 activity records, and 1000 checkpoints. The result reports whether any source reached its bound.
+- The owner-facing memory API already supports offset pagination; the Memory Palace remains a read-only presentation layer.
+- Memory and experience retrieval are on-demand tools. Saved memories are deliberately not injected into every ordinary conversation prompt, so memory policy does not continually steer conversational style.
+- All resident-facing retrieval is bound to the authenticated resident and uses read-only capability authorization.
 
-## Explicitly not implemented yet
+## Remaining retrieval limitations
 
-- A new unified append-only experience store or automatic capture of every possible event; the timeline is currently a projection over existing canonical records.
-- Resident-facing episodic retrieval across original conversations, turns, activity, checkpoints, and tool results.
-- Background Dreaming scheduling, durable cursors, idempotency, retries, or review workflow.
-- Editable resident-controlled spatial arrangements or persistent Palace rooms/locations.
-- Relevance-ranked episodic search across the full original history; the current context slice is recent-event recall, not semantic retrieval.
-- Automatic injection of retrieved derived memories into every runtime turn; this first context integration applies to runtimes that explicitly request House context.
+- Lexical retrieval is not semantic/vector retrieval; synonyms and conceptual associations without shared terms may not match.
+- Memory search examines at most the 1000 most recent records. A truncated result is explicitly marked.
+- Experience history is a bounded projection over existing canonical records, not a complete append-only event store. Older messages within a conversation are omitted beyond the per-conversation message bound.
+- Tool execution journal records are not yet a dedicated searchable experience source.
+- Palace spatial organization and resident-controlled layout are not implemented.
 
 ## Design requirements
 
