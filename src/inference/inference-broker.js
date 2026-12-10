@@ -8,7 +8,7 @@ import {
 import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
 
 
-function nextOrAbort(iterator, signal) {
+function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
   if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Inference cancelled'));
   return new Promise((resolve, reject) => {
     const onAbort = () => {
@@ -16,15 +16,14 @@ function nextOrAbort(iterator, signal) {
       reject(signal.reason ?? new Error('Inference cancelled'));
     };
     signal.addEventListener('abort', onAbort, { once: true });
+    const timer = idleTimeoutMs > 0 ? setTimeout(onIdleTimeout, idleTimeoutMs) : null;
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+      if (timer) clearTimeout(timer);
+    };
     Promise.resolve().then(() => iterator.next()).then(
-      value => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      error => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      },
+      value => { cleanup(); resolve(value); },
+      error => { cleanup(); reject(error); },
     );
   });
 }
@@ -39,11 +38,15 @@ function nextOrAbort(iterator, signal) {
  * manage resident sessions, or authorize tools.
  */
 export class HouseInferenceBroker {
-  constructor({ scheduler, adapters = [] } = {}) {
+  constructor({ scheduler, adapters = [], idleTimeoutMs = 10 * 60 * 1000 } = {}) {
     if (!scheduler || typeof scheduler.acquire !== 'function') {
       throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
     }
+    if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 0) {
+      throw new TypeError('Inference idleTimeoutMs must be a non-negative safe integer');
+    }
     this.scheduler = scheduler;
+    this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
@@ -63,13 +66,16 @@ export class HouseInferenceBroker {
     return adapter;
   }
 
-  async execute(request, { onEvent, onDispatch, admissionLease = null } = {}) {
+  async execute(request, { onEvent, onDispatch, onAdmissionState, admissionLease = null } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
       throw new TypeError('Inference onEvent must be a function');
     }
     if (onDispatch !== undefined && typeof onDispatch !== 'function') {
       throw new TypeError('Inference onDispatch must be a function');
+    }
+    if (onAdmissionState !== undefined && typeof onAdmissionState !== 'function') {
+      throw new TypeError('Inference onAdmissionState must be a function');
     }
 
     const normalized = normalizeInferenceRequest(request);
@@ -109,7 +115,9 @@ export class HouseInferenceBroker {
       if (admissionLease) {
         release = assertHouseInferenceAdmissionLease(admissionLease).claim();
       } else {
+        await onAdmissionState?.('waiting');
         release = await this.scheduler.acquire({ signal: controller.signal });
+        await onAdmissionState?.('admitted');
       }
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
@@ -121,13 +129,19 @@ export class HouseInferenceBroker {
       });
       // House marks the turn dispatched only after broker validation/admission,
       // immediately before the provider adapter begins its request.
-      onDispatch?.();
+      await onDispatch?.();
       dispatched = true;
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
       iterator = handle.events[Symbol.asyncIterator]();
 
       while (true) {
-        const next = await nextOrAbort(iterator, controller.signal);
+        const next = await nextOrAbort(iterator, controller.signal, this.idleTimeoutMs, () => {
+          if (!controller.signal.aborted) {
+            const timeout = new Error(`Inference stream produced no activity for ${this.idleTimeoutMs}ms`);
+            timeout.code = 'inference_idle_timeout';
+            controller.abort(timeout);
+          }
+        });
         if (next.done) break;
         const event = validate(next.value);
         emitted.push(event);
@@ -177,7 +191,8 @@ export class HouseInferenceBroker {
           reason: controller.signal.reason?.message ?? 'Inference cancelled',
         });
         if (!confirmed) {
-          const uncertain = new Error('Inference was interrupted, but backend cancellation could not be confirmed');
+          const reason = controller.signal.reason?.message || 'inference was interrupted';
+          const uncertain = new Error(`Inference was interrupted (${reason}), but backend cancellation could not be confirmed`);
           uncertain.code = 'inference_cancellation_unconfirmed';
           uncertain.cancellationConfirmed = false;
           uncertain.cause = error;
