@@ -1187,10 +1187,8 @@ test('native runtime continues the text turn when optional image analysis fails'
     execution_context: executionContext().context,
   });
   assert.equal(requests.length, 2, 'the original resident model gets a text-only continuation');
-  assert.deepEqual(requests[1].messages.at(-1), {
-    role: 'system',
-    content: assert.match(requests[1].messages.at(-1).content, /status.*failed/s),
-  });
+  assert.equal(requests[1].messages.at(-1).role, 'system');
+  assert.match(requests[1].messages.at(-1).content, /status.*failed/s);
   assert.match(requests[1].messages.at(-1).content, /could not be analyzed/);
   assert.match(requests[1].messages.at(-1).content, /contents are unverified/);
   assert.equal(result.content, 'I could not inspect the image, but I can still help with the text request.');
