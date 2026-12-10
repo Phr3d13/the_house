@@ -27,6 +27,12 @@ This is the first isolated pipeline slice, not yet an automatically scheduled re
 - A failed reflection or aggregation pass persists no memories.
 - Reflection output is treated as untrusted model output and is validated before persistence.
 
+## Resident experience timeline first slice
+
+House exposes a bounded read-only projection at `GET /api/v1/residents/{resident_id}/experiences`. It combines resident-owned conversation summaries and messages (including internal autonomy conversations), agency activity, and work checkpoints. Results carry stable namespaced IDs, source record IDs, source kinds, timestamps, and source metadata. Pagination and source fetches are bounded; resident ownership is applied at every source query.
+
+This is a projection over existing canonical House records, not a second mutable transcript store. It does not yet include every durable turn/tool lifecycle event or guarantee that every significant runtime event has a source record. Dreaming must not treat missing timeline coverage as proof that an event did not happen.
+
 ## Memory Palace first slice
 
 The web client includes a resident-scoped Memory Palace view over actual House memory records. It groups saved memories into shelves, supports literal text search through content and metadata, and displays Dreaming provenance when present. It is deliberately read-only: memory content remains House data, not UI-owned state. This first view is a functional window, not yet a resident-editable spatial environment.
@@ -35,7 +41,7 @@ The resident memory list API accepts an optional `search` query. Search is const
 
 ## Next integration steps
 
-1. Build a resident-scoped experience snapshot from House activity, autonomy cycle/turn outcomes, checkpoints, and relevant conversation records. Preserve explicit distinctions between scheduled, admitted, dispatched, completed, failed, cancelled, and interrupted.
+1. Expand the resident-scoped timeline to include durable turn and tool lifecycle records, preserving explicit distinctions between scheduled, admitted, dispatched, completed, failed, cancelled, and interrupted.
 2. Add durable per-resident reflection cursors and run records so retries do not duplicate lessons or skip unprocessed events.
 3. Run reflection in a separate bounded runtime session only when the resident is idle; never share or interrupt an active user-facing or autonomy turn.
 4. Add owner-configurable/manual triggers first; only enable automatic dreaming after explicit validation and resource budgeting.
