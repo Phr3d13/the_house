@@ -229,6 +229,7 @@ export class DreamingCoordinator {
     signal?.addEventListener('abort', abortFromCaller, { once: true });
     if (signal?.aborted) abortFromCaller();
     this.active.set(residentId, controller);
+    const sessionId = randomUUID();
     const recordActivity = (status, summary, details = {}) => {
       try {
         this.storage.addAgencyActivity?.({
@@ -236,7 +237,7 @@ export class DreamingCoordinator {
           activity_type: 'note',
           status,
           summary,
-          details: { source: 'house-dreaming', trigger, ...provenance, ...details },
+          details: { source: 'house-dreaming', trigger, run_id: sessionId, ...provenance, ...details },
         });
       } catch (activityError) {
         console.error(`[House dreaming] Could not record ${trigger} activity for resident ${residentId}: ${activityError.message}`);
@@ -304,6 +305,7 @@ export class DreamingCoordinator {
       });
       return {
         status: reflectionErrors.length ? 'partial' : 'completed',
+        session_id: sessionId,
         reflection_errors: reflectionErrors,
         trigger,
         ...result,
@@ -326,7 +328,7 @@ export class DreamingCoordinator {
         { error: error.message },
       );
       if (controller.signal.aborted) {
-        return { status: 'cancelled', trigger, error: error.message };
+        return { status: 'cancelled', trigger, session_id: sessionId, error: error.message };
       }
       throw error;
     } finally {
