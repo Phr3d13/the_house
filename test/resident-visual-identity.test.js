@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { proposeResidentPalette, getResidentVisualIdentity, reviewResidentPalette } from '../src/identity/resident-visual-identity.js';
+import { ToolExecutor } from '../src/tool/executor.js';
 
 const palette = {
   name: 'Midnight Library',
