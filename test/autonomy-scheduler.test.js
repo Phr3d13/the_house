@@ -103,6 +103,55 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
   assert.equal(Date.parse(settings.get('due').next_wake_at), Date.parse('2026-12-09T13:00:00.000Z'));
 });
 
+test('autonomy scheduler defers a due cycle until the resident has no active or queued turns', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const originalWake = '2026-12-09T11:59:00.000Z';
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: originalWake,
+  };
+  let turnStats = { active: 1, queued: 0, turn_ids: ['owner-turn'] };
+  let calls = 0;
+  const storage = {
+    listResidents: () => [{ id: 'resident-busy', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const turnCoordinator = {
+    getResidentStats: () => ({ ...turnStats }),
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, turnCoordinator, now: clock.now,
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls, 0);
+  assert.equal(settings.last_status, 'deferred_busy');
+  assert.equal(settings.next_wake_at, originalWake,
+    'deferral must not consume or reschedule the durable wake');
+  assert.deepEqual(scheduler.getStats().deferred_busy_residents, ['resident-busy']);
+
+  // A queued owner turn is just as important as an active one.
+  turnStats = { active: 0, queued: 1, turn_ids: ['queued-owner-turn'] };
+  await scheduler.tick();
+  assert.equal(calls, 0);
+
+  turnStats = { active: 0, queued: 0, turn_ids: [] };
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.equal(calls, 1);
+  assert.equal(settings.last_status, 'completed');
+  assert.notEqual(settings.next_wake_at, originalWake);
+  assert.deepEqual(scheduler.getStats().deferred_busy_residents, []);
+});
+
 test('autonomy scheduler records failures and does not retry before the next interval', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   const resident = { id: 'resident-fail', status: 'active' };
