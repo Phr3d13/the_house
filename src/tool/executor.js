@@ -598,11 +598,11 @@ export class ToolExecutor {
         if (!conversation || conversation.resident_id !== residentId || conversation.kind !== 'autonomy') {
           throw new Error('Turn is not part of this resident autonomy history');
         }
-        const count = this.storage.countConversationMessages(conversation.id);
-        const messages = this.storage.listConversationMessages(conversation.id, {
-          limit: Math.min(count, 5000), offset: Math.max(0, count - 5000),
-        }).filter(message => message.id === turn.user_message_id || message.id === turn.assistant_message_id);
-        data = { session_id: turn.id, turn, messages, note: count > 5000 ? 'Conversation history was bounded to the latest 5000 messages.' : null };
+        const messages = [turn.user_message_id, turn.assistant_message_id]
+          .filter(Boolean)
+          .map(messageId => this.storage.getConversationMessage(messageId))
+          .filter(Boolean);
+        data = { session_id: turn.id, turn, messages };
       } else if (capability === 'house_list_dreaming_sessions') {
         const activities = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 })
           .filter(item => item.activity_type === 'note' && item.details?.source === 'house-dreaming');
