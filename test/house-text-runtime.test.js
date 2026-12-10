@@ -109,6 +109,33 @@ test('native text runtime sends system prompt and current user input through bro
   await runtime.stop();
 });
 
+test('native text runtime honors the resident-specific configured model', async () => {
+  const broker = makeBroker({ resultText: 'Configured model response.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b-instruct' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-jarvis' });
+  const execution = executionContext();
+  const context = houseContext('resident-jarvis', 'conversation-jarvis');
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-resident-model',
+    resident_id: 'resident-jarvis',
+    conversation_id: 'conversation-jarvis',
+    house_context: {
+      ...context,
+      resident: { ...context.resident, model: 'ollama/qwen3-coder-next:latest' },
+    },
+    input: { role: 'user', content: 'Hello' },
+    execution_context: execution.context,
+  });
+  assert.deepEqual(broker.calls[0].model, {
+    provider_id: 'ollama',
+    model_id: 'qwen3-coder-next:latest',
+  });
+  assert.equal(result.adapter_metadata.inference_provider, 'ollama');
+  assert.equal(result.adapter_metadata.model, 'qwen3-coder-next:latest');
+  await runtime.stop();
+});
+
 test('native text runtime refuses dispatch before House admission or after pre-dispatch cancellation', async () => {
   const broker = makeBroker();
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
