@@ -272,7 +272,7 @@ test('dreaming preserves valid reflection batches when another batch is malforme
   const result = await coordinator.runManual('resident-a');
   assert.equal(result.status, 'partial');
   assert.equal(result.memory_count, 1);
-  assert.equal(result.reflection_errors.length, 1);
+  assert.equal(result.reflection_errors.length, 2, 'the summary plus six messages span three batches');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dreamed_at, undefined);
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
 });
