@@ -628,6 +628,7 @@ function renderResidentList() {
 async function selectResident(residentId) {
     const revision = ++residentSelectionRevision;
     selectedResidentId = residentId;
+    applyResidentPalette(null);
     activeConversationId = null;
     activeTurnId = null;
     activeTurnOutcomeUncertain = false;
@@ -665,6 +666,22 @@ async function selectResident(residentId) {
  * Load House-owned resident palette proposals and surface pending decisions
  * in the admin chat. The server remains the authority for approval.
  */
+function applyResidentPalette(palette) {
+    const root = document.documentElement;
+    const fields = {
+        "--house-bg": "background", "--house-surface": "surface",
+        "--house-text": "text", "--house-muted": "muted",
+        "--house-primary": "primary", "--house-accent": "accent",
+        "--house-user-message": "user_message", "--house-assistant-message": "assistant_message",
+        "--house-border": "border", "--house-link": "link",
+    };
+    for (const [variable, field] of Object.entries(fields)) {
+        const value = palette && palette[field];
+        if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) root.style.setProperty(variable, value);
+        else root.style.removeProperty(variable);
+    }
+}
+
 async function loadResidentPaletteProposals(residentId = selectedResidentId, revision = residentSelectionRevision) {
     if (!residentId) return;
     try {
@@ -672,6 +689,7 @@ async function loadResidentPaletteProposals(residentId = selectedResidentId, rev
         const result = await response.json().catch(() => ({}));
         if (!response.ok || !result.success) throw new Error(result.error || `Visual identity request failed: ${response.status}`);
         if (residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
+        applyResidentPalette(result.data?.active_palette || null);
 
         const pending = (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
         const pendingIds = new Set(pending.map(proposal => proposal.id));
@@ -739,6 +757,7 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
             if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
             status.textContent = decision === "approved" ? "Palette approved." : "Palette declined.";
             card.classList.add("is-reviewed");
+            await loadResidentPaletteProposals(residentId, revision);
             window.setTimeout(() => card.remove(), 2500);
         } catch (error) {
             status.textContent = `Could not save decision: ${error.message}`;
