@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LettaRuntime } from '../src/runtime/index.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 
 test('runtime denies Letta Code and arbitrary tools not supplied by the House adapter', async () => {
   const residentId = 'resident-tool-boundary';
@@ -166,4 +167,41 @@ test('runtime denies a House tool when its owner-controlled capability is disabl
   const decision = await sessionOptions.canUseTool('house_datetime');
   assert.equal(decision.behavior, 'deny');
   assert.match(decision.message, /owner has not enabled resident capability/);
+});
+
+
+test('resident model residency requests clearly report a warm lease without switching models', async () => {
+  const residentId = 'resident-residency-semantics';
+  const storage = {
+    getResident: id => id === residentId
+      ? { id, name: 'Jarvis', status: 'active', state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } } }
+      : null,
+    isResidentCapabilityEnabled: (id, capability) => id === residentId && capability === 'house_request_model_residency',
+    addAgencyActivity: () => {},
+  };
+  const residencyBroker = {
+    async requestResidencyLease(request) {
+      assert.equal(request.modelKey, 'ollama/qwen3-coder-next:latest');
+      return {
+        granted: true,
+        renewed: false,
+        retention: 'provider_confirmed',
+        lease: { id: 'lease-1', model: request.modelKey, remaining_ms: 30000 },
+      };
+    },
+  };
+  const executor = new ToolExecutor({ storage, residencyBroker });
+  const result = await executor.executeResidentCapability(
+    residentId,
+    'house_request_model_residency',
+    { reason: 'A brief intentional handoff', expected_return_ms: 20000 },
+    createResidentPrincipal(residentId),
+  );
+  assert.equal(result.success, true);
+  assert.equal(result.data.operation, 'warm_lease');
+  assert.equal(result.data.leased_model, 'ollama/qwen3-coder-next:latest');
+  assert.equal(result.data.assigned_model, 'ollama/qwen3-coder-next:latest');
+  assert.equal(result.data.model_switch_performed, false);
+  assert.equal(result.data.model_load_requested, false);
+  assert.match(result.data.meaning, /No model was selected, loaded, or switched/);
 });
