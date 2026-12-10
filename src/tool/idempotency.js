@@ -35,6 +35,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_list_checkpoints: REPEATABLE_READ,
   house_list_capabilities: REPEATABLE_READ,
   house_save_scratch: HOUSE_MUTATION,
+  house_update_scratch: HOUSE_MUTATION,
   house_delete_scratch: HOUSE_MUTATION,
   house_create_document: HOUSE_MUTATION,
   house_update_document: HOUSE_MUTATION,
