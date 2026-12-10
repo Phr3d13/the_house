@@ -1433,6 +1433,9 @@ function renderLiveStream(stream) {
     }
     if (!Array.isArray(stream.elements)) stream.elements = [];
 
+    while (stream.elements.length > stream.segments.length) {
+        stream.elements.pop()?.remove();
+    }
     while (stream.elements.length < stream.segments.length) {
         const index = stream.elements.length;
         const message = document.createElement("div");
@@ -1488,9 +1491,18 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
     if (!stream) return null;
 
     const sequence = Number(turn.stream_sequence) || 0;
-    if (sequence >= stream.lastSequence) {
-        stream.text = typeof turn.stream_content === "string" ? turn.stream_content : "";
-        stream.segments = [stream.text];
+    const checkpointText = typeof turn.stream_content === "string" ? turn.stream_content : "";
+    if (sequence > stream.lastSequence || (!stream.text && checkpointText)) {
+        if (checkpointText.startsWith(stream.text) && Array.isArray(stream.segments) && stream.segments.length) {
+            // Preserve already observed tool boundaries when a newer durable
+            // checkpoint merely extends the text received over SSE.
+            stream.segments[stream.segments.length - 1] += checkpointText.slice(stream.text.length);
+        } else {
+            // If the checkpoint cannot be reconciled with the visible prefix,
+            // prefer the canonical text over potentially incomplete segments.
+            stream.segments = [checkpointText];
+        }
+        stream.text = checkpointText;
         stream.pendingSegmentBreak = false;
         stream.lastSequence = sequence;
     }
