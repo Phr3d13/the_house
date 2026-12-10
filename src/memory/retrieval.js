@@ -1,7 +1,7 @@
 const STOP_WORDS = new Set([
   'a','an','and','are','as','at','be','been','but','by','for','from','had','has','have',
   'he','her','hers','him','his','i','in','is','it','its','me','my','of','on','or','our',
-  'ours','she','that','the','their','them','they','this','to','was','we','were','with',
+  'ours','other','private','resident','conversation','conversations','she','that','the','their','them','they','this','to','was','we','were','with',
   'you','your','yours',
 ]);
 
@@ -33,7 +33,8 @@ export function rankHouseRecords(records, query, { limit = 10 } = {}) {
   return (Array.isArray(records) ? records : [])
     .map((record, index) => {
       const text = searchableText(record);
-      const matched = terms.filter(term => text.includes(term));
+      const recordTerms = new Set(text.match(/[\\p{L}\\p{N}][\\p{L}\\p{N}_'-]*/gu) || []);
+      const matched = terms.filter(term => recordTerms.has(term));
       if (!matched.length) return null;
       const coverage = matched.length / terms.length;
       const phraseMatch = phrase.length >= 3 && text.includes(phrase);
