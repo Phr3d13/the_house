@@ -18,7 +18,7 @@ A derived memory must never replace or silently rewrite its source experience. R
 - Search remains resident-scoped in the SQL predicate.
 - The web client has a read-only Memory Palace view grouped into shelves by canonical memory type.
 - A bounded, read-only resident experience timeline projects original conversation messages, conversation summaries, agency activity, and work checkpoints through `GET /api/v1/residents/{id}/experiences`.
-- Both native House-text and Letta-backed turns now opt into House-owned context assembly. House injects bounded derived memories, active goals/tasks, a conversation summary, and recent prior experiences into the model request. The active House conversation history is not replayed into Letta because Letta already maintains that provider conversation; the canonical House user message remains unchanged. The Letta adapter labels the JSON context as background information and appends it to the same provider message as the owner's input.
+- Native House-context turns now receive a small, bounded slice of recent prior experiences alongside derived memories. The active conversation is excluded because its messages are already supplied as conversation history; non-user/assistant transcript messages are not injected.
 - Timeline entries retain stable source IDs and source-kind metadata; the endpoint enforces resident scope and bounded pagination.
 - Dreaming-derived memories use the canonical `working_note` type and carry their semantic subtype in `metadata.dreaming_type`.
 - Dreaming provenance remains in `metadata.source_ids`.
