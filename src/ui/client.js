@@ -1409,6 +1409,7 @@ function getOrCreateLiveStream(payload) {
             lastSequence: 0,
             segments: [""],
             elements: [],
+            toolNotices: [],
             pendingSegmentBreak: false,
             cleanupTimer: null,
         };
@@ -1432,16 +1433,23 @@ function renderLiveStream(stream) {
         stream.segments = [stream.text || ""];
     }
     if (!Array.isArray(stream.elements)) stream.elements = [];
+    if (!Array.isArray(stream.toolNotices)) stream.toolNotices = [];
 
-    while (stream.elements.length > stream.segments.length) {
-        stream.elements.pop()?.remove();
-    }
-    while (stream.elements.length < stream.segments.length) {
-        const index = stream.elements.length;
+    // Rebuild this turn's transient items in their conversational order:
+    // assistant text, completed tool notices, then the next assistant text.
+    const items = [];
+    stream.segments.forEach((segment, index) => {
+        items.push({ kind: "assistant", index, text: segment });
+        for (const notice of stream.toolNotices) {
+            if (notice.afterSegmentIndex === index) items.push({ kind: "tool", notice });
+        }
+    });
+
+    while (stream.elements.length > items.length) stream.elements.pop()?.remove();
+    while (stream.elements.length < items.length) {
         const message = document.createElement("div");
         message.className = "message assistant live-stream-message";
         message.dataset.streamTurnId = stream.turnId;
-        message.dataset.streamSegment = String(index);
         message.setAttribute("aria-live", "polite");
         message.setAttribute("aria-atomic", "false");
         const content = document.createElement("div");
@@ -1450,19 +1458,36 @@ function renderLiveStream(stream) {
         status.className = "live-message-status";
         message.append(content, status);
         stream.elements.push(message);
-        chatContainer.appendChild(message);
     }
 
-    stream.elements.forEach((message, index) => {
-        if (!message.isConnected) chatContainer.appendChild(message);
+    items.forEach((item, itemIndex) => {
+        const message = stream.elements[itemIndex];
+        if (!message.isConnected || message.parentElement !== chatContainer) chatContainer.appendChild(message);
         message.title = stream.error || "";
+        message.className = item.kind === "tool"
+            ? "message system live-tool-notice"
+            : "message assistant live-stream-message";
+        message.dataset.streamTurnId = stream.turnId;
         const content = message.querySelector(".message-content");
-        if (content) renderMarkdown(content, stream.segments[index]);
         const status = message.querySelector(".live-message-status");
-        if (status) {
-            const isLatest = index === stream.segments.length - 1;
-            status.textContent = isLatest ? stream.statusLabel : "";
-            status.hidden = !isLatest;
+        if (item.kind === "tool") {
+            const capability = String(item.notice.capability || "unknown capability");
+            const label = item.notice.status === "succeeded"
+                ? `Jarvis used ${capability}.`
+                : item.notice.status === "failed"
+                    ? `Jarvis tried ${capability}, but it failed.`
+                    : item.notice.status === "uncertain"
+                        ? `Jarvis used ${capability}; the outcome is uncertain.`
+                        : `Jarvis did not execute ${capability}.`;
+            if (content) content.textContent = label;
+            if (status) status.hidden = true;
+        } else {
+            if (content) renderMarkdown(content, item.text);
+            if (status) {
+                const isLatest = item.index === stream.segments.length - 1;
+                status.textContent = isLatest ? stream.statusLabel : "";
+                status.hidden = !isLatest;
+            }
         }
     });
     scrollToBottom();
@@ -1719,6 +1744,25 @@ function connectHouseEventStream() {
                 not_executed: "Tool was not executed…",
                 uncertain: "Tool outcome uncertain…",
             })[status] || "Working…";
+            // Show one compact notice per actual tool call, once its outcome is
+            // known. Later status events update the same notice by call ID.
+            if (["succeeded", "failed", "not_executed", "uncertain"].includes(status)) {
+                const callId = String(payload.data?.call_id || payload.data?.tool_call_id || payload.data?.capability || "unknown");
+                const notices = stream.toolNotices || (stream.toolNotices = []);
+                let notice = notices.find(item => item.callId === callId);
+                if (!notice) {
+                    notice = {
+                        callId,
+                        capability: payload.data?.capability || "unknown capability",
+                        afterSegmentIndex: Math.max(0, (stream.segments?.length || 1) - 1),
+                        status,
+                    };
+                    notices.push(notice);
+                } else {
+                    notice.status = status;
+                    notice.capability = payload.data?.capability || notice.capability;
+                }
+            }
             // Defer the split until assistant text resumes. Multiple tool status
             // events for one or more calls therefore create only one boundary.
             if (stream.segments?.at(-1)) stream.pendingSegmentBreak = true;
