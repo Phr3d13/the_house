@@ -110,6 +110,7 @@ export class HouseServer {
     // Whole-turn inference admission limit; default remains conservative until
     // resource measurements justify allowing multiple resident turns at once.
     this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
+    this.inferenceIdleTimeoutMs = options.inferenceIdleTimeoutMs;
     this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
     this.turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: this.inferenceScheduler });
     this.api.turnCoordinator = this.turnCoordinator;
@@ -190,7 +191,7 @@ export class HouseServer {
         dataDir: this.dataDir,
         toolExecutor: this.toolExecutor,
         maxConcurrentInference: this.maxConcurrentInference,
-        inferenceIdleTimeoutMs: options.inferenceIdleTimeoutMs,
+        inferenceIdleTimeoutMs: this.inferenceIdleTimeoutMs,
         inferenceScheduler: this.inferenceScheduler,
       });
       // Validate before claiming ownership. An invalid adapter has never
