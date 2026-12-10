@@ -8,7 +8,7 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_list_goals', 'house_create_goal',
   'house_list_tasks', 'house_create_task', 'house_update_task',
   'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint',
-  'house_propose_tool', 'house_list_capabilities',
+  'house_propose_tool', 'house_list_capabilities', 'house_save_memory',
 ]);
 export const RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT = Object.freeze([
   'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
