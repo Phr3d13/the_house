@@ -15,15 +15,17 @@ const DEFAULT_MIN_EXPERIENCES = 5;
 const MAX_EXPERIENCES = 60;
 const MAX_EVENT_CHARS = 2500;
 
+const DREAMING_RESPONSE_SCHEMA = Object.freeze({
+  type: 'array',
+  items: { type: 'object', properties: {
+    type: { type: 'string' }, content: { type: 'string' },
+    source_ids: { type: 'array', items: { type: 'string' } },
+  }, required: ['type', 'content', 'source_ids'], additionalProperties: false },
+});
 function extractJsonArray(text) {
-  const value = String(text || '').trim()
-    .replace(/^\`\`\`(?:json)?\s*/i, '')
-    .replace(/\s*\`\`\`$/, '');
-  const start = value.indexOf('[');
-  const end = value.lastIndexOf(']');
-  if (start < 0 || end < start) throw new Error('Dreaming model response did not contain a JSON array');
-  const parsed = JSON.parse(value.slice(start, end + 1));
-  if (!Array.isArray(parsed)) throw new Error('Dreaming model response must be a JSON array');
+  const value = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const parsed = JSON.parse(value);
+  if (!Array.isArray(parsed)) throw new Error('Dreaming model response must be an array');
   return parsed;
 }
 
@@ -137,6 +139,7 @@ export class DreamingCoordinator {
         { role: 'user', content: JSON.stringify({ purpose, ...payload }) },
       ],
       options: { temperature: 0.2, max_output_tokens: 1800 },
+      response_format: DREAMING_RESPONSE_SCHEMA,
       tools: [],
       deadline_at: new Date(this.now().getTime() + 120_000).toISOString(),
       signal,
@@ -145,7 +148,8 @@ export class DreamingCoordinator {
         if (event.type === 'content.delta') content += event.data.text;
       },
     });
-    return extractJsonArray(content);
+    try { return extractJsonArray(content); }
+    catch (error) { throw new Error(`Dreaming ${purpose} returned invalid structured JSON: ${error.message}`, { cause: error }); }
   }
 
   async runIfDue(residentId) {
@@ -235,6 +239,7 @@ export class DreamingCoordinator {
     });
 
     try {
+      const reflectionErrors = [];
       const result = await runDreaming({
         residentId,
         experiences,
@@ -242,48 +247,54 @@ export class DreamingCoordinator {
         batchSize: this.batchSize,
         concurrency: this.concurrency,
         maxRecords: this.maxRecords,
-        reflectBatch: async (batch, { batchIndex }) => this.#infer(
-          residentId,
-          'reflect_batch',
-          {
-            batch_index: batchIndex,
-            experiences: batch,
-            instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return an array of {type, content, source_ids}. Use exact supplied event IDs. Return [] when nothing merits retention. Do not create a memory for every event.',
-          },
-          controller.signal,
-          model,
-        ),
-        aggregate: proposals => this.#infer(
-          residentId,
-          'consolidate_reflections',
-          {
-            proposals,
-            instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return a concise array of {type, content, source_ids}; preserve only source IDs actually present in proposals. Return [] if nothing merits durable memory.',
-          },
-          controller.signal,
-          model,
-        ),
+        reflectBatch: async (batch, { batchIndex }) => {
+          try {
+            return await this.#infer(residentId, 'reflect_batch', {
+              batch_index: batchIndex, experiences: batch,
+              instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return an array of {type, content, source_ids}. Use exact supplied event IDs. Return [] when nothing merits retention. Do not create a memory for every event.',
+            }, controller.signal, model);
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
+            return [];
+          }
+        },
+        aggregate: async proposals => {
+          if (!proposals.length) return [];
+          try {
+            return await this.#infer(residentId, 'consolidate_reflections', {
+              proposals: proposals.slice(0, MAX_EXPERIENCES),
+              instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return a concise array of {type, content, source_ids}; preserve only source IDs actually present in proposals. Return [] if nothing merits durable memory.',
+            }, controller.signal, model);
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
+            return proposals.slice(0, MAX_EXPERIENCES);
+          }
+        },
         now: () => this.now().toISOString(),
       });
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const completedAt = this.now().toISOString();
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
-        last_dreamed_at: completedAt,
-        last_dream_status: 'completed',
+        ...(reflectionErrors.length === 0 ? { last_dreamed_at: completedAt } : {}),
+        last_dream_status: reflectionErrors.length ? 'partial' : 'completed',
         last_dream_trigger: trigger,
         last_dream_error: null,
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
       });
-      recordActivity('completed', `Resident completed a ${trigger} dreaming reflection pass`, {
+      recordActivity(reflectionErrors.length ? 'partial' : 'completed', `Resident ${trigger} dreaming reflection pass ${reflectionErrors.length ? 'partially completed' : 'completed'}`, {
         experience_count: result.source_count,
         memory_count: result.memory_count,
         timeline_truncated: timeline.truncated_sources,
         reflected_at: completedAt,
+        reflection_errors: reflectionErrors,
       });
       return {
-        status: 'completed',
+        status: reflectionErrors.length ? 'partial' : 'completed',
+        reflection_errors: reflectionErrors,
         trigger,
         ...result,
         timeline_truncated: timeline.truncated_sources,
