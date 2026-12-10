@@ -80,11 +80,14 @@ export class HouseAPI {
             typeof event.data?.text === 'string' &&
             typeof this.storage.appendConversationTurnStreamDelta === 'function') {
           try {
-            this.storage.appendConversationTurnStreamDelta(
+            const checkpointed = this.storage.appendConversationTurnStreamDelta(
               event.turn_id,
               event.sequence,
               event.data.text,
             );
+            // Duplicate or late deltas are already represented by the
+            // checkpoint (or belong to a turn that is no longer running).
+            if (!checkpointed) return;
           } catch (error) {
             // Do not broadcast text that House could not checkpoint. Failing
             // this turn is safer than showing output that would disappear on
