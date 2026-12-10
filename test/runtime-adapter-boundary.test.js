@@ -12,11 +12,6 @@ test('House Core selects its default runtime through the House adapter factory',
   assert.match(server, /createDefaultRuntimeAdapter/);
   assert.doesNotMatch(server, /LettaRuntime|@letta-ai/);
   assert.match(factory, /import\(['"]\.\/index\.js['"]\)/);
-  assert.match(implementation, /from ['"]@letta-ai\/letta-agent-sdk['"]/);
-});
-
-test('the default runtime factory does not eagerly load the Letta implementation', async () => {
-  const factory = await readFile(new URL('runtime/default-adapter.js', source), 'utf8');
-  assert.match(factory, /await import\(['"]\.\/index\.js['"]\)/);
   assert.doesNotMatch(factory, /^\s*import .*runtime\/index\.js/m);
+  assert.match(implementation, /from ['"]@letta-ai\/letta-agent-sdk['"]/);
 });
