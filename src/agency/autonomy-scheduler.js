@@ -12,6 +12,7 @@ export class AutonomyScheduler {
     }
     this.storage = options.storage;
     this.api = options.api;
+    this.turnCoordinator = options.turnCoordinator || null;
     this.intervalMs = options.intervalMs ?? 30_000;
     this.now = options.now || (() => new Date());
     this.setIntervalFn = options.setIntervalFn || setInterval;
@@ -21,6 +22,7 @@ export class AutonomyScheduler {
     this.isStopping = false;
     this.tickPromise = null;
     this.activeResidents = new Set();
+    this.deferredResidents = new Set();
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
@@ -181,6 +183,23 @@ export class AutonomyScheduler {
       const dueAt = Date.parse(settings.next_wake_at);
       if (!Number.isFinite(dueAt) || dueAt > nowMs) continue;
 
+      // Scheduled autonomy is background work, never a reason to interrupt or
+      // jump ahead of an owner-facing turn. Leave the durable wake due and let
+      // a later scheduler tick retry after the resident is idle.
+      const turnStats = this.turnCoordinator?.getResidentStats?.(resident.id);
+      if (turnStats && (turnStats.active > 0 || turnStats.queued > 0)) {
+        this.deferredResidents.add(resident.id);
+        if (settings.last_status !== 'deferred_busy') {
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...settings,
+            last_status: 'deferred_busy',
+            last_error: null,
+          });
+        }
+        continue;
+      }
+      this.deferredResidents.delete(resident.id);
+
       // Claim the wake durably before dispatch. A crash between claim and
       // dispatch may skip one opportunity, but cannot duplicate a model turn.
       const intervalMs = settings.interval_minutes * 60_000;
@@ -249,6 +268,7 @@ export class AutonomyScheduler {
       stopping: this.isStopping,
       tick_active: Boolean(this.tickPromise),
       active_residents: [...this.activeResidents],
+      deferred_busy_residents: [...this.deferredResidents],
       interval_ms: this.intervalMs,
     };
   }
