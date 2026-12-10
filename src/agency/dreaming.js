@@ -95,10 +95,13 @@ export async function runDreaming({
     created.push(storage.createMemory({
       id: randomUUID(),
       resident_id: residentId,
-      type: `dreaming:${memory.type}`,
+      // Keep the database-enforced top-level memory vocabulary canonical.
+      // Dreaming's semantic subtype belongs in metadata.
+      type: 'working_note',
       content: memory.content,
       metadata: {
         source: 'house-dreaming',
+        dreaming_type: memory.type,
         source_ids: memory.source_ids,
         reflected_at: now(),
         version: 1,

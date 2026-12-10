@@ -1288,6 +1288,7 @@ export class HouseServer {
               statusCode: 200,
               body: this.api.listMemories(residentId, {
                 type: query.type,
+                search: query.search,
                 limit: parseInt(query.limit) || 50,
                 offset: parseInt(query.offset) || 0,
               }),

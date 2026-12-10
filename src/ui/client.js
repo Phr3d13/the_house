@@ -587,6 +587,7 @@ async function selectResident(residentId) {
     beginResidentLoad(residentId);
     updateSendButton();
     editResidentBtn.disabled = !residentId;
+    memoryPalaceBtn.disabled = !residentId;
     chatContainer.innerHTML = "";
     renderResidentList();
     try {
@@ -1371,6 +1372,107 @@ function connectHouseEventStream() {
         if (houseEventSource === source) houseEventSource = null;
     }, { once: true });
 }
+
+const memoryPalaceBtn = document.getElementById("memoryPalaceBtn");
+const memoryPalaceModal = document.getElementById("memoryPalaceModal");
+const closeMemoryPalaceBtn = document.getElementById("closeMemoryPalaceBtn");
+const memoryPalaceSearch = document.getElementById("memoryPalaceSearch");
+const memoryPalaceSearchBtn = document.getElementById("memoryPalaceSearchBtn");
+const memoryPalaceClearBtn = document.getElementById("memoryPalaceClearBtn");
+const memoryPalaceStatus = document.getElementById("memoryPalaceStatus");
+const memoryPalaceShelves = document.getElementById("memoryPalaceShelves");
+const memoryPalaceDetail = document.getElementById("memoryPalaceDetail");
+const memoryShelfNames = {
+    fact: "Knowledge", preference: "Preferences", goal: "Intentions",
+    task: "Tasks", working_note: "Working Notes & Reflections",
+    conversation_entry: "Conversation Memories"
+};
+
+function showPalaceMemory(memory) {
+    memoryPalaceDetail.replaceChildren();
+    const heading = document.createElement("h3");
+    heading.textContent = memory.metadata?.dreaming_type
+        ? `Reflection · ${memory.metadata.dreaming_type}`
+        : (memoryShelfNames[memory.type] || memory.type);
+    const content = document.createElement("p");
+    content.className = "palace-detail-content";
+    content.textContent = memory.content;
+    const meta = document.createElement("div");
+    meta.className = "palace-detail-meta";
+    const details = [
+        `Saved: ${memory.created_at || "unknown"}`,
+        memory.metadata?.source ? `Source: ${memory.metadata.source}` : null,
+        Array.isArray(memory.metadata?.source_ids) ? `Experience references: ${memory.metadata.source_ids.join(", ")}` : null
+    ].filter(Boolean);
+    meta.textContent = details.join("\\n");
+    memoryPalaceDetail.append(heading, content, meta);
+}
+
+function renderMemoryPalace(memories) {
+    memoryPalaceShelves.replaceChildren();
+    memoryPalaceDetail.innerHTML = '<h3>Memory details</h3><p class="palace-detail-content">Choose a memory from a shelf to inspect it.</p>';
+    if (!memories.length) {
+        const empty = document.createElement("div");
+        empty.className = "palace-empty";
+        empty.textContent = "No memories match this view yet. Saved resident memories will appear here.";
+        memoryPalaceShelves.appendChild(empty);
+        return;
+    }
+    const groups = new Map();
+    for (const memory of memories) {
+        const key = memory.type || "other";
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(memory);
+    }
+    for (const [type, items] of groups) {
+        const shelf = document.createElement("section");
+        shelf.className = "palace-shelf";
+        const title = document.createElement("h3");
+        title.textContent = memoryShelfNames[type] || type;
+        shelf.appendChild(title);
+        for (const memory of items) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "palace-memory";
+            const text = document.createElement("span");
+            text.textContent = memory.content.length > 180 ? `${memory.content.slice(0, 177)}…` : memory.content;
+            const date = document.createElement("small");
+            date.textContent = memory.created_at || "Date unavailable";
+            button.append(text, date);
+            button.addEventListener("click", () => showPalaceMemory(memory));
+            shelf.appendChild(button);
+        }
+        memoryPalaceShelves.appendChild(shelf);
+    }
+}
+
+async function loadMemoryPalace() {
+    if (!selectedResidentId) { memoryPalaceStatus.textContent = "Select a resident first."; return; }
+    const resident = residents.find(item => item.id === selectedResidentId);
+    memoryPalaceStatus.textContent = `Exploring ${resident?.name || "resident"}'s memory shelves…`;
+    memoryPalaceShelves.replaceChildren();
+    try {
+        const params = new URLSearchParams({ limit: "200" });
+        const search = memoryPalaceSearch.value.trim();
+        if (search) params.set("search", search);
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(selectedResidentId)}/memories?${params}`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load resident memories");
+        const memories = Array.isArray(result.data) ? result.data : [];
+        renderMemoryPalace(memories);
+        memoryPalaceStatus.textContent = `${memories.length} memory record(s) · ${resident?.name || "Resident"}'s private palace`;
+    } catch (error) {
+        memoryPalaceStatus.textContent = `Memory Palace unavailable: ${error.message}`;
+    }
+}
+function openMemoryPalace() {
+    if (!selectedResidentId) return;
+    memoryPalaceModal.classList.remove("hidden");
+    memoryPalaceSearch.value = "";
+    void loadMemoryPalace();
+}
+function closeMemoryPalace() { memoryPalaceModal.classList.add("hidden"); }
+
 /**
  * Initialize the UI
  */
@@ -1383,6 +1485,12 @@ async function init() {
         if (event.target === toolProposalsModal) toolProposalsModal.classList.add("hidden");
     });
     editResidentBtn.addEventListener('click', () => openResidentEditor().catch(e => alert(e.message)));
+    memoryPalaceBtn.addEventListener("click", openMemoryPalace);
+    closeMemoryPalaceBtn.addEventListener("click", closeMemoryPalace);
+    memoryPalaceModal.addEventListener("click", event => { if (event.target === memoryPalaceModal) closeMemoryPalace(); });
+    memoryPalaceSearchBtn.addEventListener("click", () => void loadMemoryPalace());
+    memoryPalaceClearBtn.addEventListener("click", () => { memoryPalaceSearch.value = ""; void loadMemoryPalace(); });
+    memoryPalaceSearch.addEventListener("keydown", event => { if (event.key === "Enter") void loadMemoryPalace(); });
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('saveSettingsBtn').addEventListener('click', () => saveSettings().catch(e => alert(e.message)));

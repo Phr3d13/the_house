@@ -9,7 +9,7 @@ The initial provider-independent pipeline lives in `src/agency/dreaming.js`. It 
 1. `reflectBatch` proposes candidate lessons from bounded batches.
 2. `aggregate` consolidates those candidates into a smaller set of durable memories.
 
-Only after every batch and aggregation succeeds does the pipeline append memories to House storage. Every persisted memory uses the `dreaming:<type>` namespace and records source event IDs, reflection time, and schema version in metadata. Proposals without valid source IDs are discarded. The pipeline does not update or delete source experiences.
+Only after every batch and aggregation succeeds does the pipeline append memories to House storage. Dreaming-derived memories use the canonical House `working_note` type (the database enforces a fixed top-level type vocabulary) and retain their semantic subtype in `metadata.dreaming_type`. They also record source event IDs, reflection time, and schema version in metadata. Proposals without valid source IDs are discarded. The pipeline does not update or delete source experiences.
 
 ## Current implementation boundary
 
@@ -26,6 +26,12 @@ This is the first isolated pipeline slice, not yet an automatically scheduled re
 - Source records are cloned and frozen before being passed to reflection workers.
 - A failed reflection or aggregation pass persists no memories.
 - Reflection output is treated as untrusted model output and is validated before persistence.
+
+## Memory Palace first slice
+
+The web client includes a resident-scoped Memory Palace view over actual House memory records. It groups saved memories into shelves, supports literal text search through content and metadata, and displays Dreaming provenance when present. It is deliberately read-only: memory content remains House data, not UI-owned state. This first view is a functional window, not yet a resident-editable spatial environment.
+
+The resident memory list API accepts an optional `search` query. Search is constrained by resident ID in SQL and matches memory content or JSON metadata.
 
 ## Next integration steps
 

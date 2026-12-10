@@ -1339,6 +1339,7 @@ export class HouseAPI {
    */
   listMemories(resident_id, query = {}) {
     const { type, limit = 50, offset = 0 } = query;
+    const search = typeof query.search === 'string' ? query.search.trim().slice(0, 200) : '';
 
     // Check if resident exists
     const resident = this.storage.getResident(resident_id);
@@ -1352,8 +1353,9 @@ export class HouseAPI {
 
     const memories = this.storage.listMemories(resident_id, {
       type,
-      limit,
-      offset,
+      search,
+      limit: Math.min(Math.max(Number.parseInt(limit, 10) || 50, 1), 200),
+      offset: Math.max(Number.parseInt(offset, 10) || 0, 0),
     });
 
     return ApiResponseSchema.parse({

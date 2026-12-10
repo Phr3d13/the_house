@@ -772,19 +772,16 @@ export class DatabaseStorage {
    * @returns {Object[]} Memories
    */
   listMemories(resident_id, options = {}) {
-    const { type, limit = 50, offset = 0 } = options;
-
-    const params = {
-      ':resident_id': resident_id,
-      ':limit': limit,
-      ':offset': offset,
-    };
-    if (type) {
-      params[':type'] = type;
+    const { type, search, limit = 50, offset = 0 } = options;
+    const conditions = ['resident_id = :resident_id'];
+    const params = { ':resident_id': resident_id, ':limit': limit, ':offset': offset };
+    if (type) { conditions.push('type = :type'); params[':type'] = type; }
+    if (typeof search === 'string' && search.trim()) {
+      // Literal matching: '%' and '_' in user queries are not wildcards.
+      conditions.push('(instr(lower(content), lower(:search)) > 0 OR instr(lower(metadata), lower(:search)) > 0)');
+      params[':search'] = search.trim();
     }
-
-    const whereClause = type ? 'WHERE resident_id = :resident_id AND type = :type' : 'WHERE resident_id = :resident_id';
-
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
     const rows = this.db.prepare(
       `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
        FROM memories

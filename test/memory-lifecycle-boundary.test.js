@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
+import { runDreaming } from '../src/agency/dreaming.js';
 
 test('memory writes validate House memory schema and resident ownership', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-memory-boundary-'));
@@ -189,4 +190,32 @@ test('resident deactivation invokes cleanup when only an active runtime turn is 
   assert.equal(result.success, true);
   assert.equal(cleanupCalls, 1);
   assert.equal(runtime.activeTurnSessions.has(residentId), false);
+});
+
+
+test('Dreaming persists through the canonical memory schema and search remains resident-scoped', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-palace-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({ id: '00000000-0000-4000-8000-000000000021', name: 'Memory Resident', system_prompt: 'Test', state: {} });
+  const other = storage.createResident({ id: '00000000-0000-4000-8000-000000000022', name: 'Other Resident', system_prompt: 'Test', state: {} });
+  const result = await runDreaming({
+    residentId: resident.id,
+    experiences: [{ id: 'experience-1', summary: 'Learned about the workshop' }],
+    storage,
+    reflectBatch: async () => [{ type: 'lesson', content: 'The workshop tools are organized by purpose.', source_ids: ['experience-1'] }],
+    aggregate: async proposals => proposals,
+  });
+  assert.equal(result.memory_count, 1);
+  assert.equal(result.memories[0].type, 'working_note');
+  assert.equal(result.memories[0].metadata.dreaming_type, 'lesson');
+  storage.createMemory({ id: '00000000-0000-4000-8000-000000000023', resident_id: other.id, type: 'fact', content: 'A private workshop fact', metadata: {} });
+  const api = new HouseAPI(storage);
+  const matches = api.listMemories(resident.id, { search: 'workshop' });
+  assert.equal(matches.success, true);
+  assert.equal(matches.data.length, 1);
+  assert.equal(matches.data[0].resident_id, resident.id);
+  assert.equal(matches.data[0].content, 'The workshop tools are organized by purpose.');
+  assert.equal(api.listMemories(resident.id, { search: 'missing phrase' }).data.length, 0);
 });

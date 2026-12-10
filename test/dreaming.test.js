@@ -33,6 +33,8 @@ test('dreaming reflects bounded immutable experience batches and persists source
   assert.equal(result.memory_count, 3);
   assert.equal(storage.memories.length, 3);
   assert.deepEqual(storage.memories[0].metadata.source_ids, ['event-0']);
+  assert.equal(storage.memories[0].type, 'working_note');
+  assert.equal(storage.memories[0].metadata.dreaming_type, 'lesson');
   assert.equal(storage.memories[0].metadata.source, 'house-dreaming');
   assert.equal(storage.memories[0].metadata.reflected_at, '2026-12-10T00:00:00.000Z');
   assert.deepEqual(experiences.map(item => item.summary), [
