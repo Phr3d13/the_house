@@ -12,7 +12,7 @@ import { runDreaming } from './dreaming.js';
 
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
-const MAX_EXPERIENCES = 200;
+const MAX_EXPERIENCES = 60;
 const MAX_EVENT_CHARS = 2500;
 
 function extractJsonArray(text) {
@@ -25,6 +25,24 @@ function extractJsonArray(text) {
   const parsed = JSON.parse(value.slice(start, end + 1));
   if (!Array.isArray(parsed)) throw new Error('Dreaming model response must be a JSON array');
   return parsed;
+}
+
+function residentModel(resident, fallback) {
+  const configured = resident?.state?.configuration?.model;
+  if (configured && typeof configured === 'object' &&
+      typeof configured.provider_id === 'string' && typeof configured.model_id === 'string') {
+    return { provider_id: configured.provider_id, model_id: configured.model_id };
+  }
+  if (typeof configured === 'string') {
+    const separator = configured.indexOf('/');
+    if (separator > 0 && separator < configured.length - 1) {
+      return {
+        provider_id: configured.slice(0, separator),
+        model_id: configured.slice(separator + 1),
+      };
+    }
+  }
+  return fallback;
 }
 
 function boundedEvent(event) {
@@ -78,14 +96,14 @@ export class DreamingCoordinator {
     this.active = new Map();
   }
 
-  async #infer(residentId, purpose, payload, signal) {
+  async #infer(residentId, purpose, payload, signal, model) {
     const requestId = `dreaming:${residentId}:${purpose}:${randomUUID()}`;
     let content = '';
     await this.broker.execute({
       request_id: requestId,
       turn_id: requestId,
       resident_id: residentId,
-      model: this.model,
+      model,
       messages: [
         {
           role: 'system',
@@ -114,6 +132,9 @@ export class DreamingCoordinator {
     if (this.active.has(residentId)) {
       return { status: 'skipped', reason: 'dreaming_already_active' };
     }
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { status: 'skipped', reason: 'resident_not_found' };
+    const model = residentModel(resident, this.model);
     const settings = this.storage.getResidentAutonomySettings(residentId);
     if (!settings?.enabled) return { status: 'skipped', reason: 'autonomy_disabled' };
 
@@ -161,6 +182,7 @@ export class DreamingCoordinator {
             instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return an array of {type, content, source_ids}. Use exact supplied event IDs. Return [] when nothing merits retention. Do not create a memory for every event.',
           },
           controller.signal,
+          model,
         ),
         aggregate: proposals => this.#infer(
           residentId,
@@ -170,6 +192,7 @@ export class DreamingCoordinator {
             instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return a concise array of {type, content, source_ids}; preserve only source IDs actually present in proposals. Return [] if nothing merits durable memory.',
           },
           controller.signal,
+          model,
         ),
         now: () => this.now().toISOString(),
       });
