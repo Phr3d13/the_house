@@ -253,3 +253,11 @@ test('server admin chat applies the approved resident palette and resets between
   assert.match(source, /applyResidentPalette\(null\);[\s\S]*?selectedResidentId = residentId/);
   assert.match(source, /await loadResidentPaletteProposals\(residentId, revision\)/);
 });
+
+
+test('turn-start event renders its canonical user message before creating the live assistant stream', () => {
+  assert.match(source, /payload\.data\?\.user_message\) renderMessage\(payload\.data\.user_message\)/);
+  assert.match(source, /userMessageId: payload\.data\?\.user_message\?\.id/);
+  assert.match(source, /streamUserMessageId/);
+  assert.match(source, /insertBefore\(element, nextUserMessage\)/);
+});
