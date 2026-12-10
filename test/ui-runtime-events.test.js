@@ -198,3 +198,15 @@ test('a live-state refresh requested during another refresh is not dropped', () 
 test('a live message bubble replaces the duplicate generic thinking indicator', () => {
   assert.match(source, /if \(active && chatContainer\.querySelector\("\.live-stream-message"\)\) \{\s*indicator\?\.remove\(\);\s*return;/);
 });
+
+test('browser renders resident preparation, queue, inference, and requested-tool progress', () => {
+  assert.match(source, /addEventListener\("turn\.progress"/);
+  for (const label of [
+    'Preparing resident runtime…',
+    'Waiting for this resident\'s turn…',
+    'Waiting for the model slot…',
+    'Model is processing…',
+    'Tool request received…',
+  ]) assert.ok(source.includes(label), `expected visible progress label ${label}`);
+  assert.match(source, /"requested", "awaiting_approval", "executing"/);
+});
