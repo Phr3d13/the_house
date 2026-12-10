@@ -162,3 +162,36 @@ test('dreaming uses the resident configured model rather than the server fallbac
   assert.ok(broker.requests.every(request =>
     request.model.model_id === 'qwen3-coder-next:latest'));
 });
+
+
+test('incremental dreaming treats SQLite timestamps as UTC and only reflects new experiences', async () => {
+  const events = Array.from({ length: 6 }, (_, index) => ({
+    id: `incremental-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10 0${index}:00:00`,
+  }));
+  const storage = makeStorage({
+    events,
+    settings: {
+      enabled: true,
+      last_dreamed_at: '2026-12-10T03:00:00.000Z',
+    },
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 2,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+  assert.equal(result.status, 'completed');
+  assert.equal(result.source_count, 2);
+  const reflected = JSON.parse(broker.requests[0].messages[1].content);
+  assert.deepEqual(
+    reflected.experiences.map(event => event.id),
+    ['incremental-4', 'incremental-5'],
+  );
+});
