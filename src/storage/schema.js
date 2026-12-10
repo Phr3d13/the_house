@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.12.0';
+export const SCHEMA_VERSION = '1.13.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -565,7 +565,44 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_conversation_turns_partial_stream;
     `,
   },
-];
+
+  {
+    version: '1.13.0',
+    up: `
+      -- Model residency requests are first-class agency activity. Rebuild the
+      -- constrained table so existing activity history is preserved.
+      CREATE TABLE house_agency_activity_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        activity_type TEXT NOT NULL CHECK(activity_type IN (
+          'decision','checkpoint','tool_invocation','tool_result','note',
+          'model_residency_request'
+        )),
+        status TEXT NOT NULL DEFAULT 'recorded',
+        summary TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL
+      );
+      INSERT INTO house_agency_activity_new
+        (id, resident_id, goal_id, task_id, activity_type, status, summary, details, created_at)
+      SELECT id, resident_id, goal_id, task_id, activity_type, status, summary, details, created_at
+      FROM house_agency_activity;
+      DROP TABLE house_agency_activity;
+      ALTER TABLE house_agency_activity_new RENAME TO house_agency_activity;
+      CREATE INDEX idx_house_activity_resident_created
+        ON house_agency_activity(resident_id, created_at);
+    `,
+    down: `
+      -- Keep the expanded activity history intact; SQLite cannot remove one
+      -- CHECK enum value without another destructive table rebuild.
+    `,
+  },
+]; 
 
 export const INITIAL_DATA = [
   {
