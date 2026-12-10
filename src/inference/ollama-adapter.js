@@ -94,8 +94,60 @@ export class OllamaInferenceAdapter {
     if (!response.ok) throw new Error(`Could not verify vision capability for Ollama model ${modelId} (HTTP ${response.status})`);
     const metadata = await response.json();
     const vision = Array.isArray(metadata.capabilities) && metadata.capabilities.includes('vision');
-    this.visionCapabilityCache.set(modelId, { vision, checkedAt: Date.now() });
+    this.visionCapabilityCache.set(modelId, { vision, capabilities: Array.isArray(metadata.capabilities) ? metadata.capabilities : [], checkedAt: Date.now() });
     if (!vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
+  }
+
+  /** Discover installed models whose provider-declared capabilities include vision. */
+  async listModelsWithCapabilities() {
+    const [tagsResponse, runningResponse] = await Promise.all([
+      this.fetch(`${this.baseUrl}/api/tags`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(2500) }),
+      this.fetch(`${this.baseUrl}/api/ps`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(2500) }),
+    ]);
+    if (!tagsResponse.ok) throw new Error(`Ollama model inventory returned HTTP ${tagsResponse.status}`);
+    const tags = await tagsResponse.json();
+    const running = runningResponse.ok ? await runningResponse.json() : { models: [] };
+    const loaded = new Set((Array.isArray(running.models) ? running.models : [])
+      .flatMap(model => [model?.name, model?.model]).filter(Boolean));
+    const installed = (Array.isArray(tags.models) ? tags.models : []).slice(0, 200);
+    const profiles = await Promise.all(installed.map(async model => {
+      const modelId = model?.name;
+      if (typeof modelId !== 'string' || !modelId) return null;
+      try {
+        const cached = this.visionCapabilityCache.get(modelId);
+        let capabilities = cached && Date.now() - cached.checkedAt < 5 * 60 * 1000
+          ? cached.capabilities || [] : null;
+        if (!capabilities) {
+          const response = await this.fetch(`${this.baseUrl}/api/show`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ model: modelId, verbose: false }),
+            signal: AbortSignal.timeout(2500),
+          });
+          if (!response.ok) return null;
+          const metadata = await response.json();
+          capabilities = Array.isArray(metadata.capabilities) ? metadata.capabilities : [];
+          this.visionCapabilityCache.set(modelId, {
+            vision: capabilities.includes('vision'), capabilities, checkedAt: Date.now(),
+          });
+        }
+        if (!capabilities.includes('vision')) return null;
+        return {
+          provider_id: this.providerId,
+          model_id: modelId,
+          size_bytes: Number.isFinite(model.size) ? model.size : null,
+          loaded: loaded.has(modelId),
+          capabilities: [...capabilities],
+        };
+      } catch {
+        return null;
+      }
+    }));
+    return profiles.filter(Boolean).sort((left, right) =>
+      Number(right.loaded) - Number(left.loaded) ||
+      (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
+      left.model_id.localeCompare(right.model_id)
+    );
   }
 
   /**
