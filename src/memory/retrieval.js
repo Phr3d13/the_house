@@ -33,7 +33,7 @@ export function rankHouseRecords(records, query, { limit = 10 } = {}) {
   return (Array.isArray(records) ? records : [])
     .map((record, index) => {
       const text = searchableText(record);
-      const recordTerms = new Set(text.match(/[\\p{L}\\p{N}][\\p{L}\\p{N}_'-]*/gu) || []);
+      const recordTerms = new Set(text.match(/[\p{L}\p{N}][\p{L}\p{N}_'-]*/gu) || []);
       const matched = terms.filter(term => recordTerms.has(term));
       if (!matched.length) return null;
       const coverage = matched.length / terms.length;
