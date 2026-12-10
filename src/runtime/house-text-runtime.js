@@ -427,7 +427,7 @@ export class HouseTextResidentRuntime {
           'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
           'For a planned temporary handoff away from your assigned model, invoke house_request_model_residency before beginning the handoff or running other preparatory tools. Wait for the actual grant/denial result; a narrated intention is not a lease.',
           'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
-        ].join('\\n'),
+        ].join('\n'),
       });
     }
     const inferenceOptions = {};
