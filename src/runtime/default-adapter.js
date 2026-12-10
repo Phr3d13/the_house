@@ -1,9 +1,9 @@
 /**
- * Selects the House runtime profile. Letta remains the default; native mode is
- * an explicit deployment opt-in and uses only local Ollama inference.
+ * Selects the House runtime profile. House-native is the default; Letta remains
+ * available as an explicit compatibility profile. Native mode uses local Ollama inference.
  */
 export async function createDefaultRuntimeAdapter(options = {}) {
-  const profile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'letta';
+  const profile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'house-text';
   if (profile === 'letta') {
     const { LettaRuntime } = await import('./index.js');
     return new LettaRuntime(options);
