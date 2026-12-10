@@ -798,10 +798,10 @@ async function syncConversationState() {
             activeConversationId !== latestConversation.id) return;
         const state = stateResult.data || {};
         (state.messages || []).forEach(renderMessage);
-        renderActiveStreamsForResident(residentId);
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
+        renderActiveStreamsForResident(residentId);
         updateTurnControls();
         setResidentThinking(
             Boolean(activeTurn),
@@ -1314,6 +1314,14 @@ function reconcileResidentRuntimeStatus(residentId, activeTurn) {
         activeTurnId = activeTurn.id;
         activeTurnOutcomeUncertain = Boolean(activeTurn.error || activeTurn.outcome_uncertain);
         if (!liveResidentActivity.has(residentId)) liveResidentActivity.set(residentId, "thinking");
+        // Rebuild a visible placeholder from canonical active-turn state after
+        // a page load or SSE reconnect that missed the original turn.started.
+        const stream = getOrCreateLiveStream({
+            turn_id: activeTurn.id,
+            resident_id: residentId,
+            conversation_id: activeConversationId,
+        });
+        if (stream && !stream.text) stream.statusLabel = "Thinking…";
         return;
     }
     activeTurnId = null;
