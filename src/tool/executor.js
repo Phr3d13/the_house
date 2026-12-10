@@ -652,7 +652,7 @@ export class ToolExecutor {
           status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
         }, required: ['checkpoint_id'],
       }],
-      ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Use this when the owner explicitly asks you to remember something, or when you independently judge an experience, preference, fact, realization, or lesson to be worth retaining. Save only meaningful, useful information; do not store every conversational detail. Never claim a memory was saved unless this tool succeeds.', {
+      ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Always honor an explicit owner request to remember something. Otherwise save only durable, reliable, novel information with clear future usefulness (such as stable preferences, ongoing project decisions, consequential experiences, or reusable lessons). Do not save routine conversation, temporary details, speculation, duplicates, or sensitive personal information without explicit permission. Store a concise takeaway, not a transcript. Include why it will matter later. Never claim success unless this tool succeeds.', {
         type: 'object', properties: {
           content: { type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' },
           type: { type: 'string', enum: ['fact', 'preference', 'working_note'], description: 'Memory category; defaults to working_note.' },
