@@ -639,6 +639,7 @@ export class HouseTextResidentRuntime {
                 { ...task.message, images: [task.dataUrl] },
               ];
               let imageObservations = '';
+              let imageSucceeded = false;
               try {
                 const visionResult = await this.broker.execute({
                   request_id: `${turnId}:vision:${inferenceInvocations + 1}`,
@@ -673,6 +674,7 @@ export class HouseTextResidentRuntime {
                 if (visionResult.status !== 'completed' || !imageObservations.trim()) {
                   throw new Error('Vision specialist did not return usable image observations');
                 }
+                imageSucceeded = true;
               } catch (error) {
                 const failureCode = typeof error?.code === 'string' ? error.code : 'vision_processing_failed';
                 sensoryEvidence.push(Object.freeze({
@@ -697,7 +699,7 @@ export class HouseTextResidentRuntime {
               if (visionToolCallAttempted) {
                 throw new Error('Vision specialist attempted a tool call despite receiving no House tools');
               }
-              if (imageObservations.trim()) {
+              if (imageSucceeded) {
                 visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes): ${imageObservations.trim()}\n`;
                 sensoryEvidence.push(Object.freeze({
                   kind: 'image', source: task.source, index: task.imageIndex + 1,
