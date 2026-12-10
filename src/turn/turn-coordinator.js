@@ -70,9 +70,9 @@ export class HouseTurnCoordinator {
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
       request.admitted = true;
-      await reportPhase('active');
       lease.markAdmitted();
       this.activeByResident.set(residentId, turnId);
+      await reportPhase('active');
       const executionContext = Object.freeze({
         ...lease.context,
         inferenceAdmission,
