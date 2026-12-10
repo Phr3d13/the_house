@@ -52,6 +52,7 @@ test('House mutations require future idempotency support and owner review before
     'house_update_checkpoint',
     'house_propose_tool',
     'house_save_memory',
+    'house_dream',
   ]) {
     const policy = getCapabilityExecutionPolicy(capability);
     assert.equal(policy.effect_class, 'house_mutation');
