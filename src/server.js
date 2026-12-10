@@ -1133,6 +1133,19 @@ export class HouseServer {
         }
       }
 
+      // Resident-authored visual identity is House-owned. Reads expose the active
+      // palette and pending proposals; only the authenticated owner can review.
+      {
+        const match = path.match(/^residents\/([^/]+)\/visual-identity$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.getResidentVisualIdentity(match[1]) };
+        }
+        const proposalMatch = path.match(/^residents\/([^/]+)\/visual-identity\/proposals\/([^/]+)\/decision$/);
+        if (proposalMatch && method === 'POST') {
+          return { statusCode: 200, body: this.api.reviewResidentVisualPalette(proposalMatch[1], proposalMatch[2], body || {}) };
+        }
+      }
+
       // Owner-controlled per-resident autonomy settings. Autonomy defaults OFF.
       {
         const match = path.match(/^residents\/([^/]+)\/autonomy$/);
