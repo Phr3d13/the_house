@@ -1,9 +1,9 @@
 /**
- * House-owned coordinator for scheduled resident dreaming.
+ * House-owned coordinator for scheduled and resident-initiated dreaming.
  *
- * Autonomy decides when a resident gets a planning turn. This coordinator
- * independently decides whether enough new experience has accumulated for a
- * bounded reflection/consolidation pass. It uses the House inference broker
+ * Scheduled reflection is gated by autonomy settings and accumulation
+ * thresholds. A resident may also explicitly request a bounded reflection
+ * pass without enabling scheduled autonomy or waiting for those thresholds. It uses the House inference broker
  * directly and never adds memories to ordinary conversation context.
  */
 import { randomUUID } from 'node:crypto';
