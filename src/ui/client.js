@@ -643,6 +643,7 @@ async function selectResident(residentId) {
     renderResidentList();
     try {
         await loadConversations(residentId, revision);
+        if (revision === residentSelectionRevision) await loadResidentPaletteProposals(residentId, revision);
         if (revision === residentSelectionRevision) {
             renderActiveStreamsForResident(residentId);
             setResidentThinking(
@@ -657,6 +658,100 @@ async function selectResident(residentId) {
         // Older overlapping selections must not clear or strand another resident's
         // loading state.
         updateSendButton();
+    }
+}
+
+/**
+ * Load House-owned resident palette proposals and surface pending decisions
+ * in the admin chat. The server remains the authority for approval.
+ */
+async function loadResidentPaletteProposals(residentId = selectedResidentId, revision = residentSelectionRevision) {
+    if (!residentId) return;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.error || `Visual identity request failed: ${response.status}`);
+        if (residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
+
+        const pending = (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
+        const pendingIds = new Set(pending.map(proposal => proposal.id));
+        for (const card of chatContainer.querySelectorAll(".resident-palette-review")) {
+            if (!pendingIds.has(card.dataset.proposalId)) card.remove();
+        }
+        const renderedIds = new Set(Array.from(chatContainer.querySelectorAll(".resident-palette-review"))
+            .map(card => card.dataset.proposalId));
+        for (const proposal of pending) {
+            if (renderedIds.has(proposal.id)) continue;
+            renderResidentPaletteReview(proposal, residentId, revision);
+        }
+    } catch (error) {
+        console.warn("Could not load resident palette proposals:", error.message);
+    }
+}
+
+function renderResidentPaletteReview(proposal, residentId, revision) {
+    const card = document.createElement("section");
+    card.className = "message system resident-palette-review";
+    card.dataset.proposalId = proposal.id;
+
+    const title = document.createElement("strong");
+    title.textContent = `Palette proposal: ${proposal.palette?.name || "Unnamed palette"}`;
+    const rationale = document.createElement("p");
+    rationale.className = "palette-review-rationale";
+    rationale.textContent = proposal.palette?.rationale || "The resident did not provide a rationale.";
+    const swatches = document.createElement("div");
+    swatches.className = "palette-review-swatches";
+    for (const field of ["primary", "accent", "background", "surface", "text", "muted", "user_message", "assistant_message", "border", "link"]) {
+        const color = proposal.palette?.[field];
+        if (!/^#[0-9a-f]{6}$/i.test(color || "")) continue;
+        const swatch = document.createElement("span");
+        swatch.className = "palette-review-swatch";
+        swatch.style.backgroundColor = color;
+        swatch.title = `${field.replaceAll("_", " ")}: ${color}`;
+        swatches.appendChild(swatch);
+    }
+    const details = document.createElement("p");
+    details.className = "palette-review-details";
+    details.textContent = "This resident-authored palette will not become active unless you approve it.";
+    const actions = document.createElement("div");
+    actions.className = "palette-review-actions";
+    const approve = document.createElement("button");
+    approve.className = "btn btn-primary";
+    approve.textContent = "Approve palette";
+    const reject = document.createElement("button");
+    reject.className = "btn btn-secondary";
+    reject.textContent = "Decline";
+    const status = document.createElement("div");
+    status.className = "palette-review-status";
+    actions.append(approve, reject);
+    card.append(title, rationale, swatches, details, actions, status);
+
+    const decide = async decision => {
+        approve.disabled = true;
+        reject.disabled = true;
+        status.textContent = decision === "approved" ? "Approving…" : "Declining…";
+        try {
+            const response = await apiFetch(
+                `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity/proposals/${encodeURIComponent(proposal.id)}/decision`,
+                { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }
+            );
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
+            status.textContent = decision === "approved" ? "Palette approved." : "Palette declined.";
+            card.classList.add("is-reviewed");
+            window.setTimeout(() => card.remove(), 2500);
+        } catch (error) {
+            status.textContent = `Could not save decision: ${error.message}`;
+            approve.disabled = false;
+            reject.disabled = false;
+        }
+    };
+    approve.addEventListener("click", () => void decide("approved"));
+    reject.addEventListener("click", () => void decide("rejected"));
+    if (residentId === selectedResidentId && revision === residentSelectionRevision) {
+        chatContainer.querySelector(".chat-empty-state")?.remove();
+        chatContainer.appendChild(card);
+        chatContainer.scrollTop = chatContainer.scrollHeight;
     }
 }
 
@@ -803,6 +898,7 @@ async function syncConversationState() {
             activeConversationId !== latestConversation.id) return;
         const state = stateResult.data || {};
         renderConversationMessages(state.messages || [], state.tool_calls || []);
+        await loadResidentPaletteProposals(residentId, revision);
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
