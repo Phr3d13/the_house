@@ -1902,6 +1902,15 @@ function connectHouseEventStream() {
     setHouseEventStreamStatus("connecting");
     const source = new EventSource("/api/v1/events", { withCredentials: true });
     houseEventSource = source;
+    source.addEventListener("client.update_available", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (typeof payload?.data?.version !== "string" ||
+            (HOUSE_CLIENT_VERSION && payload.data.version === HOUSE_CLIENT_VERSION)) return;
+        clientUpdatePending = true;
+        showClientUpdateNotice();
+        maybeReloadForClientUpdate();
+    });
 
     source.addEventListener("turn.started", event => {
         let payload;
@@ -2136,6 +2145,7 @@ function connectHouseEventStream() {
         }
         eventStreamHasOpened = true;
         // Reconcile canonical state after initial connect and every reconnect.
+        void checkClientVersion(); // Reconcile updates missed while disconnected.
         void syncConversationState();
         if (selectedResidentId) void syncRuntimeRecovery(selectedResidentId);
     };
@@ -2288,7 +2298,6 @@ async function init() {
     connectHouseEventStream();
     window.setInterval(syncConversationState, 15_000);
     void checkClientVersion();
-    window.setInterval(() => { void checkClientVersion(); maybeReloadForClientUpdate(); }, 10_000);
     // Lifecycle state is separate from conversation activity and is not yet
     // published as a resident-specific event, so refresh the sidebar quietly.
     window.setInterval(() => {
@@ -2297,12 +2306,10 @@ async function init() {
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
             syncConversationState();
-            void checkClientVersion();
             maybeReloadForClientUpdate();
         }
     });
     window.addEventListener("focus", () => {
-        void checkClientVersion();
         maybeReloadForClientUpdate();
     });
 
