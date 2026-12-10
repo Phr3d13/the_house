@@ -103,6 +103,60 @@ export class HouseInferenceBroker {
     }
   }
 
+  /**
+   * Prepare a temporary vision handoff. The original model receives a bounded
+   * residency lease when it is already loaded; a cold original needs no warm
+   * lease because there is nothing resident to preserve.
+   */
+  async prepareVisionHandoff({ residentId, model, requiresTools = false } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) throw new TypeError('Vision handoff requires a resident ID');
+    const original = typeof model === 'string' ? model : `${model?.provider_id}/${model?.model_id}`;
+    const separator = original.indexOf('/');
+    if (separator <= 0 || separator === original.length - 1) throw new TypeError('Vision handoff requires provider/model format');
+    const providerId = original.slice(0, separator);
+    const originalModelId = original.slice(separator + 1);
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.listModelsWithCapabilities !== 'function') {
+      throw new Error(`Provider ${providerId} cannot discover vision-capable models`);
+    }
+    const candidates = await adapter.listModelsWithCapabilities();
+    const selected = candidates.find(candidate =>
+      candidate.model_id === originalModelId &&
+      (!requiresTools || candidate.capabilities.includes('tools'))
+    ) || candidates.find(candidate => !requiresTools || candidate.capabilities.includes('tools'));
+    if (!selected) {
+      throw new Error(requiresTools
+        ? 'No installed model declares both vision and tool-calling capabilities.'
+        : 'No installed model declares vision capability.');
+    }
+    if (selected.model_id === originalModelId) {
+      return Object.freeze({
+        switched: false,
+        original_model: original,
+        selected_model: Object.freeze({ provider_id: providerId, model_id: originalModelId }),
+        lease: null,
+        reason: 'assigned_model_already_supports_vision',
+      });
+    }
+    const leaseResult = await this.requestResidencyLease({
+      modelKey: original,
+      residentId,
+      reason: 'Temporary vision-capability handoff; return to the resident model after image processing.',
+      expectedReturnMs: 90_000,
+      requestedMs: 90_000,
+    });
+    if (!leaseResult.granted && leaseResult.reason !== 'model_not_loaded') {
+      throw new Error(`Vision handoff was denied by House residency policy: ${leaseResult.reason}`);
+    }
+    return Object.freeze({
+      switched: true,
+      original_model: original,
+      selected_model: Object.freeze({ provider_id: providerId, model_id: selected.model_id }),
+      lease: leaseResult.granted ? leaseResult.lease : null,
+      reason: leaseResult.granted ? 'original_model_leased' : 'original_model_was_not_loaded',
+    });
+  }
+
   releaseResidencyLease(leaseId, residentId) {
     return this.residencyManager.releaseLease(leaseId, residentId);
   }
