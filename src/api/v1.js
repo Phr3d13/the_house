@@ -2017,6 +2017,7 @@ export class HouseAPI {
           ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? (() => {
             const availableCapabilities = RESIDENT_CAPABILITIES.filter(capability =>
               this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true &&
+              (!['house_request_model_handoff', 'house_return_to_assigned_model'].includes(capability) || this.runtime?.adapterId === 'house-text') &&
               (capability !== 'house_dream' ||
                 typeof this.toolExecutor?.dreamingCoordinator?.runManual === 'function') &&
               !(runtimeOptions.agencyCycle === true && capability === 'house_dream')
