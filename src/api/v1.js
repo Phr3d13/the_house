@@ -86,10 +86,13 @@ export class HouseAPI {
               event.data.text,
             );
           } catch (error) {
-            // A checkpoint write must never abort a provider stream. The live
-            // event still reaches connected clients; canonical completion is
-            // persisted separately when the turn finishes.
+            // Do not broadcast text that House could not checkpoint. Failing
+            // this turn is safer than showing output that would disappear on
+            // refresh while claiming the live stream is recoverable.
             console.error(`[House live stream] Could not checkpoint turn ${turnId}: ${error.message}`);
+            throw new Error(`House could not durably checkpoint assistant output: ${error.message}`, {
+              cause: error,
+            });
           }
         }
         if (this.eventBus) await this.eventBus.publish(event);
