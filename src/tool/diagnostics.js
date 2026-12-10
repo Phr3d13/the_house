@@ -71,9 +71,8 @@ function modelCapabilityProfile(showResult) {
       key.endsWith(suffix) && Number.isFinite(Number(value)));
     return entry ? Number(entry[1]) : null;
   };
-  const architecture = typeof data.details?.family === 'string'
-    ? data.details.family
-    : Object.entries(modelInfo).find(([key, value]) => key.endsWith('. ಯarchitecture') && typeof value === 'string')?.[1] || null;
+  const architecture = Object.entries(modelInfo).find(([key, value]) =>
+    key.endsWith('.architecture') && typeof value === 'string')?.[1] || null;
   return {
     available: true,
     source: 'ollama_api_show',
