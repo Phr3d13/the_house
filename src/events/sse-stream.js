@@ -3,7 +3,7 @@
  *
  * The event bus never waits for a slow network client: publication only
  * enqueues. Each connection has a bounded queue and is closed on overflow,
- * requiring the client to reconnect and refresh canonical conversation state.
+ * requiring the client to reconnect and refresh durable conversation checkpoints.
  */
 export function attachHouseEventStream({
   req,
@@ -85,7 +85,9 @@ export function attachHouseEventStream({
     'X-Accel-Buffering': 'no',
   });
   res.flushHeaders?.();
-  res.write(': house-event-stream\n\n');
+  // Ask EventSource to retry promptly; the browser restores missed assistant
+  // text from durable turn checkpoints after the connection is re-established.
+  res.write(': house-event-stream\nretry: 1500\n\n');
 
   res.once('close', cleanup);
   res.once('error', cleanup);
