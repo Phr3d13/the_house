@@ -1360,7 +1360,7 @@ async function sendMessage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     resident_id: targetResidentId,
-                    title: text.substring(0, 50)
+                    title: (text || "Image conversation").substring(0, 50)
                 })
             });
             const convResult = await convResponse.json();
