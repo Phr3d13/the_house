@@ -123,6 +123,9 @@ export class ResidentSpaces {
   async create({ scope = 'personal', residentId, kind = 'document', ...input }) {
     const normalized = validateItem(input);
     if (!['document', 'scratch'].includes(kind)) throw new Error('Item kind must be document or scratch');
+    if (input.disposable === true && (scope !== 'personal' || kind !== 'scratch')) {
+      throw new Error('Only private Personal Space scratch notes can be disposable');
+    }
     const id = randomUUID();
     const now = new Date().toISOString();
     const item = {
@@ -323,14 +326,14 @@ export class ResidentSpaces {
     const relativePath = this.#itemPath(id);
     const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 20;
     const { stdout } = await this.#git(repo, [
-      'log', `-${safeLimit}`, '--format=%H%x09%aI%x09%s', '--', relativePath,
+      'log', `-${safeLimit}`, '--format=%H%x09%aI%x09%an%x09%s', '--', relativePath,
     ]);
     return {
       item_id: id,
       git_versioned: true,
       history: stdout.trim() ? stdout.trim().split('\n').map(line => {
-        const [commit, committed_at, ...message] = line.split('\t');
-        return { commit, committed_at, message: message.join('\t') };
+        const [commit, committed_at, author, ...message] = line.split('\t');
+        return { commit, committed_at, author, message: message.join('\t') };
       }) : [],
     };
   }
