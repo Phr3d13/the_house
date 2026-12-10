@@ -20,7 +20,9 @@ async function withWorkspace(run) {
   await writeFile(path.join(root, 'private.pem'), 'private-key-material\n');
   await writeFile(path.join(root, '.hidden.txt'), 'hidden text\n');
   await mkdir(path.join(root, 'node_modules'));
+  await mkdir(path.join(root, 'secrets'));
   await writeFile(path.join(root, 'node_modules', 'dependency.js'), 'dependency phrase\n');
+  await writeFile(path.join(root, 'secrets', 'private.txt'), 'secret phrase\n');
   await writeFile(outside, 'outside-root secret phrase\n');
   await symlink(outside, path.join(root, 'outside-link.txt'));
   try {
@@ -41,6 +43,7 @@ test('workspace listing excludes hidden, dependency, sensitive, and symlink entr
     assert.ok(!names.includes('private.pem'));
     assert.ok(!names.includes('.hidden.txt'));
     assert.ok(!names.includes('node_modules'));
+    assert.ok(!names.includes('secrets'));
     assert.ok(!names.includes('outside-link.txt'));
     assert.equal(result.read_only, true);
     assert.equal(result.workspace, 'configured-root');
@@ -72,6 +75,8 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
     assert.equal(result.read_only, true);
     const excluded = await tools.search({ query: 'not-for-residents' });
     assert.equal(excluded.matches.length, 0);
+    const secretDirectory = await tools.search({ query: 'secret phrase' });
+    assert.equal(secretDirectory.matches.length, 0);
     const bounded = await tools.search({ query: 'phrase', limit: 1 });
     assert.ok(bounded.matches.length <= 1);
   });
