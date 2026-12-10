@@ -31,9 +31,13 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
 
   const limit = boundedInteger(options.limit, 100, 1, 200);
   const offset = boundedInteger(options.offset, 0, 0, 1000000);
+  const conversationLimit = boundedInteger(options.conversation_limit, 100, 1, 1000);
+  const messagesPerConversation = boundedInteger(options.messages_per_conversation, 20, 1, 200);
+  const activityLimit = boundedInteger(options.activity_limit, 200, 1, 2000);
+  const checkpointLimit = boundedInteger(options.checkpoint_limit, 200, 1, 2000);
   const conversations = storage.listConversations(residentId, {
     includeAutonomy: true,
-    limit: 100,
+    limit: conversationLimit,
     offset: 0,
   });
   const candidates = [];
@@ -56,9 +60,9 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       sourceCounts.conversations++;
     }
     const messageCount = storage.countConversationMessages(conversation.id);
-    const messageOffset = Math.max(messageCount - 20, 0);
-    if (messageCount > 20) messagesTruncated = true;
-    const messages = storage.listConversationMessages(conversation.id, { limit: 20, offset: messageOffset });
+    const messageOffset = Math.max(messageCount - messagesPerConversation, 0);
+    if (messageCount > messagesPerConversation) messagesTruncated = true;
+    const messages = storage.listConversationMessages(conversation.id, { limit: messagesPerConversation, offset: messageOffset });
     for (const message of messages) {
       candidates.push(event({
         id: `message:${message.id}`,
@@ -75,7 +79,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     }
   }
 
-  for (const activity of storage.listAgencyActivity(residentId, { limit: 200, offset: 0 })) {
+  for (const activity of storage.listAgencyActivity(residentId, { limit: activityLimit, offset: 0 })) {
     candidates.push(event({
       id: `activity:${activity.id}`,
       resident_id: residentId,
@@ -95,7 +99,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     sourceCounts.agency_activity++;
   }
 
-  for (const checkpoint of storage.listWorkCheckpoints(residentId, { limit: 200, offset: 0 })) {
+  for (const checkpoint of storage.listWorkCheckpoints(residentId, { limit: checkpointLimit, offset: 0 })) {
     candidates.push(event({
       id: `checkpoint:${checkpoint.id}`,
       resident_id: residentId,
@@ -126,7 +130,8 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     limit,
     offset,
     source_counts: sourceCounts,
-    truncated_sources: messagesTruncated || conversations.length >= 100 ||
-      sourceCounts.agency_activity >= 200 || sourceCounts.checkpoints >= 200,
+    truncated_sources: messagesTruncated || conversations.length >= conversationLimit ||
+      sourceCounts.agency_activity >= activityLimit || sourceCounts.checkpoints >= checkpointLimit,
+    retrieval_bounds: { conversations: conversationLimit, messages_per_conversation: messagesPerConversation, agency_activity: activityLimit, checkpoints: checkpointLimit },
   };
 }
