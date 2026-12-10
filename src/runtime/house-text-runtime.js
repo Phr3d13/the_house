@@ -287,6 +287,7 @@ export class HouseTextResidentRuntime {
       }
 
       let inferenceInvocations = 0;
+      let finalInvocationContentLength = 0;
       let nextRequestId = turnId;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
@@ -323,6 +324,7 @@ export class HouseTextResidentRuntime {
           throw new Error('House text inference did not complete');
         }
 
+        finalInvocationContentLength = invocationContent.join('').length;
         if (invocationCalls.length === 0) break;
         if (toolCalls.length + invocationCalls.length > maxCapabilityCalls) {
           throw new Error(`House native runtime reached its bounded limit of ${maxCapabilityCalls} capability calls in one turn`);
@@ -363,10 +365,8 @@ export class HouseTextResidentRuntime {
         }
         nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
       }
-      if (inferenceInvocations === maxInferenceInvocations &&
-          toolCalls.length === maxCapabilityCalls &&
-          !content.trim()) {
-        throw new Error('House native runtime reached its bounded inference invocation limit without a final response');
+      if (toolCalls.length > 0 && finalInvocationContentLength === 0) {
+        throw new Error('House native capability workflow completed without a final assistant response');
       }
       if (!content.trim()) {
         throw new Error('House text inference completed without assistant text');
@@ -378,8 +378,8 @@ export class HouseTextResidentRuntime {
           inference_provider: this.model.provider_id,
           model: this.model.model_id,
           ...(toolCalls.length ? {
-            tool_calls: toolCalls.map(call => call.name),
-            inference_invocations: 2,
+            tool_calls: [...toolCalls],
+            inference_invocations: inferenceInvocations,
           } : {}),
         }),
       });
