@@ -81,6 +81,7 @@ test('owner capability revocation persists and disables already-issued resident 
   const imageInspection = initialInventory.data.find(item => item.capability === 'image_inspection');
   assert.equal(imageInspection.access_layer, 'house_managed');
   assert.equal(imageInspection.exposed_to_session, false);
+  assert.equal(imageInspection.availability, 'requires_house_text_runtime');
   assert.match(imageInspection.request_via, /house_workspace_read/);
   const modelSelection = initialInventory.data.find(item => item.capability === 'resident_model_selection');
   assert.equal(modelSelection.availability, 'not_implemented');
