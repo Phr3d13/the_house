@@ -39,15 +39,13 @@ The web client includes a resident-scoped Memory Palace view over actual House m
 
 The resident memory list API accepts an optional `search` query. Search is constrained by resident ID in SQL and matches memory content or JSON metadata.
 
-House context assembly now includes up to eight recent prior episodic records for runtimes that explicitly request House context. It excludes the active conversation (already present as turn history), limits each record's content, and omits non-user/assistant transcript messages. Both the native House text runtime and the Letta adapter opt into this House-owned context package. The Letta adapter sends a bounded JSON envelope of derived memories, goals, tasks, conversation summary, and recent experiences alongside the owner's current message; it does not replay House conversation history because the active Letta conversation already carries its own transcript. The provider-side context envelope is not written into House's canonical user-message record. This is recent-event continuity, not yet relevance-ranked recall across the full history.
-
 ## Next integration steps
 
 1. Expand the resident-scoped timeline to include durable turn and tool lifecycle records, preserving explicit distinctions between scheduled, admitted, dispatched, completed, failed, cancelled, and interrupted.
 2. Add durable per-resident reflection cursors and run records so retries do not duplicate lessons or skip unprocessed events.
 3. Run reflection in a separate bounded runtime session only when the resident is idle; never share or interrupt an active user-facing or autonomy turn.
 4. Add owner-configurable/manual triggers first; only enable automatic dreaming after explicit validation and resource budgeting.
-5. Add relevance-ranked resident-facing experience retrieval so summaries and recent-event context never become the only path to history.
+5. Add resident-facing experience retrieval so summaries never become the only path to history.
 6. Add review, supersession, and deletion semantics for derived memories while keeping original experience records intact.
 
 ## Letta reference
