@@ -1487,12 +1487,37 @@ function connectHouseEventStream() {
         void syncConversationState();
     });
 
+    source.addEventListener("turn.progress", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.resident_id || payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
+        const status = payload.data?.status;
+        const labels = {
+            preparing_resident_runtime: "Preparing resident runtime…",
+            preparing_context: "Preparing conversation context…",
+            waiting_for_resident_slot: "Waiting for this resident's turn…",
+            waiting_for_model_slot: "Waiting for the model slot…",
+            model_slot_acquired: "Model slot acquired · starting inference…",
+            model_processing: "Model is processing…",
+        };
+        const label = labels[status];
+        if (!label) return;
+        liveResidentActivity.set(payload.resident_id, status);
+        setResidentThinking(true, status);
+        const stream = getOrCreateLiveStream(payload);
+        if (stream) {
+            stream.statusLabel = label;
+            renderLiveStream(stream);
+        }
+    });
+
     source.addEventListener("tool.call.status", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload?.resident_id || payload.resident_id !== selectedResidentId) return;
         const status = payload.data?.status;
-        if (!["awaiting_approval", "executing", "succeeded", "failed"].includes(status)) return;
+        if (!["requested", "awaiting_approval", "executing", "succeeded", "failed", "not_executed", "uncertain"].includes(status)) return;
         const stream = getOrCreateLiveStream(payload);
         if (payload.conversation_id === activeConversationId) {
             liveResidentActivity.set(payload.resident_id, status);
@@ -1500,10 +1525,13 @@ function connectHouseEventStream() {
         }
         if (stream) {
             stream.statusLabel = ({
+                requested: "Tool request received…",
                 awaiting_approval: "Waiting for your approval…",
                 executing: "Using a House capability…",
-                succeeded: "Continuing…",
-                failed: "Continuing after a tool error…",
+                succeeded: "Tool finished · continuing…",
+                failed: "Tool failed · continuing…",
+                not_executed: "Tool was not executed…",
+                uncertain: "Tool outcome uncertain…",
             })[status] || "Working…";
             renderLiveStream(stream);
         }
@@ -1621,7 +1649,7 @@ function connectHouseEventStream() {
     }
 
     for (const type of [
-        "turn.started", "tool.call.status", "assistant.content.delta",
+        "turn.started", "turn.progress", "tool.call.status", "assistant.content.delta",
         "turn.completed", "turn.failed", "turn.cancelled", "turn.uncertain",
     ]) {
         source.addEventListener(type, () => noteHouseEventReceived(type));
