@@ -451,6 +451,31 @@
         </main>
     </div>
 
+
+    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->
+    <div class="modal hidden" id="ownerLoginModal" role="dialog" aria-modal="true" aria-labelledby="ownerLoginTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title" id="ownerLoginTitle">Unlock The House</h2>
+            </div>
+            <p style="color:#aaa;font-size:.9rem;line-height:1.5;margin-bottom:16px">
+                Enter the House owner API key. It will be exchanged for a secure browser session and will not be stored by this page.
+            </p>
+            <form id="ownerLoginForm" autocomplete="on">
+                <div class="form-group">
+                    <label class="form-label" for="ownerApiKey">House owner key</label>
+                    <input class="form-input" type="password" id="ownerApiKey" name="password"
+                        autocomplete="current-password" required />
+                </div>
+                <div id="ownerLoginError" role="alert" aria-live="polite"
+                    style="color:#ff8b8b;font-size:.85rem;min-height:1.2em"></div>
+                <div class="form-actions">
+                    <button class="btn btn-primary" id="ownerLoginSubmit" type="submit">Sign in</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Add Resident Modal -->
     <div class="modal hidden" id="addResidentModal">
         <div class="modal-content">
