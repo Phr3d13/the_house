@@ -61,6 +61,7 @@ test('conversation turn persistence is atomic, idempotent, and terminally record
   assert.equal(storage.countConversationMessages('conversation-turn-test'), 2);
   assert.equal(storage.listConversationMessages('conversation-turn-test').length, 2);
   assert.equal(storage.getConversationTurn(first.turn.id).status, 'completed');
+  assert.equal(storage.listConversationPartialTurns('conversation-turn-test').length, 0);
 });
 
 test('oversized native tool results are journaled as bounded previews without stranding execution', async (t) => {
@@ -553,4 +554,24 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
   assert.equal(recoveredSnapshot.partial_turns[0].status, 'interrupted');
   assert.equal(recoveredSnapshot.partial_turns[0].stream_content, 'First second');
   assert.equal(recoveredSnapshot.partial_turns[0].stream_sequence, 3);
+});
+
+
+test('failed turns expose their last durable assistant output in conversation snapshots', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'failed-stream-checkpoint',
+    user_message: { id: 'failed-stream-user', content: 'Keep output on failure' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.appendConversationTurnStreamDelta(created.turn.id, 2, 'Partial answer');
+  storage.failConversationTurn(created.turn.id, 'Provider disconnected');
+
+  const snapshot = new HouseAPI(storage).getConversationState('conversation-turn-test').data;
+  assert.equal(snapshot.partial_turns.length, 1);
+  assert.equal(snapshot.partial_turns[0].status, 'failed');
+  assert.equal(snapshot.partial_turns[0].stream_content, 'Partial answer');
+  assert.equal(snapshot.partial_turns[0].error, 'Provider disconnected');
 });
