@@ -184,6 +184,10 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     let truncated = false;
 
     while (pending.length && matches.length < safeLimit) {
+      if (directoriesScanned >= MAX_SEARCH_DIRECTORIES) {
+        truncated = true;
+        break;
+      }
       const directoryPath = pending.pop();
       let directory;
       try { directory = await fs.opendir(directoryPath); }
