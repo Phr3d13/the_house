@@ -66,7 +66,12 @@ export const REQUIRED_RUNTIME_ADAPTER_METHODS = Object.freeze([
  *   the durable turn as running rather than falsely marking it failed.
  *
  * Optional:
- * - cancelResidentTurn(residentId, houseTurnId): abort only the matching active turn.
+ * - cancelResidentTurn(residentId, houseTurnId): abort only the matching active turn,
+ *   stop consuming its provider stream, and prevent further capability execution or
+ *   continuation dispatch. Return { cancelled, backend_confirmed, outcome_uncertain }.
+ *   A local transport abort is not backend confirmation; when the provider cannot
+ *   confirm cancellation, House must preserve the turn as uncertain rather than
+ *   claiming that backend generation stopped.
  *
  * The adapter must not become the source of truth for House identity, messages,
  * goals, tasks, permissions, or audit history.
