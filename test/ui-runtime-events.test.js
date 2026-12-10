@@ -131,3 +131,30 @@ test('conversation history reconciles runtime status for the selected resident',
   assert.match(historyLoader, /reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
   assert.doesNotMatch(historyLoader, /reconcileResidentRuntimeStatus\(selectedResidentId, activeTurn\)/);
 });
+
+
+test('live assistant bubbles are scoped to the originating conversation', () => {
+  assert.match(source, /typeof payload\.conversation_id !== "string"\) return null/);
+  assert.match(source, /conversationId: payload\.conversation_id/);
+  assert.match(source, /stream\.conversationId !== activeConversationId/);
+  assert.match(source, /stream\.conversationId === message\.conversation_id/);
+});
+
+test('the WebUI creates a live message placeholder when a House turn starts', () => {
+  assert.match(source, /statusLabel: "Thinking…"/);
+  assert.match(source, /message\.className = "message assistant live-stream-message"/);
+  assert.match(source, /message\.append\(status, content\)/);
+  assert.match(source, /const stream = getOrCreateLiveStream\(payload\);[\s\S]*?renderLiveStream\(stream\)/);
+});
+
+test('live message bubbles survive terminal reconciliation until canonical text arrives', () => {
+  assert.match(source, /stream\.active = false/);
+  assert.match(source, /if \(stream\.residentId === residentId && stream\.active\) removeLiveStream\(turnId\)/);
+  assert.match(source, /renderActiveStreamsForResident\(residentId\)/);
+});
+
+test('live assistant messages show progress through tool approval and execution', () => {
+  assert.match(source, /Waiting for your approval…/);
+  assert.match(source, /Using a House capability…/);
+  assert.match(source, /Continuing…/);
+});
