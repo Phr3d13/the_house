@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { runDreaming } from '../src/agency/dreaming.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 
 test('memory writes validate House memory schema and resident ownership', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-memory-boundary-'));
@@ -218,4 +220,40 @@ test('Dreaming persists through the canonical memory schema and search remains r
   assert.equal(matches.data[0].resident_id, resident.id);
   assert.equal(matches.data[0].content, 'The workshop tools are organized by purpose.');
   assert.equal(api.listMemories(resident.id, { search: 'missing phrase' }).data.length, 0);
+});
+
+
+test('resident memory-save capability persists an owned, provenance-labeled Memory Palace entry', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-memory-save-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000031',
+    name: 'Memory Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const executor = new ToolExecutor({ storage });
+  const result = await executor.executeResidentCapability(
+    resident.id,
+    'house_save_memory',
+    {
+      content: 'The owner prefers concise, direct technical instructions.',
+      type: 'preference',
+      reason: 'The resident judged this stable preference useful for future conversations.',
+    },
+    createResidentPrincipal(resident.id),
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.resident_id, resident.id);
+  assert.equal(result.data.type, 'preference');
+  assert.equal(result.data.content, 'The owner prefers concise, direct technical instructions.');
+  assert.equal(result.data.metadata.source, 'resident-directed');
+  assert.match(result.data.metadata.save_reason, /stable preference/);
+  assert.equal(storage.listMemories(resident.id, {}).length, 1);
+  assert.equal(storage.listAgencyActivity(resident.id, {}).some(item =>
+    item.activity_type === 'memory_saved' && item.details.memory_id === result.data.id
+  ), true);
 });
