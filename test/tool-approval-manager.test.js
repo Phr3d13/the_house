@@ -88,6 +88,7 @@ test('diagnostic resident capabilities wait for one-shot approval before executi
   assert.equal(manager.decide(pending.id, { decision: 'deny' }, createOwnerPrincipal()).success, true);
   const deniedResult = await deniedInvocation;
   assert.equal(deniedResult.success, false);
+  assert.equal(deniedResult.not_executed, true);
   assert.match(deniedResult.error, /Owner denied/);
   assert.equal(executed.filter(name => name === 'house_system_resources').length, 1);
 });
