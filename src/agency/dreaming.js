@@ -17,7 +17,7 @@ function boundedInteger(value, fallback, min, max, name) {
   return result;
 }
 
-function chunks(items, size) {
+function deepFreeze(value) {\n  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;\n  for (const child of Object.values(value)) deepFreeze(child);\n  return Object.freeze(value);\n}\n\nfunction chunks(items, size) {
   const result = [];
   for (let i = 0; i < items.length; i += size) result.push(items.slice(i, i + size));
   return result;
@@ -65,7 +65,7 @@ export async function runDreaming({
     maxRecords: boundedInteger(maxRecords, DEFAULTS.maxRecords, 1, 1000, 'maxRecords'),
     maxMemoryLength: boundedInteger(maxMemoryLength, DEFAULTS.maxMemoryLength, 100, 30000, 'maxMemoryLength'),
   };
-  const snapshot = experiences.slice(0, limits.maxRecords).map(item => Object.freeze(structuredClone(item)));
+  const snapshot = experiences.slice(0, limits.maxRecords).map(item => deepFreeze(structuredClone(item)));
   const sourceIds = new Set(snapshot.map(item => item?.id).filter(id => typeof id === 'string'));
   if (sourceIds.size !== snapshot.length) throw new Error('Experience snapshot requires unique string IDs');
 
