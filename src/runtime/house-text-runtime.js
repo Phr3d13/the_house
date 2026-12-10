@@ -53,6 +53,53 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_list_memories: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_list_memories',
+      description: 'Browse your saved House memories without a search phrase. Use offset pagination to inspect older records. Results include IDs, dates, types, and provenance metadata.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 50 }),
+          offset: Object.freeze({ type: 'integer', minimum: 0, maximum: 1000000 }),
+        }),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_search_memories: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_search_memories',
+      description: 'Search saved House memories using multiple keywords and relevance ranking. Exact phrases rank higher, but query words need not be adjacent. Returns provenance metadata. Lexical rather than semantic search; bounded to the 1000 most recent memories.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          query: Object.freeze({ type: 'string', minLength: 2, maxLength: 200 }),
+          limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 20 }),
+        }),
+        required: Object.freeze(['query']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_search_experiences: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_search_experiences',
+      description: 'Search your recorded House experiences, including chat messages, autonomy conversations, agency activity, and work checkpoints. Multiple keywords are relevance-ranked. Results are bounded; inspect the truncation flag before assuming no match means an event never occurred.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          query: Object.freeze({ type: 'string', minLength: 2, maxLength: 200 }),
+          limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 20 }),
+        }),
+        required: Object.freeze(['query']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_dream: Object.freeze({
     type: 'function',
     function: Object.freeze({
