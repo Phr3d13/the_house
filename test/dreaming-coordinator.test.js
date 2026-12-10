@@ -78,11 +78,11 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
 
   assert.equal(result.status, 'completed');
   assert.equal(result.source_count, 7, 'the experience timeline includes the conversation summary');
-  assert.equal(result.memory_count, 2);
-  assert.equal(storage.memories.length, 2);
+  assert.equal(result.memory_count, 3);
+  assert.equal(storage.memories.length, 3);
   assert.equal(storage.memories[0].metadata.source, 'house-dreaming');
   assert.ok(storage.memories[0].metadata.source_ids.length > 0);
-  assert.equal(broker.requests.length, 3, 'two reflection batches plus one consolidation call');
+  assert.equal(broker.requests.length, 4, 'three reflection batches plus one consolidation call');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'completed');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_memory_count, 2);
 
