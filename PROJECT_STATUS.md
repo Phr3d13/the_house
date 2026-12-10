@@ -51,6 +51,7 @@ The current readiness implementation is being developed on the `resident-autonom
 | Replaceable runtime adapter boundary | Contract v1 implemented; broader conformance pending |
 | Runtime process ownership and isolation | Safer per-instance ownership implemented; local process verification pending |
 | Resident-owned goals/tasks/checkpoints | Implemented on branch; local verification pending |
+| Resident read-only workspace listing/reading/search | Implemented on branch; explicit owner grant required; local verification pending |
 | Bounded owner-triggered planning cycle | Implemented on branch; live Letta/SDK verification pending |
 | Active planning-turn cancellation | Implemented for adapters that confirm abort; local SDK verification pending |
 | General pause/stop and capability revocation | Not implemented |
@@ -65,8 +66,9 @@ The current readiness implementation is being developed on the `resident-autonom
 2. Perform the local Letta/Ollama smoke test, including turn streaming, timeout, cancellation, restart recovery, and ensuring the House never interferes with a separately running Letta Code session.
 3. Expand runtime adapter conformance coverage for resident provision, resume, deletion, shutdown, and partial failures.
 4. Complete the owner control model: general resident pause/stop, future-work prevention, and capability revocation.
-5. Define an approval lifecycle for resident-proposed capabilities before any resident-created implementation can execute.
-6. Reconcile remaining architecture and operational documents with the current House-owned contracts and namespaces.
+5. Validate the bounded read-only workspace tools locally, then grant them selectively to Jarvis for project inspection. Keep writes and command execution unavailable until separately scoped and reviewed.
+6. Define an approval lifecycle for resident-proposed capabilities before any resident-created implementation can execute.
+7. Reconcile remaining architecture and operational documents with the current House-owned contracts and namespaces.
 
 ## Important constraints
 
