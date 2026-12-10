@@ -52,6 +52,7 @@ test('SSE transport emits normalized House event frames and unsubscribes on clos
   assert.equal(res.status, 200);
   assert.match(res.headers['Content-Type'], /^text\/event-stream/);
   assert.equal(bus.subscriberCount, 1);
+  assert.ok(res.chunks.some(chunk => chunk.includes('retry: 1500')));
   await bus.publish(event);
   await tick();
   assert.ok(res.chunks.some(chunk => chunk.includes('event: assistant.content.delta')));
