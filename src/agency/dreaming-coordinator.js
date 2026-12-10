@@ -259,7 +259,7 @@ export class DreamingCoordinator {
           try {
             return await this.#infer(residentId, 'reflect_batch', {
               batch_index: batchIndex, experiences: batch,
-              instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return [] when nothing merits retention. Do not create a memory for every event.',
+              instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
             }, controller.signal, model);
           } catch (error) {
             if (controller.signal.aborted) throw error;
@@ -272,7 +272,7 @@ export class DreamingCoordinator {
           try {
             return await this.#infer(residentId, 'consolidate_reflections', {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
-              instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return [] if nothing merits durable memory.',
+              instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
             }, controller.signal, model);
           } catch (error) {
             if (controller.signal.aborted) throw error;
@@ -289,7 +289,9 @@ export class DreamingCoordinator {
         ...(reflectionErrors.length === 0 ? { last_dreamed_at: completedAt } : {}),
         last_dream_status: reflectionErrors.length ? 'partial' : 'completed',
         last_dream_trigger: trigger,
-        last_dream_error: null,
+        last_dream_error: reflectionErrors.length
+          ? reflectionErrors.map(item => item.error).join('; ').slice(0, 2000)
+          : null,
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
       });
