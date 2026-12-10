@@ -137,6 +137,7 @@ export class HouseTextResidentRuntime {
         !Array.isArray(houseContext.memories) ||
         !Array.isArray(houseContext.goals) ||
         !Array.isArray(houseContext.tasks) ||
+        !Array.isArray(houseContext.recent_experiences) ||
         houseContext.conversation_history.some(message =>
           !message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string'
         )) {
@@ -148,6 +149,7 @@ export class HouseTextResidentRuntime {
       memories: houseContext.memories,
       goals: houseContext.goals,
       tasks: houseContext.tasks,
+      recent_experiences: houseContext.recent_experiences,
     };
     const messages = [
       { role: 'system', content: houseContext.resident.system_prompt },
