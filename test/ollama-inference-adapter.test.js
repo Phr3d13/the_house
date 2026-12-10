@@ -285,8 +285,16 @@ test('Ollama adapter forwards keep_alive as a top-level residency hint', async (
 
 test('broker applies conservative residency defaults and honors a granted temporary lease', async () => {
   const bodies = [];
+  const retentionCalls = [];
   const adapter = new OllamaInferenceAdapter({
-    fetchImpl: async (_url, options) => {
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/ps')) {
+        return { ok: true, json: async () => ({ models: [{ name: 'qwen3:4b', model: 'qwen3:4b' }] }) };
+      }
+      if (url.endsWith('/api/generate')) {
+        retentionCalls.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ done: true, response: '' }) };
+      }
       bodies.push(JSON.parse(options.body));
       return ndjsonResponse([
         { message: { role: 'assistant', content: 'Ready.' }, done: false },
@@ -300,6 +308,7 @@ test('broker applies conservative residency defaults and honors a granted tempor
   });
   await broker.execute(request());
   assert.equal(bodies[0].keep_alive, '30s');
+  assert.equal(retentionCalls.length, 0);
 
   const lease = broker.requestResidencyLease({
     modelKey: 'ollama/qwen3:4b',
@@ -308,6 +317,8 @@ test('broker applies conservative residency defaults and honors a granted tempor
     expectedReturnMs: 45_000,
   });
   assert.equal(lease.granted, true);
+  assert.equal(lease.retention, 'provider_confirmed');
+  assert.equal(retentionCalls[0].keep_alive, '45s');
   await broker.execute(request({ request_id: 'ollama-2' }));
   assert.match(bodies[1].keep_alive, /^4[0-5]s$/);
   assert.equal(broker.getResidencyStatus().leases.length, 1);
