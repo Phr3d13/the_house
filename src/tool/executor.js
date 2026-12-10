@@ -459,7 +459,12 @@ export class ToolExecutor {
         if (!this.dreamingCoordinator || typeof this.dreamingCoordinator.runManual !== 'function') {
           throw new Error('House dreaming is unavailable for the active runtime');
         }
-        data = await this.dreamingCoordinator.runManual(residentId, { signal });
+        data = await this.dreamingCoordinator.runManual(residentId, {
+          signal,
+          conversation_id: provenance.conversation_id || null,
+          turn_id: provenance.turn_id || null,
+          source_message_id: provenance.source_message_id || null,
+        });
         if (data?.status === 'cancelled') {
           throw new Error(data.error || 'Resident-initiated dreaming was cancelled');
         }
