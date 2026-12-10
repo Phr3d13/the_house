@@ -154,11 +154,15 @@ export class DreamingCoordinator {
 
   // A resident may explicitly choose to reflect without enabling scheduled
   // autonomy or waiting for the automatic interval/experience threshold.
-  async runManual(residentId, { signal = null } = {}) {
-    return this.#run(residentId, { trigger: 'manual', signal });
+  async runManual(residentId, { signal = null, conversation_id = null, turn_id = null, source_message_id = null } = {}) {
+    return this.#run(residentId, {
+      trigger: 'manual',
+      signal,
+      provenance: { conversation_id, turn_id, source_message_id },
+    });
   }
 
-  async #run(residentId, { trigger, signal = null } = {}) {
+  async #run(residentId, { trigger, signal = null, provenance = {} } = {}) {
     if (this.active.has(residentId)) {
       return { status: 'skipped', reason: 'dreaming_already_active' };
     }
@@ -220,7 +224,7 @@ export class DreamingCoordinator {
           activity_type: 'note',
           status,
           summary,
-          details: { source: 'house-dreaming', trigger, ...details },
+          details: { source: 'house-dreaming', trigger, ...provenance, ...details },
         });
       } catch (activityError) {
         console.error(`[House dreaming] Could not record ${trigger} activity for resident ${residentId}: ${activityError.message}`);
