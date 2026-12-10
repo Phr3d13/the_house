@@ -3,7 +3,7 @@
  *
  * This first native runtime deliberately handles a bounded text turn with
  * at most two inference invocations: one initial request and, only after one
- * House-mediated read-only capability call, one continuation. House Core
+ * House-mediated capability call, one continuation. House Core
  * supplies context and owns authorization. This runtime owns no durable
  * identity, persistence, memory retrieval, or autonomy.
  */
