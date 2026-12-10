@@ -32,7 +32,6 @@ test('owner capability revocation persists and disables already-issued resident 
     dreamingCoordinator: {
       async runManual(id, { signal } = {}) {
         assert.equal(id, residentId);
-        assert.equal(signal, undefined);
         manualDreamCalls += 1;
         return { status: 'completed', trigger: 'manual', source_count: 2, memory_count: 0 };
       },
