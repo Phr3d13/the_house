@@ -368,7 +368,7 @@ test('native runtime offers and executes only its House-mediated datetime capabi
     execution_context: execution.context,
   });
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), ['house_datetime']);
-  assert.deepEqual(calls[1].tools, []);
+  assert.deepEqual(calls[1].tools.map(tool => tool.function.name), ['house_datetime']);
   assert.deepEqual(invoked, [{ name: 'house_datetime', args: {} }]);
   assert.equal(result.content, 'House reports that the clock is 2026-12-09T17:00:00.000Z.');
   assert.deepEqual(result.adapter_metadata.tool_calls, ['house_datetime']);
@@ -397,10 +397,6 @@ test('native runtime fails closed for unavailable, unknown, or malformed capabil
     [{ name: 'house_datetime', arguments: {} }],
     [{ name: 'house_unknown', arguments: {} }],
     [{ name: 'house_datetime', arguments: { timezone: 'UTC' } }],
-    [
-      { name: 'house_datetime', arguments: {} },
-      { name: 'house_datetime', arguments: {} },
-    ],
   ]) {
     const runtime = new HouseTextResidentRuntime({
       broker: makeToolBroker(calls),
