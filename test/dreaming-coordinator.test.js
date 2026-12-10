@@ -182,7 +182,9 @@ test('incremental dreaming treats SQLite timestamps as UTC and only reflects new
     storage,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
-    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    // More than 24 hours after the previous successful dream, while the
+    // two newest SQLite UTC timestamps remain newer than that checkpoint.
+    now: () => new Date('2026-12-11T04:00:00.000Z'),
     minExperiences: 2,
   });
 
@@ -192,6 +194,6 @@ test('incremental dreaming treats SQLite timestamps as UTC and only reflects new
   const reflected = JSON.parse(broker.requests[0].messages[1].content);
   assert.deepEqual(
     reflected.experiences.map(event => event.id),
-    ['incremental-5', 'incremental-4'],
+    ['message:incremental-5', 'message:incremental-4'],
   );
 });
