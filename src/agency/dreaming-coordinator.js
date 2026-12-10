@@ -47,9 +47,9 @@ function residentModel(resident, fallback) {
 
 function timestampMs(value) {
   if (typeof value !== 'string' || !value.trim()) return NaN;
-  const normalized = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(value)
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
     ? value.replace(' ', 'T') + 'Z'
-    : /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(value)
+    : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\\.\d+)?$/.test(value)
       ? value + 'Z' : value;
   return Date.parse(normalized);
 }
