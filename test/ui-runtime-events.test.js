@@ -163,3 +163,10 @@ test('live assistant messages show progress through tool approval and execution'
 test('running turns do not show a premature no-reply notice while live content is arriving', () => {
   assert.match(source, /!turn\.assistant_message && turnStatus !== "running"/);
 });
+
+
+test('canonical active-turn snapshots rebuild live placeholders after missed SSE start events', () => {
+  assert.match(source, /Rebuild a visible placeholder from canonical active-turn state/);
+  assert.match(source, /turn_id: activeTurn\.id,[\s\S]*?resident_id: residentId,[\s\S]*?conversation_id: activeConversationId/);
+  assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\);[\s\S]*?renderActiveStreamsForResident\(residentId\)/);
+});
