@@ -18,6 +18,25 @@ const MAX_TITLE = 300;
 const MAX_TAGS = 30;
 const MAX_TTL_HOURS = 24 * 30;
 
+function gitEnvironment(actorId = null) {
+  const env = { ...process.env };
+  for (const key of [
+    'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX',
+    'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0',
+  ]) delete env[key];
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = '/dev/null';
+  env.GIT_ATTR_NOSYSTEM = '1';
+  if (actorId) {
+    env.GIT_AUTHOR_NAME = `House resident ${actorId}`;
+    env.GIT_AUTHOR_EMAIL = `${actorId}@resident.house`;
+    env.GIT_COMMITTER_NAME = 'The House';
+    env.GIT_COMMITTER_EMAIL = 'house@localhost';
+  }
+  return env;
+}
+
 function validateId(value, label) {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value)) {
     throw new Error(`Invalid ${label}`);
@@ -78,7 +97,7 @@ export class ResidentSpaces {
   async #git(repo, args) {
     return execFile('git', args, {
       cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
-      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1' },
+      env: gitEnvironment(),
     });
   }
 
@@ -107,7 +126,7 @@ export class ResidentSpaces {
     try {
       await execFile('git', ['commit', '--quiet', '-m', message], {
         cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
-        env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_AUTHOR_NAME: `House resident ${actorId}`, GIT_AUTHOR_EMAIL: `${actorId}@resident.house`, GIT_COMMITTER_NAME: 'The House', GIT_COMMITTER_EMAIL: 'house@localhost' },
+        env: gitEnvironment(actorId),
       });
     } catch (error) {
       // Git returns exit 1 when there is nothing new to commit.
@@ -305,7 +324,7 @@ export class ResidentSpaces {
       await this.#git(repo, ['rm', '--quiet', '--', relativePath]);
       await execFile('git', ['commit', '--quiet', '-m', `Delete ${existing.kind}: ${existing.title} [item:${id}] [resident:${residentId}]`], {
         cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
-        env: { ...process.env, GIT_AUTHOR_NAME: `House resident ${residentId}`, GIT_AUTHOR_EMAIL: `${residentId}@resident.house`, GIT_COMMITTER_NAME: 'The House', GIT_COMMITTER_EMAIL: 'house@localhost' },
+        env: gitEnvironment(residentId),
       });
       const head = await this.#git(repo, ['rev-parse', 'HEAD']);
       return { deleted: true, git_versioned: true, git_commit: head.stdout.trim() };
