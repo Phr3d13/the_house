@@ -39,13 +39,15 @@ The web client includes a resident-scoped Memory Palace view over actual House m
 
 The resident memory list API accepts an optional `search` query. Search is constrained by resident ID in SQL and matches memory content or JSON metadata.
 
+House context assembly now includes up to eight recent prior episodic records for runtimes that explicitly request House context. It excludes the active conversation (already present as turn history), limits each record's content, and omits non-user/assistant transcript messages. The native House text runtime passes these records to the model as background context alongside derived memories, goals, and tasks. This is recent-event continuity, not yet relevance-ranked recall across the full history.
+
 ## Next integration steps
 
 1. Expand the resident-scoped timeline to include durable turn and tool lifecycle records, preserving explicit distinctions between scheduled, admitted, dispatched, completed, failed, cancelled, and interrupted.
 2. Add durable per-resident reflection cursors and run records so retries do not duplicate lessons or skip unprocessed events.
 3. Run reflection in a separate bounded runtime session only when the resident is idle; never share or interrupt an active user-facing or autonomy turn.
 4. Add owner-configurable/manual triggers first; only enable automatic dreaming after explicit validation and resource budgeting.
-5. Add resident-facing experience retrieval so summaries never become the only path to history.
+5. Add relevance-ranked resident-facing experience retrieval so summaries and recent-event context never become the only path to history.
 6. Add review, supersession, and deletion semantics for derived memories while keeping original experience records intact.
 
 ## Letta reference
