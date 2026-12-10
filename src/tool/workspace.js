@@ -19,8 +19,9 @@ const MAX_SEARCH_MATCHES = 50;
 const MAX_SEARCH_FILE_BYTES = 512 * 1024;
 
 const IGNORED_DIRECTORIES = new Set([
-  'node_modules', 'vendor', 'dist', 'build', 'coverage', '.git',
+  'node_modules', 'vendor', 'dist', 'build', 'coverage', 'data', 'logs', '.git',
   '.cache', '.config', '.ssh', '.gnupg', '.letta', '__pycache__',
+  'secrets', 'credentials', 'private', 'keys', 'certs', 'certificates', 'auth',
 ]);
 const SENSITIVE_FILE_NAMES = new Set([
   '.env', '.env.local', '.env.development', '.env.production',
@@ -58,7 +59,8 @@ function isSensitiveFile(name) {
 }
 
 function isIgnoredDirectory(name) {
-  return name.startsWith('.') || IGNORED_DIRECTORIES.has(name.toLowerCase());
+  return name.startsWith('.') || IGNORED_DIRECTORIES.has(name.toLowerCase()) ||
+    /(^|[._-])(secret|secrets|credential|credentials|private|keys|certificates)([._-]|$)/i.test(name);
 }
 
 function isIgnoredFile(name) {
@@ -103,7 +105,8 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     const stat = await fs.stat(actual);
     if (expectedType === 'file' && !stat.isFile()) throw new Error('Workspace path is not a regular file');
     if (expectedType === 'directory' && !stat.isDirectory()) throw new Error('Workspace path is not a directory');
-    if (parts.some(part => part.startsWith('.')) ||
+    if (parts.some(part => part.startsWith('.') || IGNORED_DIRECTORIES.has(part.toLowerCase()) ||
+        /(^|[._-])(secret|secrets|credential|credentials|private|keys|certificates)([._-]|$)/i.test(part)) ||
         (stat.isFile() && isSensitiveFile(path.basename(actual)))) {
       throw new Error('This workspace path is excluded from resident access');
     }
