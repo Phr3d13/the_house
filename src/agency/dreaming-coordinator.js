@@ -45,6 +45,15 @@ function residentModel(resident, fallback) {
   return fallback;
 }
 
+function timestampMs(value) {
+  if (typeof value !== 'string' || !value.trim()) return NaN;
+  const normalized = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(value)
+    ? value.replace(' ', 'T') + 'Z'
+    : /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(value)
+      ? value + 'Z' : value;
+  return Date.parse(normalized);
+}
+
 function boundedEvent(event) {
   let metadata = event.metadata || {};
   try {
@@ -150,7 +159,7 @@ export class DreamingCoordinator {
     if (!settings?.enabled) return { status: 'skipped', reason: 'autonomy_disabled' };
 
     const now = this.now();
-    const lastDreamed = settings.last_dreamed_at ? Date.parse(settings.last_dreamed_at) : NaN;
+    const lastDreamed = settings.last_dreamed_at ? timestampMs(settings.last_dreamed_at) : NaN;
     if (Number.isFinite(lastDreamed) && now.getTime() - lastDreamed < this.minIntervalMs) {
       return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
     }
@@ -162,7 +171,7 @@ export class DreamingCoordinator {
     if (!timeline) return { status: 'skipped', reason: 'resident_not_found' };
     const experiences = timeline.events
       .filter(event => !Number.isFinite(lastDreamed) ||
-        (event.occurred_at && Date.parse(event.occurred_at) > lastDreamed))
+        (event.occurred_at && timestampMs(event.occurred_at) > lastDreamed))
       .map(boundedEvent);
 
     if (experiences.length < this.minExperiences) {
