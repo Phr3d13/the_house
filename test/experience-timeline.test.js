@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 
 test('resident experience timeline combines original records without crossing resident boundaries', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-experience-timeline-'));
@@ -100,4 +102,23 @@ test('resident experience timeline combines original records without crossing re
   assert.equal(page.data.events.length, 2);
   assert.equal(page.data.total, 6);
   assert.equal(api.listExperiences('missing-resident').success, false);
+
+  const executor = new ToolExecutor({ storage });
+  const history = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { query: 'autonomy', limit: 10 },
+    createResidentPrincipal(resident.id),
+  );
+  assert.equal(history.success, true);
+  assert.ok(history.data.some(item =>
+    item.kind === 'conversation_message' &&
+    item.conversation_id === autonomy.id &&
+    item.content.includes('autonomy'),
+  ));
+  assert.ok(history.data.some(item =>
+    item.kind === 'conversation' &&
+    item.metadata.conversation_kind === 'autonomy',
+  ));
+  assert.ok(!history.data.some(item => item.content.includes('Other resident')));
 });
