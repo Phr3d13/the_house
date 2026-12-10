@@ -266,8 +266,8 @@ export class ResidentSpaces {
     const relativePath = this.#itemPath(id);
     return this.#withRepoLock(repo, async () => {
       await this.#ensureRepo(repo);
-      await fs.writeFile(path.join(repo, relativePath), JSON.stringify(item, null, 2), { mode: 0o600 });
       item.updated_by_resident_id = validateId(residentId, 'resident ID');
+      await fs.writeFile(path.join(repo, relativePath), JSON.stringify(item, null, 2), { mode: 0o600 });
       const commit = await this.#commit(repo, relativePath, `Update ${item.kind}: ${item.title} [item:${id}] [resident:${residentId}]`, residentId);
       return { ...item, git_versioned: true, git_commit: commit };
     });
