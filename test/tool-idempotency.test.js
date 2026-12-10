@@ -33,6 +33,7 @@ test('read-only capabilities are classified as repeatable without enabling autom
     'house_list_tasks',
     'house_list_checkpoints',
     'house_list_capabilities',
+    'house_search_memories',
   ]) {
     assert.equal(getCapabilityExecutionPolicy(capability).effect_class, 'read_only');
     assert.equal(getCapabilityExecutionPolicy(capability).repeatability, 'safe_to_repeat');
