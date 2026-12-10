@@ -174,21 +174,45 @@ export class DreamingCoordinator {
         now: () => this.now().toISOString(),
       });
       const latest = this.storage.getResidentAutonomySettings(residentId);
+      const completedAt = this.now().toISOString();
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
-        last_dreamed_at: this.now().toISOString(),
+        last_dreamed_at: completedAt,
         last_dream_status: 'completed',
         last_dream_error: null,
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
       });
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'reflection',
+        status: 'completed',
+        summary: 'Resident completed a dreaming reflection pass',
+        details: {
+          source: 'house-dreaming',
+          experience_count: result.source_count,
+          memory_count: result.memory_count,
+          timeline_truncated: timeline.truncated_sources,
+          reflected_at: completedAt,
+        },
+      });
       return { status: 'completed', ...result, timeline_truncated: timeline.truncated_sources };
     } catch (error) {
       const latest = this.storage.getResidentAutonomySettings(residentId);
+      const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
-        last_dream_status: controller.signal.aborted ? 'cancelled' : 'failed',
+        last_dream_status: failureStatus,
         last_dream_error: error.message,
+      });
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'reflection',
+        status: failureStatus,
+        summary: controller.signal.aborted
+          ? 'Resident dreaming reflection was cancelled'
+          : 'Resident dreaming reflection failed',
+        details: { source: 'house-dreaming', error: error.message },
       });
       if (controller.signal.aborted) {
         return { status: 'cancelled', error: error.message };
