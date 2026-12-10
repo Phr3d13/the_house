@@ -152,10 +152,8 @@ export class HouseTextResidentRuntime {
         typeof houseContext.resident?.system_prompt !== 'string' ||
         !houseContext.resident.system_prompt.trim() ||
         !Array.isArray(houseContext.conversation_history) ||
-        !Array.isArray(houseContext.memories) ||
         !Array.isArray(houseContext.goals) ||
         !Array.isArray(houseContext.tasks) ||
-        !Array.isArray(houseContext.recent_experiences) ||
         houseContext.conversation_history.some(message =>
           !message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string'
         )) {
