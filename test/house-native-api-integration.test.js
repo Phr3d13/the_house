@@ -229,6 +229,7 @@ async function createNativeToolHarness(t, { beforeToolCall, failContinuation = f
   const adapter = createDatetimeToolAdapter({
     beforeToolCall: beforeToolCall ? () => beforeToolCall(storage, resident.id) : null,
     failContinuation,
+    ...(toolCalls ? { toolCalls } : {}),
   });
   const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
