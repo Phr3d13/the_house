@@ -343,7 +343,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -384,6 +384,8 @@ export class ToolExecutor {
       let data;
       if (capability === 'house_datetime') {
         data = new Date().toISOString();
+      } else if (capability === 'house_system_info') {
+        data = (await builtinTools.systemInfo.execute()).data;
       } else if (capability === 'house_save_memory') {
         if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
           throw new Error('Memory content is required and must be at most 12000 characters');
@@ -704,6 +706,24 @@ export class ToolExecutor {
       });
     }
     return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
   }
 
   /**
