@@ -281,3 +281,36 @@ test('Ollama adapter forwards keep_alive as a top-level residency hint', async (
   assert.equal(body.keep_alive, '30m');
   assert.deepEqual(body.options, {});
 });
+
+
+test('broker applies conservative residency defaults and honors a granted temporary lease', async () => {
+  const bodies = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Ready.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 1, eval_count: 1 },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  await broker.execute(request());
+  assert.equal(bodies[0].keep_alive, '30s');
+
+  const lease = broker.requestResidencyLease({
+    modelKey: 'ollama/qwen3:4b',
+    residentId: 'resident-1',
+    reason: 'Temporarily switching to a vision-capable model.',
+    expectedReturnMs: 45_000,
+  });
+  assert.equal(lease.granted, true);
+  await broker.execute(request({ request_id: 'ollama-2' }));
+  assert.match(bodies[1].keep_alive, /^4[0-5]s$/);
+  assert.equal(broker.getResidencyStatus().leases.length, 1);
+  assert.equal(broker.releaseResidencyLease(lease.lease.id, 'resident-1'), true);
+  assert.equal(broker.getResidencyStatus().leases.length, 0);
+});
