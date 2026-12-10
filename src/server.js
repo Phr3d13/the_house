@@ -22,6 +22,7 @@ import { ToolExecutor } from './tool/executor.js';
 import { ToolApprovalManager } from './tool/tool-approval-manager.js';
 import { createDiagnosticTools } from './tool/diagnostics.js';
 import { createWorkspaceTools } from './tool/workspace.js';
+import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
@@ -80,6 +81,7 @@ export class HouseServer {
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
+    this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
     this.eventBus = options.eventBus || new HouseEventBus();
     this.eventStreams = new Set();
     this.api = new HouseAPI(this.storage, {
@@ -123,6 +125,7 @@ export class HouseServer {
     this.toolRegistry = new ToolRegistry();
     this.toolApprovalManager = new ToolApprovalManager({ storage: this.storage });
     this.toolExecutor = new ToolExecutor({
+      spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,
       diagnostics: createDiagnosticTools({
