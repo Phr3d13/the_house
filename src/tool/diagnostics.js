@@ -123,6 +123,9 @@ export function createDiagnosticTools(options = {}) {
         },
         disk: { house_data_directory: disk },
         gpu,
+        model_residency: typeof options.getResidencyStatus === 'function'
+          ? options.getResidencyStatus()
+          : { available: false, reason: 'residency_manager_unavailable' },
       };
     },
 
