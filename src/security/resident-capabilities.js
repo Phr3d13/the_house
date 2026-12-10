@@ -4,6 +4,7 @@
  */
 export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_request_model_residency',
+  'house_request_model_handoff', 'house_return_to_assigned_model',
   'house_workspace_list', 'house_workspace_read', 'house_workspace_search',
   'house_list_goals', 'house_create_goal',
   'house_list_tasks', 'house_create_task', 'house_update_task',
