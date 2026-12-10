@@ -1917,7 +1917,7 @@ export class HouseAPI {
             available_capabilities: ['house_datetime', 'house_save_memory']
               .filter(capability => this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true),
             capability_executor: async (capability, args = {}) => {
-              if (capability !== 'house_datetime') {
+              if (!['house_datetime', 'house_save_memory'].includes(capability)) {
                 return { success: false, error: `Native capability is not exposed by this runtime: ${capability}` };
               }
               return this.toolExecutor.executeResidentCapability(
