@@ -14,7 +14,7 @@ import { proposeResidentPalette } from '../identity/resident-visual-identity.js'
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
-const DIAGNOSTIC_CAPABILITIES = new Set(['house_system_resources', 'house_model_inventory', 'house_process_snapshot']);
+const DIAGNOSTIC_CAPABILITIES = new Set(['house_system_resources', 'house_process_snapshot']);
 export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
   'builtin-datetime': 'house_datetime',
   datetime: 'house_datetime',
