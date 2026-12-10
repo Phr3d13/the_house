@@ -144,6 +144,81 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_save_scratch: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_save_scratch',
+      description: 'Save a private Personal Space scratch note. Persistent notes are Git-versioned; disposable notes expire and stay outside Git history.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({
+        title: Object.freeze({ type: 'string', minLength: 1, maxLength: 300 }),
+        content: Object.freeze({ type: 'string', minLength: 1, maxLength: 100000 }),
+        description: Object.freeze({ type: 'string', maxLength: 2000 }),
+        tags: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }), maxItems: 30 }),
+        disposable: Object.freeze({ type: 'boolean' }),
+        ttl_hours: Object.freeze({ type: 'integer', minimum: 1, maximum: 720 }),
+      }), required: Object.freeze(['title', 'content']), additionalProperties: false }),
+    }),
+  }),
+  house_list_scratch: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_list_scratch', description: 'List your Personal Space scratch notes.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 100 }) }), additionalProperties: false }) }),
+  }),
+  house_search_scratch: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_search_scratch', description: 'Search your Personal Space scratch notes.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ query: Object.freeze({ type: 'string', minLength: 2, maxLength: 200 }), limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 50 }) }), required: Object.freeze(['query']), additionalProperties: false }) }),
+  }),
+  house_delete_scratch: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_delete_scratch', description: 'Delete one of your own Personal Space scratch notes.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ item_id: Object.freeze({ type: 'string' }) }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
+  house_create_document: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_create_document', description: 'Create a Git-versioned document in private Personal Space or explicitly shared House Space.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({
+        scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }),
+        title: Object.freeze({ type: 'string', minLength: 1, maxLength: 300 }),
+        content: Object.freeze({ type: 'string', minLength: 1, maxLength: 100000 }),
+        description: Object.freeze({ type: 'string', maxLength: 2000 }),
+        tags: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }), maxItems: 30 }),
+      }), required: Object.freeze(['title', 'content']), additionalProperties: false }) }),
+  }),
+  house_list_documents: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_list_documents', description: 'List documents in Personal Space or shared House Space.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }), limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 100 }) }), additionalProperties: false }) }),
+  }),
+  house_read_document: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_read_document', description: 'Read a document in Personal Space or shared House Space.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }), item_id: Object.freeze({ type: 'string' }) }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
+  house_search_documents: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_search_documents', description: 'Search documents in Personal Space or shared House Space.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }), query: Object.freeze({ type: 'string', minLength: 2, maxLength: 200 }), limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 50 }) }), required: Object.freeze(['query']), additionalProperties: false }) }),
+  }),
+  house_update_document: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_update_document', description: 'Update a Git-versioned document in Personal Space or House Space.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({
+        scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }), item_id: Object.freeze({ type: 'string' }),
+        title: Object.freeze({ type: 'string', maxLength: 300 }), content: Object.freeze({ type: 'string', maxLength: 100000 }),
+        description: Object.freeze({ type: 'string', maxLength: 2000 }), tags: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }), maxItems: 30 }),
+      }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
+  house_delete_document: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_delete_document', description: 'Delete a document from Personal Space or House Space; prior versions remain in Git history.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ scope: Object.freeze({ type: 'string', enum: Object.freeze(['personal', 'house']) }), item_id: Object.freeze({ type: 'string' }) }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
+  house_publish_to_house_space: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_publish_to_house_space', description: 'Publish a copy of your private Personal Space document into shared House Space.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ item_id: Object.freeze({ type: 'string' }) }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
   house_datetime: Object.freeze({
     type: 'function',
     function: Object.freeze({
