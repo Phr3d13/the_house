@@ -1945,7 +1945,7 @@ export class HouseAPI {
         adapterId: 'unspecified',
       });
       this.turnEventEmitters.set(turn.id, emit);
-      await emit('turn.started');
+      await emit('turn.started', { user_message: userMessage });
       const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || 'No runtime is currently attached',
@@ -1976,7 +1976,7 @@ export class HouseAPI {
         adapterId: this.runtime?.adapterId || 'unspecified',
       });
       this.turnEventEmitters.set(turn.id, emitRuntimeEvent);
-      await emitRuntimeEvent('turn.started');
+      await emitRuntimeEvent('turn.started', { user_message: userMessage });
       const reportTurnProgress = async data => {
         try {
           await emitRuntimeEvent('turn.progress', data);
