@@ -15,6 +15,11 @@ async function withWorkspace(run) {
   await mkdir(path.join(root, 'src'));
   await writeFile(path.join(root, 'README.md'), '# The House\nWorkspace capability test phrase.\n');
   await writeFile(path.join(root, 'src', 'server.js'), 'export const house = true;\n');
+  const png=Buffer.alloc(24);
+  Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(png,0);
+  png.write('IHDR',12,'ascii');png.writeUInt32BE(2,16);png.writeUInt32BE(3,20);
+  await writeFile(path.join(root,'diagram.png'),png);
+
   await writeFile(path.join(root, '.env'), 'HOUSE_OWNER_API_KEY=not-for-residents\n');
   await writeFile(path.join(root, 'credentials.json'), '{"token":"not-for-residents"}\n');
   await writeFile(path.join(root, 'private.pem'), 'private-key-material\n');
@@ -63,6 +68,26 @@ test('workspace read returns UTF-8 text and rejects traversal, hidden, sensitive
     await assert.rejects(tools.read({ path: 'binary.dat' }), /Binary files/);
     await writeFile(path.join(root, 'large.txt'), 'x'.repeat(128 * 1024 + 1));
     await assert.rejects(tools.read({ path: 'large.txt' }), /exceeds the 131072-byte read limit/);
+  });
+});
+
+test('workspace read returns bounded image metadata and an ephemeral vision payload', async () => {
+  await withWorkspace(async ({tools})=>{
+    const result=await tools.read({path:'diagram.png'});
+    assert.equal(result.mime_type,'image/png');assert.equal(result.format,'png');
+    assert.equal(result.width,2);assert.equal(result.height,3);
+    assert.equal(result.vision_input,true);assert.equal(result.read_only,true);
+    assert.match(result.ephemeral_image_data_url,/^data:image\/png;base64,/);
+    assert.equal(Object.hasOwn(result,'content'),false);
+  });
+});
+test('workspace read rejects images with excessive dimensions', async () => {
+  await withWorkspace(async ({root,tools})=>{
+    const png=Buffer.alloc(24);
+    Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(png,0);
+    png.write('IHDR',12,'ascii');png.writeUInt32BE(9000,16);png.writeUInt32BE(9000,20);
+    await writeFile(path.join(root,'oversized-dimensions.png'),png);
+    await assert.rejects(tools.read({path:'oversized-dimensions.png'}),/dimensions exceed/);
   });
 });
 
