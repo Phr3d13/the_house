@@ -734,7 +734,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         if (messages.length === 0) {
             showEmptyState("This conversation is empty. Send a message to begin.");
         } else {
-            messages.forEach(message => renderMessage(message));
+            renderConversationMessages(messages, state.tool_calls || []);
         }
         restoreConversationStreamCheckpoints(state, residentId);
         const historyRenderMs = performance.now() - renderStartedAt;
@@ -802,7 +802,7 @@ async function syncConversationState() {
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
             activeConversationId !== latestConversation.id) return;
         const state = stateResult.data || {};
-        (state.messages || []).forEach(renderMessage);
+        renderConversationMessages(state.messages || [], state.tool_calls || []);
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
@@ -1008,6 +1008,46 @@ function renderMessage(message) {
     messageDiv.appendChild(contentDiv);
     chatContainer.appendChild(messageDiv);
     scrollToBottom();
+}
+
+/**
+ * Render the canonical message sequence, then place persisted tool-use notices
+ * immediately after the user message that initiated each House turn.
+ */
+function renderConversationMessages(messages, toolCalls = []) {
+    for (const message of messages) renderMessage(message);
+    for (const call of toolCalls) renderToolCallNotice(call);
+}
+
+function renderToolCallNotice(call) {
+    if (!call || typeof call.call_id !== "string" || typeof call.turn_id !== "string") return;
+    const existing = [...chatContainer.querySelectorAll(".tool-use-notice")]
+        .find(element => element.dataset.toolCallId === call.call_id);
+    const notice = existing || document.createElement("div");
+    notice.className = "message system tool-use-notice";
+    notice.dataset.toolCallId = call.call_id;
+    notice.dataset.toolTurnId = call.turn_id;
+    const capability = String(call.capability || "unknown capability");
+    const labels = {
+        awaiting_approval: `Jarvis requested ${capability}; waiting for approval.`,
+        requested: `Jarvis requested ${capability}.`,
+        executing: `Jarvis is using ${capability}.`,
+        succeeded: `Jarvis used ${capability}.`,
+        failed: `Jarvis tried ${capability}, but it failed.`,
+        not_executed: `Jarvis did not execute ${capability}.`,
+        uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
+    };
+    notice.textContent = labels[call.status] || `Jarvis requested ${capability}; status: ${String(call.status || "unknown")}.`;
+    notice.title = call.error ? String(call.error) : `House tool record · ${call.status || "unknown"}`;
+    if (existing) return;
+
+    const userMessage = [...chatContainer.querySelectorAll(".message[data-message-id]")]
+        .find(element => element.dataset.messageId === call.user_message_id);
+    const priorNotices = [...chatContainer.querySelectorAll(".tool-use-notice")]
+        .filter(element => element.dataset.toolTurnId === call.turn_id);
+    if (priorNotices.length) priorNotices.at(-1).after(notice);
+    else if (userMessage) userMessage.after(notice);
+    else chatContainer.appendChild(notice);
 }
 
 function updateTurnControls() {
