@@ -104,23 +104,38 @@ test('resident experience timeline combines original records without crossing re
   assert.equal(api.listExperiences('missing-resident').success, false);
 
   const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
   const history = await executor.executeResidentCapability(
     resident.id,
     'house_search_experiences',
     { query: 'autonomy', limit: 10 },
-    createResidentPrincipal(resident.id),
+    principal,
   );
   assert.equal(history.success, true);
-  assert.ok(history.data.matches.some(item =>
-    item.kind === 'conversation_message' &&
-    item.conversation_id === autonomy.id &&
-    item.content.includes('autonomy'),
-  ));
   assert.ok(history.data.matches.some(item =>
     item.kind === 'conversation' &&
     item.metadata.conversation_kind === 'autonomy',
   ));
-  assert.ok(!history.data.matches.some(item => item.content.includes('Other resident')));
   assert.equal(history.data.truncated, false);
   assert.ok(history.data.searched_events >= 6);
+
+  const messageHistory = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { query: 'task list', limit: 10 },
+    principal,
+  );
+  assert.ok(messageHistory.data.matches.some(item =>
+    item.kind === 'conversation_message' &&
+    item.conversation_id === autonomy.id &&
+    item.content.includes('task list'),
+  ));
+
+  const otherResidentHistory = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { query: 'Other resident private conversation', limit: 10 },
+    principal,
+  );
+  assert.equal(otherResidentHistory.data.matches.length, 0);
 });
