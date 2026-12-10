@@ -404,3 +404,43 @@ test('native tool journal reconciles crash boundaries without replaying capabili
   assert.equal(replay.data.duplicate, true);
   assert.equal(adapter.requests.length, 0);
 });
+
+
+test('native tool journal records owner approval waits without marking execution started', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, resident, conversation } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'native-tool-awaiting-approval',
+    user_message: { id: 'native-tool-awaiting-approval-user', content: 'Inspect system resources', metadata: {} },
+  });
+  assert.equal(storage.startConversationTurn(created.turn.id).started, true);
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id,
+    call_id: 'approval-call',
+    capability: 'house_system_resources',
+    arguments: {},
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id,
+    call_id: 'approval-call',
+    capability: 'house_system_resources',
+    arguments: {},
+    status: 'awaiting_approval',
+  });
+  const waiting = storage.listConversationTurnToolCalls(created.turn.id)[0];
+  assert.equal(waiting.status, 'requested');
+  assert.equal(waiting.awaiting_approval, 1);
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id,
+    call_id: 'approval-call',
+    capability: 'house_system_resources',
+    arguments: {},
+    status: 'executing',
+  });
+  const executing = storage.listConversationTurnToolCalls(created.turn.id)[0];
+  assert.equal(executing.status, 'executing');
+  assert.equal(executing.awaiting_approval, 0);
+});
