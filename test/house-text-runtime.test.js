@@ -706,7 +706,11 @@ test('native runtime offers resident memory saving and returns the persisted res
   });
 
   assert.deepEqual(requests[0].tools.map(tool => tool.function.name), ['house_save_memory']);
-  assert.match(requests[0].messages[0].content, /MEMORY GUIDANCE/);
+  assert.match(requests[0].messages[0].content, /MEMORY DECISION POLICY/);
+  assert.match(requests[0].messages[0].content, /EXPLICIT REQUEST/);
+  assert.match(requests[0].messages[0].content, /future usefulness and durability/);
+  assert.match(requests[0].messages[0].content, /do not create a duplicate/);
+  assert.match(requests[0].tools[0].function.description, /durable, reliable, novel information/);
   assert.deepEqual(invoked, [{
     name: 'house_save_memory',
     args: {
