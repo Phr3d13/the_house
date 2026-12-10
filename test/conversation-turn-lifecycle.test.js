@@ -512,3 +512,37 @@ test('resident deactivation cancels queued House turns before runtime detachment
   assert.equal(storage.getResident('resident-turn-test').status, 'deactivated');
   assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
 });
+
+
+test('assistant stream checkpoints survive refresh and remain visible after an interrupted turn', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'durable-stream-checkpoint',
+    user_message: { id: 'durable-stream-user', content: 'Keep the streamed response' },
+  });
+  storage.startConversationTurn(created.turn.id);
+
+  assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 2, 'First '), true);
+  assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 3, 'second'), true);
+  assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 3, 'second'), false);
+  assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 1, 'out of order'), false);
+
+  const active = storage.listActiveConversationTurns('conversation-turn-test')[0];
+  assert.equal(active.stream_content, 'First second');
+  assert.equal(active.stream_sequence, 3);
+
+  const api = new HouseAPI(storage);
+  const liveSnapshot = api.getConversationState('conversation-turn-test').data;
+  assert.equal(liveSnapshot.active_turns[0].stream_content, 'First second');
+  assert.equal(liveSnapshot.active_turns[0].stream_sequence, 3);
+
+  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
+  const recoveredSnapshot = api.getConversationState('conversation-turn-test').data;
+  assert.equal(recoveredSnapshot.active_turns.length, 0);
+  assert.equal(recoveredSnapshot.partial_turns.length, 1);
+  assert.equal(recoveredSnapshot.partial_turns[0].status, 'interrupted');
+  assert.equal(recoveredSnapshot.partial_turns[0].stream_content, 'First second');
+  assert.equal(recoveredSnapshot.partial_turns[0].stream_sequence, 3);
+});
