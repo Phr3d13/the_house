@@ -1913,31 +1913,36 @@ export class HouseAPI {
           options: runtimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
-          ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? {
-            available_capabilities: ['house_datetime', 'house_save_memory']
-              .filter(capability => this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true),
-            capability_executor: async (capability, args = {}) => {
-              if (!['house_datetime', 'house_save_memory'].includes(capability)) {
-                return { success: false, error: `Native capability is not exposed by this runtime: ${capability}` };
-              }
-              return this.toolExecutor.executeResidentCapability(
-                residentId,
-                capability,
-                args,
-                createResidentPrincipal(residentId),
-                executionContext.signal,
-                {
-                  conversation_id,
-                  turn_id: turn.id,
-                  source_message_id: userMessage.id,
-                },
-              );
-            },
-          } : {}),
+          ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? (() => {
+            const availableCapabilities = RESIDENT_CAPABILITIES.filter(capability =>
+              this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true
+            );
+            return {
+              available_capabilities: availableCapabilities,
+              capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
+              capability_executor: async (capability, args = {}) => {
+                if (!availableCapabilities.includes(capability)) {
+                  return { success: false, error: `Native capability is not exposed to this resident: ${capability}` };
+                }
+                return this.toolExecutor.executeResidentCapability(
+                  residentId,
+                  capability,
+                  args,
+                  createResidentPrincipal(residentId),
+                  executionContext.signal,
+                  {
+                    conversation_id,
+                    turn_id: turn.id,
+                    source_message_id: userMessage.id,
+                  },
+                );
+              },
+            };
+          })() : {}),
           ...(this.runtime?.adapterId === 'house-text' ? {
             tool_step_reporter: step => {
               if (step?.turn_id !== turn.id || typeof step.call_id !== 'string' ||
-                  !['house_datetime', 'house_save_memory'].includes(step.capability)) {
+                  !RESIDENT_CAPABILITIES.includes(step.capability)) {
                 throw new Error('House rejected an invalid native tool journal record');
               }
               return this.storage.recordConversationTurnToolCall(step);
