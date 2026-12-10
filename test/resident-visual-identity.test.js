@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { proposeResidentPalette, getResidentVisualIdentity, reviewResidentPalette } from '../src/identity/resident-visual-identity.js';
+
+const palette = {
+  name: 'Midnight Library',
+  rationale: 'A calm, focused palette with warm accents and readable text.',
+  primary: '#62a0ea',
+  accent: '#f2b84b',
+  background: '#101820',
+  surface: '#1b2836',
+  text: '#f5f7fa',
+  muted: '#b8c4d1',
+  user_message: '#263445',
+  assistant_message: '#1b2836',
+  border: '#526273',
+  link: '#8fc4ff',
+};
+
+test('resident palette proposals remain pending until owner approval, then become active', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-resident', name: 'Palette Resident',
+    system_prompt: 'Test resident', state: { existing_setting: true },
+  });
+
+  const proposal = proposeResidentPalette(storage, resident.id, palette);
+  assert.equal(proposal.status, 'pending');
+  assert.equal(proposal.palette.name, 'Midnight Library');
+  let identity = getResidentVisualIdentity(storage, resident.id);
+  assert.equal(identity.active_palette, null);
+  assert.equal(identity.proposals.length, 1);
+  assert.equal(storage.getResident(resident.id).state.existing_setting, true);
+
+  const reviewed = reviewResidentPalette(storage, resident.id, proposal.id, 'approved');
+  assert.equal(reviewed.proposal.status, 'approved');
+  assert.equal(reviewed.active_palette.name, 'Midnight Library');
+  identity = getResidentVisualIdentity(storage, resident.id);
+  assert.equal(identity.active_palette.proposal_id, proposal.id);
+  assert.equal(identity.proposals[0].status, 'approved');
+  assert.throws(() => reviewResidentPalette(storage, resident.id, proposal.id, 'rejected'), /Only pending/);
+});
+
+test('resident palette validation rejects unsafe contrast and malformed colors', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-validation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-validation', name: 'Palette Validation',
+    system_prompt: 'Test resident', state: {},
+  });
+  assert.throws(() => proposeResidentPalette(storage, resident.id, {
+    ...palette, text: '#222222', background: '#ffffff',
+  }), /contrast/);
+  assert.throws(() => proposeResidentPalette(storage, resident.id, {
+    ...palette, accent: 'red',
+  }), /six-digit hex color/);
+  assert.equal(getResidentVisualIdentity(storage, resident.id).proposals.length, 0);
+});
+
+test('palette decisions reject missing proposals and invalid decisions', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-review-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-review', name: 'Palette Review',
+    system_prompt: 'Test resident', state: {},
+  });
+  assert.throws(() => reviewResidentPalette(storage, resident.id, 'missing', 'approved'), /not found/);
+  assert.throws(() => reviewResidentPalette(storage, resident.id, 'missing', 'maybe'), /Decision must/);
+});
