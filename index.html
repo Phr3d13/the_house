@@ -461,7 +461,7 @@
             <p style="color:#aaa;font-size:.9rem;line-height:1.5;margin-bottom:16px">
                 Enter the House owner API key. It will be exchanged for a secure browser session and will not be stored by this page.
             </p>
-            <form id="ownerLoginForm" autocomplete="on">
+            <form id="ownerLoginForm" method="post" action="/api/auth/login" autocomplete="on">
                 <div class="form-group">
                     <label class="form-label" for="ownerApiKey">House owner key</label>
                     <input class="form-input" type="password" id="ownerApiKey" name="password"
