@@ -1296,7 +1296,7 @@ function reconcileLiveStreamWithMessage(message) {
     if (message?.role !== "assistant" || typeof message.content !== "string") return;
     for (const [turnId, stream] of liveTurnStreams) {
         if (stream.residentId === selectedResidentId &&
-            stream.conversationId === message.conversation_id &&
+            stream.conversationId === activeConversationId &&
             stream.text && stream.text === message.content) {
             removeLiveStream(turnId);
         }
