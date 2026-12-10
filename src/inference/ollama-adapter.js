@@ -76,6 +76,26 @@ export class OllamaInferenceAdapter {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.think = think;
     this.fetch = fetchImpl;
+    this.visionCapabilityCache = new Map();
+  }
+
+  async #assertVisionCapable(modelId) {
+    const cached = this.visionCapabilityCache.get(modelId);
+    if (cached && Date.now() - cached.checkedAt < 5 * 60 * 1000) {
+      if (!cached.vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
+      return;
+    }
+    const response = await this.fetch(`${this.baseUrl}/api/show`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ model: modelId, verbose: false }),
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) throw new Error(`Could not verify vision capability for Ollama model ${modelId} (HTTP ${response.status})`);
+    const metadata = await response.json();
+    const vision = Array.isArray(metadata.capabilities) && metadata.capabilities.includes('vision');
+    this.visionCapabilityCache.set(modelId, { vision, checkedAt: Date.now() });
+    if (!vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
   }
 
   /**
@@ -107,6 +127,9 @@ export class OllamaInferenceAdapter {
   async startInference(request) {
     if (request.model.provider_id !== this.providerId) {
       throw new TypeError('Ollama adapter received a request for another provider');
+    }
+    if (request.messages.some(message => Array.isArray(message.images) && message.images.length)) {
+      await this.#assertVisionCapable(request.model.model_id);
     }
     const controller = new AbortController();
     const abortFromRequest = () => controller.abort(
