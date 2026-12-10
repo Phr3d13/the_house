@@ -133,7 +133,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
       : a.type === 'directory' ? -1 : 1);
     const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_LIST_ENTRIES)) : MAX_LIST_ENTRIES;
     return {
-      root: entry.root,
+      workspace: 'configured-root',
       path: entry.relativePath,
       entries: visible.slice(0, safeLimit),
       total_entries: visible.length,
