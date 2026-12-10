@@ -261,7 +261,7 @@ test('dreaming preserves valid reflection batches when another batch is malforme
       ? (payload.batch_index === 0
         ? '[{"type":"lesson","content":"Valid lesson","source_ids":["message:partial-0"]}]'
         : '[{"type":"lesson","content":')
-      : '[]';
+      : JSON.stringify(payload.proposals || []);
     await onEvent({ type: 'content.delta', data: { text: response } });
     return { status: 'completed' };
   }};
