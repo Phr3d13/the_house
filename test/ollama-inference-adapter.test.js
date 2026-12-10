@@ -202,6 +202,7 @@ test('Ollama adapter never forwards provider thinking fields as assistant conten
     events.filter(item => item.type === 'content.delta').map(item => item.data.text),
     ['My name is Tester and I like red balloons.'],
   );
+  assert.ok(events.some(item => item.type === 'activity' && item.data.kind === 'thinking'));
   assert.equal(events.some(item => JSON.stringify(item).includes('private provider reasoning')), false);
   await handle.close();
 });
