@@ -468,6 +468,16 @@ export class HouseTextResidentRuntime {
     // Keep turns bounded, but allow substantial multi-step research and work.
     const maxCapabilityCalls = 25;
     const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
+    // UI/event-stream notifications are observational. A disconnected SSE
+    // consumer must never abort inference, tool execution, or turn recovery.
+    const reportEvent = async (type, payload) => {
+      if (typeof request.event_reporter !== 'function') return;
+      try {
+        await request.event_reporter(type, payload);
+      } catch (error) {
+        console.warn('[House runtime] Could not publish turn event:', error.message);
+      }
+    };
     const seenCallIds = new Set();
     const executeCapabilityCall = async call => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
@@ -494,7 +504,7 @@ export class HouseTextResidentRuntime {
           });
         }
         if (typeof request.event_reporter === 'function') {
-          await request.event_reporter('tool.call.status', {
+          await reportEvent('tool.call.status', {
             call_id: call.id,
             capability: call.name,
             status: step.status,
@@ -583,7 +593,7 @@ export class HouseTextResidentRuntime {
             // Model-handoff progress is observational; a disconnected UI
             // must not prevent the resident from using the selected model.
             try {
-              await request.event_reporter('turn.progress', {
+              await reportEvent('turn.progress', {
                 status: 'vision_model_handoff',
                 phase: 'model_handoff',
                 model: visionHandoff.selected_model.model_id,
@@ -667,7 +677,7 @@ export class HouseTextResidentRuntime {
                       // consumer must not turn an otherwise valid vision pass
                       // into an inference failure.
                       try {
-                        await request.event_reporter('turn.progress', {
+                        await reportEvent('turn.progress', {
                           status: 'model_processing', phase: 'vision_analysis',
                           invocation: inferenceInvocations + 1,
                           image: taskIndex + 1, image_count: imageTasks.length,
@@ -705,7 +715,7 @@ export class HouseTextResidentRuntime {
                   // the resident context even if the live progress channel
                   // has disconnected.
                   try {
-                    await request.event_reporter('turn.progress', {
+                    await reportEvent('turn.progress', {
                       status: 'vision_analysis_failed', phase: 'vision_analysis',
                       image: taskIndex + 1, image_count: imageTasks.length,
                       error_code: failureCode,
@@ -770,7 +780,7 @@ export class HouseTextResidentRuntime {
           onAdmissionState: async state => {
             if (typeof request.event_reporter === 'function') {
               try {
-                await request.event_reporter('turn.progress', {
+                await reportEvent('turn.progress', {
                   status: state === 'waiting' ? 'waiting_for_model_slot' : 'model_slot_acquired',
                   phase: 'inference',
                   invocation: inferenceInvocations + 1,
@@ -787,7 +797,7 @@ export class HouseTextResidentRuntime {
             }
             if (typeof request.event_reporter === 'function') {
               try {
-                await request.event_reporter('turn.progress', {
+                await reportEvent('turn.progress', {
                   status: 'model_processing',
                   phase: 'inference',
                   invocation: inferenceInvocations + 1,
@@ -804,7 +814,7 @@ export class HouseTextResidentRuntime {
                 lastThinkingProgressAt = now;
                 if (typeof request.event_reporter === 'function') {
                   try {
-                    await request.event_reporter('turn.progress', {
+                    await reportEvent('turn.progress', {
                       status: 'model_thinking',
                       phase: 'inference',
                       invocation: inferenceInvocations + 1,
@@ -818,7 +828,7 @@ export class HouseTextResidentRuntime {
               content += event.data.text;
               invocationContent.push(event.data.text);
               if (typeof request.event_reporter === 'function') {
-                await request.event_reporter('assistant.content.delta', { text: event.data.text });
+                await reportEvent('assistant.content.delta', { text: event.data.text });
               }
             } else if (event.type === 'tool.call') {
               invocationCalls.push(event.data);
@@ -941,7 +951,7 @@ export class HouseTextResidentRuntime {
       }
       if (visionHandoff?.switched && typeof request.event_reporter === 'function') {
         try {
-          await request.event_reporter('turn.progress', {
+          await reportEvent('turn.progress', {
             status: 'vision_model_returned',
             phase: 'model_handoff',
             model: assignedModel.model_id,
