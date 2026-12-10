@@ -78,6 +78,32 @@ export class OllamaInferenceAdapter {
     this.fetch = fetchImpl;
   }
 
+  /**
+   * Extend the residency of a model that is already loaded. Ollama documents
+   * an empty /api/generate prompt as a load/keep-alive operation. We first
+   * inspect /api/ps so a lease never cold-loads a second model merely to warm it.
+   */
+  async retainModel(modelId, keepAlive) {
+    if (typeof modelId !== 'string' || !modelId.trim()) throw new TypeError('Ollama model ID is required');
+    if (typeof keepAlive !== 'string' || !/^\\d+(ms|s|m|h)$/.test(keepAlive)) {
+      throw new TypeError('Ollama residency keep-alive must be a bounded duration');
+    }
+    const inventory = await this.fetch(`${this.baseUrl}/api/ps`, { headers: { accept: 'application/json' } });
+    if (!inventory.ok) throw new Error(`Ollama model inventory returned HTTP ${inventory.status}`);
+    const snapshot = await inventory.json();
+    const loaded = Array.isArray(snapshot.models) && snapshot.models.some(model =>
+      model?.name === modelId || model?.model === modelId
+    );
+    if (!loaded) return { retained: false, reason: 'model_not_loaded' };
+    const response = await this.fetch(`${this.baseUrl}/api/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ model: modelId, prompt: '', stream: false, keep_alive: keepAlive }),
+    });
+    if (!response.ok) throw new Error(`Ollama model retention returned HTTP ${response.status}`);
+    return { retained: true, model: modelId, keep_alive: keepAlive };
+  }
+
   async startInference(request) {
     if (request.model.provider_id !== this.providerId) {
       throw new TypeError('Ollama adapter received a request for another provider');
