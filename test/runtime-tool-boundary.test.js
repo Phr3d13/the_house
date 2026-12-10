@@ -191,6 +191,9 @@ test('resident model residency requests clearly report a warm lease without swit
     },
   };
   const executor = new ToolExecutor({ storage, residencyBroker });
+  const residencyTool = executor.getSDKTools(residentId).find(tool => tool.name === 'house_request_model_residency');
+  assert.match(residencyTool.description, /does not select, load, or switch/);
+  assert.match(residencyTool.description, /Do not use this for image inspection or vision/);
   const result = await executor.executeResidentCapability(
     residentId,
     'house_request_model_residency',
