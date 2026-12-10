@@ -587,6 +587,8 @@ export class ToolExecutor {
               session_id: turn.id, turn_id: turn.id, conversation_id: conversation.id,
               status: turn.status, created_at: turn.created_at, started_at: turn.started_at,
               finished_at: turn.finished_at, wake_reason: message.metadata?.wake_reason || null,
+              tool_call_count: typeof this.storage.listConversationTurnToolCalls === 'function'
+                ? this.storage.listConversationTurnToolCalls(turn.id).length : null,
               prompt_preview: String(message.content || '').slice(0, 500),
             });
           }
@@ -606,7 +608,14 @@ export class ToolExecutor {
           .filter(Boolean)
           .map(messageId => this.storage.getConversationMessage(messageId))
           .filter(Boolean);
-        data = { session_id: turn.id, turn, messages };
+        const toolCalls = typeof this.storage.listConversationTurnToolCalls === 'function'
+          ? this.storage.listConversationTurnToolCalls(turn.id).map(call => ({
+              call_id: call.call_id, capability: call.capability,
+              status: call.awaiting_approval ? 'awaiting_approval' : call.status,
+              error: call.error || null, created_at: call.created_at,
+            }))
+          : [];
+        data = { session_id: turn.id, turn, messages, tool_calls: toolCalls };
       } else if (capability === 'house_list_dreaming_sessions') {
         const activities = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 })
           .filter(item => item.activity_type === 'note' && item.details?.source === 'house-dreaming');
