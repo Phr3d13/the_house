@@ -1920,16 +1920,19 @@ export class HouseAPI {
             return {
               available_capabilities: availableCapabilities,
               capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
-              capability_executor: async (capability, args = {}) => {
+              capability_executor: async (capability, args = {}, turnSignal = executionContext.signal) => {
                 if (!availableCapabilities.includes(capability)) {
                   return { success: false, error: `Native capability is not exposed to this resident: ${capability}` };
+                }
+                if (turnSignal?.aborted) {
+                  return { success: false, error: 'Turn cancelled before capability execution' };
                 }
                 return this.toolExecutor.executeResidentCapability(
                   residentId,
                   capability,
                   args,
                   createResidentPrincipal(residentId),
-                  executionContext.signal,
+                  turnSignal,
                   {
                     conversation_id,
                     turn_id: turn.id,
