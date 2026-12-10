@@ -640,14 +640,20 @@ export class ToolExecutor {
         data = { sessions: sessions.slice(0, 100), truncated: activities.length >= 1000 || sessions.length > 100 };
       } else if (capability === 'house_read_dreaming_session') {
         if (typeof args.session_id !== 'string' || !args.session_id.trim()) throw new Error('session_id is required');
-        const activities = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 })
+        const recentActivity = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 });
+        const activities = recentActivity
           .filter(item => item.activity_type === 'note' && item.details?.source === 'house-dreaming' &&
             (item.details.run_id === args.session_id || (!item.details.run_id && item.id === args.session_id)));
-        if (!activities.length) throw new Error('Dreaming session not found for this resident');
-        data = { session_id: args.session_id, events: activities.map(item => ({
-          id: item.id, status: item.status, summary: item.summary, created_at: item.created_at,
-          details: item.details,
-        })) };
+        if (!activities.length) {
+          throw new Error(recentActivity.length >= 1000
+            ? 'Dreaming session was not found in the 1000 most recent agency activity records; older history may be outside the inspection window'
+            : 'Dreaming session not found for this resident');
+        }
+        data = { session_id: args.session_id, truncated: recentActivity.length >= 1000,
+          events: activities.map(item => ({
+            id: item.id, status: item.status, summary: item.summary, created_at: item.created_at,
+            details: item.details,
+          })) };
       } else if (capability === 'house_dream') {
         if (!this.dreamingCoordinator || typeof this.dreamingCoordinator.runManual !== 'function') {
           throw new Error('House dreaming is unavailable for the active runtime');
