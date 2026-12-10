@@ -1064,6 +1064,14 @@ async function cancelActiveTurn() {
             throw new Error(result.error || `House could not stop the turn: ${response.status}`);
         }
         activeTurnId = null;
+        if (result.data?.outcome_uncertain) {
+            activeTurnOutcomeUncertain = true;
+            showSystemMessage(result.data.message ||
+                "House stopped processing this turn, but the inference provider did not confirm backend cancellation. Its resource usage may continue; the turn remains marked uncertain.");
+        } else {
+            activeTurnOutcomeUncertain = false;
+            showSystemMessage("The resident's response was stopped.");
+        }
         updateTurnControls();
         maybeReloadForClientUpdate();
         await syncConversationState();
