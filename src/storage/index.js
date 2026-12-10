@@ -880,15 +880,20 @@ export class DatabaseStorage {
    */
   listConversations(resident_id, options = {}) {
     const includeAutonomy = options?.includeAutonomy === true;
+    const limit = Math.min(Math.max(Number.parseInt(options?.limit, 10) || 100, 1), 200);
+    const offset = Math.max(Number.parseInt(options?.offset, 10) || 0, 0);
     const rows = this.db.prepare(
       `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations
        WHERE resident_id = :resident_id
          AND (:include_autonomy = 1 OR kind = 'chat')
-       ORDER BY created_at DESC`
+       ORDER BY created_at DESC
+       LIMIT :limit OFFSET :offset`
     ).all({
       ':resident_id': resident_id,
       ':include_autonomy': includeAutonomy ? 1 : 0,
+      ':limit': limit,
+      ':offset': offset,
     });
     // Keep normal chat records backward-compatible while allowing internal
     // autonomy conversations to be identified by House-owned callers.
