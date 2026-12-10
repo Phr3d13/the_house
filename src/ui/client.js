@@ -1320,7 +1320,10 @@ function reconcileResidentRuntimeStatus(residentId, activeTurn) {
     activeTurnOutcomeUncertain = false;
     liveResidentActivity.delete(residentId);
     for (const [turnId, stream] of liveTurnStreams) {
-        if (stream.residentId === residentId) removeLiveStream(turnId);
+        // A completed stream may still be waiting for its canonical message to
+        // become visible. Only discard active streams when the snapshot proves
+        // the turn is no longer running.
+        if (stream.residentId === residentId && stream.active) removeLiveStream(turnId);
     }
 }
 
