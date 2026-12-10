@@ -337,7 +337,7 @@ export class ToolExecutor {
    * @param {string} residentId - House-owned resident ID bound to this tool set
    * @returns {Array<Object>} Letta Agent SDK client tools
    */
-  async executeResidentCapability(residentId, capability, args = {}, principal = null, signal = null) {
+  async executeResidentCapability(residentId, capability, args = {}, principal = null, signal = null, provenance = {}) {
     const resident = requireActiveResident(this.storage, residentId);
     if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
       throw new Error('A trusted principal bound to this House resident is required');
@@ -403,6 +403,9 @@ export class ToolExecutor {
             source: 'resident-directed',
             save_reason: args.reason?.trim() || 'Resident judged this worth remembering',
             captured_at: createdAt,
+            ...(typeof provenance.conversation_id === 'string' ? { conversation_id: provenance.conversation_id } : {}),
+            ...(typeof provenance.turn_id === 'string' ? { turn_id: provenance.turn_id } : {}),
+            ...(typeof provenance.source_message_id === 'string' ? { source_message_id: provenance.source_message_id } : {}),
             version: 1,
           },
         });
