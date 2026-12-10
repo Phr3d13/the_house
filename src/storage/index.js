@@ -402,6 +402,11 @@ export class DatabaseStorage {
       next_wake_at: null,
       last_status: null,
       last_error: null,
+      last_dreamed_at: null,
+      last_dream_status: null,
+      last_dream_error: null,
+      last_dream_experience_count: 0,
+      last_dream_memory_count: 0,
       ...stored,
     };
   }
