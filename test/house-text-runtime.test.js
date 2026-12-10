@@ -1185,6 +1185,7 @@ test('native runtime continues the text turn when optional image analysis fails'
       images: ['data:image/png;base64,aGVsbG8='],
     },
     execution_context: executionContext().context,
+    event_reporter: async () => { throw new Error('SSE client disconnected'); },
   });
   assert.equal(requests.length, 2, 'the original resident model gets a text-only continuation');
   assert.equal(requests[1].messages.at(-1).role, 'system');
