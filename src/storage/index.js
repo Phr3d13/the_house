@@ -1260,7 +1260,7 @@ export class DatabaseStorage {
         AND status NOT IN ('pending', 'running', 'completed')
         AND assistant_message_id IS NULL
         AND length(stream_content) > 0
-      ORDER BY updated_at DESC, created_at DESC
+      ORDER BY updated_at DESC, created_at DESC, rowid DESC
       LIMIT :limit
     `).all({ ':conversation_id': conversation_id, ':limit': boundedLimit });
   }
