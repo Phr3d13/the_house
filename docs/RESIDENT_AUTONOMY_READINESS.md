@@ -266,7 +266,7 @@ Implemented the first practical project-inspection capability set:
 - house_workspace_list: list a directory beneath the configured workspace root.
 - house_workspace_read: read a bounded UTF-8 text file.
 - house_workspace_search: search text within a bounded workspace scan.
-- The workspace root is HOUSE_WORKSPACE_ROOT, falling back to the server process working directory. It is one root per House server instance.
+- The workspace root is HOUSE_WORKSPACE_ROOT, falling back to the House repository root. It is one root per House server instance.
 - These capabilities are read-only and require an explicit owner grant for each resident. New workspace grants default disabled and remain revocable through the existing durable capability controls; every call rechecks the grant at execution time.
 - Paths are relative only. Absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded.
 - Reads are limited to 128 KiB. Search is limited to 1,500 files, 16 MiB scanned, and 50 matches. Search skips files larger than 512 KiB.
