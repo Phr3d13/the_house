@@ -2365,13 +2365,33 @@ export class HouseAPI {
     }
 
     const cancellation = queuedCancellation
-      ? { cancelled: true, requestId: turn.id, dispatched: false }
+      ? { cancelled: true, requestId: turn.id, dispatched: false, backend_confirmed: true }
       : await this.runtime.cancelResidentTurn(conversation.resident_id, turn.id);
     if (!cancellation?.cancelled) {
       return {
         success: false,
         code: 'TURN_NOT_CANCELLED',
-        error: cancellation?.reason || 'The runtime did not confirm cancellation',
+        error: cancellation?.reason || 'The runtime did not stop processing the turn',
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    if (cancellation.outcome_uncertain === true || cancellation.backend_confirmed === false) {
+      const reason = 'House stopped processing this turn, but the inference provider did not confirm that backend generation stopped. Do not assume the provider has released its resources.';
+      const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
+        ? this.storage.markConversationTurnUncertain(turn.id, reason)
+        : this.storage.getConversationTurn(turn.id);
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', { error: reason, outcome_uncertain: true });
+      return {
+        success: true,
+        data: {
+          turn: uncertainTurn,
+          status: uncertainTurn?.status || 'uncertain',
+          cancelled: true,
+          outcome_uncertain: true,
+          backend_confirmed: false,
+          message: reason,
+        },
         timestamp: new Date().toISOString(),
       };
     }
@@ -2388,7 +2408,7 @@ export class HouseAPI {
     await this.#emitTurnCancellationEvent(cancelledTurn, conversation.resident_id);
     return {
       success: true,
-      data: { turn: cancelledTurn, status: 'cancelled' },
+      data: { turn: cancelledTurn, status: 'cancelled', backend_confirmed: true },
       timestamp: new Date().toISOString(),
     };
   }
