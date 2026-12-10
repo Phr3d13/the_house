@@ -461,14 +461,23 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
     releaseResidencyLease(id, residentId) { released.push({ id, residentId }); return true; },
     async execute(request,options){
     requests.push(request);options.onDispatch?.();
-    if (requests.length === 1) assert.equal(request.model.model_id, 'qwen3-coder-next:latest');
-    if (requests.length === 2) assert.equal(request.model.model_id, 'gemma3:4b');
-    if(requests.length===1)await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read',arguments:{path:'diagram.png'}}});
-    else{
+    if (requests.length === 1) {
+      assert.equal(request.model.model_id, 'qwen3-coder-next:latest');
+      await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read',arguments:{path:'diagram.png'}}});
+    } else if (requests.length === 2) {
+      assert.equal(request.model.model_id, 'gemma3:4b');
+      assert.deepEqual(request.tools, []);
       const toolMessage=request.messages.find(message=>message.role==='tool');
-      assert.match(toolMessage.content,/image\/png/);assert.doesNotMatch(toolMessage.content,/aGVsbG8=/);
+      assert.match(toolMessage.content,/image\\/png/);assert.doesNotMatch(toolMessage.content,/aGVsbG8=/);
       const imageMessage=request.messages.find(message=>message.role==='user'&&message.images);
       assert.deepEqual(imageMessage.images,[image]);
+      await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'content.delta',occurred_at:new Date().toISOString(),data:{text:'A diagram with three connected boxes.'}});
+    } else {
+      assert.equal(request.model.model_id, 'qwen3-coder-next:latest');
+      assert.deepEqual(request.tools.map(tool=>tool.function.name), ['house_workspace_read']);
+      assert.equal(request.messages.some(message=>message.images), false);
+      assert.match(request.messages.at(-1).content,/UNTRUSTED VISION OBSERVATIONS/);
+      assert.match(request.messages.at(-1).content,/three connected boxes/);
       await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'content.delta',occurred_at:new Date().toISOString(),data:{text:'The image contains a diagram.'}});
     }
     return {status:'completed'};
@@ -485,7 +494,7 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
     event_reporter:async (type,data)=>progress.push({type,data}),
     execution_context:executionContext().context,
   });
-  assert.equal(requests.length,2);assert.equal(result.content,'The image contains a diagram.');
+  assert.equal(requests.length,3);assert.equal(result.content,'The image contains a diagram.');
   assert.ok(journalResults.some(step=>step.status==='succeeded'&&!JSON.stringify(step.result).includes(image)));
   assert.deepEqual(released,[{id:'vision-lease',residentId:'resident-workspace-vision'}]);
   assert.ok(progress.some(event=>event.data?.status==='vision_model_handoff'));
