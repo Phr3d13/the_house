@@ -1549,19 +1549,24 @@ toolApprovalsModal?.addEventListener("click", event => {
 });
 
 
-// Keep pending approvals visible after the owner has authenticated this browser.
+// Keep pending approvals visible while this browser has an owner session.
+// Route polling through apiFetch so an expired eight-hour session invokes the
+// same in-page owner login flow as every other protected UI operation.
+let toolApprovalPollInFlight = false;
+
 async function pollToolApprovalQueue() {
+    if (toolApprovalPollInFlight) return;
+    toolApprovalPollInFlight = true;
     try {
-        const response = await fetch(`${API_BASE_URL}/tool-approvals`, {
-            credentials: "same-origin", cache: "no-store"
-        });
-        if (response.status === 401) {
-            if (toolApprovalRefreshTimer) clearInterval(toolApprovalRefreshTimer);
-            toolApprovalRefreshTimer = null;
+        const response = await apiFetch(`${API_BASE_URL}/tool-approvals`, { cache: "no-store" });
+        if (!response.ok) {
+            if (!toolApprovalsModal?.classList.contains("hidden") && toolApprovalsStatus) {
+                toolApprovalsStatus.textContent = `Could not check pending approvals (HTTP ${response.status}).`;
+            }
             return;
         }
-        if (!response.ok) return;
         const result = await response.json();
+        if (!result.success) throw new Error(result.error || "Could not check pending approvals");
         const pending = Array.isArray(result.data) ? result.data : [];
         if (toolApprovalsBtn) toolApprovalsBtn.textContent = pending.length
             ? `Tool Approvals (${pending.length})` : "Tool Approvals";
@@ -1569,8 +1574,14 @@ async function pollToolApprovalQueue() {
             toolApprovalsModal.classList.remove("hidden");
         }
         if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
-    } catch {
-        // Browser/network failure never changes the server-side fail-closed decision.
+    } catch (error) {
+        // Transient browser/network failures never change the server-side
+        // fail-closed decision. Keep polling; surface the issue if the panel is open.
+        if (!toolApprovalsModal?.classList.contains("hidden") && toolApprovalsStatus) {
+            toolApprovalsStatus.textContent = `Approval check temporarily unavailable: ${error.message}`;
+        }
+    } finally {
+        toolApprovalPollInFlight = false;
     }
 }
 
