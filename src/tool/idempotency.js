@@ -34,6 +34,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_list_tasks: REPEATABLE_READ,
   house_list_checkpoints: REPEATABLE_READ,
   house_list_capabilities: REPEATABLE_READ,
+  house_search_memories: REPEATABLE_READ,
   house_workspace_list: REPEATABLE_READ,
   house_workspace_read: REPEATABLE_READ,
   house_workspace_search: REPEATABLE_READ,
