@@ -105,6 +105,7 @@ function endResidentLoad(residentId) {
     else loadingResidentCounts.delete(residentId);
 }
 let conversationSyncInFlight = false;
+let conversationSyncRequested = false;
 let activeTurnId = null;
 let activeTurnOutcomeUncertain = false;
 let isCancellingTurn = false;
@@ -765,7 +766,11 @@ async function syncConversationState() {
     // Keep polling while a local send is in flight. This lets this window observe
     // turns initiated by another House client; canonical message IDs make the
     // concurrent snapshot reconciliation safe for our own optimistic send too.
-    if (document.hidden || !selectedResidentId || isResidentLoading(selectedResidentId) || conversationSyncInFlight) return;
+    if (document.hidden || !selectedResidentId || isResidentLoading(selectedResidentId)) return;
+    if (conversationSyncInFlight) {
+        conversationSyncRequested = true;
+        return;
+    }
     const residentId = selectedResidentId;
     const revision = residentSelectionRevision;
     conversationSyncInFlight = true;
@@ -811,6 +816,10 @@ async function syncConversationState() {
         console.warn("Conversation synchronization unavailable:", error.message);
     } finally {
         conversationSyncInFlight = false;
+        if (conversationSyncRequested && !document.hidden) {
+            conversationSyncRequested = false;
+            queueMicrotask(() => { void syncConversationState(); });
+        }
     }
 }
 
