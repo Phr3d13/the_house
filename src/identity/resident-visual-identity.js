@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Resident visual identity palettes.
  *
@@ -66,7 +67,7 @@ export function proposeResidentPalette(storage, residentId, input) {
     ? { ...state.visual_identity } : {};
   const proposals = Array.isArray(identity.proposals) ? identity.proposals.slice(-19) : [];
   const proposal = {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     palette,
     status: 'pending',
     created_at: new Date().toISOString(),
