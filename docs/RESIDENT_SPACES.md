@@ -25,17 +25,16 @@ Personal Space contains at least:
 
 House Space is a distinct shared domain, not a resident's personal directory and not the owner-configured source-code workspace. It holds material intentionally made available to the household: shared reference documents, guides, research, announcements, and collaborative resources.
 
-Every item records its creator. Authorized residents may read shared items. Creation in House Space is an explicit choice; creating a private item never silently publishes it. Editing and deletion are restricted to the creator or an authorized House administrator, with future collaboration permissions granted explicitly per item.
+Every item records its creator. Residents may read shared items. Creation in House Space is an explicit choice; creating a private item never silently publishes it. Current implementation restricts editing and deletion to the creator; an owner-administrator override and future collaboration permissions are not implemented yet.
 
 ## Scratchpad lifecycle
 
-Scratchpad notes support three visibility modes:
+Scratchpad notes have two lifecycle classes:
 
-- `private`: only the owning resident can access the note.
-- `session_only`: available during the originating conversation/session and removed when that session is closed or expires; it must not be silently promoted to durable memory.
-- `shared`: deliberately placed in House Space and readable by authorized household residents.
+- **Persistent**: the default. Private to the resident and versioned in that resident's Git repository. They remain until explicitly deleted.
+- **Disposable**: explicitly requested with a bounded TTL. Private, stored outside durable Git history, and automatically removed from the active workspace after expiry.
 
-Private notes may have an optional TTL. House enforces expiry during normal startup/maintenance and before retrieval; expiration is not delegated to the model. TTL is bounded and validated. A note can be promoted into a document or memory only through an explicit operation, preserving its origin and provenance. A promotion copies content; it does not silently erase the source note.
+A future `session_only` mode may bind disposable notes to a conversation/session lifecycle. It is not implemented yet. Sharing is not a scratch-note visibility toggle: publication is an explicit copy into House Space. A note can be promoted into a document or memory only through an explicit operation, preserving its origin and provenance. Promotion copies content; it does not silently erase the source note.
 
 ## Documents and revisions
 
