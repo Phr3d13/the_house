@@ -62,7 +62,7 @@ test('canonical snapshots clear stale activity when no House turn remains', () =
   assert.match(source, /function reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
   assert.match(source, /if \(activeTurn && \["pending", "running"\]\.includes\(activeTurn\.status\)\)/);
   assert.match(source, /liveResidentActivity\.delete\(residentId\)/);
-  assert.match(source, /if \(stream\.residentId === residentId\) removeLiveStream\(turnId\)/);
+  assert.match(source, /if \(stream\.residentId === residentId &&[\s\S]*?stream\.conversationId === activeConversationId &&[\s\S]*?stream\.active\) removeLiveStream\(turnId\)/);
   assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
 });
 
