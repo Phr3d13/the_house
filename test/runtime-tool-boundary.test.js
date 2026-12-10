@@ -80,6 +80,10 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
   assert.equal(revokedPayload.success, false);
   assert.match(revokedPayload.error, /disabled or unavailable.*house_datetime/);
 
+  const workspaceDenied = await sessionOptions.canUseTool('house_workspace_read');
+  assert.equal(workspaceDenied.behavior, 'deny');
+  assert.match(workspaceDenied.message, /owner has not enabled resident capability/);
+
   const systemInfoAllowed = await sessionOptions.canUseTool('house_system_info');
   assert.deepEqual(systemInfoAllowed, { behavior: 'allow' });
   systemInfoEnabled = false;
