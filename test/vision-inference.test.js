@@ -158,7 +158,7 @@ test('House broker refuses a vision handoff when warm residency capacity is exha
       if (url.endsWith('/api/show')) {
         const model = JSON.parse(options.body).model;
         return new Response(JSON.stringify({ capabilities: model === 'gemma3:4b'
-          ? ['completion', 'vision', 'tools'] : ['completion', 'tools'] }), { status: 200 });
+          ? ['completion', 'vision'] : ['completion', 'tools'] }), { status: 200 });
       }
       throw new Error(`Unexpected Ollama request: ${url}`);
     },
