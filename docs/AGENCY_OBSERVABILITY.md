@@ -5,7 +5,7 @@ House keeps autonomy and dreaming records resident-scoped and separate from ordi
 ## Resident inspection capabilities
 
 - `house_list_autonomy_sessions` lists recent turns from the resident's private `kind=autonomy` conversation. Each result is a durable House turn with status, timestamps, wake reason, and a bounded prompt preview.
-- `house_read_autonomy_session` reads the exact initiating prompt and final assistant message for one turn. It accepts a turn ID only when that turn belongs to the requesting resident and an autonomy conversation.
+- `house_read_autonomy_session` reads the exact initiating prompt, final assistant message, and sanitized durable tool-call outcomes for one turn. It accepts a turn ID only when that turn belongs to the requesting resident and an autonomy conversation; tool arguments and raw results are not exposed.
 - `house_list_dreaming_sessions` lists recorded manual and scheduled reflection runs, including status, trigger, experience count, memory count, and event count.
 - `house_read_dreaming_session` reads the lifecycle events recorded for one reflection run.
 
