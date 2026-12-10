@@ -766,15 +766,55 @@ export class ToolExecutor {
         if (!this.workspace?.search) throw new Error('Workspace access is not configured');
         data = await this.workspace.search(args);
       } else if (capability === 'house_list_capabilities') {
-        // This is a live House-owned snapshot, not a claim that every
-        // authorized capability has been successfully exercised.
-        data = RESIDENT_CAPABILITIES.map((registeredCapability) => ({
-          capability: registeredCapability,
-          registered: true,
-          enabled: this.storage.isResidentCapabilityEnabled(residentId, registeredCapability),
-          exposed_to_session: registeredCapability !== 'house_dream' ||
-            (typeof this.dreamingCoordinator?.runManual === 'function' && provenance.agency_cycle !== true),
-        }));
+        // Distinguish tools the resident can invoke from services House
+        // orchestrates internally. "Exposed" reflects the actual tool set
+        // supplied to this turn when the caller provides that snapshot.
+        const suppliedCapabilities = Array.isArray(provenance.available_capabilities)
+          ? new Set(provenance.available_capabilities)
+          : null;
+        data = [
+          ...RESIDENT_CAPABILITIES.map(registeredCapability => {
+            const enabled = this.storage.isResidentCapabilityEnabled(residentId, registeredCapability);
+            const exposed = suppliedCapabilities
+              ? suppliedCapabilities.has(registeredCapability)
+              : enabled && (registeredCapability !== 'house_dream' ||
+                (typeof this.dreamingCoordinator?.runManual === 'function' && provenance.agency_cycle !== true));
+            return {
+              capability: registeredCapability,
+              access_layer: 'resident_tool',
+              registered: true,
+              enabled,
+              exposed_to_session: exposed,
+              availability: !enabled ? 'disabled_by_owner' : exposed ? 'available' : 'not_exposed_to_this_turn',
+              request_via: registeredCapability,
+              requires_owner_approval: DIAGNOSTIC_CAPABILITIES.has(registeredCapability),
+              ...(registeredCapability === 'house_workspace_read' ? {
+                supports_images: true,
+                image_handling: 'House routes supported image files through its vision pipeline automatically; image bytes are not returned as base64 tool text.',
+              } : {}),
+            };
+          }),
+          {
+            capability: 'image_inspection',
+            access_layer: 'house_managed',
+            registered: false,
+            enabled: true,
+            exposed_to_session: false,
+            availability: 'automatic_when_supported_image_input_is_present',
+            request_via: 'Attach an image to the conversation or invoke house_workspace_read on a supported image file.',
+            notes: 'House selects and invokes an installed vision-capable specialist when needed, then returns text observations to the assigned resident model. No separate vision tool or model-selection call is required.',
+          },
+          {
+            capability: 'resident_model_selection',
+            access_layer: 'not_yet_available',
+            registered: false,
+            enabled: false,
+            exposed_to_session: false,
+            availability: 'not_implemented',
+            request_via: null,
+            notes: 'Residents cannot currently change their assigned model through a resident-facing capability. This is separate from House-managed temporary specialist routing and warm residency leases.',
+          },
+        ];
       } else if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
       } else if (capability === 'house_create_goal') {
