@@ -53,6 +53,9 @@ test('resident space capabilities keep private notes isolated and publish explic
   const revised = await invoke('house_update_scratch', { item_id: persistent.data.id, content: 'This idea may become a document after revision.' });
   assert.equal(revised.success, true);
   assert.equal(revised.data.revision, 2);
+  const sharedScratch = await invoke('house_publish_to_house_space', { item_id: persistent.data.id });
+  assert.equal(sharedScratch.success, true);
+  assert.equal(sharedScratch.data.kind, 'scratch');
 
   const disposable = await invoke('house_save_scratch', {
     title: 'Temporary thought', content: 'Useful only briefly.', disposable: true, ttl_hours: 3,
