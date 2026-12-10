@@ -372,10 +372,19 @@ export class HouseAPI {
    */
   listResidents(query = {}) {
     const result = this.storage.listResidents(query);
+    // Expose House-owned autonomy state alongside each resident so the
+    // owner UI can render it without one additional request per resident.
+    const data = {
+      ...result,
+      data: (result.data || []).map(resident => ({
+        ...resident,
+        autonomy: this.storage.getResidentAutonomySettings(resident.id),
+      })),
+    };
 
     return ApiResponseSchema.parse({
       success: true,
-      data: result,
+      data,
       timestamp: new Date().toISOString(),
     });
   }
