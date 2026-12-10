@@ -424,6 +424,14 @@ export class ToolExecutor {
       } else if (capability === 'house_search_scratch') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         data = await this.spaces.search({ scope: 'personal', residentId, query: args.query, limit: args.limit });
+      } else if (capability === 'house_update_scratch') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
+        if (!existing || existing.kind !== 'scratch') throw new Error('Scratch note not found in this resident Personal Space');
+        optionalText(args, 'description', 2000);
+        if (args.tags !== undefined) validateStringArray(args, 'tags');
+        data = await this.spaces.update({ scope: 'personal', residentId, item_id: args.item_id,
+          title: args.title, content: args.content, description: args.description, tags: args.tags });
       } else if (capability === 'house_delete_scratch') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const item = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
@@ -483,7 +491,7 @@ export class ToolExecutor {
       } else if (capability === 'house_publish_to_house_space') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
-        if (!existing || existing.kind !== 'document') throw new Error('Only a personal document can be published');
+        if (!existing || !['document', 'scratch'].includes(existing.kind)) throw new Error('Only a Personal Space document or scratch note can be published');
         data = await this.spaces.publish({ residentId, item_id: args.item_id });
       } else if (capability === 'house_datetime') {
         data = new Date().toISOString();
@@ -772,7 +780,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
     const definitions = [
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
@@ -907,6 +915,13 @@ export class ToolExecutor {
       ['house_search_scratch', 'Search your own Personal Space scratch notes. Disposable notes are searched while they remain unexpired.', {
         type: 'object', properties: { query: { type: 'string', minLength: 2, maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['query'],
       }],
+      ['house_update_scratch', 'Revise one of your own Personal Space scratch notes. Persistent notes receive a new Git version; disposable notes remain outside Git.', {
+        type: 'object', properties: {
+          item_id: { type: 'string' }, title: { type: 'string', maxLength: 300 },
+          content: { type: 'string', maxLength: 100000 }, description: { type: 'string', maxLength: 2000 },
+          tags: { type: 'array', items: { type: 'string', maxLength: 80 }, maxItems: 30 },
+        }, required: ['item_id'],
+      }],
       ['house_delete_scratch', 'Delete one of your own Personal Space scratch notes. Persistent-note deletion creates a Git commit; prior versions remain in history.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
       }],
@@ -942,7 +957,7 @@ export class ToolExecutor {
           item_id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 },
         }, required: ['item_id'],
       }],
-      ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
+      ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
       }],
       ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
