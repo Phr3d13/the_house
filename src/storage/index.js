@@ -1383,7 +1383,7 @@ export class DatabaseStorage {
         executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         failed: { from: 'executing', where: "status IN (:from, 'requested')", set: "status = 'failed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        not_executed: { from: 'requested', set: "status = 'not_executed', awaiting_approval = 0, error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        not_executed: { from: 'requested', set: "status = 'not_executed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
       };
       const transition = transitions[status];
@@ -1392,7 +1392,7 @@ export class DatabaseStorage {
       if (['failed', 'not_executed', 'uncertain'].includes(status)) {
         params[':error'] = error === null ? null : String(error);
       }
-      if (['failed', 'succeeded'].includes(status)) params[':result'] = serializedResult;
+      if (['failed', 'succeeded', 'not_executed'].includes(status)) params[':result'] = serializedResult;
       const updated = this.db.prepare(`
         UPDATE conversation_turn_tool_calls
         SET ${transition.set}
