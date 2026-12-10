@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.11.0';
+export const SCHEMA_VERSION = '1.12.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -548,13 +548,30 @@ export const DATABASE_MIGRATIONS = [
       -- is intentionally a no-op. Forward migrations remain authoritative.
     `,
   },
+  {
+    version: '1.12.0',
+    up: `
+      -- Persist assistant output as it streams so a browser refresh or server
+      -- reconnect can restore the exact text already generated for a turn.
+      ALTER TABLE conversation_turns
+        ADD COLUMN stream_content TEXT NOT NULL DEFAULT '';
+      ALTER TABLE conversation_turns
+        ADD COLUMN stream_sequence INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX idx_conversation_turns_partial_stream
+        ON conversation_turns(conversation_id, status, updated_at);
+    `,
+    down: `
+      -- SQLite column removal is not portable across supported builds.
+      DROP INDEX IF EXISTS idx_conversation_turns_partial_stream;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.11.0',
+      version: '1.12.0',
     },
   },
 ];
