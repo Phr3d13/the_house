@@ -47,6 +47,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_update_checkpoint: HOUSE_MUTATION,
   house_propose_tool: HOUSE_MUTATION,
   house_save_memory: HOUSE_MUTATION,
+  house_dream: HOUSE_MUTATION,
 });
 
 export function getCapabilityExecutionPolicy(capability) {
