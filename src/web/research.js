@@ -37,12 +37,23 @@ function isPrivateIp(address) {
   }
   if (family === 6) {
     const normalized = address.toLowerCase();
-    return normalized === '::1' ||
-      normalized === '::' ||
-      normalized.startsWith('fc') ||
-      normalized.startsWith('fd') ||
-      normalized.startsWith('fe80:') ||
-      normalized.startsWith('ff');
+    if (normalized === '::1' || normalized === '::' ||
+        normalized.startsWith('fc') || normalized.startsWith('fd') ||
+        normalized.startsWith('fe80:') || normalized.startsWith('ff')) {
+      return true;
+    }
+    // Reject IPv4-mapped IPv6 forms such as ::ffff:127.0.0.1 as well.
+    const mapped = normalized.match(/^::ffff:(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)$/);
+    if (mapped) return isPrivateIp(mapped.slice(1).join('.'));
+    const hexMapped = normalized.match(/^::ffff:([0-9a-f]{4}):([0-9a-f]{4})$/);
+    if (hexMapped) {
+      const a = parseInt(hexMapped[1].slice(0, 2), 16);
+      const b = parseInt(hexMapped[1].slice(2), 16);
+      const c = parseInt(hexMapped[2].slice(0, 2), 16);
+      const d = parseInt(hexMapped[2].slice(2), 16);
+      return isPrivateIp([a, b, c, d].join('.'));
+    }
+    return false;
   }
   return true;
 }
