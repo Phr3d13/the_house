@@ -31,7 +31,7 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
     'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_web_search', 'house_web_read', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_save_memory',
     'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_delete_scratch',
     'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
-    'house_update_document', 'house_delete_document', 'house_publish_to_house_space', 'house_propose_tool',
+    'house_update_document', 'house_delete_document', 'house_item_history', 'house_publish_to_house_space', 'house_propose_tool',
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
@@ -68,6 +68,10 @@ test('resident space capabilities keep private notes isolated and publish explic
   assert.equal(published.success, true);
   assert.equal(published.data.scope, 'house');
   assert.equal(published.data.source.item_id, document.data.id);
+  const history = await invoke('house_item_history', { scope: 'house', item_id: published.data.id });
+  assert.equal(history.success, true);
+  assert.equal(history.data.git_versioned, true);
+  assert.equal(history.data.history.length, 1);
 
   const shared = await invoke('house_read_document', { scope: 'house', item_id: published.data.id });
   assert.equal(shared.success, true);
@@ -149,7 +153,7 @@ test('registered metadata-only custom tools are not exposed as executable SDK to
   assert.ok(names.includes('house_create_goal'));
   assert.ok(names.includes('house_create_task'));
   assert.ok(names.includes('house_list_capabilities'));
-  assert.equal(names.length, 35);
+  assert.equal(names.length, 36);
   assert.equal(executor.getTool('tool-example'), null);
   assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
