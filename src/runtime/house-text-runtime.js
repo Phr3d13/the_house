@@ -100,6 +100,26 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_list_autonomy_sessions: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_list_autonomy_sessions', description: 'List your persisted scheduled autonomy planning sessions, including status, timestamps, and wake reason. Results are bounded to recent House history.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({}), additionalProperties: false }) }),
+  }),
+  house_read_autonomy_session: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_read_autonomy_session', description: 'Read the prompt and final response for one of your own persisted autonomy sessions by turn_id.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ turn_id: Object.freeze({ type: 'string', minLength: 1 }) }), required: Object.freeze(['turn_id']), additionalProperties: false }) }),
+  }),
+  house_list_dreaming_sessions: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_list_dreaming_sessions', description: 'List your recorded manual and scheduled dreaming reflection sessions with outcomes and experience/memory counts.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({}), additionalProperties: false }) }),
+  }),
+  house_read_dreaming_session: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_read_dreaming_session', description: 'Read the recorded lifecycle events and outcome details for one of your own dreaming sessions by session_id.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({ session_id: Object.freeze({ type: 'string', minLength: 1 }) }), required: Object.freeze(['session_id']), additionalProperties: false }) }),
+  }),
   house_dream: Object.freeze({
     type: 'function',
     function: Object.freeze({
