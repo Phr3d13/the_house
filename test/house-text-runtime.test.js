@@ -451,6 +451,35 @@ test('native runtime fails closed for unavailable, unknown, or malformed capabil
 });
 
 
+test('native runtime forwards workspace image bytes ephemerally to the next vision inference', async () => {
+  const requests=[],journalResults=[],image='data:image/png;base64,aGVsbG8=';
+  const broker={async execute(request,options){
+    requests.push(request);options.onDispatch?.();
+    if(requests.length===1)await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read',arguments:{path:'diagram.png'}}});
+    else{
+      const toolMessage=request.messages.find(message=>message.role==='tool');
+      assert.match(toolMessage.content,/image\/png/);assert.doesNotMatch(toolMessage.content,/aGVsbG8=/);
+      const imageMessage=request.messages.find(message=>message.role==='user'&&message.images);
+      assert.deepEqual(imageMessage.images,[image]);
+      await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'content.delta',occurred_at:new Date().toISOString(),data:{text:'The image contains a diagram.'}});
+    }
+    return {status:'completed'};
+  }};
+  const runtime=new HouseTextResidentRuntime({broker,model:'ollama/gemma3:4b'});
+  await runtime.initialize();await runtime.provisionResident({id:'resident-workspace-vision'});
+  const result=await runtime.executeTurn({
+    turn_id:'turn-workspace-vision',resident_id:'resident-workspace-vision',conversation_id:'conversation-workspace-vision',
+    house_context:houseContext('resident-workspace-vision','conversation-workspace-vision'),
+    input:{role:'user',content:'Inspect diagram.png.'},available_capabilities:['house_workspace_read'],
+    capability_tools:[{type:'function',function:{name:'house_workspace_read',description:'Read workspace text or images.',parameters:{type:'object',properties:{path:{type:'string'}},required:['path']}}}],
+    capability_executor:async()=>({success:true,data:{path:'diagram.png',mime_type:'image/png',width:2,height:3},ephemeral_images:[image]}),
+    tool_step_reporter:async step=>journalResults.push(step),execution_context:executionContext().context,
+  });
+  assert.equal(requests.length,2);assert.equal(result.content,'The image contains a diagram.');
+  assert.ok(journalResults.some(step=>step.status==='succeeded'&&!JSON.stringify(step.result).includes(image)));
+  await runtime.stop();
+});
+
 test('native runtime returns House tool results to the model for one bounded continuation', async () => {
   const calls = [];
   const broker = {
