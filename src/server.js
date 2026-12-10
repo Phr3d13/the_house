@@ -67,7 +67,7 @@ export class HouseServer {
    * @param {Object} options.runtime - Runtime integration options
    * @param {string} options.runtime.model - Model to use for Letta agents
    * @param {number} options.maxConcurrentInference - Maximum whole resident turns admitted at once (default: 1)
-   * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or process.cwd())
+   * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or the House repository root)
    */
   constructor(options = {}) {
     this.port = options.port ?? 8000;
@@ -128,7 +128,7 @@ export class HouseServer {
         getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
       }),
       workspace: createWorkspaceTools({
-        rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || process.cwd(),
+        rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || resolve(SERVER_SOURCE_DIR, '..'),
       }),
     });
     this.api.toolExecutor = this.toolExecutor;
