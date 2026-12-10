@@ -473,7 +473,7 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
     }
     return {status:'completed'};
   }};
-  const runtime=new HouseTextResidentRuntime({broker,model:'ollama/gemma3:4b'});
+  const runtime=new HouseTextResidentRuntime({broker,model:'ollama/qwen3-coder-next:latest'});
   await runtime.initialize();await runtime.provisionResident({id:'resident-workspace-vision'});
   const result=await runtime.executeTurn({
     turn_id:'turn-workspace-vision',resident_id:'resident-workspace-vision',conversation_id:'conversation-workspace-vision',
