@@ -110,7 +110,10 @@ export class OllamaInferenceAdapter {
     const loaded = new Set((Array.isArray(running.models) ? running.models : [])
       .flatMap(model => [model?.name, model?.model]).filter(Boolean));
     const installed = (Array.isArray(tags.models) ? tags.models : []).slice(0, 200);
-    const profiles = await Promise.all(installed.map(async model => {
+    const profiles = [];
+    // Keep provider metadata requests bounded just like House model inventory.
+    for (let offset = 0; offset < installed.length; offset += 4) {
+      profiles.push(...await Promise.all(installed.slice(offset, offset + 4).map(async model => {
       const modelId = model?.name;
       if (typeof modelId !== 'string' || !modelId) return null;
       try {
@@ -142,7 +145,8 @@ export class OllamaInferenceAdapter {
       } catch {
         return null;
       }
-    }));
+      })));
+    }
     return profiles.filter(Boolean).sort((left, right) =>
       Number(right.loaded) - Number(left.loaded) ||
       (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
