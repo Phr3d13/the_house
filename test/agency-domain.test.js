@@ -715,3 +715,36 @@ test('House turn distinguishes a persisted prompt that failed before runtime dis
   assert.equal(result.data.dispatch_state, 'not_dispatched');
   assert.equal(storage.listConversationMessages(conversation.id).length, 1);
 });
+
+
+test('model residency requests are accepted and persisted as agency activity', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-model-residency-activity-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'resident-residency-activity',
+    name: 'Residency Activity',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const activity = storage.addAgencyActivity({
+    resident_id: 'resident-residency-activity',
+    activity_type: 'model_residency_request',
+    status: 'granted',
+    summary: 'House granted a temporary model residency lease',
+    details: { model: 'ollama/qwen3:4b', lease_id: 'lease-test' },
+  });
+
+  assert.equal(activity.activity_type, 'model_residency_request');
+  assert.equal(activity.status, 'granted');
+  assert.equal(activity.details.lease_id, 'lease-test');
+  assert.equal(
+    storage.listAgencyActivity('resident-residency-activity')[0].id,
+    activity.id,
+  );
+});
