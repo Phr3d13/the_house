@@ -4,7 +4,8 @@
  */
 
 import { createServer } from 'http';
-import { createHash } from 'node:crypto';
+import { watch } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
@@ -56,6 +57,38 @@ async function getUiClientVersion() {
   return hash.digest('hex');
 }
 
+function watchUiAssets(onChange) {
+  const directories = [
+    resolve(SERVER_SOURCE_DIR, '..'),
+    resolve(SERVER_SOURCE_DIR, 'ui'),
+  ];
+  let lastVersion = null;
+  let debounce = null;
+  let closed = false;
+  const watchers = directories.map(directory => watch(directory, { persistent: false }, () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(async () => {
+      if (closed) return;
+      try {
+        const nextVersion = await getUiClientVersion();
+        if (lastVersion && nextVersion !== lastVersion) onChange(nextVersion);
+        lastVersion = nextVersion;
+      } catch (error) {
+        console.warn('[House UI updates] Could not refresh asset fingerprint:', error.message);
+      }
+    }, 180);
+    debounce.unref?.();
+  }));
+  void getUiClientVersion().then(version => { lastVersion = version; }).catch(error => {
+    console.warn('[House UI updates] Initial asset fingerprint unavailable:', error.message);
+  });
+  return () => {
+    closed = true;
+    clearTimeout(debounce);
+    for (const watcher of watchers) watcher.close();
+  };
+}
+
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
 loadHouseEnvironment();
@@ -84,6 +117,7 @@ export class HouseServer {
     this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
     this.eventBus = options.eventBus || new HouseEventBus();
     this.eventStreams = new Set();
+    this.uiAssetWatcher = null;
     this.api = new HouseAPI(this.storage, {
       runtime: null,
       eventBus: this.eventBus,
@@ -615,6 +649,17 @@ export class HouseServer {
     await new Promise((resolve) => {
       this.server.on('listening', resolve);
     });
+    this.uiAssetWatcher?.();
+    this.uiAssetWatcher = watchUiAssets(version => {
+      void this.eventBus.publish({
+        schema_version: 1,
+        event_id: randomUUID(),
+        type: 'client.update_available',
+        turn_id: 'ui-assets',
+        resident_id: 'house',
+        data: { version },
+      }).catch(error => console.warn('[House UI updates] Broadcast failed:', error.message));
+    });
 
     // Start only after storage/runtime initialization and the HTTP listener.
     // The scheduler is inert unless a resident has owner-enabled autonomy.
@@ -678,6 +723,9 @@ export class HouseServer {
     };
 
     console.log('=== House Core Shutdown Protocol ===');
+
+    this.uiAssetWatcher?.();
+    this.uiAssetWatcher = null;
 
     // End long-lived event streams before closing the listener. This lets
     // shutdown drain cleanly without waiting for browser reconnect timeouts.
