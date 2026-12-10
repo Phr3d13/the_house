@@ -159,6 +159,13 @@ export class HouseTextResidentRuntime {
         )) {
       throw new TypeError('House text runtime requires a valid House-assembled resident context package');
     }
+    // Letta historically selected the model from each resident's saved
+    // configuration. Preserve that behavior in House-native mode instead of
+    // silently substituting the server-wide fallback model.
+    const effectiveModel = typeof houseContext.resident.model === 'string' &&
+        houseContext.resident.model.trim()
+      ? normalizeModel(houseContext.resident.model)
+      : this.model;
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
     const identityGuidance = `\n\nRESIDENT IDENTITY AND SPEAKER GROUNDING: You are the House resident named ${houseContext.resident.name}. The owner is the person speaking to you; you are not the owner. Keep first-person references (I, me, my) anchored to yourself and second-person references (you, your) anchored to the person being addressed in the conversation. Do not reflexively mirror or swap pronouns, possessives, experiences, or goals. When the owner explicitly attributes an experience, decision, or journey to you, do not reframe it as the owner's experience or describe yourself as merely accompanying them. If a reference is genuinely ambiguous and the distinction matters, ask rather than guess.`;
@@ -335,7 +342,7 @@ export class HouseTextResidentRuntime {
           request_id: nextRequestId,
           turn_id: turnId,
           resident_id: residentId,
-          model: this.model,
+          model: effectiveModel,
           messages,
           options: inferenceOptions,
           tools,
@@ -422,8 +429,8 @@ export class HouseTextResidentRuntime {
         content,
         adapter_metadata: Object.freeze({
           runtime: 'house-text',
-          inference_provider: this.model.provider_id,
-          model: this.model.model_id,
+          inference_provider: effectiveModel.provider_id,
+          model: effectiveModel.model_id,
           ...(toolCalls.length ? {
             tool_calls: [...toolCalls],
             inference_invocations: inferenceInvocations,
