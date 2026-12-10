@@ -1926,7 +1926,14 @@ export class HouseAPI {
       });
       this.turnEventEmitters.set(turn.id, emitRuntimeEvent);
       await emitRuntimeEvent('turn.started');
-      await emitRuntimeEvent('turn.progress', { status: 'preparing_resident_runtime' });
+      const reportTurnProgress = async data => {
+        try {
+          await emitRuntimeEvent('turn.progress', data);
+        } catch (error) {
+          console.warn(`[House conversation] Could not publish turn progress for ${turn.id}:`, error.message);
+        }
+      };
+      await reportTurnProgress({ status: 'preparing_resident_runtime' });
 
       // House owns per-resident FIFO admission and the global inference
       // permit. The adapter receives an already-admitted execution context;
@@ -1935,7 +1942,7 @@ export class HouseAPI {
       const runtimePreparationStarted = Date.now();
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
-      await emitRuntimeEvent('turn.progress', { status: 'preparing_context' });
+      await reportTurnProgress({ status: 'preparing_context' });
       // Context is assembled by House Core before inference admission. The
       // runtime receives a bounded, resident-scoped package and never queries
       // conversation, memory, goal, or task storage directly.
@@ -2038,7 +2045,7 @@ export class HouseAPI {
                 : phase === 'inference_queue'
                   ? 'waiting_for_model_slot'
                   : 'model_slot_acquired';
-              await emitRuntimeEvent('turn.progress', { status, phase });
+              await reportTurnProgress({ status, phase });
             },
           }, executeAdmittedTurn)
         : await executeAdmittedTurn();
