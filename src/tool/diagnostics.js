@@ -88,6 +88,7 @@ function modelCapabilityProfile(showResult) {
     context_length_tokens: findNumeric('.context_length'),
     parameter_count: findNumeric('.parameter_count'),
     architecture,
+    family: typeof data.details?.family === 'string' ? data.details.family : null,
   };
 }
 
