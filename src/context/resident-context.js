@@ -6,7 +6,6 @@
  * and other residents' information are excluded until their visibility rules
  * are explicitly defined.
  */
-import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 
 const DEFAULT_LIMITS = Object.freeze({
   history_messages: 24,
@@ -16,8 +15,6 @@ const DEFAULT_LIMITS = Object.freeze({
   goal_field_chars: 2000,
   tasks: 12,
   task_field_chars: 1500,
-  recent_experiences: 8,
-  experience_chars: 1800,
 });
 
 function boundedText(value, maxChars) {
