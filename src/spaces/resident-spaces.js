@@ -48,6 +48,10 @@ export class ResidentSpaces {
     this.gitRoot = path.join(this.root, 'git');
     this.ephemeralRoot = path.join(this.root, 'ephemeral');
     this.repoQueues = new Map();
+    this.cleanupTimer = setInterval(() => {
+      this.cleanupExpired().catch(error => console.warn('[House spaces] Disposable-note cleanup failed:', error.message));
+    }, 30 * 60 * 1000);
+    this.cleanupTimer.unref?.();
   }
 
   #repoPath(scope, residentId) {
@@ -148,6 +152,29 @@ export class ResidentSpaces {
       const commit = await this.#commit(repo, relativePath, `Create ${kind}: ${normalized.title}`);
       return { ...item, git_versioned: true, git_commit: commit };
     });
+  }
+
+  async cleanupExpired() {
+    let residents = [];
+    try {
+      residents = await fs.readdir(this.ephemeralRoot, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === 'ENOENT') return 0;
+      throw error;
+    }
+    let removed = 0;
+    for (const entry of residents) {
+      if (!entry.isDirectory() || !/^[a-zA-Z0-9_-]{1,100}$/.test(entry.name)) continue;
+      const before = await fs.readdir(path.join(this.ephemeralRoot, entry.name)).catch(() => []);
+      await this.#purgeExpired(entry.name);
+      const after = await fs.readdir(path.join(this.ephemeralRoot, entry.name)).catch(() => []);
+      removed += Math.max(0, before.length - after.length);
+    }
+    return removed;
+  }
+
+  stop() {
+    clearInterval(this.cleanupTimer);
   }
 
   async #purgeExpired(residentId) {
