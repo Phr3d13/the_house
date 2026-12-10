@@ -17,6 +17,34 @@ function createId() {
   return uuidv7();
 }
 
+function serializeToolJournalResult(result, maxLength = 16384) {
+  const serialized = JSON.stringify(result);
+  if (serialized.length <= maxLength) return serialized;
+
+  const summary = {
+    _house_journal_truncated: true,
+    original_length: serialized.length,
+    ...(result && typeof result === 'object' && typeof result.success === 'boolean'
+      ? { success: result.success } : {}),
+    ...(result && typeof result === 'object' && typeof result.error === 'string'
+      ? { error: result.error.slice(0, 500) } : {}),
+  };
+  let low = 0;
+  let high = serialized.length;
+  let best = JSON.stringify({ ...summary, preview: '' });
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = JSON.stringify({ ...summary, preview: serialized.slice(0, middle) });
+    if (candidate.length <= maxLength) {
+      best = candidate;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return best;
+}
+
 export class DatabaseStorage {
   /**
    * @param {string} databasePath - Path to SQLite database file
@@ -1351,10 +1379,15 @@ export class DatabaseStorage {
       throw new TypeError('A turn, call ID, capability, and journal status are required');
     }
     const serializedArguments = JSON.stringify(callArguments);
-    const serializedResult = result === null ? null : JSON.stringify(result);
-    if (serializedArguments.length > 16384 || (serializedResult && serializedResult.length > 16384)) {
-      throw new Error('Native tool journal payload exceeds the 16KB limit');
+    if (serializedArguments.length > 16384) {
+      throw new Error('Native tool journal arguments exceed the 16KB limit');
     }
+    // Capability results are returned to the resident in full, but the durable
+    // audit journal has a deliberately bounded payload. Preserve ordinary
+    // results verbatim and store an explicitly marked preview for oversized
+    // results so a large read/search response cannot strand an already-run
+    // capability in the executing state.
+    const serializedResult = result === null ? null : serializeToolJournalResult(result);
 
     if (status === 'requested') {
       const turn = this.getConversationTurn(turn_id);
