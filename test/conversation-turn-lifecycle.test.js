@@ -302,6 +302,7 @@ test('owner can cancel a pending turn without calling the runtime', async (t) =>
 test('House API owns canonical turn lifecycle events around adapter execution', async (t) => {
   const storage = await createFixture(t);
   const events = [];
+  let checkpointAtPublish = null;
   const api = new HouseAPI(storage, {
     runtime: {
       adapterId: 'test-adapter',
@@ -312,7 +313,12 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
       },
     },
     eventBus: {
-      async publish(event) { events.push(event); },
+      async publish(event) {
+        events.push(event);
+        if (event.type === 'assistant.content.delta') {
+          checkpointAtPublish = storage.getConversationTurn(event.turn_id).stream_content;
+        }
+      },
     },
   });
 
@@ -329,6 +335,8 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
     'turn.completed',
   ]);
   assert.deepEqual(events.map(event => event.sequence), [1, 2, 3]);
+  assert.equal(checkpointAtPublish, 'Hello back');
+  assert.equal(storage.getConversationTurn(result.data.turn.id).stream_content, '');
   assert.ok(events.every(event =>
     event.turn_id === result.data.turn.id &&
     event.resident_id === 'resident-turn-test' &&
