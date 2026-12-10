@@ -409,6 +409,12 @@ export class HouseTextResidentRuntime {
     for (const key of ['temperature', 'top_p', 'max_output_tokens', 'stop']) {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
     }
+    // Ollama's keep_alive is a request-level residency hint. A normal turn
+    // gets a short warm window; tool continuations get a longer window so a
+    // resident's multi-step work does not repeatedly reload the model.
+    inferenceOptions.keep_alive = messages.some(message => message.role === 'tool')
+      ? '30m'
+      : '10m';
 
     let content = '';
     const toolCalls = [];
