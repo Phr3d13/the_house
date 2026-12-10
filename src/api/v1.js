@@ -60,6 +60,7 @@ export class HouseAPI {
       emit = createRuntimeEventEmitter({
         turnId: turn.id,
         residentId,
+        conversationId: turn.conversation_id,
         adapterId: this.runtime?.adapterId || 'unspecified',
         sourceKind: 'house',
         sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
@@ -1888,6 +1889,7 @@ export class HouseAPI {
       emitRuntimeEvent = createRuntimeEventEmitter({
         turnId: turn.id,
         residentId,
+        conversationId: conversation_id,
         adapterId: this.runtime?.adapterId || 'unspecified',
         sourceKind: 'house',
         sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
