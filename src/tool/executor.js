@@ -10,6 +10,7 @@ import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/residen
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
+import { proposeResidentPalette } from '../identity/resident-visual-identity.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -807,6 +808,8 @@ export class ToolExecutor {
           if (args[key] !== undefined) updates[key] = args[key];
         }
         data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
+      } else if (capability === 'house_propose_color_palette') {
+        data = proposeResidentPalette(this.storage, residentId, args);
       } else if (capability === 'house_propose_tool') {
         if (!this.toolRegistry || typeof this.toolRegistry.createToolProposal !== 'function') {
           throw new Error('House tool proposal service is unavailable');
@@ -866,7 +869,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_propose_color_palette', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
     const definitions = [
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
@@ -1057,6 +1060,1173 @@ export class ToolExecutor {
       }],
       ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
+      }],
+      ['house_propose_color_palette', 'Propose a visual identity palette for your own chat and work interface. You choose the colors and rationale; House checks contrast and stores the proposal for owner review. A proposal never changes the active theme until the owner approves it. You may propose a new palette whenever you wish.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 80 },
+          rationale: { type: 'string', minLength: 1, maxLength: 2000 },
+          primary: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          accent: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          background: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          surface: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          text: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          muted: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          user_message: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          assistant_message: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          border: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+          link: { type: 'string', pattern: '^#[0-9a-fA-F]{6} This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          if (mutatingCapabilities.has(name)) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    return tools;
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+        },
+        required: ['name', 'rationale', 'primary', 'accent', 'background', 'surface', 'text', 'muted', 'user_message', 'assistant_message', 'border', 'link'],
       }],
       ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
         type: 'object', properties: {
