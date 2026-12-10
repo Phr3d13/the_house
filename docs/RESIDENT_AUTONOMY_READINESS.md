@@ -275,3 +275,7 @@ Implemented the first practical project-inspection capability set:
 This is the read-only foundation for project understanding. It does not yet provide code modification, command execution, test execution, or autonomous task completion. Those require separate bounded capabilities and review.
 
 Regression coverage is added in test/workspace-tools.test.js, and the new test is included in the default npm test command. Local execution has not been performed in this environment; validate on the target machine before enabling the capabilities.
+
+## Native runtime with existing databases
+
+The `house-text` runtime can open an existing House database. Startup does not require an empty database, does not delete or rewrite resident records, conversations, memories, goals, tasks, or legacy Letta runtime associations, and does not attempt to translate Letta identifiers into native sessions. Residents without a `house-text` association are provisioned lazily through the normal House API when their next turn is admitted. The old Letta association remains preserved as compatibility metadata; it is not used by the native runtime. Switching runtime profiles should still be done with the House server stopped and a verified database backup available.
