@@ -758,3 +758,78 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
   assert.equal(server.eventStreams.size, 0);
   await reader.cancel();
 });
+
+
+test('owner HTTP approval queue exposes pending invocations and accepts one-shot decisions', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+
+  const approvalPromise = server.toolApprovalManager.request({
+    residentId: 'approval-resident',
+    residentName: 'Jarvis',
+    toolName: 'house_system_resources',
+    description: 'Read system resource metrics.',
+    arguments: { includeGpu: true },
+  });
+  const [pending] = server.toolApprovalManager.listPending();
+  assert.ok(pending);
+
+  const unauthenticatedQueue = await fetch(`${baseUrl}/api/v1/tool-approvals`);
+  assert.equal(unauthenticatedQueue.status, 401);
+
+  const queue = await fetch(`${baseUrl}/api/v1/tool-approvals`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(queue.status, 200);
+  const queueResult = await queue.json();
+  assert.equal(queueResult.success, true);
+  assert.equal(queueResult.data.length, 1);
+  assert.equal(queueResult.data[0].id, pending.id);
+  assert.deepEqual(queueResult.data[0].arguments, { includeGpu: true });
+
+  const unauthorizedDecision = await fetch(
+    `${baseUrl}/api/v1/tool-approvals/${pending.id}/decision`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve' }),
+    },
+  );
+  assert.equal(unauthorizedDecision.status, 401);
+
+  const decision = await fetch(
+    `${baseUrl}/api/v1/tool-approvals/${pending.id}/decision`,
+    {
+      method: 'POST',
+      headers: {
+        'X-API-Key': TEST_OWNER_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ decision: 'approve' }),
+    },
+  );
+  assert.equal(decision.status, 200);
+  assert.equal((await decision.json()).success, true);
+  assert.equal((await approvalPromise).approved, true);
+  assert.equal(server.toolApprovalManager.listPending().length, 0);
+
+  const deniedPromise = server.toolApprovalManager.request({
+    residentId: 'approval-resident',
+    toolName: 'house_model_inventory',
+  });
+  const [denied] = server.toolApprovalManager.listPending();
+  const denial = await fetch(
+    `${baseUrl}/api/v1/tool-approvals/${denied.id}/decision`,
+    {
+      method: 'POST',
+      headers: {
+        'X-API-Key': TEST_OWNER_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ decision: 'deny', reason: 'Not now' }),
+    },
+  );
+  assert.equal(denial.status, 200);
+  const deniedResult = await deniedPromise;
+  assert.equal(deniedResult.approved, false);
+  assert.equal(deniedResult.reason, 'owner_denied');
+});
