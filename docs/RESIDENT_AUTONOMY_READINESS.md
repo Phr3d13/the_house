@@ -196,7 +196,7 @@ Implemented on `resident-autonomy-readiness`:
 - Added storage read/write methods and owner API operations to list effective capability states and enable/revoke a known capability. Every change is recorded in House agency activity.
 - Added owner-authenticated routes: `GET /api/v1/residents/{residentId}/capabilities` and `PATCH /api/v1/residents/{residentId}/capabilities/{capability}` with a boolean `enabled` field.
 - Resident SDK tool closures and the shared resident-bound built-in executor check the durable control on each invocation, not only when the SDK tool list is created. Revoking a capability therefore also disables stale tool handles already held by a runtime session and prevents direct/scheduled built-in execution from bypassing the same control. The check fails closed if the storage adapter does not implement the control contract.
-- The control list currently covers all ten resident SDK tools: date/time, system information, and the eight House goal/task/checkpoint capabilities. Unknown capability names are rejected.
+- The control list covers each registered resident SDK capability, including diagnostics, workspace inspection, goals, tasks, checkpoints, and tool proposals. Unknown capability names are rejected.
 - Added database-backed tests for revocation of already-issued tool handles, persistence across storage restart, owner re-enablement, and invalid capability/state rejection. Updated executor unit-test storage doubles and added the new test to both default test scripts.
 
 Boundaries:
