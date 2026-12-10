@@ -644,3 +644,80 @@ test('native runtime preserves the absolute deadline and cancellation signal for
   assert.equal(result.content, 'Deadline retained.');
   await runtime.stop();
 });
+
+
+test('native runtime offers resident memory saving and returns the persisted result for confirmation', async () => {
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'call-save-memory',
+            name: 'house_save_memory',
+            arguments: {
+              content: 'The owner explicitly asked me to retain this preference.',
+              type: 'preference',
+              reason: 'Explicit remember request from the owner.',
+            },
+          },
+        });
+      } else {
+        const toolResult = JSON.parse(request.messages.at(-1).content);
+        assert.equal(toolResult.success, true);
+        assert.equal(toolResult.data.id, 'memory-1');
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I saved that preference to my Memory Palace.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-memory' });
+  const invoked = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-save-memory',
+    resident_id: 'resident-memory',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-memory', 'conversation-1'),
+    input: { role: 'user', content: 'Please remember this preference.' },
+    available_capabilities: ['house_save_memory'],
+    capability_executor: async (name, args) => {
+      invoked.push({ name, args });
+      return {
+        success: true,
+        data: {
+          id: 'memory-1',
+          resident_id: 'resident-memory',
+          type: args.type,
+          content: args.content,
+        },
+      };
+    },
+    execution_context: executionContext().context,
+  });
+
+  assert.deepEqual(requests[0].tools.map(tool => tool.function.name), ['house_save_memory']);
+  assert.match(requests[0].messages[0].content, /MEMORY GUIDANCE/);
+  assert.deepEqual(invoked, [{
+    name: 'house_save_memory',
+    args: {
+      content: 'The owner explicitly asked me to retain this preference.',
+      type: 'preference',
+      reason: 'Explicit remember request from the owner.',
+    },
+  }]);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1].request_id, 'turn-save-memory:continuation:1');
+  assert.equal(result.content, 'I saved that preference to my Memory Palace.');
+  assert.deepEqual(result.adapter_metadata.tool_calls, ['house_save_memory']);
+  await runtime.stop();
+});
