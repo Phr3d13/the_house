@@ -175,3 +175,29 @@ test('House runtime events carry their canonical conversation identity when supp
   assert.ok(events.every(event => event.conversation_id === 'conversation-canonical'));
   assert.equal(events[1].data.text, 'Live text');
 });
+
+
+test('concurrent runtime event callbacks reach the sink in sequence order', async () => {
+  const received = [];
+  let releaseFirst;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-ordered-sink',
+    residentId: 'resident-ordered-sink',
+    adapterId: 'test-adapter',
+    sink: async event => {
+      if (event.sequence === 2) await firstGate;
+      received.push(event.sequence);
+    },
+  });
+
+  await emit('turn.started');
+  const first = emit('assistant.content.delta', { text: 'A' });
+  const second = emit('assistant.content.delta', { text: 'B' });
+  await Promise.resolve();
+  assert.deepEqual(received, [1]);
+
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(received, [1, 2, 3]);
+});
