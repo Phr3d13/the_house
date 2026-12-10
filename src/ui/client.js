@@ -1102,6 +1102,14 @@ function renderMessage(message) {
         ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
         : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
     const messageSource = metadata.source;
+    if (Array.isArray(metadata.attachments) && metadata.attachments.some(item => item?.type === "image")) {
+        const count = metadata.attachments.filter(item => item?.type === "image").length;
+        const attachmentLabel = document.createElement("div");
+        attachmentLabel.className = "message-origin-label";
+        attachmentLabel.textContent = `📷 ${count} image${count === 1 ? "" : "s"} attached`;
+        attachmentLabel.title = "Image data was delivered to the resident for this turn only and is not retained in the conversation history.";
+        messageDiv.appendChild(attachmentLabel);
+    }
 
     if (message.role === "user" && messageSource === "house-autonomy-cycle") {
         const originLabel = document.createElement("div");
