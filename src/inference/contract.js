@@ -31,10 +31,15 @@ export function normalizeInferenceRequest(request) {
       normalized.images = Object.freeze(message.images.map((image, imageIndex) => {
         if (typeof image !== 'string') throw new TypeError(`Inference message ${i} image ${imageIndex} must be a data URL`);
         const match = image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/);
-        if (!match || image.length > 8 * 1024 * 1024) {
-          throw new TypeError(`Inference message ${i} image ${imageIndex} must be a JPEG, PNG, or WebP data URL no larger than 6 MiB`);
+        if (!match) {
+          throw new TypeError(`Inference message ${i} image ${imageIndex} must be a JPEG, PNG, or WebP data URL`);
         }
-        totalImageBytes += Math.floor(match[2].length * 3 / 4);
+        const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
+        const decodedBytes = Math.floor(match[2].length * 3 / 4) - padding;
+        if (decodedBytes > 6 * 1024 * 1024) {
+          throw new TypeError(`Inference message ${i} image ${imageIndex} exceeds the 6 MiB decoded image limit`);
+        }
+        totalImageBytes += decodedBytes;
         if (totalImageBytes > 8 * 1024 * 1024) throw new TypeError('Inference images exceed the 8 MiB combined limit');
         return image;
       }));
