@@ -90,6 +90,9 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_memory_count, 3);
   assert.equal(storage.activities[0].activity_type, 'note');
   assert.equal(storage.activities[0].details.source, 'house-dreaming');
+  assert.ok(result.session_id);
+  assert.equal(storage.activities[0].details.run_id, result.session_id);
+  assert.equal(storage.activities.at(-1).details.run_id, result.session_id);
 
   const second = await coordinator.runIfDue('resident-a');
   assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed' });
