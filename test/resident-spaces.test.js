@@ -33,6 +33,7 @@ test('persistent Personal Space scratch notes and documents receive isolated Git
   const history = await spaces.history({ residentId: 'resident-alpha', item_id: first.id });
   assert.equal(history.history.length, 2);
   assert.match(history.history[0].message, /Update scratch/);
+  assert.equal(history.history[0].author, 'House resident resident-alpha');
 
   const repo = path.join(spaces.gitRoot, 'personal', 'resident-alpha');
   const { stdout } = await exec('git', ['log', '--oneline'], { cwd: repo });
