@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -343,7 +344,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_search_memories', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -408,6 +409,34 @@ export class ToolExecutor {
             type: memory.type,
             content: typeof memory.content === 'string' ? memory.content.slice(0, 3000) : '',
             ...(memory.created_at ? { created_at: memory.created_at } : {}),
+          }));
+      } else if (capability === 'house_search_experiences') {
+        if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
+          throw new Error('Experience search query must be 2 to 200 characters');
+        }
+        const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
+        const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0 });
+        const needle = args.query.trim().toLocaleLowerCase();
+        data = (timeline?.events || [])
+          .filter(item => {
+            const searchable = [
+              item.content,
+              item.kind,
+              item.source,
+              JSON.stringify(item.metadata || {}),
+            ].join(' ').toLocaleLowerCase();
+            return searchable.includes(needle);
+          })
+          .slice(0, limit)
+          .map(item => ({
+            id: item.id,
+            kind: item.kind,
+            source: item.source,
+            source_id: item.source_id,
+            conversation_id: item.conversation_id,
+            occurred_at: item.occurred_at,
+            content: String(item.content || '').slice(0, 3000),
+            metadata: item.metadata || {},
           }));
       } else if (capability === 'house_save_memory') {
         if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
