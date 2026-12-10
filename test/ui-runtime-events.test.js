@@ -206,6 +206,7 @@ test('browser renders resident preparation, queue, inference, and requested-tool
     'Waiting for this resident\'s turn…',
     'Waiting for the model slot…',
     'Model is processing…',
+    'Model is thinking · private reasoning hidden…',
     'Tool request received…',
   ]) assert.ok(source.includes(label), `expected visible progress label ${label}`);
   assert.match(source, /"requested", "awaiting_approval", "executing"/);
