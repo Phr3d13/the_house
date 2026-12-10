@@ -1539,8 +1539,8 @@ function connectHouseEventStream() {
                 requested: "Tool request received…",
                 awaiting_approval: "Waiting for your approval…",
                 executing: "Using a House capability…",
-                succeeded: "Tool finished · continuing…",
-                failed: "Tool failed · continuing…",
+                succeeded: "Tool finished · Continuing…",
+                failed: "Tool failed · Continuing…",
                 not_executed: "Tool was not executed…",
                 uncertain: "Tool outcome uncertain…",
             })[status] || "Working…";
