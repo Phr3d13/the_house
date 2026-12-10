@@ -1323,7 +1323,9 @@ function reconcileResidentRuntimeStatus(residentId, activeTurn) {
         // A completed stream may still be waiting for its canonical message to
         // become visible. Only discard active streams when the snapshot proves
         // the turn is no longer running.
-        if (stream.residentId === residentId && stream.active) removeLiveStream(turnId);
+        if (stream.residentId === residentId &&
+            stream.conversationId === activeConversationId &&
+            stream.active) removeLiveStream(turnId);
     }
 }
 
@@ -1387,7 +1389,8 @@ function connectHouseEventStream() {
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload?.resident_id || !payload?.turn_id) return;
         liveResidentActivity.set(payload.resident_id, "thinking");
-        if (payload.resident_id !== selectedResidentId) return;
+        if (payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
         activeTurnOutcomeUncertain = false;
         // Resolve the turn ID and conversation from canonical House state.
         // Event IDs identify turns, but the selected chat may not be that turn's
@@ -1408,9 +1411,11 @@ function connectHouseEventStream() {
         if (!payload?.resident_id || payload.resident_id !== selectedResidentId) return;
         const status = payload.data?.status;
         if (!["awaiting_approval", "executing", "succeeded", "failed"].includes(status)) return;
-        liveResidentActivity.set(payload.resident_id, status);
-        setResidentThinking(true, status);
         const stream = getOrCreateLiveStream(payload);
+        if (payload.conversation_id === activeConversationId) {
+            liveResidentActivity.set(payload.resident_id, status);
+            setResidentThinking(true, status);
+        }
         if (stream) {
             stream.statusLabel = ({
                 awaiting_approval: "Waiting for your approval…",
@@ -1434,8 +1439,9 @@ function connectHouseEventStream() {
         if (Number.isInteger(payload.sequence)) stream.lastSequence = payload.sequence;
         stream.text += delta;
         stream.statusLabel = "Writing…";
-        liveResidentActivity.set(payload.resident_id, "responding");
-        if (payload.resident_id === selectedResidentId) {
+        if (payload.resident_id === selectedResidentId &&
+            payload.conversation_id === activeConversationId) {
+            liveResidentActivity.set(payload.resident_id, "responding");
             setResidentThinking(true, "responding");
             renderLiveStream(stream);
         }
@@ -1460,7 +1466,9 @@ function connectHouseEventStream() {
             let payload;
             try { payload = JSON.parse(event.data); } catch { return; }
             liveResidentActivity.delete(payload.resident_id);
-            if (payload.resident_id === selectedResidentId && activeTurnId === payload.turn_id) {
+            if (payload.resident_id === selectedResidentId &&
+                payload.conversation_id === activeConversationId &&
+                activeTurnId === payload.turn_id) {
                 activeTurnId = null;
                 activeTurnOutcomeUncertain = false;
                 updateTurnControls();
@@ -1481,7 +1489,8 @@ function connectHouseEventStream() {
                 if (stream.cleanupTimer) clearTimeout(stream.cleanupTimer);
                 stream.cleanupTimer = setTimeout(() => removeLiveStream(payload.turn_id), 10_000);
             }
-            if (payload.resident_id !== selectedResidentId) return;
+            if (payload.resident_id !== selectedResidentId ||
+                payload.conversation_id !== activeConversationId) return;
             // The originating browser receives the final POST result and owns
             // its detailed notice. Other open clients still need a truthful
             // terminal-status signal without treating provider failure as proof
