@@ -354,24 +354,11 @@ test('explicit House-native profile initializes the native runtime and provision
   await server.stop();
 });
 
-test('default runtime profile remains Letta unless explicitly opted into native mode', async () => {
-  const { createDefaultRuntimeAdapter } = await import('../src/runtime/default-adapter.js');
-  const injected = {
-    contractVersion: 1,
-    adapterId: 'test',
-    async initialize() {},
-    async provisionResident() {},
-    async restoreResident() {},
-    async executeTurn() {},
-    async deleteResident() {},
-    async stop() {},
-  };
-  const runtime = await createDefaultRuntimeAdapter({
-    runtimeProfile: 'letta',
-    runtimeFactory: () => injected,
-  });
-  assert.equal(runtime.adapterId, 'letta');
-  assert.notEqual(runtime.adapterId, 'house-text');
+test('HouseServer defaults to the House-native runtime profile', () => {
+  const server = new HouseServer({ runtimeFactory: () => { throw new Error('factory should not run'); } });
+  assert.equal(server.runtimeProfile, 'house-text');
+  assert.equal(server.nativeModel, 'ollama/qwen3:4b-instruct');
+  assert.equal(server.runtimeFactory instanceof Function, true);
 });
 
 
