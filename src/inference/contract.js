@@ -82,11 +82,14 @@ export function normalizeInferenceRequest(request) {
     if (!Array.isArray(input.stop) || input.stop.some(item => typeof item !== 'string')) throw new TypeError('Inference stop must be an array of strings');
     options.stop = Object.freeze([...input.stop]);
   }
+  const responseFormat = request.response_format;
+  if (responseFormat !== undefined && (!responseFormat || typeof responseFormat !== 'object' || Array.isArray(responseFormat) || JSON.stringify(responseFormat).length > 16000)) throw new TypeError('Inference response_format must be a bounded JSON schema object');
   return Object.freeze({
     contract_version: INFERENCE_ADAPTER_CONTRACT_VERSION,
     request_id: requestId, turn_id: turnId, resident_id: residentId,
     model: Object.freeze({ provider_id: providerId, model_id: modelId }),
     messages: Object.freeze(messages), tools: Object.freeze(normalizedTools), options: Object.freeze(options),
+    ...(responseFormat !== undefined ? { response_format: Object.freeze(structuredClone(responseFormat)) } : {}),
     deadline_at: deadline, signal,
   });
 }
