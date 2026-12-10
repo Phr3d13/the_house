@@ -2043,6 +2043,7 @@ export class HouseAPI {
                     source_message_id: userMessage.id,
                     agency_cycle: runtimeOptions.agencyCycle === true,
                     available_capabilities: availableCapabilities,
+                    house_native_runtime: this.runtime?.adapterId === 'house-text',
                     onApprovalRequired: lifecycle.onApprovalRequired,
                     onExecutionStarting: lifecycle.onExecutionStarting,
                   },
