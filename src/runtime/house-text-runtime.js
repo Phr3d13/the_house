@@ -231,7 +231,8 @@ export class HouseTextResidentRuntime {
     };
     this.activeTurns.set(residentId, active);
     const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
-    const maxCapabilityCalls = 5;
+    // Keep turns bounded, but allow substantial multi-step research and work.
+    const maxCapabilityCalls = 25;
     const maxInferenceInvocations = maxCapabilityCalls + 1;
     const seenCallIds = new Set();
     const executeCapabilityCall = async call => {
