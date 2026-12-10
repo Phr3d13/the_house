@@ -45,7 +45,7 @@ test('owner capability revocation persists and disables already-issued resident 
 
   const defaults = api.listResidentCapabilities(residentId);
   assert.equal(defaults.success, true);
-  assert.equal(defaults.data.length, 44);
+  assert.equal(defaults.data.length, 46);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
   assert.equal(defaults.data.find(item => item.capability === 'house_dream').enabled, true);
   assert.ok(dreamTool, 'resident session should receive manual dreaming');
@@ -72,9 +72,9 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.ok(inventoryTool, 'resident session should receive the inventory tool');
   const initialInventory = parseSDKToolResult(await inventoryTool.execute('inventory-initial', {}));
   assert.equal(initialInventory.success, true);
-  assert.equal(initialInventory.data.length, 46);
+  assert.equal(initialInventory.data.length, 48);
   const residentTools = initialInventory.data.filter(item => item.access_layer === 'resident_tool');
-  assert.equal(residentTools.length, 44);
+  assert.equal(residentTools.length, 46);
   assert.ok(residentTools.every(item => item.registered));
   assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').exposed_to_session, true);
   assert.equal(initialInventory.data.find(item => item.capability === 'house_model_inventory').exposed_to_session, false);
@@ -85,6 +85,8 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.match(imageInspection.request_via, /house_workspace_read/);
   const modelSelection = initialInventory.data.find(item => item.capability === 'resident_model_selection');
   assert.equal(modelSelection.availability, 'not_implemented');
+  assert.equal(initialInventory.data.find(item => item.capability === 'house_request_model_handoff').exposed_to_session, false,
+    'model handoff controls are native-runtime-only');
 
   const revoked = api.setResidentCapability(residentId, 'house_create_goal', { enabled: false });
   assert.equal(revoked.success, true);
