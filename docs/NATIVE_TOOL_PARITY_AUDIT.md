@@ -8,7 +8,7 @@
 
 Before this change, the House-native runtime exposed only two House capabilities: `house_datetime` and `house_save_memory`.
 
-The Letta adapter's `ToolExecutor.getSDKTools()` supplied **19 House-owned capability tools**. Therefore, the native runtime had an 17-tool parity gap. One of those missing tools, `house_system_info`, was already present in the Letta tool set but its direct House capability execution branch was missing; that gap is now corrected.
+The Letta adapter's `ToolExecutor.getSDKTools()` supplied **19 House-owned capability tools**. Therefore, the native runtime had a 17-tool parity gap. One of those missing tools, `house_system_info`, was already present in the Letta tool set but its direct House capability execution branch was missing; that gap is now corrected.
 
 ## House-owned capability inventory
 
@@ -26,7 +26,7 @@ Total: **19 House-owned capabilities**.
 
 ## Authorization and execution parity
 
-- Both runtimes use the same House capability executor, resident-bound principal, resident ownership checks, capability enablement controls, and execution-time revocation checks.
+- Both runtimes use House-bound resident identity, resident ownership checks, capability enablement controls, and execution-time revocation checks. The native runtime routes all capabilities through `executeResidentCapability`; the Letta adapter uses that path for the capability catalog and its two built-in wrappers retain their existing `executeTool` path.
 - Read-only operations require `resident:read`; mutations require `resident:write`.
 - The three system diagnostic capabilities (`house_system_resources`, `house_model_inventory`, `house_process_snapshot`) require an owner approval for each invocation. They remain disabled until explicitly enabled for the resident.
 - The three workspace capabilities remain disabled until explicitly enabled for the resident. They remain bounded, read-only, and confined to the configured workspace root.
