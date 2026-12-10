@@ -120,14 +120,11 @@ export class HouseInferenceBroker {
       throw new Error(`Provider ${providerId} cannot discover vision-capable models`);
     }
     const candidates = await adapter.listModelsWithCapabilities();
-    const selected = candidates.find(candidate =>
-      candidate.model_id === originalModelId &&
-      (!requiresTools || candidate.capabilities.includes('tools'))
-    ) || candidates.find(candidate => !requiresTools || candidate.capabilities.includes('tools'));
+    // Vision is a specialist stage with no House tools. Tool execution stays
+    // with the resident's assigned model after observations return as text.
+    const selected = candidates.find(candidate => candidate.model_id === originalModelId) || candidates[0];
     if (!selected) {
-      throw new Error(requiresTools
-        ? 'No installed model declares both vision and tool-calling capabilities.'
-        : 'No installed model declares vision capability.');
+      throw new Error('No installed model declares vision capability.');
     }
     if (selected.model_id === originalModelId) {
       return Object.freeze({
