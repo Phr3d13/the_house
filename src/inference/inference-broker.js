@@ -11,16 +11,17 @@ import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
 function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
   if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Inference cancelled'));
   return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener('abort', onAbort);
-      reject(signal.reason ?? new Error('Inference cancelled'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    const timer = idleTimeoutMs > 0 ? setTimeout(onIdleTimeout, idleTimeoutMs) : null;
+    let timer = null;
     const cleanup = () => {
       signal.removeEventListener('abort', onAbort);
       if (timer) clearTimeout(timer);
     };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason ?? new Error('Inference cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    timer = idleTimeoutMs > 0 ? setTimeout(onIdleTimeout, idleTimeoutMs) : null;
     Promise.resolve().then(() => iterator.next()).then(
       value => { cleanup(); resolve(value); },
       error => { cleanup(); reject(error); },
