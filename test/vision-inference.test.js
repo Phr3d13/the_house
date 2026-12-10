@@ -119,7 +119,7 @@ test('House broker leases the assigned model and selects a vision model for a te
       if (url.endsWith('/api/show')) {
         const model = JSON.parse(options.body).model;
         return new Response(JSON.stringify({ capabilities: model === 'gemma3:4b'
-          ? ['completion', 'vision', 'tools'] : ['completion', 'tools'] }), { status: 200 });
+          ? ['completion', 'vision'] : ['completion', 'tools'] }), { status: 200 });
       }
       if (url.endsWith('/api/generate')) return new Response('{}', { status: 200 });
       throw new Error(`Unexpected Ollama request: ${url}`);
