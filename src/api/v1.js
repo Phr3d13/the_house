@@ -17,6 +17,7 @@ import { createResidentPrincipal } from '../security/authorization.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
+import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
 import {
   getRuntimeAssociation,
   setRuntimeAssociation,
@@ -636,6 +637,26 @@ export class HouseAPI {
       details: { capability, enabled: body.enabled, actor: 'house-owner' },
     });
     return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
+  getResidentVisualIdentity(residentId) {
+    const data = getResidentVisualIdentity(this.storage, residentId);
+    if (!data) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
+  reviewResidentVisualPalette(residentId, proposalId, body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        !['approved', 'rejected'].includes(body.decision) ||
+        (body.review_note !== undefined && typeof body.review_note !== 'string')) {
+      return { success: false, error: 'A valid approved/rejected decision is required', timestamp: new Date().toISOString() };
+    }
+    try {
+      const data = reviewResidentPalette(this.storage, residentId, proposalId, body.decision, body.review_note || '');
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
   }
 
   // ==================== House Agency API ====================
