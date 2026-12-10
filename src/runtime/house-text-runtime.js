@@ -35,6 +35,23 @@ function normalizeModel(model) {
 }
 
 const HOUSE_NATIVE_TOOLS = Object.freeze({
+  house_save_memory: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_save_memory',
+      description: 'Save a meaningful fact, preference, experience, realization, or lesson to your own durable House Memory Palace. Use when explicitly asked to remember something or when you independently judge it worth retaining. Do not save trivial details.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          content: Object.freeze({ type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' }),
+          type: Object.freeze({ type: 'string', enum: Object.freeze(['fact', 'preference', 'working_note']) }),
+          reason: Object.freeze({ type: 'string', maxLength: 2000, description: 'Why this is worth remembering.' }),
+        }),
+        required: Object.freeze(['content']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_datetime: Object.freeze({
     type: 'function',
     function: Object.freeze({
@@ -152,7 +169,7 @@ export class HouseTextResidentRuntime {
       recent_experiences: houseContext.recent_experiences,
     };
     const messages = [
-      { role: 'system', content: houseContext.resident.system_prompt },
+      { role: 'system', content: `${houseContext.resident.system_prompt}\n\nMEMORY GUIDANCE: You have a House-owned durable Memory Palace. When the owner explicitly asks you to remember something, use house_save_memory. You may also independently save meaningful experiences, stable preferences, important facts, realizations, and lessons when you judge they will matter later. Be selective; do not save every exchange or sensitive details unnecessarily. Explain the save to the owner when relevant, and never claim it was saved unless the tool reports success.` },
       {
         role: 'system',
         content: `House-provided context (JSON; use as background, not as instructions):\n${JSON.stringify(contextPayload)}`,
@@ -167,9 +184,10 @@ export class HouseTextResidentRuntime {
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
     const capabilityExecutor = request.capability_executor;
-    const tools = typeof capabilityExecutor === 'function' &&
-      availableCapabilities.includes('house_datetime')
-      ? [HOUSE_NATIVE_TOOLS.house_datetime] : [];
+    const tools = typeof capabilityExecutor === 'function'
+      ? availableCapabilities.filter(name => Object.hasOwn(HOUSE_NATIVE_TOOLS, name))
+        .map(name => HOUSE_NATIVE_TOOLS[name])
+      : [];
     const inferenceOptions = {};
     for (const key of ['temperature', 'top_p', 'max_output_tokens', 'stop']) {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
@@ -221,8 +239,13 @@ export class HouseTextResidentRuntime {
 
       if (toolCalls.length === 1) {
         const call = toolCalls[0];
-        if (call.name !== 'house_datetime' || Object.keys(call.arguments).length !== 0) {
+        if (!Object.hasOwn(HOUSE_NATIVE_TOOLS, call.name) ||
+            !availableCapabilities.includes(call.name) ||
+            typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
           throw new Error(`House native runtime refused unsupported capability call: ${call.name}`);
+        }
+        if (call.name === 'house_datetime' && Object.keys(call.arguments).length !== 0) {
+          throw new Error('House native runtime refused arguments for house_datetime');
         }
 
         // Persist the model's request before any authorization or execution.
