@@ -847,6 +847,15 @@ async function syncRuntimeRecovery(residentId = selectedResidentId) {
 }
 
 function setResidentThinking(active, activity = "thinking") {
+    const labels = {
+        thinking: "The resident is thinking...",
+        responding: "The resident is forming a response...",
+        awaiting_approval: "Waiting for your tool approval...",
+        executing: "The resident is using a House capability...",
+        succeeded: "Tool completed; the resident is continuing...",
+        failed: "Tool failed; the resident is continuing...",
+    };
+    const labelText = labels[activity] || labels.thinking;
     let indicator = chatContainer.querySelector(".resident-thinking");
     if (active && !indicator) {
         indicator = document.createElement("div");
@@ -854,12 +863,12 @@ function setResidentThinking(active, activity = "thinking") {
         indicator.setAttribute("role", "status");
         indicator.setAttribute("aria-live", "polite");
         indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="resident-thinking-label"></span>';
-        indicator.querySelector(".resident-thinking-label").textContent = activity === "responding" ? "The resident is forming a response..." : "The resident is thinking...";
+        indicator.querySelector(".resident-thinking-label").textContent = labelText;
         chatContainer.appendChild(indicator);
         scrollToBottom();
     } else if (active && indicator) {
         const label = indicator.querySelector(".resident-thinking-label");
-        if (label) label.textContent = activity === "responding" ? "The resident is forming a response..." : "The resident is thinking...";
+        if (label) label.textContent = labelText;
     } else if (!active && indicator && !sendingResidentIds.has(selectedResidentId)) {
         indicator.remove();
     }
@@ -1278,6 +1287,16 @@ function connectHouseEventStream() {
         runtimeRecoveryStatus = "none";
         setResidentThinking(true, "thinking");
         void syncConversationState();
+    });
+
+    source.addEventListener("tool.call.status", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.resident_id || payload.resident_id !== selectedResidentId) return;
+        const status = payload.data?.status;
+        if (!["awaiting_approval", "executing", "succeeded", "failed"].includes(status)) return;
+        liveResidentActivity.set(payload.resident_id, status);
+        setResidentThinking(true, status);
     });
 
     source.addEventListener("assistant.content.delta", event => {
