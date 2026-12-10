@@ -440,8 +440,8 @@ export class ToolExecutor {
         data = RESIDENT_CAPABILITIES.map((registeredCapability) => ({
           capability: registeredCapability,
           registered: true,
-          exposed_to_session: true,
           enabled: this.storage.isResidentCapabilityEnabled(residentId, registeredCapability),
+          exposed_to_session: this.storage.isResidentCapabilityEnabled(residentId, registeredCapability),
         }));
       } else if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
