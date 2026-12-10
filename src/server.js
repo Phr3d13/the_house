@@ -21,6 +21,7 @@ import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ToolApprovalManager } from './tool/tool-approval-manager.js';
 import { createDiagnosticTools } from './tool/diagnostics.js';
+import { createWorkspaceTools } from './tool/workspace.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
@@ -66,6 +67,7 @@ export class HouseServer {
    * @param {Object} options.runtime - Runtime integration options
    * @param {string} options.runtime.model - Model to use for Letta agents
    * @param {number} options.maxConcurrentInference - Maximum whole resident turns admitted at once (default: 1)
+   * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or process.cwd())
    */
   constructor(options = {}) {
     this.port = options.port ?? 8000;
@@ -124,6 +126,9 @@ export class HouseServer {
       diagnostics: createDiagnosticTools({
         dataDir: this.dataDir,
         getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
+      }),
+      workspace: createWorkspaceTools({
+        rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || process.cwd(),
       }),
     });
     this.api.toolExecutor = this.toolExecutor;
