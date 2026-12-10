@@ -45,7 +45,7 @@ test('browser treats completion as transient until canonical persistence catches
 });
 
 test('turn start remembers activity and resolves turn controls from canonical House state', () => {
-  assert.match(source, /liveResidentActivity\.set\(payload\.resident_id, "thinking"\);[\s\S]*?if \(payload\.resident_id !== selectedResidentId\) return;[\s\S]*?runtimeRecoveryStatus = "none"/);
+  assert.match(source, /if \(payload\.resident_id !== selectedResidentId \|\|[\s\S]*?payload\.conversation_id !== activeConversationId\) return;[\s\S]*?liveResidentActivity\.set\(payload\.resident_id, "thinking"\);[\s\S]*?runtimeRecoveryStatus = "none"/);
   assert.match(source, /Resolve the turn ID and conversation from canonical House state/);
   assert.match(source, /void syncConversationState\(\)/);
 });
