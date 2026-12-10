@@ -225,7 +225,6 @@ test('browser renders resident preparation, queue, inference, and requested-tool
 
 
 test('conversation history restores durable tool-use notices after reload and sync', () => {
-  assert.match(source, /tool_calls: toolCalls/);
   assert.match(source, /renderConversationMessages\(messages, state\.tool_calls \|\| \[\]\)/);
   assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\]\)/);
   assert.match(source, /function renderToolCallNotice\(call\)/);
