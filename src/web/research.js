@@ -69,14 +69,14 @@ async function assertPublicUrl(rawUrl) {
     throw new Error('Only public HTTP and HTTPS URLs are allowed');
   }
   if (url.username || url.password) throw new Error('Web URLs may not contain credentials');
-  if (url.port && !['80', '443'].includes(url.port)) {
-    throw new Error('Only standard HTTP and HTTPS ports are allowed');
-  }
   if (BLOCKED_HOSTNAMES.has(url.hostname.toLowerCase())) {
     throw new Error('Private or loopback web hosts are not accessible');
   }
   if (net.isIP(url.hostname) && isPrivateIp(url.hostname)) {
     throw new Error('Private or loopback web addresses are not accessible');
+  }
+  if (url.port && !['80', '443'].includes(url.port)) {
+    throw new Error('Only standard HTTP and HTTPS ports are allowed');
   }
 
   // Resolve hostnames before every request/redirect. This blocks ordinary
