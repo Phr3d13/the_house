@@ -524,7 +524,7 @@ export class ToolExecutor {
           registered: true,
           enabled: this.storage.isResidentCapabilityEnabled(residentId, registeredCapability),
           exposed_to_session: registeredCapability !== 'house_dream' ||
-            typeof this.dreamingCoordinator?.runManual === 'function',
+            (typeof this.dreamingCoordinator?.runManual === 'function' && provenance.agency_cycle !== true),
         }));
       } else if (capability === 'house_list_goals') {
         data = this.storage.listGoals(residentId, { status: args.status, limit: 50 });
@@ -809,7 +809,10 @@ export class ToolExecutor {
           if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
             return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
           }
-          return toSDKToolResult(await this.executeResidentCapability(residentId, name, args, residentPrincipal, signal));
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
         },
       });
     }
