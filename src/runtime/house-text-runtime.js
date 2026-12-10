@@ -263,9 +263,9 @@ export class HouseTextResidentRuntime {
         };
         await reportToolStep({ status: 'requested' });
         if (typeof capabilityExecutor !== 'function' ||
-            !availableCapabilities.includes('house_datetime')) {
-          await reportToolStep({ status: 'not_executed', error: 'House date/time capability is not available to this resident' });
-          throw new Error('House date/time capability is not available to this resident');
+            !availableCapabilities.includes(call.name)) {
+          await reportToolStep({ status: 'not_executed', error: `House capability is not available to this resident: ${call.name}` });
+          throw new Error(`House capability is not available to this resident: ${call.name}`);
         }
         if (executionContext.signal.aborted) {
           await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before capability execution' });
