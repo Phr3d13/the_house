@@ -210,156 +210,164 @@ export class HouseTextResidentRuntime {
     const active = { turnId, residentId };
     this.activeTurns.set(residentId, active);
     const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
-    const forwardContent = async event => {
-      if (event.type === 'content.delta') {
-        content += event.data.text;
-        if (typeof request.event_reporter === 'function') {
-          await request.event_reporter('assistant.content.delta', { text: event.data.text });
-        }
-      } else if (event.type === 'tool.call') {
-        if (toolCalls.length >= 1) {
-          throw new Error('House native runtime permits at most one capability call per turn');
-        }
-        toolCalls.push(event.data);
+    const maxCapabilityCalls = 5;
+    const maxInferenceInvocations = maxCapabilityCalls + 1;
+    const seenCallIds = new Set();
+    const executeCapabilityCall = async call => {
+      if (!call || typeof call.id !== 'string' || !call.id.trim() ||
+          !exposedToolNames.has(call.name) ||
+          !availableCapabilities.includes(call.name) ||
+          typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
+        throw new Error(`House native runtime refused unsupported capability call: ${call?.name || 'unknown'}`);
       }
+      if (seenCallIds.has(call.id)) {
+        throw new Error(`House native runtime refused duplicate capability call ID: ${call.id}`);
+      }
+      if (call.name === 'house_datetime' && Object.keys(call.arguments).length !== 0) {
+        throw new Error('House native runtime refused unsupported arguments for house_datetime');
+      }
+      seenCallIds.add(call.id);
+      const reportToolStep = async step => {
+        if (typeof request.tool_step_reporter === 'function') {
+          await request.tool_step_reporter({
+            turn_id: turnId,
+            call_id: call.id,
+            capability: call.name,
+            arguments: call.arguments,
+            ...step,
+          });
+        }
+      };
+
+      await reportToolStep({ status: 'requested' });
+      if (typeof capabilityExecutor !== 'function' ||
+          !availableCapabilities.includes(call.name)) {
+        await reportToolStep({ status: 'not_executed', error: `House capability is not available to this resident: ${call.name}` });
+        throw new Error(`House capability is not available to this resident: ${call.name}`);
+      }
+      if (executionContext.signal.aborted) {
+        await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before capability execution' });
+        throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
+      }
+
+      // Commit the execution boundary before invoking the capability. If the
+      // process dies after this point, recovery marks the call uncertain and
+      // will not invoke it again automatically.
+      await reportToolStep({ status: 'executing' });
+      let capabilityResult;
+      try {
+        capabilityResult = await capabilityExecutor(call.name, call.arguments);
+      } catch (error) {
+        try {
+          await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
+        } catch (journalError) {
+          error.message = `Capability executor failed and its journal could not be updated: ${journalError.message}`;
+        }
+        error.houseRuntimeOutcomeUncertain = true;
+        throw error;
+      }
+      try {
+        await reportToolStep({
+          status: capabilityResult?.success === true ? 'succeeded' : 'failed',
+          result: capabilityResult,
+          error: capabilityResult?.success === true ? null : capabilityResult?.error || 'execution was denied',
+        });
+      } catch (error) {
+        error.houseRuntimeOutcomeUncertain = true;
+        error.message = `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
+        throw error;
+      }
+      toolCalls.push(call.name);
+      return capabilityResult;
     };
+
     try {
       if (executionContext.signal.aborted) {
         throw executionContext.signal.reason || new Error('House turn cancelled before inference dispatch');
       }
-      // The transferred coordinator permit admits the first model invocation.
-      // The broker releases it on completion; a continuation must acquire a
-      // fresh scheduler permit rather than reusing the one-shot lease.
-      const firstResult = await this.broker.execute({
-        request_id: turnId,
-        turn_id: turnId,
-        resident_id: residentId,
-        model: this.model,
-        messages,
-        options: inferenceOptions,
-        tools,
-        deadline_at: deadlineAt,
-        signal: executionContext.signal,
-      }, {
-        admissionLease: executionContext.inferenceAdmission,
-        onDispatch: executionContext.markDispatched,
-        onEvent: forwardContent,
-      });
-      if (firstResult.status !== 'completed') {
-        throw new Error('House text inference did not complete');
-      }
 
-      if (toolCalls.length === 1) {
-        const call = toolCalls[0];
-        if (!exposedToolNames.has(call.name) ||
-            !availableCapabilities.includes(call.name) ||
-            typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
-          throw new Error(`House native runtime refused unsupported capability call: ${call.name}`);
-        }
-        if (call.name === 'house_datetime' && Object.keys(call.arguments).length !== 0) {
-          throw new Error('House native runtime refused unsupported arguments for house_datetime');
-        }
-
-        // Persist the model's request before any authorization or execution.
-        // House storage is the recovery record; this is not a provider transcript.
-        const reportToolStep = async step => {
-          if (typeof request.tool_step_reporter === 'function') {
-            await request.tool_step_reporter({
-              turn_id: turnId,
-              call_id: call.id,
-              capability: call.name,
-              arguments: call.arguments,
-              ...step,
-            });
-          }
-        };
-        await reportToolStep({ status: 'requested' });
-        if (typeof capabilityExecutor !== 'function' ||
-            !availableCapabilities.includes(call.name)) {
-          await reportToolStep({ status: 'not_executed', error: `House capability is not available to this resident: ${call.name}` });
-          throw new Error(`House capability is not available to this resident: ${call.name}`);
-        }
-        if (executionContext.signal.aborted) {
-          await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before capability execution' });
-          throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
-        }
-
-        // Commit the execution boundary before invoking the capability. If the
-        // process dies after this point, recovery marks the call uncertain and
-        // will not invoke it again automatically.
-        await reportToolStep({ status: 'executing' });
-        let capabilityResult;
-        try {
-          capabilityResult = await capabilityExecutor(call.name, call.arguments);
-        } catch (error) {
-          try {
-            await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
-          } catch (journalError) {
-            error.message = `Capability executor failed and its journal could not be updated: ${journalError.message}`;
-          }
-          error.houseRuntimeOutcomeUncertain = true;
-          throw error;
-        }
-        try {
-          await reportToolStep({
-            status: capabilityResult?.success === true ? 'succeeded' : 'failed',
-            result: capabilityResult,
-            error: capabilityResult?.success === true ? null : capabilityResult?.error || 'execution was denied',
-          });
-        } catch (error) {
-          error.houseRuntimeOutcomeUncertain = true;
-          error.message = `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
-          throw error;
-        }
-        messages.push({
-          role: 'assistant',
-          content,
-          tool_calls: [{
-            id: call.id,
-            name: call.name,
-            arguments: call.arguments,
-          }],
-        });
-        messages.push({
-          role: 'tool',
-          tool_call_id: call.id,
-          name: call.name,
-          content: JSON.stringify(capabilityResult?.success === true
-            ? { success: true, data: capabilityResult.data }
-            : { success: false, error: capabilityResult?.error || 'execution was denied' }),
-        });
-
-        if (executionContext.signal.aborted) {
-          throw executionContext.signal.reason || new Error('House turn cancelled before continuation');
-        }
-        const continuationContentBefore = content.length;
-        const continuationResult = await this.broker.execute({
-          request_id: `${turnId}:continuation:1`,
+      let inferenceInvocations = 0;
+      let nextRequestId = turnId;
+      let admissionLease = executionContext.inferenceAdmission;
+      while (inferenceInvocations < maxInferenceInvocations) {
+        const invocationCalls = [];
+        const invocationContent = [];
+        const result = await this.broker.execute({
+          request_id: nextRequestId,
           turn_id: turnId,
           resident_id: residentId,
           model: this.model,
           messages,
           options: inferenceOptions,
-          // No tools are offered on continuation. A second call is rejected
-          // defensively below even if a provider violates that request.
-          tools: [],
+          tools,
           deadline_at: deadlineAt,
           signal: executionContext.signal,
         }, {
-          // The first invocation already transitioned the House turn to
-          // dispatched. This second invocation obtains a fresh broker permit.
+          ...(admissionLease ? { admissionLease } : {}),
+          ...(inferenceInvocations === 0 ? { onDispatch: executionContext.markDispatched } : {}),
           onEvent: async event => {
-            if (event.type === 'tool.call') {
-              throw new Error('House native runtime refuses additional capability calls in this turn');
+            if (event.type === 'content.delta') {
+              content += event.data.text;
+              invocationContent.push(event.data.text);
+              if (typeof request.event_reporter === 'function') {
+                await request.event_reporter('assistant.content.delta', { text: event.data.text });
+              }
+            } else if (event.type === 'tool.call') {
+              invocationCalls.push(event.data);
             }
-            await forwardContent(event);
           },
         });
-        if (continuationResult.status !== 'completed' || content.length === continuationContentBefore) {
-          throw new Error('House native tool continuation completed without a final assistant response');
+        admissionLease = null;
+        inferenceInvocations += 1;
+        if (result.status !== 'completed') {
+          throw new Error('House text inference did not complete');
         }
-      }
 
+        if (invocationCalls.length === 0) break;
+        if (toolCalls.length + invocationCalls.length > maxCapabilityCalls) {
+          throw new Error(`House native runtime reached its bounded limit of ${maxCapabilityCalls} capability calls in one turn`);
+        }
+        if (inferenceInvocations >= maxInferenceInvocations) {
+          throw new Error('House native runtime reached its bounded inference invocation limit');
+        }
+
+        // Preserve the assistant's tool request and every result in the
+        // provider-neutral continuation context. Calls execute sequentially
+        // through House so mutations and approval prompts have deterministic
+        // ordering.
+        messages.push({
+          role: 'assistant',
+          content: invocationContent.join(''),
+          tool_calls: invocationCalls.map(call => ({
+            id: call.id,
+            name: call.name,
+            arguments: call.arguments,
+          })),
+        });
+        for (const call of invocationCalls) {
+          if (executionContext.signal.aborted) {
+            throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
+          }
+          const capabilityResult = await executeCapabilityCall(call);
+          messages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            name: call.name,
+            content: JSON.stringify(capabilityResult?.success === true
+              ? { success: true, data: capabilityResult.data }
+              : { success: false, error: capabilityResult?.error || 'execution was denied' }),
+          });
+        }
+        if (executionContext.signal.aborted) {
+          throw executionContext.signal.reason || new Error('House turn cancelled before continuation');
+        }
+        nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
+      }
+      if (inferenceInvocations === maxInferenceInvocations &&
+          toolCalls.length === maxCapabilityCalls &&
+          !content.trim()) {
+        throw new Error('House native runtime reached its bounded inference invocation limit without a final response');
+      }
       if (!content.trim()) {
         throw new Error('House text inference completed without assistant text');
       }
