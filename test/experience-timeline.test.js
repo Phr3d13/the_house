@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+
+test('resident experience timeline combines original records without crossing resident boundaries', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-experience-timeline-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000031',
+    name: 'Timeline Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000032',
+    name: 'Other Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+
+  const chat = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000041',
+    resident_id: resident.id,
+    summary: 'A conversation about the workshop',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000051',
+    conversation_id: chat.id,
+    role: 'user',
+    content: 'We should organize the workshop.',
+    metadata: { source: 'test' },
+  });
+  const autonomy = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000042',
+    resident_id: resident.id,
+    summary: 'Autonomy planning cycle',
+    kind: 'autonomy',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000052',
+    conversation_id: autonomy.id,
+    role: 'assistant',
+    content: 'I should inspect the task list.',
+  });
+
+  const activity = storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'decision',
+    status: 'completed',
+    summary: 'Selected the next workshop task',
+    details: { source: 'test' },
+  });
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: autonomy.id,
+    intent: 'Organize the workshop tools',
+    completed_steps: ['Reviewed existing tools'],
+    findings: ['Tools need clearer grouping'],
+    unresolved_questions: ['Which labels should be used?'],
+    next_action: 'Propose categories',
+    status: 'active',
+  });
+
+  storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000043',
+    resident_id: other.id,
+    summary: 'Other resident private conversation',
+  });
+  storage.addAgencyActivity({
+    resident_id: other.id,
+    activity_type: 'decision',
+    summary: 'Other resident private activity',
+  });
+
+  const api = new HouseAPI(storage);
+  const response = api.listExperiences(resident.id, { limit: 200 });
+  assert.equal(response.success, true);
+  const { events, total, source_counts } = response.data;
+  assert.equal(total, 6);
+  assert.equal(events.length, 6);
+  assert.ok(events.every(item => item.resident_id === resident.id));
+  assert.ok(events.some(item => item.id === `message:00000000-0000-4000-8000-000000000051`));
+  assert.ok(events.some(item => item.id === `message:00000000-0000-4000-8000-000000000052`));
+  assert.ok(events.some(item => item.source_id === activity.id && item.kind === 'agency_activity'));
+  assert.ok(events.some(item => item.source_id === checkpoint.id && item.kind === 'work_checkpoint'));
+  assert.equal(source_counts.conversations, 2);
+  assert.equal(source_counts.messages, 2);
+  assert.equal(source_counts.agency_activity, 1);
+  assert.equal(source_counts.checkpoints, 1);
+  assert.ok(!events.some(item => item.content.includes('Other resident')));
+
+  const page = api.listExperiences(resident.id, { limit: 2, offset: 1 });
+  assert.equal(page.data.events.length, 2);
+  assert.equal(page.data.total, 6);
+  assert.equal(api.listExperiences('missing-resident').success, false);
+});
