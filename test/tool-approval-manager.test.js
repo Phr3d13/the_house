@@ -91,3 +91,37 @@ test('diagnostic resident capabilities wait for one-shot approval before executi
   assert.match(deniedResult.error, /Owner denied/);
   assert.equal(executed.filter(name => name === 'house_system_resources').length, 1);
 });
+
+
+test('diagnostic capability reports approval wait before its execution boundary', async () => {
+  const manager = new ToolApprovalManager({ timeoutMs: 5000 });
+  const residentId = 'approval-lifecycle-resident';
+  const storage = {
+    getResident: id => id === residentId ? { id, name: 'Jarvis', status: 'active' } : null,
+    isResidentCapabilityEnabled: (id, capability) => id === residentId && capability === 'house_system_resources',
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({
+    storage,
+    approvalManager: manager,
+    diagnostics: { systemResources: async () => ({ cpu: 5 }) },
+  });
+  const lifecycle = [];
+  const invocation = executor.executeResidentCapability(
+    residentId,
+    'house_system_resources',
+    {},
+    createResidentPrincipal(residentId),
+    null,
+    {
+      onApprovalRequired: () => lifecycle.push('awaiting_approval'),
+      onExecutionStarting: () => lifecycle.push('executing'),
+    },
+  );
+  const [pending] = manager.listPending();
+  assert.deepEqual(lifecycle, ['awaiting_approval']);
+  manager.decide(pending.id, { decision: 'approve' }, createOwnerPrincipal());
+  const result = await invocation;
+  assert.equal(result.success, true);
+  assert.deepEqual(lifecycle, ['awaiting_approval', 'executing']);
+});
