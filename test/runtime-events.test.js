@@ -201,3 +201,24 @@ test('concurrent runtime event callbacks reach the sink in sequence order', asyn
   await Promise.all([first, second]);
   assert.deepEqual(received, [1, 2, 3]);
 });
+
+test('House runtime event emitter accepts sanitized turn progress events', async () => {
+  const events = [];
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-progress',
+    residentId: 'resident-progress',
+    adapterId: 'house-text',
+    sink: event => events.push(event),
+  });
+  await emit('turn.progress', {
+    status: 'waiting_for_model_slot',
+    phase: 'inference',
+    invocation: 2,
+  });
+  assert.equal(events[0].type, 'turn.progress');
+  assert.deepEqual(events[0].data, {
+    status: 'waiting_for_model_slot',
+    phase: 'inference',
+    invocation: 2,
+  });
+});
