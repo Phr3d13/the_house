@@ -530,7 +530,7 @@ export class DatabaseStorage {
       `SELECT id, name, system_prompt, state, status, status_reason, status_updated_at,
                runtime_info, datetime(created_at) as created_at, datetime(updated_at) as updated_at
        FROM residents ${status ? 'WHERE status = :status' : ''}
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, rowid DESC
        LIMIT :limit OFFSET :offset`
     ).all(params);
 
