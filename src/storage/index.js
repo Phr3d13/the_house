@@ -1257,7 +1257,7 @@ export class DatabaseStorage {
     // preserve that uncertainty and never automatically replay it.
     this.db.prepare(`
       UPDATE conversation_turn_tool_calls
-      SET status = 'not_executed',
+      SET status = 'not_executed', awaiting_approval = 0,
           error = COALESCE(error, 'Server restarted before capability execution began'),
           finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
       WHERE status = 'requested'
@@ -1383,7 +1383,7 @@ export class DatabaseStorage {
         executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         failed: { from: 'executing', where: "status IN (:from, 'requested')", set: "status = 'failed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        not_executed: { from: 'requested', set: "status = 'not_executed', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        not_executed: { from: 'requested', set: "status = 'not_executed', awaiting_approval = 0, error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
       };
       const transition = transitions[status];
