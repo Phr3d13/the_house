@@ -169,6 +169,15 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     function: Object.freeze({ name: 'house_search_scratch', description: 'Search your Personal Space scratch notes.',
       parameters: Object.freeze({ type: 'object', properties: Object.freeze({ query: Object.freeze({ type: 'string', minLength: 2, maxLength: 200 }), limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 50 }) }), required: Object.freeze(['query']), additionalProperties: false }) }),
   }),
+  house_update_scratch: Object.freeze({
+    type: 'function',
+    function: Object.freeze({ name: 'house_update_scratch', description: 'Revise one of your Personal Space scratch notes.',
+      parameters: Object.freeze({ type: 'object', properties: Object.freeze({
+        item_id: Object.freeze({ type: 'string' }), title: Object.freeze({ type: 'string', maxLength: 300 }),
+        content: Object.freeze({ type: 'string', maxLength: 100000 }), description: Object.freeze({ type: 'string', maxLength: 2000 }),
+        tags: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }), maxItems: 30 }),
+      }), required: Object.freeze(['item_id']), additionalProperties: false }) }),
+  }),
   house_delete_scratch: Object.freeze({
     type: 'function',
     function: Object.freeze({ name: 'house_delete_scratch', description: 'Delete one of your own Personal Space scratch notes.',
