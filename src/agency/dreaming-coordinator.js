@@ -228,7 +228,7 @@ export class DreamingCoordinator {
       });
       this.storage.addAgencyActivity?.({
         resident_id: residentId,
-        activity_type: 'reflection',
+        activity_type: 'note',
         status: 'completed',
         summary: 'Resident completed a dreaming reflection pass',
         details: {
@@ -250,7 +250,7 @@ export class DreamingCoordinator {
       });
       this.storage.addAgencyActivity?.({
         resident_id: residentId,
-        activity_type: 'reflection',
+        activity_type: 'note',
         status: failureStatus,
         summary: controller.signal.aborted
           ? 'Resident dreaming reflection was cancelled'
