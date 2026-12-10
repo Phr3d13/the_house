@@ -367,6 +367,7 @@ export class ToolExecutor {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing diagnostic tool execution.');
         }
+        await provenance.onApprovalRequired?.();
         const approval = await this.approvalManager.request({
           residentId, residentName: resident.name, toolName: capability,
           description: {
@@ -381,6 +382,9 @@ export class ToolExecutor {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
+      if (signal?.aborted) throw new Error('Tool execution cancelled');
+      await provenance.onExecutionStarting?.();
+      if (signal?.aborted) throw new Error('Tool execution cancelled');
       let data;
       if (capability === 'house_datetime') {
         data = new Date().toISOString();
