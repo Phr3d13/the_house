@@ -222,3 +222,15 @@ test('browser renders resident preparation, queue, inference, and requested-tool
   ]) assert.ok(source.includes(label), `expected visible progress label ${label}`);
   assert.match(source, /"requested", "awaiting_approval", "executing"/);
 });
+
+
+test('conversation history restores durable tool-use notices after reload and sync', () => {
+  assert.match(source, /tool_calls: toolCalls/);
+  assert.match(source, /renderConversationMessages\(messages, state\.tool_calls \|\| \[\]\)/);
+  assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\]\)/);
+  assert.match(source, /function renderToolCallNotice\(call\)/);
+  assert.match(source, /dataset\.toolCallId = call\.call_id/);
+  assert.match(source, /Jarvis used \\u0024\{capability\}\./);
+  assert.match(source, /userMessage\.after\(notice\)/);
+  assert.match(source, /tool-use-notice/);
+});
