@@ -20,6 +20,7 @@ const ALLOWED_EVENT_TYPES = new Set([
 export function createRuntimeEventEmitter({
   turnId,
   residentId,
+  conversationId,
   adapterId,
   sink,
   sourceKind = 'runtime_adapter',
@@ -55,6 +56,8 @@ export function createRuntimeEventEmitter({
       event_id: `${turnId}:${++sequence}`,
       turn_id: turnId,
       resident_id: residentId,
+      ...(typeof conversationId === 'string' && conversationId.trim()
+        ? { conversation_id: conversationId } : {}),
       sequence,
       type,
       occurred_at: now().toISOString(),
