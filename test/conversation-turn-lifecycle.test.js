@@ -332,10 +332,12 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
   assert.equal(result.data.status, 'completed');
   assert.deepEqual(events.map(event => event.type), [
     'turn.started',
+    'turn.progress',
+    'turn.progress',
     'assistant.content.delta',
     'turn.completed',
   ]);
-  assert.deepEqual(events.map(event => event.sequence), [1, 2, 3]);
+  assert.deepEqual(events.map(event => event.sequence), [1, 2, 3, 4, 5]);
   assert.equal(checkpointAtPublish, 'Hello back');
   assert.equal(storage.getConversationTurn(result.data.turn.id).stream_content, '');
   assert.ok(events.every(event =>
@@ -366,9 +368,14 @@ test('House API emits a terminal failure event only after persisting the failed 
   }, { idempotency_key: 'house-event-failure' });
 
   assert.equal(result.data.status, 'failed');
-  assert.deepEqual(events.map(event => event.type), ['turn.started', 'turn.failed']);
-  assert.equal(events[1].data.error, 'Backend rejected the turn');
-  assert.deepEqual(events.map(event => event.sequence), [1, 2]);
+  assert.deepEqual(events.map(event => event.type), [
+    'turn.started',
+    'turn.progress',
+    'turn.progress',
+    'turn.failed',
+  ]);
+  assert.equal(events[3].data.error, 'Backend rejected the turn');
+  assert.deepEqual(events.map(event => event.sequence), [1, 2, 3, 4]);
   assert.ok(events.every(event => event.source.kind === 'house'));
 });
 
@@ -602,6 +609,11 @@ test('House does not broadcast assistant text when its durable checkpoint write 
 
   assert.equal(result.data.status, 'failed');
   assert.match(result.data.error, /could not durably checkpoint assistant output/i);
-  assert.deepEqual(events.map(event => event.type), ['turn.started', 'turn.failed']);
+  assert.deepEqual(events.map(event => event.type), [
+    'turn.started',
+    'turn.progress',
+    'turn.progress',
+    'turn.failed',
+  ]);
   assert.equal(events.some(event => event.data?.text === 'Uncheckpointed text'), false);
 });
