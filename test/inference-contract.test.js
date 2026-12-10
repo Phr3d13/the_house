@@ -31,7 +31,7 @@ test('request is normalized and frozen without provider session or resident iden
   assert.equal(Object.hasOwn(normalized, 'agent_id'), false);
 });
 
-test('inference request accepts the full House capability catalog but keeps a finite tool limit', () => {
+test('inference request accepts the expanded House capability catalog but keeps a finite tool limit', () => {
   const definition = index => ({
     type: 'function',
     function: {
@@ -40,11 +40,11 @@ test('inference request accepts the full House capability catalog but keeps a fi
       parameters: { type: 'object', properties: {} },
     },
   });
-  const fullCatalog = Array.from({ length: 19 }, (_, index) => definition(index));
-  assert.equal(normalizeInferenceRequest(makeRequest({ tools: fullCatalog })).tools.length, 19);
+  const fullCatalog = Array.from({ length: 38 }, (_, index) => definition(index));
+  assert.equal(normalizeInferenceRequest(makeRequest({ tools: fullCatalog })).tools.length, 38);
   assert.throws(
-    () => normalizeInferenceRequest(makeRequest({ tools: Array.from({ length: 33 }, (_, index) => definition(index)) })),
-    /at most 32 definitions/,
+    () => normalizeInferenceRequest(makeRequest({ tools: Array.from({ length: 65 }, (_, index) => definition(index)) })),
+    /at most 64 definitions/,
   );
 });
 
