@@ -1297,6 +1297,20 @@ function connectHouseEventStream() {
         }
     });
 
+    source.addEventListener("turn.uncertain", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        liveResidentActivity.delete(payload.resident_id);
+        removeLiveStream(payload.turn_id);
+        if (payload.resident_id !== selectedResidentId) return;
+        activeTurnOutcomeUncertain = true;
+        setResidentThinking(false);
+        showSystemMessage(payload.data?.error ||
+            "House stopped processing this turn, but the inference provider did not confirm backend cancellation. The turn remains marked uncertain.");
+        updateTurnControls();
+        void syncConversationState();
+    });
+
     for (const type of ["turn.completed", "turn.failed", "turn.cancelled"]) {
         source.addEventListener(type, event => {
             let payload;
