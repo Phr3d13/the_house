@@ -4,7 +4,13 @@ import { runDreaming } from '../src/agency/dreaming.js';
 
 function memoryStore() {
   const memories = [];
-  return { memories, createMemory(memory) { memories.push(memory); return memory; } };
+  return {
+    memories,
+    createMemory(memory) { memories.push(memory); return memory; },
+    getMemoryForResident(id, residentId) {
+      return memories.find(memory => memory.id === id && memory.resident_id === residentId) || null;
+    },
+  };
 }
 
 test('dreaming reflects bounded immutable experience batches and persists sourced memories', async () => {
@@ -81,4 +87,28 @@ test('dreaming rejects fabricated provenance and invalid source snapshots', asyn
     reflectBatch: async () => [],
     aggregate: async () => [],
   }), /unique string IDs/);
+});
+
+
+test('dreaming persistence is idempotent when a completed batch is retried', async () => {
+  const storage = memoryStore();
+  const options = {
+    residentId: 'resident-a',
+    experiences: [{ id: 'stable-event', summary: 'A durable experience' }],
+    storage,
+    reflectBatch: async () => [{
+      type: 'lesson',
+      content: 'A stable lesson worth retaining.',
+      source_ids: ['stable-event'],
+    }],
+    aggregate: async proposals => proposals,
+  };
+
+  const first = await runDreaming(options);
+  const second = await runDreaming(options);
+
+  assert.equal(first.memory_count, 1);
+  assert.equal(second.memory_count, 1);
+  assert.equal(storage.memories.length, 1);
+  assert.equal(first.memories[0].id, second.memories[0].id);
 });
