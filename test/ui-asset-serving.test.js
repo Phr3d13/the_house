@@ -32,6 +32,12 @@ test('server exposes a no-store UI fingerprint and embeds the served version in 
   assert.match(serverSource, /createHash\('sha256'\)/);
 });
 
+test('browser rechecks UI fingerprints promptly after focus and during normal use', () => {
+  assert.match(clientSource, /window\.setInterval\(\(\) => \{ void checkClientVersion\(\); maybeReloadForClientUpdate\(\); \}, 10_000\)/);
+  assert.match(clientSource, /window\.addEventListener\("focus", \(\) => \{[\s\S]{0,120}checkClientVersion\(\)/);
+  assert.match(clientSource, /fetch\("\/client-version", \{\s*cache: "no-store"/);
+});
+
 test('browser detects stale UI assets and defers automatic reload during active work', () => {
   assert.match(clientSource, /function checkClientVersion\(\)/);
   assert.match(clientSource, /fetch\("\/client-version"/);
