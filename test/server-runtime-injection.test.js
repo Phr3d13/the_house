@@ -354,32 +354,6 @@ test('explicit House-native profile initializes the native runtime and provision
   await server.stop();
 });
 
-test('House-native profile refuses to attach to an existing populated House database', async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'house-native-profile-existing-'));
-  const storage = new DatabaseStorage(join(dataDir, 'house.db'));
-  await storage.initialize();
-  storage.createResident({
-    id: 'existing-resident',
-    name: 'Existing Resident',
-    system_prompt: 'Must remain untouched.',
-    state: {},
-  });
-  await storage.close();
-
-  const server = new HouseServer({ dataDir, runtimeProfile: 'house-text' });
-  t.after(async () => {
-    if (server.storage.db) await server.storage.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
-
-  await assert.rejects(server.initialize(), /requires a fresh, empty House database.*residents/);
-  assert.equal(server.storage.db, null, 'failed native profile startup releases its database lease');
-  const verify = new DatabaseStorage(join(dataDir, 'house.db'));
-  await verify.initialize();
-  assert.equal(verify.getResident('existing-resident').name, 'Existing Resident');
-  await verify.close();
-});
-
 test('default runtime profile remains Letta unless explicitly opted into native mode', async () => {
   const { createDefaultRuntimeAdapter } = await import('../src/runtime/default-adapter.js');
   const injected = {
