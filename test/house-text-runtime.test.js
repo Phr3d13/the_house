@@ -452,14 +452,17 @@ test('native runtime fails closed for unavailable, unknown, or malformed capabil
 
 
 test('native runtime forwards workspace image bytes ephemerally to the next vision inference', async () => {
-  const requests=[],journalResults=[],image='data:image/png;base64,aGVsbG8=';
+  const requests=[],journalResults=[],progress=[],released=[],image='data:image/png;base64,aGVsbG8=';
   const broker={
     async prepareVisionHandoff({ model }) {
-      return { switched: false, selected_model: model, lease: null, reason: 'assigned_model_already_supports_vision' };
+      assert.equal(model.model_id, 'qwen3-coder-next:latest');
+      return { switched: true, selected_model: { provider_id: 'ollama', model_id: 'gemma3:4b' }, lease: { id: 'vision-lease' }, reason: 'original_model_leased' };
     },
-    releaseResidencyLease() { return true; },
+    releaseResidencyLease(id, residentId) { released.push({ id, residentId }); return true; },
     async execute(request,options){
     requests.push(request);options.onDispatch?.();
+    if (requests.length === 1) assert.equal(request.model.model_id, 'qwen3-coder-next:latest');
+    if (requests.length === 2) assert.equal(request.model.model_id, 'gemma3:4b');
     if(requests.length===1)await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read',arguments:{path:'diagram.png'}}});
     else{
       const toolMessage=request.messages.find(message=>message.role==='tool');
@@ -478,10 +481,15 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
     input:{role:'user',content:'Inspect diagram.png.'},available_capabilities:['house_workspace_read'],
     capability_tools:[{type:'function',function:{name:'house_workspace_read',description:'Read workspace text or images.',parameters:{type:'object',properties:{path:{type:'string'}},required:['path']}}}],
     capability_executor:async()=>({success:true,data:{path:'diagram.png',mime_type:'image/png',width:2,height:3},ephemeral_images:[image]}),
-    tool_step_reporter:async step=>journalResults.push(step),execution_context:executionContext().context,
+    tool_step_reporter:async step=>journalResults.push(step),
+    event_reporter:async (type,data)=>progress.push({type,data}),
+    execution_context:executionContext().context,
   });
   assert.equal(requests.length,2);assert.equal(result.content,'The image contains a diagram.');
   assert.ok(journalResults.some(step=>step.status==='succeeded'&&!JSON.stringify(step.result).includes(image)));
+  assert.deepEqual(released,[{id:'vision-lease',residentId:'resident-workspace-vision'}]);
+  assert.ok(progress.some(event=>event.data?.status==='vision_model_handoff'));
+  assert.ok(progress.some(event=>event.data?.status==='vision_model_returned'));
   await runtime.stop();
 });
 
