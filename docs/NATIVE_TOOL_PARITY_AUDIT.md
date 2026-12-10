@@ -1,6 +1,6 @@
 # Native Runtime Tool-Parity Audit
 
-**Date:** 2026-12-09  
+**Date:** 2026-12-10  
 **Branch:** `resident-autonomy-readiness`  
 **Scope:** House-owned resident capabilities supplied to the Letta SDK session versus those offered by the House-native text runtime.
 
@@ -41,13 +41,13 @@ Total: **19 House-owned capabilities**.
 3. The native runtime validates tool calls against the exact schemas House supplied, then routes execution through the same House capability executor and execution-time authorization checks.
 4. The missing `house_system_info` executor branch is implemented and classified as read-only.
 5. The native tool-call journal now accepts every registered House capability, rather than only datetime and memory-save calls.
-6. Tests cover the expanded native catalog, disabled-capability exclusion, and system-information execution.
+6. Tests cover the expanded native catalog, disabled-capability exclusion, system-information execution, sequential tool calls, multiple calls in one response, and API-level journaling/persistence.
 
 ## Remaining differences and explicit non-parity
 
 This closes the **House-owned capability catalog gap**, but it does not make every runtime behavior identical:
 
-- The native runtime deliberately remains bounded to **one capability call and one continuation per turn**. A turn that needs several tools must do that work across multiple turns; Letta's SDK tool loop can handle richer tool sequences.
+- The native runtime now supports bounded multi-tool workflows: up to **five capability calls and six inference invocations per turn**. Calls returned together are executed sequentially; additional calls can be requested in follow-up model invocations. Every call is journaled and re-authorized by House. This is intentionally bounded to prevent unending tool loops.
 - Letta SDK-provided base tools are not House-owned capabilities. The adapter's approval callback denies any tool that is not in the House-bound tool set. They are not silently granted to the native runtime.
 - Letta's runtime/session lifecycle, provider transcript, and SDK-specific interaction features are not recreated by this capability migration. House continues to own canonical identity, authorization, conversation history, turn lifecycle, and durable state.
 - No shell execution, arbitrary code execution, unrestricted filesystem access, network search API, process termination, or automatic execution of resident-authored tool proposals is introduced.
