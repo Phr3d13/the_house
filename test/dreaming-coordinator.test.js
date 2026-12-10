@@ -95,6 +95,49 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed' });
 });
 
+test('resident-initiated dreaming bypasses scheduled autonomy, interval, and experience thresholds', async () => {
+  const storage = makeStorage({
+    events: [{
+      id: 'manual-experience-1',
+      content: 'A recent experience worth reflecting on',
+      occurred_at: '2026-12-11T00:30:00.000Z',
+    }],
+    settings: {
+      enabled: false,
+      last_dreamed_at: '2026-12-11T00:00:00.000Z',
+      last_dream_status: 'completed',
+    },
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:45:00.000Z'),
+    minIntervalMs: 24 * 60 * 60 * 1000,
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runManual('resident-a');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.trigger, 'manual');
+  assert.equal(result.source_count, 1);
+  assert.equal(result.memory_count, 1);
+  assert.equal(storage.memories.length, 1);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').enabled, false);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_trigger, 'manual');
+  assert.deepEqual(
+    storage.activities.map(activity => [activity.status, activity.details.trigger]),
+    [['started', 'manual'], ['completed', 'manual']],
+  );
+  assert.deepEqual(
+    await coordinator.runIfDue('resident-a'),
+    { status: 'skipped', reason: 'autonomy_disabled' },
+    'manual dreaming must not silently enable scheduled autonomy',
+  );
+});
+
 test('scheduled dreaming skips when there is not enough new experience', async () => {
   const storage = makeStorage({
     events: [{
