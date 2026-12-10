@@ -1407,7 +1407,9 @@ function getOrCreateLiveStream(payload) {
             active: true,
             terminalStatus: null,
             lastSequence: 0,
-            element: null,
+            segments: [""],
+            elements: [],
+            pendingSegmentBreak: false,
             cleanupTimer: null,
         };
         liveTurnStreams.set(payload.turn_id, stream);
@@ -1420,30 +1422,46 @@ function getOrCreateLiveStream(payload) {
 function renderLiveStream(stream) {
     if (!stream || stream.residentId !== selectedResidentId ||
         stream.conversationId !== activeConversationId) return;
-    // The live bubble now carries its own status, so avoid showing a second
-    // generic thinking indicator beneath it.
+    // A single House turn can contain several assistant text segments separated
+    // by tool calls. Keep those segments in distinct bubbles instead of
+    // concatenating text from before and after a tool invocation.
     chatContainer.querySelector(".resident-thinking")?.remove();
-    if (!stream.element || !stream.element.isConnected) {
-        chatContainer.querySelector(".chat-empty-state")?.remove();
+    chatContainer.querySelector(".chat-empty-state")?.remove();
+
+    if (!Array.isArray(stream.segments) || !stream.segments.length) {
+        stream.segments = [stream.text || ""];
+    }
+    if (!Array.isArray(stream.elements)) stream.elements = [];
+
+    while (stream.elements.length < stream.segments.length) {
+        const index = stream.elements.length;
         const message = document.createElement("div");
         message.className = "message assistant live-stream-message";
         message.dataset.streamTurnId = stream.turnId;
+        message.dataset.streamSegment = String(index);
         message.setAttribute("aria-live", "polite");
         message.setAttribute("aria-atomic", "false");
-        const status = document.createElement("div");
-        status.className = "live-message-status";
-        status.textContent = stream.statusLabel;
         const content = document.createElement("div");
         content.className = "message-content";
-        message.append(status, content);
-        stream.element = message;
+        const status = document.createElement("div");
+        status.className = "live-message-status";
+        message.append(content, status);
+        stream.elements.push(message);
         chatContainer.appendChild(message);
     }
-    stream.element.title = stream.error || "";
-    const status = stream.element.querySelector(".live-message-status");
-    if (status) status.textContent = stream.statusLabel;
-    const content = stream.element.querySelector(".message-content");
-    if (content) renderMarkdown(content, stream.text);
+
+    stream.elements.forEach((message, index) => {
+        if (!message.isConnected) chatContainer.appendChild(message);
+        message.title = stream.error || "";
+        const content = message.querySelector(".message-content");
+        if (content) renderMarkdown(content, stream.segments[index]);
+        const status = message.querySelector(".live-message-status");
+        if (status) {
+            const isLatest = index === stream.segments.length - 1;
+            status.textContent = isLatest ? stream.statusLabel : "";
+            status.hidden = !isLatest;
+        }
+    });
     scrollToBottom();
 }
 
@@ -1472,6 +1490,8 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
     const sequence = Number(turn.stream_sequence) || 0;
     if (sequence >= stream.lastSequence) {
         stream.text = typeof turn.stream_content === "string" ? turn.stream_content : "";
+        stream.segments = [stream.text];
+        stream.pendingSegmentBreak = false;
         stream.lastSequence = sequence;
     }
 
@@ -1519,7 +1539,7 @@ function removeLiveStream(turnId) {
     const stream = liveTurnStreams.get(turnId);
     if (!stream) return;
     if (stream.cleanupTimer) clearTimeout(stream.cleanupTimer);
-    stream.element?.remove();
+    for (const element of stream.elements || []) element.remove();
     liveTurnStreams.delete(turnId);
 }
 
@@ -1687,6 +1707,9 @@ function connectHouseEventStream() {
                 not_executed: "Tool was not executed…",
                 uncertain: "Tool outcome uncertain…",
             })[status] || "Working…";
+            // Defer the split until assistant text resumes. Multiple tool status
+            // events for one or more calls therefore create only one boundary.
+            if (stream.segments?.at(-1)) stream.pendingSegmentBreak = true;
             renderLiveStream(stream);
         }
         if (status === "awaiting_approval") void pollToolApprovalQueue();
@@ -1702,6 +1725,10 @@ function connectHouseEventStream() {
         if (Number.isInteger(payload.sequence) && payload.sequence <= stream.lastSequence) return;
         if (Number.isInteger(payload.sequence)) stream.lastSequence = payload.sequence;
         stream.text += delta;
+        if (!Array.isArray(stream.segments) || !stream.segments.length) stream.segments = [""];
+        if (stream.pendingSegmentBreak && stream.segments.at(-1)) stream.segments.push("");
+        stream.pendingSegmentBreak = false;
+        stream.segments[stream.segments.length - 1] += delta;
         stream.statusLabel = "Writing…";
         if (payload.resident_id === selectedResidentId &&
             payload.conversation_id === activeConversationId) {
