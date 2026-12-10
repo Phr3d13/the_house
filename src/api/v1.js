@@ -1857,6 +1857,7 @@ export class HouseAPI {
       const emit = createRuntimeEventEmitter({
         turnId: turn.id,
         residentId,
+        conversationId: conversation_id,
         adapterId: 'unspecified',
         sourceKind: 'house',
         sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
