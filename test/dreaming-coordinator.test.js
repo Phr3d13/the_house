@@ -4,9 +4,12 @@ import { DreamingCoordinator } from '../src/agency/dreaming-coordinator.js';
 
 function makeStorage({ events, settings = { enabled: true } }) {
   const memories = [];
+  const activities = [];
   let currentSettings = { ...settings };
   return {
     memories,
+    activities,
+    addAgencyActivity(activity) { activities.push(activity); return activity; },
     getResident: id => ({ id, name: 'Test Resident' }),
     getResidentAutonomySettings: () => ({ ...currentSettings }),
     updateResidentAutonomySettings: (_id, value) => { currentSettings = { ...value }; },
@@ -85,6 +88,8 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(broker.requests.length, 4, 'three reflection batches plus one consolidation call');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'completed');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_memory_count, 3);
+  assert.equal(storage.activities[0].activity_type, 'note');
+  assert.equal(storage.activities[0].details.source, 'house-dreaming');
 
   const second = await coordinator.runIfDue('resident-a');
   assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed' });
