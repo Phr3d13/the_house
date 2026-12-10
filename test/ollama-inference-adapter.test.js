@@ -310,7 +310,7 @@ test('broker applies conservative residency defaults and honors a granted tempor
   assert.equal(bodies[0].keep_alive, '30s');
   assert.equal(retentionCalls.length, 0);
 
-  const lease = broker.requestResidencyLease({
+  const lease = await broker.requestResidencyLease({
     modelKey: 'ollama/qwen3:4b',
     residentId: 'resident-1',
     reason: 'Temporarily switching to a vision-capable model.',
