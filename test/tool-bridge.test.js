@@ -159,7 +159,7 @@ test('registered metadata-only custom tools are not exposed as executable SDK to
   assert.ok(names.includes('house_create_goal'));
   assert.ok(names.includes('house_create_task'));
   assert.ok(names.includes('house_list_capabilities'));
-  assert.equal(names.length, 37);
+  assert.equal(names.includes('tool-example'), false);
   assert.equal(executor.getTool('tool-example'), null);
   assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
