@@ -246,3 +246,17 @@ test('Ollama adapter normalizes function calls but leaves execution to House', a
   });
   await handle.close();
 });
+
+
+test('Ollama adapter forwards structured JSON response formats to /api/chat', async () => {
+  let body;
+  const schema = { type: 'array', items: { type: 'string' } };
+  const adapter = new OllamaInferenceAdapter({ fetchImpl: async (_url, options) => {
+    body = JSON.parse(options.body);
+    return ndjsonResponse([{ message: { role: 'assistant', content: '[]' }, done: false }, { done: true }]);
+  }});
+  const handle = await adapter.startInference(request({ response_format: schema }));
+  for await (const _event of handle.events) { /* consume */ }
+  assert.deepEqual(body.format, schema);
+  await handle.close();
+});
