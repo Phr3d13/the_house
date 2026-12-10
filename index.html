@@ -108,6 +108,24 @@
             padding: 20px;
         }
 
+        .house-event-stream-status {
+            position: absolute;
+            z-index: 5;
+            top: 10px;
+            right: 14px;
+            padding: 5px 9px;
+            border: 1px solid #444;
+            border-radius: 999px;
+            background: #191919eF;
+            color: #aaa;
+            font-size: .72rem;
+            letter-spacing: .01em;
+            pointer-events: none;
+        }
+        .house-event-stream-status[data-state="connected"] { color: #9bd6a5; border-color: #365d3e; }
+        .house-event-stream-status[data-state="reconnecting"] { color: #e7c17a; border-color: #6a542d; }
+        .house-event-stream-status[data-state="error"] { color: #ff9999; border-color: #713d3d; }
+
         .message {
             max-width: 800px;
             margin: 0 auto 16px;
@@ -446,6 +464,8 @@
             </button>
         </aside>
         <main class="main">
+            <div id="houseEventStreamStatus" class="house-event-stream-status" data-state="connecting"
+                role="status" aria-live="polite" title="Live message transport status">Live updates: connecting…</div>
             <div class="chat-container" id="chatContainer">
                 <div class="message system">
                     Select a resident to start chatting
