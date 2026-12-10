@@ -623,6 +623,9 @@ export class HouseTextResidentRuntime {
           active.inferenceInFlight = true;
           try {
             for (let taskIndex = 0; taskIndex < imageTasks.length; taskIndex += 1) {
+              if (inferenceInvocations >= maxInferenceInvocations) {
+                throw new Error('House native runtime reached its bounded inference invocation limit during image analysis');
+              }
               const task = imageTasks[taskIndex];
               const isolatedMessages = visionMessages.map((message, index) => {
                 if (!Array.isArray(message.images)) return { ...message };
@@ -640,7 +643,7 @@ export class HouseTextResidentRuntime {
               let imageObservations = '';
               try {
                 const visionResult = await this.broker.execute({
-                  request_id: `${turnId}:vision:${inferenceInvocations + taskIndex + 1}`,
+                  request_id: `${turnId}:vision:${inferenceInvocations + 1}`,
                   turn_id: turnId,
                   resident_id: residentId,
                   model: visionHandoff.selected_model,
@@ -659,7 +662,7 @@ export class HouseTextResidentRuntime {
                     if (typeof request.event_reporter === 'function') {
                       await request.event_reporter('turn.progress', {
                         status: 'model_processing', phase: 'vision_analysis',
-                        invocation: inferenceInvocations + taskIndex + 1,
+                        invocation: inferenceInvocations + 1,
                         image: taskIndex + 1, image_count: imageTasks.length,
                       });
                     }
