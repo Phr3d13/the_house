@@ -674,24 +674,37 @@ export class HouseTextResidentRuntime {
                   throw new Error('Vision specialist did not return usable image observations');
                 }
               } catch (error) {
-                error.message = `Vision analysis failed for ${task.source} ${task.imageIndex + 1} (${task.mime}, ${task.bytes} bytes): ${error.message}`;
-                error.vision_image = Object.freeze({
-                  source: task.source, index: task.imageIndex + 1,
+                const failureCode = typeof error?.code === 'string' ? error.code : 'vision_processing_failed';
+                sensoryEvidence.push(Object.freeze({
+                  kind: 'image', source: task.source, index: task.imageIndex + 1,
                   mime_type: task.mime, byte_length: task.bytes,
-                });
-                throw error;
+                  model: visionHandoff.selected_model.model_id,
+                  status: 'failed', error_code: failureCode,
+                }));
+                visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes) could not be analyzed: ${error.message}. Its contents are unverified.\n`;
+                if (typeof request.event_reporter === 'function') {
+                  await request.event_reporter('turn.progress', {
+                    status: 'vision_analysis_failed', phase: 'vision_analysis',
+                    image: taskIndex + 1, image_count: imageTasks.length,
+                    error_code: failureCode,
+                  });
+                }
+              } finally {
+                // Failed specialist requests still consume the bounded inference budget.
+                inferenceInvocations += 1;
+                admissionLease = null;
               }
               if (visionToolCallAttempted) {
                 throw new Error('Vision specialist attempted a tool call despite receiving no House tools');
               }
-              visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes): ${imageObservations.trim()}\n`;
-              sensoryEvidence.push(Object.freeze({
-                kind: 'image', source: task.source, index: task.imageIndex + 1,
-                mime_type: task.mime, byte_length: task.bytes,
-                model: visionHandoff.selected_model.model_id, status: 'processed',
-              }));
-              inferenceInvocations += 1;
-              admissionLease = null;
+              if (imageObservations.trim()) {
+                visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes): ${imageObservations.trim()}\n`;
+                sensoryEvidence.push(Object.freeze({
+                  kind: 'image', source: task.source, index: task.imageIndex + 1,
+                  mime_type: task.mime, byte_length: task.bytes,
+                  model: visionHandoff.selected_model.model_id, status: 'processed',
+                }));
+              }
             }
           } finally {
             active.inferenceInFlight = false;
