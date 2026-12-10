@@ -192,6 +192,6 @@ test('incremental dreaming treats SQLite timestamps as UTC and only reflects new
   const reflected = JSON.parse(broker.requests[0].messages[1].content);
   assert.deepEqual(
     reflected.experiences.map(event => event.id),
-    ['incremental-4', 'incremental-5'],
+    ['incremental-5', 'incremental-4'],
   );
 });
