@@ -27,7 +27,10 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
     'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
     'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_list_capabilities', 'house_list_goals',
     'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
-    'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_web_search', 'house_web_read', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_save_memory', 'house_propose_tool',
+    'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_web_search', 'house_web_read', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_save_memory',
+    'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_delete_scratch',
+    'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
+    'house_update_document', 'house_delete_document', 'house_publish_to_house_space', 'house_propose_tool',
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
@@ -104,7 +107,7 @@ test('registered metadata-only custom tools are not exposed as executable SDK to
   assert.ok(names.includes('house_create_goal'));
   assert.ok(names.includes('house_create_task'));
   assert.ok(names.includes('house_list_capabilities'));
-  assert.equal(names.length, 24);
+  assert.equal(names.length, 35);
   assert.equal(executor.getTool('tool-example'), null);
   assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
