@@ -1268,9 +1268,47 @@ let eventStreamHasOpened = false;
 let eventAuthProbeInFlight = false;
 let lastEventAuthProbeAt = 0;
 let terminalSyncTimer = null;
+let houseEventCount = 0;
+let houseEventLastAt = null;
+let houseEventLastType = null;
+
+function setHouseEventStreamStatus(state, detail = "") {
+    const indicator = document.getElementById("houseEventStreamStatus");
+    if (!indicator) return;
+    indicator.dataset.state = state;
+    if (state === "connected") {
+        indicator.textContent = houseEventCount
+            ? `Live updates: connected · ${houseEventCount} events`
+            : "Live updates: connected";
+    } else if (state === "reconnecting") {
+        indicator.textContent = "Live updates: reconnecting…";
+    } else if (state === "error") {
+        indicator.textContent = "Live updates: unavailable";
+    } else {
+        indicator.textContent = "Live updates: connecting…";
+    }
+    const lastEvent = houseEventLastAt
+        ? `Last event: ${houseEventLastAt.toLocaleTimeString()} (${houseEventLastType || "unknown"})`
+        : "No House events received in this browser session yet.";
+    indicator.title = [detail || `Event stream ${state}.`, lastEvent].join("\\n");
+}
+
+function noteHouseEventReceived(type) {
+    houseEventCount += 1;
+    houseEventLastAt = new Date();
+    houseEventLastType = type;
+    if (houseEventSource?.readyState === EventSource.OPEN) {
+        setHouseEventStreamStatus("connected");
+    }
+}
 
 function connectHouseEventStream() {
-    if (houseEventSource || typeof EventSource !== "function") return;
+    if (houseEventSource) return;
+    if (typeof EventSource !== "function") {
+        setHouseEventStreamStatus("error", "This browser does not support EventSource.");
+        return;
+    }
+    setHouseEventStreamStatus("connecting");
     const source = new EventSource("/api/v1/events", { withCredentials: true });
     houseEventSource = source;
 
@@ -1383,7 +1421,15 @@ function connectHouseEventStream() {
         });
     }
 
+    for (const type of [
+        "turn.started", "tool.call.status", "assistant.content.delta",
+        "turn.completed", "turn.failed", "turn.cancelled", "turn.uncertain",
+    ]) {
+        source.addEventListener(type, () => noteHouseEventReceived(type));
+    }
+
     source.onopen = () => {
+        setHouseEventStreamStatus("connected");
         // EventSource does not replay the bounded in-memory event history.
         // After a reconnect, a partial transient bubble cannot be safely
         // continued because one or more deltas may have been missed.
@@ -1400,6 +1446,8 @@ function connectHouseEventStream() {
     };
 
     source.onerror = () => {
+        setHouseEventStreamStatus("reconnecting",
+            "The browser lost the House event connection and is retrying automatically. Owner-session authentication is checked separately.");
         const now = Date.now();
         if (eventAuthProbeInFlight || now - lastEventAuthProbeAt < 30_000) return;
         lastEventAuthProbeAt = now;
