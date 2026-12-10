@@ -17,12 +17,14 @@ A derived memory must never replace or silently rewrite its source experience. R
 - The existing resident memory API supports bounded literal search over memory content and metadata.
 - Search remains resident-scoped in the SQL predicate.
 - The web client has a read-only Memory Palace view grouped into shelves by canonical memory type.
+- A bounded, read-only resident experience timeline projects original conversation messages, conversation summaries, agency activity, and work checkpoints through `GET /api/v1/residents/{id}/experiences`.
+- Timeline entries retain stable source IDs and source-kind metadata; the endpoint enforces resident scope and bounded pagination.
 - Dreaming-derived memories use the canonical `working_note` type and carry their semantic subtype in `metadata.dreaming_type`.
 - Dreaming provenance remains in `metadata.source_ids`.
 
 ## Explicitly not implemented yet
 
-- Automatic capture of all relevant House experiences into a unified experience store.
+- A new unified append-only experience store or automatic capture of every possible event; the timeline is currently a projection over existing canonical records.
 - Resident-facing episodic retrieval across original conversations, turns, activity, checkpoints, and tool results.
 - Background Dreaming scheduling, durable cursors, idempotency, retries, or review workflow.
 - Editable resident-controlled spatial arrangements or persistent Palace rooms/locations.
@@ -41,7 +43,7 @@ A derived memory must never replace or silently rewrite its source experience. R
 
 ## Planned progression
 
-1. Assemble and expose a resident-scoped experience timeline from existing House records.
+1. Expand timeline coverage to durable conversation turns, tool outcomes, and other significant event sources, with explicit lifecycle distinctions.
 2. Add hybrid memory retrieval and resident-context integration.
 3. Add durable Dreaming runs, cursors, retry safety, and manual owner-controlled triggering.
 4. Add House-owned Palace layout records and resident-authorized organization operations.
