@@ -1981,6 +1981,7 @@ export class HouseAPI {
                     conversation_id,
                     turn_id: turn.id,
                     source_message_id: userMessage.id,
+                    agency_cycle: runtimeOptions.agencyCycle === true,
                     onApprovalRequired: lifecycle.onApprovalRequired,
                     onExecutionStarting: lifecycle.onExecutionStarting,
                   },
