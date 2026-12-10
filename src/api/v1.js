@@ -2221,7 +2221,14 @@ export class HouseAPI {
       });
     }
     const calls = this.storage.listConversationTurnToolCalls(turnId).map((call) => {
+      const status = call.awaiting_approval ? 'awaiting_approval' : call.status;
       const guidance = {
+        awaiting_approval: {
+          classification: 'owner_decision_pending',
+          owner_review_required: true,
+          explanation: 'The capability request is waiting for a one-shot owner approval. Capability execution has not started.',
+          recommended_review: 'Review the exact arguments and approve or deny the pending request in Tool Approvals.',
+        },
         requested: {
           classification: 'not_started',
           owner_review_required: false,
@@ -2266,6 +2273,8 @@ export class HouseAPI {
       };
       return {
         ...call,
+        status,
+        awaiting_approval: status === 'awaiting_approval',
         reconciliation: { ...guidance, automatic_retry: false, automatic_resolution: false },
         owner_reviews: this.storage.listConversationTurnToolCallReviews(turnId, call.call_id),
       };
