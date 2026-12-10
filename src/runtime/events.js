@@ -9,6 +9,7 @@ export const HOUSE_RUNTIME_EVENT_SCHEMA_VERSION = 1;
 
 const ALLOWED_EVENT_TYPES = new Set([
   'turn.started',
+  'turn.progress',
   'assistant.content.delta',
   'tool.call.status',
   'turn.completed',
