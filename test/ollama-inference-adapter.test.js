@@ -260,3 +260,24 @@ test('Ollama adapter forwards structured JSON response formats to /api/chat', as
   await broker.execute(request({ response_format: schema }));
   assert.deepEqual(body.format, schema);
 });
+
+
+test('Ollama adapter forwards keep_alive as a top-level residency hint', async () => {
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Warm.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  await broker.execute(request({ options: { keep_alive: '30m' } }));
+  assert.equal(body.keep_alive, '30m');
+  assert.deepEqual(body.options, {});
+});
