@@ -63,7 +63,7 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
       'house_create_goal', 'house_list_tasks', 'house_create_task',
       'house_update_task', 'house_list_checkpoints',
       'house_create_checkpoint', 'house_update_checkpoint',
-      'house_search_memories', 'house_search_experiences', 'house_save_memory', 'house_propose_tool',
+      'house_search_memories', 'house_search_experiences', 'house_dream', 'house_save_memory', 'house_propose_tool',
     ],
   );
   assert.ok(sessionOptions.tools.every(tool => typeof tool.execute === 'function'));
