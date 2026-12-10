@@ -1956,7 +1956,8 @@ export class HouseAPI {
           execution_context: executionContext,
           ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? (() => {
             const availableCapabilities = RESIDENT_CAPABILITIES.filter(capability =>
-              this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true
+              this.storage.isResidentCapabilityEnabled?.(residentId, capability) === true &&
+              !(runtimeOptions.agencyCycle === true && capability === 'house_dream')
             );
             return {
               available_capabilities: availableCapabilities,
