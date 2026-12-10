@@ -26,15 +26,33 @@ test('owner capability revocation persists and disables already-issued resident 
   const residentId = '00000000-0000-4000-8000-00000000000e';
   storage.createResident({ id: residentId, name: 'Capability Resident', system_prompt: 'Test', state: {} });
   const api = new HouseAPI(storage);
-  const executor = new ToolExecutor({ storage });
+  let manualDreamCalls = 0;
+  const executor = new ToolExecutor({
+    storage,
+    dreamingCoordinator: {
+      async runManual(id, { signal } = {}) {
+        assert.equal(id, residentId);
+        assert.equal(signal, undefined);
+        manualDreamCalls += 1;
+        return { status: 'completed', trigger: 'manual', source_count: 2, memory_count: 0 };
+      },
+    },
+  });
   const tools = executor.getSDKTools(residentId);
   const createGoal = tools.find(tool => tool.name === 'house_create_goal');
+  const dreamTool = tools.find(tool => tool.name === 'house_dream');
   const dateTool = tools.find(tool => tool.name === 'house_datetime');
 
   const defaults = api.listResidentCapabilities(residentId);
   assert.equal(defaults.success, true);
-  assert.equal(defaults.data.length, 21);
+  assert.equal(defaults.data.length, 22);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
+  assert.equal(defaults.data.find(item => item.capability === 'house_dream').enabled, true);
+  assert.ok(dreamTool, 'resident session should receive manual dreaming');
+  const dreamResult = parseSDKToolResult(await dreamTool.execute('manual-dream', {}));
+  assert.equal(dreamResult.success, true);
+  assert.equal(dreamResult.data.trigger, 'manual');
+  assert.equal(manualDreamCalls, 1);
   for (const capability of [
     'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
     'house_workspace_list', 'house_workspace_read', 'house_workspace_search',
@@ -47,7 +65,7 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.ok(inventoryTool, 'resident session should receive the inventory tool');
   const initialInventory = parseSDKToolResult(await inventoryTool.execute('inventory-initial', {}));
   assert.equal(initialInventory.success, true);
-  assert.equal(initialInventory.data.length, 21);
+  assert.equal(initialInventory.data.length, 22);
   assert.ok(initialInventory.data.every(item => item.registered && item.exposed_to_session));
   assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').enabled, true);
 
