@@ -1111,7 +1111,8 @@ export class DatabaseStorage {
 
   listActiveConversationTurns(conversation_id) {
     return this.db.prepare(
-      `SELECT id, resident_id, conversation_id, user_message_id, status, error
+      `SELECT id, resident_id, conversation_id, user_message_id, status, error,
+              stream_content, stream_sequence
        FROM conversation_turns
        WHERE conversation_id = :conversation_id AND status IN ('pending', 'running')
        ORDER BY created_at ASC, rowid ASC`
@@ -1219,6 +1220,51 @@ export class DatabaseStorage {
     return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };
   }
 
+  /**
+   * Append one normalized assistant delta to the durable turn checkpoint.
+   * Event sequence numbers make retries idempotent; writes are accepted only
+   * while the House turn is still running.
+   */
+  appendConversationTurnStreamDelta(id, sequence, content) {
+    if (typeof id !== 'string' || !id.trim()) {
+      throw new TypeError('A House turn ID is required for stream persistence');
+    }
+    if (!Number.isInteger(sequence) || sequence < 1) {
+      throw new TypeError('A positive runtime event sequence is required');
+    }
+    if (typeof content !== 'string' || content.length === 0) return false;
+
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET stream_content = stream_content || :content,
+          stream_sequence = :sequence,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id
+        AND status = 'running'
+        AND stream_sequence < :sequence
+    `).run({ ':id': id, ':sequence': sequence, ':content': content });
+    return Number(result.changes) === 1;
+  }
+
+  /**
+   * Return terminal turns with preserved partial output and no canonical
+   * assistant message. These remain visible after a failure or server restart.
+   */
+  listConversationPartialTurns(conversation_id, limit = 10) {
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 10;
+    return this.db.prepare(`
+      SELECT id, resident_id, conversation_id, user_message_id, status, error,
+             stream_content, stream_sequence, created_at, updated_at
+      FROM conversation_turns
+      WHERE conversation_id = :conversation_id
+        AND status NOT IN ('pending', 'running', 'completed')
+        AND assistant_message_id IS NULL
+        AND length(stream_content) > 0
+      ORDER BY updated_at DESC, created_at DESC
+      LIMIT :limit
+    `).all({ ':conversation_id': conversation_id, ':limit': boundedLimit });
+  }
+
   completeConversationTurn(id, assistant_message) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1241,6 +1287,7 @@ export class DatabaseStorage {
       this.db.prepare(`
         UPDATE conversation_turns
         SET status = 'completed', assistant_message_id = :assistant_message_id,
+            stream_content = '', stream_sequence = 0,
             error = NULL, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE id = :id AND status = 'running'
       `).run({ ':assistant_message_id': assistant_message.id, ':id': id });
