@@ -428,7 +428,9 @@ export class HouseTextResidentRuntime {
           'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
           'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
           'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
-          'For a planned temporary handoff away from your assigned model, invoke house_request_model_residency before beginning the handoff or running other preparatory tools. Wait for the actual grant/denial result; a narrated intention is not a lease.',
+          'House automatically routes image input, including images returned by house_workspace_read, through an installed vision-capable specialist when your assigned model cannot inspect images. You do not need to select or switch models yourself.',
+          'Do not call house_request_model_residency for image inspection, vision processing, or any other capability handoff that House manages automatically. Continue your task after House returns the specialist observations.',
+          'house_request_model_residency is only for an intentional resident-initiated short warm lease of your currently assigned model before your own separate temporary handoff. It does not select, load, or switch to another model. A grant only means House/provider will try to keep the named assigned model warm; it does not mean a handoff occurred.',
           'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
         ].join('\n'),
       });
