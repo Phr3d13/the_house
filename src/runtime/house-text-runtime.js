@@ -188,10 +188,18 @@ export class HouseTextResidentRuntime {
     ];
     const options = request.options || {};
     const capabilityExecutor = request.capability_executor;
+    const requestedTools = Array.isArray(request.capability_tools)
+      ? request.capability_tools
+      : availableCapabilities.filter(name => Object.hasOwn(HOUSE_NATIVE_TOOLS, name))
+        .map(name => HOUSE_NATIVE_TOOLS[name]);
     const tools = typeof capabilityExecutor === 'function'
-      ? availableCapabilities.filter(name => Object.hasOwn(HOUSE_NATIVE_TOOLS, name))
-        .map(name => HOUSE_NATIVE_TOOLS[name])
+      ? requestedTools.filter(tool =>
+          tool?.type === 'function' &&
+          typeof tool.function?.name === 'string' &&
+          availableCapabilities.includes(tool.function.name)
+        )
       : [];
+    const exposedToolNames = new Set(tools.map(tool => tool.function.name));
     const inferenceOptions = {};
     for (const key of ['temperature', 'top_p', 'max_output_tokens', 'stop']) {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
@@ -243,7 +251,7 @@ export class HouseTextResidentRuntime {
 
       if (toolCalls.length === 1) {
         const call = toolCalls[0];
-        if (!Object.hasOwn(HOUSE_NATIVE_TOOLS, call.name) ||
+        if (!exposedToolNames.has(call.name) ||
             !availableCapabilities.includes(call.name) ||
             typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
           throw new Error(`House native runtime refused unsupported capability call: ${call.name}`);
