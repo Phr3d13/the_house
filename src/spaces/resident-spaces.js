@@ -124,7 +124,7 @@ export class ResidentSpaces {
   async #commit(repo, relativePath, message, actorId) {
     await this.#git(repo, ['add', '--', relativePath]);
     try {
-      await execFile('git', ['commit', '--quiet', '-m', message], {
+      await execFile('git', ['commit', '--quiet', '--only', '-m', message, '--', relativePath], {
         cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
         env: gitEnvironment(actorId),
       });
@@ -322,7 +322,7 @@ export class ResidentSpaces {
     const relativePath = this.#itemPath(id);
     return this.#withRepoLock(repo, async () => {
       await this.#git(repo, ['rm', '--quiet', '--', relativePath]);
-      await execFile('git', ['commit', '--quiet', '-m', `Delete ${existing.kind}: ${existing.title} [item:${id}] [resident:${residentId}]`], {
+      await execFile('git', ['commit', '--quiet', '--only', '-m', `Delete ${existing.kind}: ${existing.title} [item:${id}] [resident:${residentId}]`, '--', relativePath], {
         cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
         env: gitEnvironment(residentId),
       });
