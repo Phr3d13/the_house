@@ -54,7 +54,7 @@ function makeStorage(overrides = {}) {
   };
 }
 
-test('House context includes bounded prior conversation and resident-owned context only', () => {
+test('House context includes conversation and resident-owned work context without injecting memories', () => {
   const context = buildHouseResidentContext({
     storage: makeStorage(),
     residentId: 'resident-a',
@@ -68,26 +68,22 @@ test('House context includes bounded prior conversation and resident-owned conte
     ['user', 'Earlier question'],
     ['assistant', 'Earlier answer'],
   ]);
-  assert.deepEqual(context.memories.map(memory => memory.content), [
-    'Prefers direct answers.',
-    'Current project note.',
-  ]);
   assert.deepEqual(context.goals.map(goal => goal.title), ['Learn']);
   assert.deepEqual(context.tasks.map(task => task.title), ['Build context']);
-  assert.ok(context.recent_experiences.some(item => item.content.includes('original experience history')));
-  assert.equal(context.recent_experiences.some(item => item.content.includes('Current user message')), false);
-  assert.equal(context.included.recent_experiences, context.recent_experiences.length);
   const serialized = JSON.stringify(context);
   assert.equal(serialized.includes('Current user message'), false);
   assert.equal(serialized.includes('Tool output'), false);
   assert.equal(serialized.includes('Internal system note'), false);
   assert.equal(serialized.includes('Other resident'), false);
   assert.equal(serialized.includes('Duplicated transcript'), false);
+  assert.equal(serialized.includes('Prefers direct answers'), false);
+  assert.equal(serialized.includes('Current project note'), false);
+  assert.equal(Object.hasOwn(context, 'memories'), false);
+  assert.equal(Object.hasOwn(context, 'recent_experiences'), false);
   assert.equal(serialized.includes('Finished goal'), false);
   assert.equal(serialized.includes('Completed task'), false);
   assert.equal(Object.isFrozen(context), true);
   assert.equal(Object.isFrozen(context.conversation_history), true);
-  assert.equal(Object.isFrozen(context.recent_experiences), true);
 });
 
 test('House context rejects a conversation belonging to another resident', () => {
