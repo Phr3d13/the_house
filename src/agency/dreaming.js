@@ -5,7 +5,7 @@
  * Reflection workers may propose memories, but cannot mutate source history.
  * Persistence is append-only and every memory carries source provenance.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 const DEFAULTS = Object.freeze({ batchSize: 20, concurrency: 2, maxRecords: 200, maxMemoryLength: 12000 });
 
@@ -98,8 +98,18 @@ export async function runDreaming({
     .filter(Boolean);
   const created = [];
   for (const memory of approved) {
+    const sourceIds = [...memory.source_ids].sort();
+    const id = createHash('sha256')
+      .update(JSON.stringify({ resident_id: residentId, content: memory.content, source_ids: sourceIds }))
+      .digest('hex');
+    const existing = typeof storage.getMemoryForResident === 'function'
+      ? storage.getMemoryForResident(id, residentId) : null;
+    if (existing?.metadata?.source === 'house-dreaming') {
+      created.push(existing);
+      continue;
+    }
     created.push(storage.createMemory({
-      id: randomUUID(),
+      id,
       resident_id: residentId,
       // Keep the database-enforced top-level memory vocabulary canonical.
       // Dreaming's semantic subtype belongs in metadata.
@@ -108,7 +118,8 @@ export async function runDreaming({
       metadata: {
         source: 'house-dreaming',
         dreaming_type: memory.type,
-        source_ids: memory.source_ids,
+        source_ids: sourceIds,
+        dreaming_memory_id: id,
         reflected_at: now(),
         version: 1,
       },
