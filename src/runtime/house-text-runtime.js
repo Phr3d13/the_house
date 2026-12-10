@@ -583,7 +583,7 @@ export class HouseTextResidentRuntime {
           }
         }
         if (turnHasImages) {
-          const visionMessages = messages.map(message => ({ ...message }));
+          const visionMessages = messages.filter(message => message.role !== 'system').map(message => ({ ...message }));
           const imageSystem = {
             role: 'system',
             content: [
@@ -595,6 +595,7 @@ export class HouseTextResidentRuntime {
           };
           visionMessages.unshift(imageSystem);
           let visionObservations = '';
+          let visionToolCallAttempted = false;
           active.inferenceInFlight = true;
           try {
             const visionResult = await this.broker.execute({
@@ -623,8 +624,12 @@ export class HouseTextResidentRuntime {
               },
               onEvent: async event => {
                 if (event.type === 'content.delta') visionObservations += event.data.text;
+                else if (event.type === 'tool.call') visionToolCallAttempted = true;
               },
             });
+            if (visionToolCallAttempted) {
+              throw new Error('Vision specialist attempted a tool call despite receiving no House tools');
+            }
             if (visionResult.status !== 'completed' || !visionObservations.trim()) {
               throw new Error('Vision specialist did not return usable image observations');
             }
