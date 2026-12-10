@@ -2,9 +2,9 @@
 
 ## Default test suite
 
-Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. It runs serially and uses isolated test data and injected runtime adapters where appropriate.
+Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. The allowlist in `package.json` includes every maintained `test/*.test.js` file (58 files at the time of this update). Tests run serially and use isolated test data and injected runtime adapters where appropriate.
 
-The 23 remaining `.test.js` files are exactly the files in the `npm test` allowlist. Legacy scripts have been moved out of automatic discovery.
+The test count reported by Node is the number of individual test cases, not the number of test files. Keep the allowlist synchronized when adding or retiring a `.test.js` file.
 
 ## Manual integration scripts
 
