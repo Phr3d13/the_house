@@ -27,6 +27,8 @@ test('server exposes a no-store UI fingerprint and embeds the served version in 
   assert.match(serverSource, /pathname === '\/client-version'/);
   assert.match(serverSource, /Cache-Control': 'no-store'/);
   assert.match(serverSource, /house-client-version/);
+  assert.match(serverSource, /src="\/src\/ui\/client\.js\?v=/);
+  assert.match(serverSource, /model-catalog\.js\?v=/);
   assert.match(serverSource, /createHash\('sha256'\)/);
 });
 
