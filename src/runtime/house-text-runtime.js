@@ -208,7 +208,27 @@ export class HouseTextResidentRuntime {
 
     let content = '';
     const toolCalls = [];
-    const active = { turnId, residentId };
+    const turnController = new AbortController();
+    const externalSignal = executionContext.signal;
+    const turnSignal = typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([externalSignal, turnController.signal])
+      : (() => {
+          const combined = new AbortController();
+          const abort = signal => {
+            if (!combined.signal.aborted) combined.abort(signal.reason || new Error('House turn cancelled'));
+          };
+          if (externalSignal.aborted) abort(externalSignal);
+          else externalSignal.addEventListener('abort', () => abort(externalSignal), { once: true });
+          if (turnController.signal.aborted) abort(turnController.signal);
+          else turnController.signal.addEventListener('abort', () => abort(turnController.signal), { once: true });
+          return combined.signal;
+        })();
+    let resolveFinished;
+    const finished = new Promise(resolve => { resolveFinished = resolve; });
+    const active = {
+      turnId, residentId, controller: turnController, signal: turnSignal,
+      dispatched: false, backendCancellationConfirmed: false, finished, resolveFinished,
+    };
     this.activeTurns.set(residentId, active);
     const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
     const maxCapabilityCalls = 5;
@@ -246,9 +266,9 @@ export class HouseTextResidentRuntime {
         await reportToolStep({ status: 'not_executed', error: `House capability is not available to this resident: ${call.name}` });
         throw new Error(`House capability is not available to this resident: ${call.name}`);
       }
-      if (executionContext.signal.aborted) {
+      if (turnSignal.aborted) {
         await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before capability execution' });
-        throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
+        throw turnSignal.reason || new Error('House turn cancelled before capability execution');
       }
 
       // Commit the execution boundary before invoking the capability. If the
@@ -303,10 +323,15 @@ export class HouseTextResidentRuntime {
           options: inferenceOptions,
           tools,
           deadline_at: deadlineAt,
-          signal: executionContext.signal,
+          signal: turnSignal,
         }, {
           ...(admissionLease ? { admissionLease } : {}),
-          ...(inferenceInvocations === 0 ? { onDispatch: executionContext.markDispatched } : {}),
+          ...(inferenceInvocations === 0 ? {
+            onDispatch: () => {
+              active.dispatched = true;
+              executionContext.markDispatched();
+            },
+          } : {}),
           onEvent: async event => {
             if (event.type === 'content.delta') {
               content += event.data.text;
@@ -392,10 +417,37 @@ export class HouseTextResidentRuntime {
       throw error;
     } finally {
       if (this.activeTurns.get(residentId) === active) this.activeTurns.delete(residentId);
+      active.resolveFinished();
     }
   }
 
+  async cancelResidentTurn(residentId, houseTurnId) {
+    const active = this.activeTurns.get(residentId);
+    if (!active || active.turnId !== houseTurnId) {
+      return { cancelled: false, reason: 'No matching active native turn exists.' };
+    }
+    if (!active.signal.aborted) {
+      const reason = new Error('Cancelled by House owner');
+      reason.houseRuntimeCancelled = true;
+      active.controller.abort(reason);
+    }
+    // Wait until the runtime has stopped consuming the provider stream and
+    // cannot dispatch another capability or continuation. Ollama's HTTP API
+    // does not acknowledge backend cancellation, so report that uncertainty.
+    await active.finished;
+    return {
+      cancelled: true,
+      backend_confirmed: active.backendCancellationConfirmed,
+      outcome_uncertain: active.dispatched && !active.backendCancellationConfirmed,
+    };
+  }
+
   async deleteResident(residentId) {
+    const active = this.activeTurns.get(residentId);
+    if (active && !active.signal.aborted) {
+      active.controller.abort(new Error('Resident deleted'));
+      await active.finished;
+    }
     this.activeSessions.delete(residentId);
   }
 
