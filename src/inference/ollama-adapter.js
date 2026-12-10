@@ -132,7 +132,13 @@ export class OllamaInferenceAdapter {
       if (message.role === 'tool') {
         return { role: 'tool', content: message.content, tool_name: message.name };
       }
-      return { role: message.role, content: message.content };
+      return {
+        role: message.role,
+        content: message.content,
+        ...(message.images ? {
+          images: message.images.map(image => image.slice(image.indexOf(',') + 1)),
+        } : {}),
+      };
     });
     const body = {
       model: request.model.model_id,
