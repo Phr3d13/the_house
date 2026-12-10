@@ -904,3 +904,58 @@ test('native runtime cancels an active provider turn and reports backend uncerta
   assert.equal(runtime.activeTurns.has('resident-cancel'), false);
   await runtime.stop();
 });
+
+
+test('native runtime cancellation resolves a pending owner approval without backend uncertainty', async () => {
+  let approvalStartedResolve;
+  const approvalStarted = new Promise(resolve => { approvalStartedResolve = resolve; });
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'tool.call',
+        occurred_at: new Date().toISOString(),
+        data: { id: 'approval-call', name: 'house_system_resources', arguments: {} },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-approval-cancel' });
+  const execution = executionContext();
+  const turn = runtime.executeTurn({
+    turn_id: 'turn-approval-cancel',
+    resident_id: 'resident-approval-cancel',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-approval-cancel', 'conversation-1'),
+    input: { role: 'user', content: 'Read system resources.' },
+    available_capabilities: ['house_system_resources'],
+    capability_tools: [{
+      type: 'function',
+      function: { name: 'house_system_resources', description: 'Read system resources.', parameters: { type: 'object', properties: {} } },
+    }],
+    capability_executor: async (_name, _args, signal, lifecycle) => {
+      await lifecycle.onApprovalRequired();
+      approvalStartedResolve();
+      await new Promise(resolve => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener('abort', resolve, { once: true });
+      });
+      return { success: false, error: 'Tool invocation cancelled before approval.' };
+    },
+    tool_step_reporter: async () => {},
+    execution_context: execution.context,
+  });
+  await approvalStarted;
+  const cancellation = await runtime.cancelResidentTurn('resident-approval-cancel', 'turn-approval-cancel');
+  assert.equal(cancellation.cancelled, true);
+  assert.equal(cancellation.backend_confirmed, true);
+  assert.equal(cancellation.outcome_uncertain, false);
+  await assert.rejects(turn, error => error.houseRuntimeCancelled === true);
+  assert.equal(runtime.activeTurns.has('resident-approval-cancel'), false);
+  await runtime.stop();
+});
