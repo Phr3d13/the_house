@@ -61,12 +61,13 @@ export class ResidentSpaces {
     const previous = this.repoQueues.get(key) || Promise.resolve();
     let release;
     const current = new Promise(resolve => { release = resolve; });
-    this.repoQueues.set(key, previous.then(() => current));
+    const queued = previous.then(() => current);
+    this.repoQueues.set(key, queued);
     await previous;
     try { return await work(); }
     finally {
       release();
-      if (this.repoQueues.get(key) === current) this.repoQueues.delete(key);
+      if (this.repoQueues.get(key) === queued) this.repoQueues.delete(key);
     }
   }
 
@@ -118,7 +119,8 @@ export class ResidentSpaces {
     const id = randomUUID();
     const now = new Date().toISOString();
     const item = {
-      id, scope, ...(scope === 'personal' ? { resident_id: validateId(residentId, 'resident ID') } : {}),
+      id, scope, created_by_resident_id: validateId(residentId, 'resident ID'),
+      ...(scope === 'personal' ? { resident_id: residentId } : {}),
       kind, title: normalized.title, description: String(input.description || '').slice(0, 2000),
       content: normalized.content, tags: normalized.tags,
       created_at: now, updated_at: now, revision: 1,
