@@ -460,8 +460,10 @@ export class HouseTextResidentRuntime {
     await active.finished;
     return {
       cancelled: true,
-      backend_confirmed: !active.inferenceInFlight && active.backendCancellationConfirmed,
-      outcome_uncertain: active.dispatched && (active.inferenceInFlight || !active.backendCancellationConfirmed),
+      backend_confirmed: !active.dispatched ||
+        (!active.inferenceInFlight && active.backendCancellationConfirmed),
+      outcome_uncertain: active.dispatched &&
+        (active.inferenceInFlight || !active.backendCancellationConfirmed),
     };
   }
 
