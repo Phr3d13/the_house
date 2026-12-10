@@ -253,6 +253,74 @@ test('native text runtime uses the real broker and releases transferred House ad
 });
 
 
+test('native runtime accepts the House-provided capability catalog beyond its legacy built-ins', async () => {
+  const calls = [];
+  const broker = {
+    async execute(request, options = {}) {
+      calls.push(request);
+      if (calls.length === 1) {
+        await options.onEvent({
+          type: 'tool.call',
+          data: { id: 'call-goal-1', name: 'house_create_goal', arguments: { title: 'Finish parity audit' } },
+        });
+      } else {
+        await options.onEvent({
+          type: 'content.delta',
+          data: { text: 'I saved the goal.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-capability-catalog', name: 'Catalog Tester' });
+  const capabilityTools = [{
+    type: 'function',
+    function: {
+      name: 'house_create_goal',
+      description: 'Create a resident-owned goal.',
+      parameters: {
+        type: 'object',
+        properties: { title: { type: 'string' } },
+        required: ['title'],
+      },
+    },
+  }];
+  const invoked = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-capability-catalog',
+    resident_id: 'resident-capability-catalog',
+    conversation_id: 'conversation-capability-catalog',
+    input: { role: 'user', content: 'Create a goal.' },
+    house_context: {
+      version: 1,
+      resident: { id: 'resident-capability-catalog', name: 'Catalog Tester', system_prompt: 'You are a test resident.' },
+      conversation: { id: 'conversation-capability-catalog', summary: null },
+      conversation_history: [],
+      memories: [],
+      goals: [],
+      tasks: [],
+      recent_experiences: [],
+    },
+    available_capabilities: ['house_create_goal'],
+    capability_tools: capabilityTools,
+    capability_executor: async (name, args) => {
+      invoked.push({ name, args });
+      return { success: true, data: { id: 'goal-1', ...args } };
+    },
+    execution_context: {
+      inferenceAdmission: { release() {} },
+      markDispatched() {},
+      signal: new AbortController().signal,
+    },
+  });
+  assert.deepEqual(calls[0].tools, capabilityTools);
+  assert.deepEqual(invoked, [{ name: 'house_create_goal', args: { title: 'Finish parity audit' } }]);
+  assert.equal(result.content, 'I saved the goal.');
+  await runtime.stop();
+});
+
 test('native runtime offers and executes only its House-mediated datetime capability', async () => {
   const calls = [];
   const broker = {
