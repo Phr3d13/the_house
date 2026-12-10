@@ -1297,6 +1297,7 @@ function connectHouseEventStream() {
         if (!["awaiting_approval", "executing", "succeeded", "failed"].includes(status)) return;
         liveResidentActivity.set(payload.resident_id, status);
         setResidentThinking(true, status);
+        if (status === "awaiting_approval") void pollToolApprovalQueue();
     });
 
     source.addEventListener("assistant.content.delta", event => {
