@@ -798,11 +798,13 @@ export class ToolExecutor {
             capability: 'image_inspection',
             access_layer: 'house_managed',
             registered: false,
-            enabled: true,
+            enabled: provenance.house_native_runtime === true,
             exposed_to_session: false,
-            availability: 'automatic_when_supported_image_input_is_present',
+            availability: provenance.house_native_runtime === true
+              ? 'automatic_when_supported_image_input_is_present'
+              : 'requires_house_text_runtime',
             request_via: 'Attach an image to the conversation or invoke house_workspace_read on a supported image file.',
-            notes: 'House selects and invokes an installed vision-capable specialist when needed, then returns text observations to the assigned resident model. No separate vision tool or model-selection call is required.',
+            notes: 'In the House-native runtime, House selects and invokes an installed vision-capable specialist when needed, then returns text observations to the assigned resident model. No separate vision tool or model-selection call is required.',
           },
           {
             capability: 'resident_model_selection',
