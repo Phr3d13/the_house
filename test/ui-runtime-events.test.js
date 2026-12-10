@@ -167,7 +167,7 @@ test('running turns do not show a premature no-reply notice while live content i
 
 test('canonical active-turn snapshots rebuild live placeholders after missed SSE start events', () => {
   assert.match(source, /Rebuild a visible placeholder from canonical active-turn state/);
-  assert.match(source, /turn_id: activeTurn\.id,[\s\S]*?resident_id: residentId,[\s\S]*?conversation_id: activeConversationId/);
+  assert.match(source, /restoreDurableTurnStream\(activeTurn, residentId, activeConversationId\)/);
   assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\);[\s\S]*?renderActiveStreamsForResident\(residentId\)/);
 });
 
