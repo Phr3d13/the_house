@@ -2337,8 +2337,8 @@ export class HouseAPI {
   }
 
   /**
-   * Cancel one active House conversation turn after the runtime confirms that
-   * the matching backend run has been aborted.
+   * Stop one active House conversation turn through its runtime adapter.
+   * Backend cancellation uncertainty is preserved rather than reported as confirmed.
    * POST /api/v1/conversations/{conversation_id}/turns/{turn_id}/cancel
    */
   async cancelConversationTurn(conversationId, turnId) {
