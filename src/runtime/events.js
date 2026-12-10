@@ -43,6 +43,10 @@ export function createRuntimeEventEmitter({
   }
 
   let sequence = 0;
+  // Runtime adapters may report events from concurrent callbacks. Serialize
+  // sink delivery so durable stream checkpoints and SSE observers always see
+  // the same per-turn sequence order.
+  let sinkQueue = Promise.resolve();
   return async (type, data = {}, options = {}) => {
     if (!ALLOWED_EVENT_TYPES.has(type)) {
       throw new TypeError(`Unsupported House runtime event type: ${type}`);
@@ -64,7 +68,11 @@ export function createRuntimeEventEmitter({
       source: { kind: eventSourceKind, adapter_id: adapterId },
       data: Object.freeze({ ...data }),
     });
-    if (sink) await sink(event);
+    if (sink) {
+      const delivery = sinkQueue.then(() => sink(event));
+      sinkQueue = delivery.catch(() => {});
+      await delivery;
+    }
     return event;
   };
 }
