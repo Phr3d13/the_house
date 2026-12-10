@@ -78,3 +78,21 @@ test('palette decisions reject missing proposals and invalid decisions', async t
   assert.throws(() => reviewResidentPalette(storage, resident.id, 'missing', 'approved'), /not found/);
   assert.throws(() => reviewResidentPalette(storage, resident.id, 'missing', 'maybe'), /Decision must/);
 });
+
+test('House resident capability creates a persisted pending palette proposal', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-tool-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-tool', name: 'Palette Tool Resident',
+    system_prompt: 'Test resident', state: {},
+  });
+  const tool = new ToolExecutor({ storage }).getSDKTools(resident.id)
+    .find(item => item.name === 'house_propose_color_palette');
+  assert.ok(tool);
+  const result = JSON.parse((await tool.execute('palette-proposal', palette)).content[0].text);
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'pending');
+  assert.equal(getResidentVisualIdentity(storage, resident.id).proposals.length, 1);
+});
