@@ -2,7 +2,7 @@
 export const INFERENCE_ADAPTER_CONTRACT_VERSION = 1;
 export const INFERENCE_EVENT_SCHEMA_VERSION = 1;
 const ROLES = new Set(['system', 'user', 'assistant', 'tool']);
-const TYPES = new Set(['content.delta', 'tool.call', 'usage', 'completed', 'failed', 'cancelled']);
+const TYPES = new Set(['activity', 'content.delta', 'tool.call', 'usage', 'completed', 'failed', 'cancelled']);
 
 function required(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Inference ${label} must be a non-empty string`);
@@ -107,6 +107,9 @@ export function normalizeInferenceEvent(event, { requestId, expectedSequence } =
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TypeError('Inference event data must be an object');
   let normalized;
   switch (event.type) {
+    case 'activity':
+      if (data.kind !== 'thinking') throw new TypeError('Inference activity kind is unsupported');
+      normalized = { kind: 'thinking' }; break;
     case 'content.delta':
       if (typeof data.text !== 'string' || !data.text.length) throw new TypeError('Inference content.delta requires non-empty text');
       normalized = { text: data.text }; break;
