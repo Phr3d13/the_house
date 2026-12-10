@@ -21,6 +21,8 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   const defaults = api.getResidentAutonomy('resident-autonomy');
   assert.equal(defaults.success, true);
   assert.equal(defaults.data.enabled, false);
+  const listedDefaults = api.listResidents();
+  assert.equal(listedDefaults.data.data[0].autonomy.enabled, false);
   assert.equal(defaults.data.interval_minutes, 360);
   assert.equal(defaults.data.next_wake_at, null);
 
@@ -37,6 +39,9 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   assert.equal(enabled.data.interval_minutes, 120);
   assert.equal(enabled.data.timeout_ms, 600000);
   assert.ok(Date.parse(enabled.data.next_wake_at) > Date.now());
+  const listedEnabled = api.listResidents();
+  assert.equal(listedEnabled.data.data[0].autonomy.enabled, true);
+  assert.equal(listedEnabled.data.data[0].autonomy.next_wake_at, enabled.data.next_wake_at);
 
   const reopened = new DatabaseStorage(join(directory, 'house.db'));
   await storage.close();
