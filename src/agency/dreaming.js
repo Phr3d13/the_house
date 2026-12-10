@@ -97,11 +97,14 @@ export async function runDreaming({
     .map(item => normalizeProposal(item, sourceIds, limits.maxMemoryLength))
     .filter(Boolean);
   const created = [];
+  const persistedIds = new Set();
   for (const memory of approved) {
     const sourceIds = [...memory.source_ids].sort();
     const id = createHash('sha256')
       .update(JSON.stringify({ resident_id: residentId, content: memory.content, source_ids: sourceIds }))
       .digest('hex');
+    if (persistedIds.has(id)) continue;
+    persistedIds.add(id);
     const existing = typeof storage.getMemoryForResident === 'function'
       ? storage.getMemoryForResident(id, residentId) : null;
     if (existing?.metadata?.source === 'house-dreaming') {
