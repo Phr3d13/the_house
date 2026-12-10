@@ -417,7 +417,7 @@ export class ToolExecutor {
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
         const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0 });
         const needle = args.query.trim().toLocaleLowerCase();
-        data = (timeline?.events || [])
+        const matches = (timeline?.events || [])
           .filter(item => {
             const searchable = [
               item.content,
@@ -438,6 +438,15 @@ export class ToolExecutor {
             content: String(item.content || '').slice(0, 3000),
             metadata: item.metadata || {},
           }));
+        data = {
+          matches,
+          searched_events: timeline?.events?.length || 0,
+          truncated: Boolean(timeline?.truncated_sources),
+          source_counts: timeline?.source_counts || {},
+          note: timeline?.truncated_sources
+            ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
+            : 'Search covered the currently available bounded House experience timeline.',
+        };
       } else if (capability === 'house_save_memory') {
         if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
           throw new Error('Memory content is required and must be at most 12000 characters');
