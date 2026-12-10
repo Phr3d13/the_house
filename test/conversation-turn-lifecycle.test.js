@@ -63,6 +63,44 @@ test('conversation turn persistence is atomic, idempotent, and terminally record
   assert.equal(storage.getConversationTurn(first.turn.id).status, 'completed');
 });
 
+test('oversized native tool results are journaled as bounded previews without stranding execution', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'oversized-tool-result',
+    user_message: { id: 'oversized-tool-result-user', content: 'Read a large result' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const call = {
+    turn_id: created.turn.id,
+    call_id: 'large-result-call',
+    capability: 'house_workspace_read',
+    arguments: { path: 'large-output.txt' },
+  };
+  storage.recordConversationTurnToolCall({ ...call, status: 'requested' });
+  storage.recordConversationTurnToolCall({ ...call, status: 'executing' });
+  const fullResult = { success: true, data: { content: 'x'.repeat(24000) } };
+  const recorded = storage.recordConversationTurnToolCall({
+    ...call,
+    status: 'succeeded',
+    result: fullResult,
+  });
+
+  assert.equal(recorded.status, 'succeeded');
+  assert.equal(recorded.result._house_journal_truncated, true);
+  assert.equal(recorded.result.success, true);
+  assert.ok(recorded.result.original_length > 16384);
+  assert.ok(recorded.result.preview.length > 0);
+  assert.ok(JSON.stringify(recorded.result).length <= 16384);
+  assert.throws(() => storage.recordConversationTurnToolCall({
+    ...call,
+    call_id: 'oversized-arguments-call',
+    arguments: { content: 'x'.repeat(17000) },
+    status: 'requested',
+  }), /arguments exceed the 16KB limit/);
+});
+
 test('pending and running turns can be explicitly recovered as interrupted', async (t) => {
   const storage = await createFixture(t);
   const pending = storage.createConversationTurn({
