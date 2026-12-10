@@ -558,6 +558,8 @@ export class HouseTextResidentRuntime {
       let inferenceInvocations = 0;
       let finalInvocationContentLength = 0;
       let lastThinkingProgressAt = 0;
+      let workspaceImageCount = 0;
+      let workspaceImageBytes = 0;
       let nextRequestId = turnId;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
@@ -697,8 +699,10 @@ export class HouseTextResidentRuntime {
             const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
             imageBytes += Math.floor(match[2].length * 3 / 4) - padding;
           }
-          if (invocationEphemeralImages.length > 4 || imageBytes > 8 * 1024 * 1024) {
-            throw new Error('Workspace vision input exceeds the per-message image limits');
+          workspaceImageCount += invocationEphemeralImages.length;
+          workspaceImageBytes += imageBytes;
+          if (workspaceImageCount > 4 || workspaceImageBytes > 8 * 1024 * 1024) {
+            throw new Error('Workspace vision input exceeds the per-turn image limits');
           }
           messages.push({
             role: 'user',
