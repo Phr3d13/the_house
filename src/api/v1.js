@@ -15,6 +15,7 @@ import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createResidentPrincipal } from '../security/authorization.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
+import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import {
   getRuntimeAssociation,
@@ -1275,6 +1276,32 @@ export class HouseAPI {
     return ApiResponseSchema.parse({
       success: true,
       data: rooms,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // ==================== Resident Experience Timeline API ====================
+
+  /**
+   * Return a bounded, resident-scoped projection of original House experiences.
+   * GET /api/v1/residents/{resident_id}/experiences
+   */
+  listExperiences(residentId, query = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident not found',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const timeline = buildResidentExperienceTimeline(this.storage, residentId, {
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return ApiResponseSchema.parse({
+      success: true,
+      data: timeline,
       timestamp: new Date().toISOString(),
     });
   }
