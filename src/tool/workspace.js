@@ -23,9 +23,9 @@ const IGNORED_DIRECTORIES = new Set([
 const SENSITIVE_FILE_NAMES = new Set([
   '.env', '.env.local', '.env.development', '.env.production',
   'id_rsa', 'id_ed25519', 'credentials', 'credentials.json',
-  'secrets.json', 'authorized_keys', 'known_hosts',
+  'secrets.json', 'auth.json', 'tokens.json', 'authorized_keys', 'known_hosts',
 ]);
-const SENSITIVE_SUFFIXES = ['.pem', '.key', '.p12', '.pfx', '.sqlite', '.sqlite3', '.db'];
+const SENSITIVE_SUFFIXES = ['.env', '.pem', '.key', '.crt', '.cer', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.sqlite3', '.db'];
 const SENSITIVE_NAME_PARTS = ['secret', 'credential', 'password', 'token'];
 
 function isWithinRoot(root, candidate) {
