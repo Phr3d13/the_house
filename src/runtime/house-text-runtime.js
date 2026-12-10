@@ -305,7 +305,9 @@ export class HouseTextResidentRuntime {
       }
       try {
         await reportToolStep({
-          status: capabilityResult?.success === true ? 'succeeded' : 'failed',
+          status: capabilityResult?.not_executed === true
+            ? 'not_executed'
+            : capabilityResult?.success === true ? 'succeeded' : 'failed',
           result: capabilityResult,
           error: capabilityResult?.success === true ? null : capabilityResult?.error || 'execution was denied',
         });
