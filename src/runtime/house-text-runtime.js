@@ -1,11 +1,12 @@
 /**
  * Minimal House-owned text resident runtime.
  *
- * This first native runtime deliberately handles a bounded text turn with
- * at most two inference invocations: one initial request and, only after one
- * House-mediated capability call, one continuation. House Core
- * supplies context and owns authorization. This runtime owns no durable
- * identity, persistence, memory retrieval, or autonomy.
+ * This native runtime handles bounded text turns with up to five
+ * House-mediated capability calls and six inference invocations. Calls are
+ * journaled and executed sequentially by House Core; every continuation is
+ * separately admitted by the House inference scheduler. House Core supplies
+ * context and owns authorization. This runtime owns no durable identity,
+ * persistence, memory retrieval, or autonomy.
  */
 import { randomUUID } from 'node:crypto';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
