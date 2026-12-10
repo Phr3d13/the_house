@@ -154,6 +154,62 @@ export class HouseInferenceBroker {
     });
   }
 
+  async listAvailableModels(providerId = null) {
+    const adapters = providerId ? [this.adapters.get(providerId)].filter(Boolean) : [...this.adapters.values()];
+    const results = [];
+    for (const adapter of adapters) if (typeof adapter.listModels === 'function') results.push(...await adapter.listModels());
+    return results;
+  }
+
+  async prepareResidentModelHandoff({ residentId, fromModel, model = null, requiredCapabilities = [], reason,
+    expectedReturnMs = 90_000 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) throw new TypeError('Model handoff requires a resident ID');
+    if (typeof fromModel !== 'string' || !fromModel.includes('/')) throw new TypeError('Model handoff requires the assigned provider/model');
+    if (!Array.isArray(requiredCapabilities) || requiredCapabilities.length > 12 ||
+        requiredCapabilities.some(value => typeof value !== 'string' || !value.trim())) throw new TypeError('requiredCapabilities must be an array of capability names');
+    const candidates = await this.listAvailableModels();
+    let selected;
+    if (typeof model === 'string' && model.trim()) {
+      const separator = model.indexOf('/');
+      if (separator <= 0 || separator === model.length - 1) throw new TypeError('Target model must use provider/model format');
+      selected = candidates.find(item => item.provider_id === model.slice(0, separator) && item.model_id === model.slice(separator + 1));
+      if (!selected) throw new Error('Requested model is not installed or could not be inspected: ' + model);
+    } else if (requiredCapabilities.length) {
+      selected = candidates.filter(item => requiredCapabilities.every(capability => item.capabilities.includes(capability)))
+        .sort((left, right) => Number(right.loaded) - Number(left.loaded) ||
+          (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
+          left.model_id.localeCompare(right.model_id))[0];
+      if (!selected) throw new Error('No installed model declares all requested capabilities: ' + requiredCapabilities.join(', '));
+    } else throw new TypeError('Specify either a target model or at least one required capability');
+    if (selected.inspection_error) throw new Error('Could not verify target model capabilities: ' + selected.inspection_error);
+    if (requiredCapabilities.length && !requiredCapabilities.every(capability => selected.capabilities.includes(capability))) throw new Error('Selected model does not declare every requested capability');
+    if (selected.provider_id + '/' + selected.model_id === fromModel) return Object.freeze({
+      switched: false, selected_model: Object.freeze({ provider_id: selected.provider_id, model_id: selected.model_id }),
+      selected_capabilities: Object.freeze([...selected.capabilities]), reason: 'already_assigned_model', lease: null,
+    });
+    const fromProvider = fromModel.slice(0, fromModel.indexOf('/'));
+    const fromId = fromModel.slice(fromModel.indexOf('/') + 1);
+    const fromAdapter = this.adapters.get(fromProvider);
+    const fromInventory = typeof fromAdapter?.listModels === 'function' ? await fromAdapter.listModels() : [];
+    const fromLoaded = fromInventory.some(item => item.model_id === fromId && item.loaded);
+    let lease = null;
+    if (fromLoaded) {
+      const leaseResult = await this.requestResidencyLease({
+        modelKey: fromModel, residentId,
+        reason: typeof reason === 'string' && reason.trim() ? reason.trim() : 'Resident-requested temporary model handoff',
+        expectedReturnMs, requestedMs: expectedReturnMs,
+      });
+      if (!leaseResult.granted) throw new Error('House could not preserve the assigned model for return: ' + leaseResult.reason);
+      lease = leaseResult.lease;
+    }
+    return Object.freeze({
+      switched: true, original_model: fromModel,
+      selected_model: Object.freeze({ provider_id: selected.provider_id, model_id: selected.model_id }),
+      selected_capabilities: Object.freeze([...selected.capabilities]), selected_was_loaded: selected.loaded === true,
+      lease, reason: fromLoaded ? 'assigned_model_leased' : 'assigned_model_was_not_loaded',
+    });
+  }
+
   releaseResidencyLease(leaseId, residentId) {
     return this.residencyManager.releaseLease(leaseId, residentId);
   }
