@@ -1,8 +1,8 @@
 /**
  * Minimal House-owned text resident runtime.
  *
- * This native runtime handles bounded text turns with up to five
- * House-mediated capability calls and six inference invocations. Calls are
+ * This native runtime handles bounded text turns with up to twenty-five
+ * House-mediated capability calls and twenty-six inference invocations. Calls are
  * journaled and executed sequentially by House Core; every continuation is
  * separately admitted by the House inference scheduler. House Core supplies
  * context and owns authorization. This runtime owns no durable identity,
