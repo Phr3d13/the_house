@@ -158,6 +158,8 @@ export class OllamaInferenceAdapter {
           }
           if (typeof chunk.message?.thinking === 'string' && chunk.message.thinking.length) {
             sawThinking = true;
+            // Signal activity without forwarding private reasoning text.
+            yield emit('activity', { kind: 'thinking' });
           }
           const text = chunk.message?.content;
           if (typeof text === 'string' && text.length) {
