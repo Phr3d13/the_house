@@ -76,16 +76,25 @@ export class ResidentSpaces {
   }
 
   async #git(repo, args) {
-    return execFile('git', args, { cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024 });
+    return execFile('git', args, {
+      cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1' },
+    });
   }
 
   async #ensureRepo(repo) {
-    await fs.mkdir(repo, { recursive: true });
+    await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
+    await fs.chmod(this.root, 0o700);
+    await fs.mkdir(path.dirname(repo), { recursive: true, mode: 0o700 });
+    await fs.chmod(path.dirname(repo), 0o700);
+    await fs.mkdir(repo, { recursive: true, mode: 0o700 });
+    await fs.chmod(repo, 0o700);
     try { await fs.access(path.join(repo, '.git')); }
     catch {
-      await execFile('git', ['init', '--quiet', '--initial-branch=main'], { cwd: repo, timeout: 15000 });
+      await this.#git(repo, ['init', '--quiet', '--initial-branch=main']);
       await this.#git(repo, ['config', 'user.name', 'The House']);
       await this.#git(repo, ['config', 'user.email', 'house@localhost']);
+      await this.#git(repo, ['config', 'core.hooksPath', '/dev/null']);
     }
   }
 
@@ -98,7 +107,7 @@ export class ResidentSpaces {
     try {
       await execFile('git', ['commit', '--quiet', '-m', message], {
         cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
-        env: { ...process.env, GIT_AUTHOR_NAME: `House resident ${actorId}`, GIT_AUTHOR_EMAIL: `${actorId}@resident.house`, GIT_COMMITTER_NAME: 'The House', GIT_COMMITTER_EMAIL: 'house@localhost' },
+        env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_AUTHOR_NAME: `House resident ${actorId}`, GIT_AUTHOR_EMAIL: `${actorId}@resident.house`, GIT_COMMITTER_NAME: 'The House', GIT_COMMITTER_EMAIL: 'house@localhost' },
       });
     } catch (error) {
       // Git returns exit 1 when there is nothing new to commit.
@@ -143,7 +152,10 @@ export class ResidentSpaces {
       item.disposable = true;
       item.expires_at = new Date(Date.now() + ttlHours * 3600000).toISOString();
       const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
-      await fs.mkdir(directory, { recursive: true });
+      await fs.mkdir(this.ephemeralRoot, { recursive: true, mode: 0o700 });
+      await fs.chmod(this.ephemeralRoot, 0o700);
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      await fs.chmod(directory, 0o700);
       await fs.writeFile(path.join(directory, `${id}.json`), JSON.stringify(item, null, 2), { flag: 'wx', mode: 0o600 });
       return { ...item, git_versioned: false };
     }
