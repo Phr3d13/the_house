@@ -227,19 +227,18 @@ export class DreamingCoordinator {
         last_dream_memory_count: result.memory_count,
       });
       try {
-        try {
         this.storage.addAgencyActivity?.({
-        resident_id: residentId,
-        activity_type: 'note',
-        status: 'completed',
-        summary: 'Resident completed a dreaming reflection pass',
-        details: {
-          source: 'house-dreaming',
-          experience_count: result.source_count,
-          memory_count: result.memory_count,
-          timeline_truncated: timeline.truncated_sources,
-          reflected_at: completedAt,
-        },
+          resident_id: residentId,
+          activity_type: 'note',
+          status: 'completed',
+          summary: 'Resident completed a dreaming reflection pass',
+          details: {
+            source: 'house-dreaming',
+            experience_count: result.source_count,
+            memory_count: result.memory_count,
+            timeline_truncated: timeline.truncated_sources,
+            reflected_at: completedAt,
+          },
         });
       } catch (activityError) {
         console.error(`[House dreaming] Could not record completion activity for resident ${residentId}: ${activityError.message}`);
@@ -253,14 +252,15 @@ export class DreamingCoordinator {
         last_dream_status: failureStatus,
         last_dream_error: error.message,
       });
-      this.storage.addAgencyActivity?.({
-        resident_id: residentId,
-        activity_type: 'note',
-        status: failureStatus,
-        summary: controller.signal.aborted
-          ? 'Resident dreaming reflection was cancelled'
-          : 'Resident dreaming reflection failed',
-        details: { source: 'house-dreaming', error: error.message },
+      try {
+        this.storage.addAgencyActivity?.({
+          resident_id: residentId,
+          activity_type: 'note',
+          status: failureStatus,
+          summary: controller.signal.aborted
+            ? 'Resident dreaming reflection was cancelled'
+            : 'Resident dreaming reflection failed',
+          details: { source: 'house-dreaming', error: error.message },
         });
       } catch (activityError) {
         console.error(`[House dreaming] Could not record failure activity for resident ${residentId}: ${activityError.message}`);
