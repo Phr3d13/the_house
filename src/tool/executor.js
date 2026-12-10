@@ -461,7 +461,7 @@ export class ToolExecutor {
           throw new Error('Experience search query must be 2 to 200 characters');
         }
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
-        const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0 });
+        const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0, conversation_limit: 500, messages_per_conversation: 100, activity_limit: 1000, checkpoint_limit: 1000 });
         const matches = rankHouseRecords(timeline?.events || [], args.query.trim(), { limit })
           .map(item => ({
             id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
@@ -794,7 +794,7 @@ export class ToolExecutor {
           limit: { type: 'integer', minimum: 1, maximum: 20 },
         }, required: ['query'],
       }],
-      ['house_search_experiences', 'Search your own House experience history, including original chat messages, internal autonomy-planning conversations, agency activity, and work checkpoints. Use this to verify whether you have previously had autonomy/planning sessions or what happened during them. This searches recorded experiences, not saved memories. Results are read-only, resident-scoped, bounded, and may be incomplete.', {
+      ['house_search_experiences', 'Search your own House experience history, including original chat messages, internal autonomy-planning conversations, agency activity, and work checkpoints. Multiple keywords are matched and relevance-ranked; exact phrases rank higher. This searches recorded experiences, not saved memories. Results are read-only, resident-scoped, and bounded (up to 500 conversations, 100 recent messages per conversation, 1000 activity records, and 1000 checkpoints). Check the truncation flag before treating no matches as proof that an event never happened.', {
         type: 'object', properties: {
           query: { type: 'string', minLength: 2, maxLength: 200, description: 'A short phrase or topic to find in your recorded experiences, such as autonomy, planning cycle, dreaming, or a project.' },
           limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum matching events to return; defaults to 10.' },
