@@ -136,3 +136,24 @@ test('House event emitters identify House-owned lifecycle provenance', async () 
     sourceKind: 'provider',
   }), /source kind/);
 });
+
+
+test('House runtime event emitter accepts normalized tool lifecycle and uncertain-turn events', async () => {
+  const events = [];
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-tool-events',
+    residentId: 'resident-tool-events',
+    adapterId: 'house-text',
+    sink: event => events.push(event),
+  });
+  await emit('tool.call.status', {
+    call_id: 'call-1',
+    capability: 'house_system_resources',
+    status: 'awaiting_approval',
+  }, { sourceKind: 'runtime_adapter' });
+  await emit('turn.uncertain', { error: 'Backend cancellation was not confirmed.' });
+  assert.deepEqual(events.map(event => event.type), ['tool.call.status', 'turn.uncertain']);
+  assert.equal(events[0].data.status, 'awaiting_approval');
+  assert.equal(events[0].source.kind, 'runtime_adapter');
+  assert.equal(events[1].data.error, 'Backend cancellation was not confirmed.');
+});
