@@ -2042,6 +2042,7 @@ export class HouseAPI {
                     turn_id: turn.id,
                     source_message_id: userMessage.id,
                     agency_cycle: runtimeOptions.agencyCycle === true,
+                    available_capabilities: availableCapabilities,
                     onApprovalRequired: lifecycle.onApprovalRequired,
                     onExecutionStarting: lifecycle.onExecutionStarting,
                   },
