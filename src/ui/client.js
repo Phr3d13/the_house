@@ -204,6 +204,8 @@ const defaultModelSelect = document.getElementById("defaultModel");
 const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
+const editAutonomyCheckbox = document.getElementById("editResidentAutonomy");
+const editAutonomyStatus = document.getElementById("editResidentAutonomyStatus");
 let availableModels = [];
 let modelOptionDetails = new Map();
 
@@ -474,7 +476,22 @@ async function openResidentEditor() {
     const model = resident.state?.configuration?.model || "ollama/qwen3:0.6b";
     if (![...editModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; editModelSelect.appendChild(o); }
     editModelSelect.value = model;
+    editAutonomyCheckbox.disabled = true;
+    editAutonomyCheckbox.checked = false;
+    editAutonomyStatus.textContent = "Loading autonomy settings…";
     editModal.classList.remove("hidden");
+    try {
+        const autonomyResponse = await apiFetch(API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy", { cache: "no-store" });
+        const autonomyResult = await autonomyResponse.json();
+        if (!autonomyResponse.ok || !autonomyResult.success) throw new Error(autonomyResult.error || "Could not load autonomy settings");
+        resident.autonomy = autonomyResult.data;
+        editAutonomyCheckbox.checked = autonomyResult.data?.enabled === true;
+        editAutonomyStatus.textContent = "Changes save immediately. Disabling pauses future scheduled autonomy cycles; it does not erase history or memories.";
+    } catch (error) {
+        editAutonomyStatus.textContent = "Autonomy settings unavailable: " + error.message;
+    } finally {
+        editAutonomyCheckbox.disabled = false;
+    }
     try {
         await loadResidentCapabilities(resident.id);
     } catch (error) {
@@ -482,6 +499,36 @@ async function openResidentEditor() {
         capabilityStatus.textContent = error.message;
     }
 }
+async function updateResidentAutonomy() {
+    const resident = residents.find(item => item.id === selectedResidentId);
+    if (!resident) return;
+    const requestedEnabled = editAutonomyCheckbox.checked;
+    editAutonomyCheckbox.disabled = true;
+    editAutonomyStatus.textContent = requestedEnabled ? "Enabling scheduled autonomy…" : "Disabling scheduled autonomy…";
+    try {
+        const response = await apiFetch(API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: requestedEnabled }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not update autonomy");
+        resident.autonomy = result.data;
+        editAutonomyCheckbox.checked = result.data.enabled === true;
+        editAutonomyStatus.textContent = result.data.enabled
+            ? "Autonomy enabled. Next scheduled cycle: " + (result.data.next_wake_at ? new Date(result.data.next_wake_at).toLocaleString() : "not scheduled") + "."
+            : "Autonomy disabled. Future scheduled cycles are paused; existing history, memories, goals, and tasks are preserved.";
+        renderResidentList();
+    } catch (error) {
+        editAutonomyCheckbox.checked = resident.autonomy?.enabled === true;
+        editAutonomyStatus.textContent = "Autonomy change failed: " + error.message;
+    } finally {
+        editAutonomyCheckbox.disabled = false;
+    }
+}
+
+editAutonomyCheckbox?.addEventListener("change", updateResidentAutonomy);
+
 async function saveSettings() {
     const response = await apiFetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
     const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
@@ -562,9 +609,12 @@ function renderResidentList() {
         const lifecycleLabel = resident.status === "active"
             ? "Active"
             : (resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown"));
+        const autonomyEnabled = resident.autonomy?.enabled === true;
+        const nextWake = resident.autonomy?.next_wake_at ? new Date(resident.autonomy.next_wake_at).toLocaleString() : null;
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
             <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Lifecycle: ${escapeHtml(lifecycleLabel)}</div>
+            <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
