@@ -659,11 +659,16 @@ export class HouseTextResidentRuntime {
                       executionContext.markDispatched();
                     }
                     if (typeof request.event_reporter === 'function') {
-                      await request.event_reporter('turn.progress', {
-                        status: 'model_processing', phase: 'vision_analysis',
-                        invocation: inferenceInvocations + 1,
-                        image: taskIndex + 1, image_count: imageTasks.length,
-                      });
+                      // Progress is observational. A disconnected UI/event
+                      // consumer must not turn an otherwise valid vision pass
+                      // into an inference failure.
+                      try {
+                        await request.event_reporter('turn.progress', {
+                          status: 'model_processing', phase: 'vision_analysis',
+                          invocation: inferenceInvocations + 1,
+                          image: taskIndex + 1, image_count: imageTasks.length,
+                        });
+                      } catch { /* best-effort progress notification */ }
                     }
                   },
                   onEvent: async event => {
@@ -692,11 +697,16 @@ export class HouseTextResidentRuntime {
                 }));
                 visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes) could not be analyzed: ${error.message}. Its contents are unverified.\n`;
                 if (typeof request.event_reporter === 'function') {
-                  await request.event_reporter('turn.progress', {
-                    status: 'vision_analysis_failed', phase: 'vision_analysis',
-                    image: taskIndex + 1, image_count: imageTasks.length,
-                    error_code: failureCode,
-                  });
+                  // Failure provenance is retained in adapter metadata and
+                  // the resident context even if the live progress channel
+                  // has disconnected.
+                  try {
+                    await request.event_reporter('turn.progress', {
+                      status: 'vision_analysis_failed', phase: 'vision_analysis',
+                      image: taskIndex + 1, image_count: imageTasks.length,
+                      error_code: failureCode,
+                    });
+                  } catch { /* best-effort progress notification */ }
                 }
               } finally {
                 // Failed specialist requests still consume the bounded inference budget.
