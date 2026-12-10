@@ -8,7 +8,7 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_list_goals', 'house_create_goal',
   'house_list_tasks', 'house_create_task', 'house_update_task',
   'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint',
-  'house_propose_tool', 'house_list_capabilities', 'house_save_memory', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_dream',
+  'house_propose_tool', 'house_list_capabilities', 'house_save_memory', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_dream',
   'house_web_search', 'house_web_read',
   'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_update_scratch', 'house_delete_scratch',
   'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
