@@ -158,3 +158,8 @@ test('live assistant messages show progress through tool approval and execution'
   assert.match(source, /Using a House capability…/);
   assert.match(source, /Continuing…/);
 });
+
+
+test('running turns do not show a premature no-reply notice while live content is arriving', () => {
+  assert.match(source, /!turn\.assistant_message && turnStatus !== "running"/);
+});
