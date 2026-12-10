@@ -38,6 +38,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   });
   const candidates = [];
   const sourceCounts = { conversations: 0, messages: 0, agency_activity: 0, checkpoints: 0 };
+  let messagesTruncated = false;
 
   for (const conversation of conversations) {
     if (conversation.summary) {
@@ -54,7 +55,10 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       }));
       sourceCounts.conversations++;
     }
-    const messages = storage.listConversationMessages(conversation.id, { limit: 20, offset: 0 });
+    const messageCount = storage.countConversationMessages(conversation.id);
+    const messageOffset = Math.max(messageCount - 20, 0);
+    if (messageCount > 20) messagesTruncated = true;
+    const messages = storage.listConversationMessages(conversation.id, { limit: 20, offset: messageOffset });
     for (const message of messages) {
       candidates.push(event({
         id: `message:${message.id}`,
@@ -122,7 +126,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     limit,
     offset,
     source_counts: sourceCounts,
-    truncated_sources: conversations.length >= 100 ||
+    truncated_sources: messagesTruncated || conversations.length >= 100 ||
       sourceCounts.agency_activity >= 200 || sourceCounts.checkpoints >= 200,
   };
 }
