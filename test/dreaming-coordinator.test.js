@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DreamingCoordinator } from '../src/agency/dreaming-coordinator.js';
+
+function makeStorage({ events, settings = { enabled: true } }) {
+  const memories = [];
+  let currentSettings = { ...settings };
+  return {
+    memories,
+    getResident: id => ({ id, name: 'Test Resident' }),
+    getResidentAutonomySettings: () => ({ ...currentSettings }),
+    updateResidentAutonomySettings: (_id, value) => { currentSettings = { ...value }; },
+    listConversations: () => [{
+      id: 'conversation-1',
+      created_at: '2026-12-10T00:00:00.000Z',
+      summary: 'Test conversation',
+      kind: 'chat',
+    }],
+    countConversationMessages: () => events.length,
+    listConversationMessages: () => events.map((event, index) => ({
+      id: event.id,
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: event.content,
+      created_at: event.occurred_at,
+      metadata: {},
+    })),
+    listAgencyActivity: () => [],
+    listWorkCheckpoints: () => [],
+    createMemory: memory => { memories.push(memory); return memory; },
+  };
+}
+
+function responseBroker() {
+  const requests = [];
+  return {
+    requests,
+    async execute(request, { onEvent }) {
+      requests.push(request);
+      const payload = JSON.parse(request.messages[1].content);
+      let result;
+      if (payload.purpose === 'reflect_batch') {
+        result = [{
+          type: 'lesson',
+          content: 'A durable lesson supported by the recorded experience.',
+          source_ids: payload.experiences.map(event => event.id),
+        }];
+      } else {
+        result = payload.proposals;
+      }
+      await onEvent({
+        type: 'content.delta',
+        data: { text: JSON.stringify(result) },
+      });
+      return { status: 'completed' };
+    },
+  };
+}
+
+test('scheduled dreaming reflects accumulated resident experiences and records its durable outcome', async () => {
+  const events = Array.from({ length: 6 }, (_, index) => ({
+    id: `message-${index}`,
+    content: `Recorded experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+    minIntervalMs: 24 * 60 * 60 * 1000,
+    batchSize: 3,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.source_count, 7, 'the experience timeline includes the conversation summary');
+  assert.equal(result.memory_count, 2);
+  assert.equal(storage.memories.length, 2);
+  assert.equal(storage.memories[0].metadata.source, 'house-dreaming');
+  assert.ok(storage.memories[0].metadata.source_ids.length > 0);
+  assert.equal(broker.requests.length, 3, 'two reflection batches plus one consolidation call');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'completed');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_memory_count, 2);
+
+  const second = await coordinator.runIfDue('resident-a');
+  assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed' });
+});
+
+test('scheduled dreaming skips when there is not enough new experience', async () => {
+  const storage = makeStorage({
+    events: [{
+      id: 'message-1',
+      content: 'Only one experience',
+      occurred_at: '2026-12-10T00:00:00.000Z',
+    }],
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+  assert.equal(result.status, 'skipped');
+  assert.equal(result.reason, 'not_enough_new_experience');
+  assert.equal(broker.requests.length, 0);
+  assert.equal(storage.memories.length, 0);
+});
+
+test('scheduled dreaming does not run for residents who have autonomy disabled', async () => {
+  const storage = makeStorage({
+    events: [],
+    settings: { enabled: false },
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+  assert.deepEqual(result, { status: 'skipped', reason: 'autonomy_disabled' });
+  assert.equal(broker.requests.length, 0);
+});
