@@ -15,6 +15,7 @@ The native request path reports:
 - `waiting_for_model_slot`: the global inference scheduler has not admitted this invocation yet.
 - `model_slot_acquired`: inference capacity has been reserved.
 - `model_processing`: House crossed the provider-dispatch boundary and the model request is underway.
+- `model_thinking`: the provider is actively emitting private reasoning; House reports activity without forwarding reasoning text.
 
 Tool lifecycle events then distinguish `requested`, `awaiting_approval`,
 `executing`, and the resulting success, failure, non-execution, or uncertain
