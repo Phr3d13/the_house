@@ -10,6 +10,7 @@ import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
 
 function createFakeInferenceAdapter() {
@@ -259,7 +260,15 @@ test('native resident tool call executes a read-only House capability through th
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
   assert.match(result.data.assistant_message.content, /^The current date and time is \d{4}-\d{2}-\d{2}T/);
-  assert.deepEqual(adapter.requests[0].tools.map(tool => tool.function.name), ['house_datetime', 'house_save_memory']);
+  const exposedNativeTools = adapter.requests[0].tools.map(tool => tool.function.name).sort();
+  const expectedNativeTools = RESIDENT_CAPABILITIES
+    .filter(capability => !RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability))
+    .sort();
+  assert.deepEqual(exposedNativeTools, expectedNativeTools);
+  assert.equal(exposedNativeTools.includes('house_system_info'), true);
+  assert.equal(exposedNativeTools.includes('house_create_goal'), true);
+  assert.equal(exposedNativeTools.includes('house_workspace_read'), false);
+  assert.equal(exposedNativeTools.includes('house_system_resources'), false);
   assert.deepEqual(adapter.requests[1].tools, []);
   assert.equal(adapter.requests[1].messages.at(-1).role, 'tool');
   const activity = storage.listAgencyActivity(resident.id);
