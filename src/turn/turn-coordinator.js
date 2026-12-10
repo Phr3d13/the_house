@@ -22,7 +22,7 @@ export class HouseTurnCoordinator {
     this.closeReason = null;
   }
 
-  async runTurn({ turnId, residentId }, operation) {
+  async runTurn({ turnId, residentId, onPhase }, operation) {
     if (this.closed) {
       const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
       const error = new Error('House turn coordinator is closed');
@@ -32,7 +32,8 @@ export class HouseTurnCoordinator {
     }
     if (typeof turnId !== 'string' || !turnId ||
         typeof residentId !== 'string' || !residentId ||
-        typeof operation !== 'function') {
+        typeof operation !== 'function' ||
+        (onPhase !== undefined && typeof onPhase !== 'function')) {
       throw new TypeError('runTurn requires turnId, residentId, and an operation');
     }
     if (this.requests.has(turnId)) throw new Error(`Duplicate House turn request ID: ${turnId}`);
@@ -55,16 +56,21 @@ export class HouseTurnCoordinator {
     this.residentTails.set(residentId, tail);
 
     let inferenceAdmission = null;
+    const reportPhase = async phase => {
+      request.phase = phase;
+      await onPhase?.(phase, lease.getSnapshot());
+    };
     try {
+      await reportPhase('resident_queue');
       await this.#waitForPrevious(previous, lease.signal);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
-      request.phase = 'inference_queue';
+      await reportPhase('inference_queue');
       const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal });
       inferenceAdmission = new HouseInferenceAdmissionLease(releaseInference);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
-      request.phase = 'active';
       request.admitted = true;
+      await reportPhase('active');
       lease.markAdmitted();
       this.activeByResident.set(residentId, turnId);
       const executionContext = Object.freeze({
