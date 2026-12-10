@@ -176,10 +176,18 @@ export class AutonomyScheduler {
 
     for (const resident of residents) {
       if (!this.isRunning || this.isStopping) break;
-      if (!resident || resident.status !== 'active' || this.activeResidents.has(resident.id)) continue;
+      if (!resident) continue;
+      if (resident.status !== 'active') {
+        this.deferredResidents.delete(resident.id);
+        continue;
+      }
+      if (this.activeResidents.has(resident.id)) continue;
 
       const settings = this.storage.getResidentAutonomySettings(resident.id);
-      if (!settings?.enabled || !settings.next_wake_at) continue;
+      if (!settings?.enabled || !settings.next_wake_at) {
+        this.deferredResidents.delete(resident.id);
+        continue;
+      }
       const dueAt = Date.parse(settings.next_wake_at);
       if (!Number.isFinite(dueAt) || dueAt > nowMs) continue;
 
