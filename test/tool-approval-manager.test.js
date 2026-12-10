@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolApprovalManager } from '../src/tool/tool-approval-manager.js';
-import { createOwnerPrincipal } from '../src/security/authorization.js';
+import { createOwnerPrincipal, createResidentPrincipal } from '../src/security/authorization.js';
+import { ToolExecutor } from '../src/tool/executor.js';
 
 test('tool approval is one-shot and returns an immutable invocation decision', async () => {
   const manager = new ToolApprovalManager({ timeoutMs: 5000 });
@@ -40,4 +41,52 @@ test('tool approval aborts pending invocations', async () => {
   assert.equal(result.approved, false);
   assert.equal(result.reason, 'invocation_cancelled');
   assert.equal(manager.listPending().length, 0);
+});
+
+
+test('diagnostic resident capabilities wait for one-shot approval before executing', async () => {
+  const manager = new ToolApprovalManager({ timeoutMs: 5000 });
+  const executed = [];
+  const residentId = 'approval-executor-resident';
+  const storage = {
+    getResident: id => id === residentId ? { id, name: 'Jarvis', status: 'active' } : null,
+    isResidentCapabilityEnabled: (id, capability) => id === residentId &&
+      ['house_system_resources', 'house_model_inventory', 'house_process_snapshot'].includes(capability),
+    addAgencyActivity: () => {},
+  };
+  const diagnostics = {
+    systemResources: async () => { executed.push('house_system_resources'); return { cpu: 12 }; },
+    modelInventory: async () => { executed.push('house_model_inventory'); return { models: 2 }; },
+    processSnapshot: async () => { executed.push('house_process_snapshot'); return { processes: 10 }; },
+  };
+  const executor = new ToolExecutor({ storage, approvalManager: manager, diagnostics });
+  const principal = createResidentPrincipal(residentId);
+
+  for (const capability of [
+    'house_system_resources',
+    'house_model_inventory',
+    'house_process_snapshot',
+  ]) {
+    const invocation = executor.executeResidentCapability(
+      residentId, capability, { scope: 'test' }, principal,
+    );
+    const [pending] = manager.listPending();
+    assert.equal(pending.tool_name, capability);
+    assert.deepEqual(executed, []);
+    assert.equal(manager.decide(pending.id, { decision: 'approve' }, createOwnerPrincipal()).success, true);
+    const result = await invocation;
+    assert.equal(result.success, true);
+    assert.ok(result.data);
+    assert.equal(executed.at(-1), capability);
+  }
+
+  const deniedInvocation = executor.executeResidentCapability(
+    residentId, 'house_system_resources', { scope: 'denied' }, principal,
+  );
+  const [pending] = manager.listPending();
+  assert.equal(manager.decide(pending.id, { decision: 'deny' }, createOwnerPrincipal()).success, true);
+  const deniedResult = await deniedInvocation;
+  assert.equal(deniedResult.success, false);
+  assert.match(deniedResult.error, /Owner denied/);
+  assert.equal(executed.filter(name => name === 'house_system_resources').length, 1);
 });
