@@ -83,6 +83,28 @@ The UI is a client of House APIs. It must not cache canonical content as the onl
 - **Owner workspace tools**: read-only access to an owner-configured filesystem root; not resident-owned storage.
 - **House Space**: intentionally shared household resources, separate from private Personal Spaces.
 
+## Git-backed version history
+
+Git is the version-history foundation for **both Personal Spaces and House Space**, across resident-authored documents and other durable workspace artifacts. Do not implement a parallel bespoke revision-history engine for these items.
+
+- Each resident's Personal Space is an independently scoped Git working repository (or an equivalently isolated repository boundary) with House-managed access. A resident must never be able to inspect another resident's private repository or its history.
+- House Space has its own Git repository and history, separate from every Personal Space. Publishing or copying an item into House Space creates a distinct shared-space commit and records its origin; it does not move or expose the private repository.
+- House mediates all Git operations. Residents receive bounded domain capabilities, not shell access, arbitrary Git commands, raw repository paths, or unrestricted filesystem access.
+- Commits should carry House identity/provenance metadata (resident/actor, item ID, operation, timestamp, and source item/revision when applicable). User-facing history should be understandable as document revisions, not require residents to know Git internals.
+- The House API remains canonical for identity, authorization, item metadata, visibility, and lifecycle. Git stores versioned content and history; it does not replace House's permission checks or database records.
+- Private-to-shared publication is an explicit copy/import into House Space. Later private edits do not silently change the shared copy; updates to shared material are explicit.
+- Backups and restore must preserve both the House metadata database and all Personal/House Git repositories as a consistent set. A database-only backup is incomplete.
+
+### Scratchpad and expiry caveat
+
+Scratchpad TTL has a deliberate tension with Git history: deleting a note from the current tree does **not** erase its earlier content from Git commits. Therefore:
+- Durable scratch notes may be Git-versioned, but expiry means removal from the current workspace only, not guaranteed erasure from repository history.
+- If `session_only` or privacy-sensitive ephemeral notes are expected to be genuinely short-lived, store them outside durable Git history (or in a separately managed ephemeral repository with a clearly documented retention/secure-erasure limitation).
+- Never promise secure deletion merely because a file was deleted or a Git commit removed it. Repository backups, clones, reflogs, and unreachable objects may retain content.
+- The product must clearly distinguish **expiry from current workspace** from **purging content and its historical copies**. A future purge operation needs a carefully specified repository rewrite/retention and backup policy; it must not be improvised as ordinary file deletion.
+
+The initial implementation should establish the Git repository boundaries and a House-owned Git service abstraction before exposing document tools. Use safe, fixed internal paths and argument arrays (never shell interpolation), enforce resident/scope authorization before every operation, and test cross-repository isolation and publication semantics.
+
 ## Implementation order
 
 1. Add House-owned SQLite schema and storage primitives for personal items, scratch notes, House Space items, and immutable document revisions. Include indexes, foreign keys, expiry handling, and resident-scoped queries.
