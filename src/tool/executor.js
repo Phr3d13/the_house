@@ -361,6 +361,7 @@ export class ToolExecutor {
     };
 
     recordActivity('tool_invocation', 'started', `Resident invoked ${capability}`);
+    let executionStarted = false;
     try {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       if (DIAGNOSTIC_CAPABILITIES.has(capability)) {
@@ -384,6 +385,7 @@ export class ToolExecutor {
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       await provenance.onExecutionStarting?.();
+      executionStarted = true;
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       let data;
       if (capability === 'house_datetime') {
@@ -542,7 +544,11 @@ export class ToolExecutor {
       return { success: true, data };
     } catch (error) {
       recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
-      return { success: false, error: error.message };
+      return {
+        success: false,
+        error: error.message,
+        ...(!executionStarted ? { not_executed: true } : {}),
+      };
     }
   }
 
