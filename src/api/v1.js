@@ -57,17 +57,44 @@ export class HouseAPI {
   async #emitTurnCancellationEvent(turn, residentId) {
     let emit = this.turnEventEmitters.get(turn.id);
     if (!emit) {
-      emit = createRuntimeEventEmitter({
+      emit = this.#createTurnEventEmitter({
         turnId: turn.id,
         residentId,
         conversationId: turn.conversation_id,
         adapterId: this.runtime?.adapterId || 'unspecified',
-        sourceKind: 'house',
-        sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
       });
     }
     await emit('turn.cancelled');
     this.turnEventEmitters.delete(turn.id);
+  }
+
+  #createTurnEventEmitter({ turnId, residentId, conversationId, adapterId }) {
+    return createRuntimeEventEmitter({
+      turnId,
+      residentId,
+      conversationId,
+      adapterId,
+      sourceKind: 'house',
+      sink: async event => {
+        if (event.type === 'assistant.content.delta' &&
+            typeof event.data?.text === 'string' &&
+            typeof this.storage.appendConversationTurnStreamDelta === 'function') {
+          try {
+            this.storage.appendConversationTurnStreamDelta(
+              event.turn_id,
+              event.sequence,
+              event.data.text,
+            );
+          } catch (error) {
+            // A checkpoint write must never abort a provider stream. The live
+            // event still reaches connected clients; canonical completion is
+            // persisted separately when the turn finishes.
+            console.error(`[House live stream] Could not checkpoint turn ${turnId}: ${error.message}`);
+          }
+        }
+        if (this.eventBus) await this.eventBus.publish(event);
+      },
+    });
   }
 
   async #ensureResidentRuntime(resident, runtime) {
@@ -1854,13 +1881,11 @@ export class HouseAPI {
     }
 
     if (!this.runtime) {
-      const emit = createRuntimeEventEmitter({
+      const emit = this.#createTurnEventEmitter({
         turnId: turn.id,
         residentId,
         conversationId: conversation_id,
         adapterId: 'unspecified',
-        sourceKind: 'house',
-        sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
       });
       this.turnEventEmitters.set(turn.id, emit);
       await emit('turn.started');
@@ -1887,13 +1912,11 @@ export class HouseAPI {
       // House owns the durable turn lifecycle and its normalized event sequence.
       // The adapter may report content deltas, but cannot declare the canonical
       // House turn started or terminal.
-      emitRuntimeEvent = createRuntimeEventEmitter({
+      emitRuntimeEvent = this.#createTurnEventEmitter({
         turnId: turn.id,
         residentId,
         conversationId: conversation_id,
         adapterId: this.runtime?.adapterId || 'unspecified',
-        sourceKind: 'house',
-        sink: this.eventBus ? event => this.eventBus.publish(event) : undefined,
       });
       this.turnEventEmitters.set(turn.id, emitRuntimeEvent);
       await emitRuntimeEvent('turn.started');
@@ -2198,7 +2221,21 @@ export class HouseAPI {
       conversation_id: turn.conversation_id,
       error: turn.error || null,
       outcome_uncertain: Boolean(turn.error),
+      stream_content: turn.stream_content || '',
+      stream_sequence: Number(turn.stream_sequence) || 0,
     }));
+    const partialTurns = typeof this.storage.listConversationPartialTurns === 'function'
+      ? this.storage.listConversationPartialTurns(conversation_id).map(turn => ({
+          id: turn.id,
+          status: turn.status,
+          user_message_id: turn.user_message_id,
+          conversation_id: turn.conversation_id,
+          error: turn.error || null,
+          stream_content: turn.stream_content || '',
+          stream_sequence: Number(turn.stream_sequence) || 0,
+          updated_at: turn.updated_at || null,
+        }))
+      : [];
 
     return ApiResponseSchema.parse({
       success: true,
@@ -2206,6 +2243,7 @@ export class HouseAPI {
         conversation_id,
         messages,
         active_turns: activeTurns,
+        partial_turns: partialTurns,
       },
       timestamp: new Date().toISOString(),
     });
