@@ -676,6 +676,13 @@ export class HouseTextResidentRuntime {
                 }
                 imageSucceeded = true;
               } catch (error) {
+                // Never turn cancellation or an uncertain backend outcome into
+                // an ordinary optional-image failure.
+                if (turnSignal.aborted || error?.cancellationConfirmed === false ||
+                    error?.code === 'inference_cancellation_unconfirmed' ||
+                    error?.houseRuntimeOutcomeUncertain === true) {
+                  throw error;
+                }
                 const failureCode = typeof error?.code === 'string' ? error.code : 'vision_processing_failed';
                 sensoryEvidence.push(Object.freeze({
                   kind: 'image', source: task.source, index: task.imageIndex + 1,
