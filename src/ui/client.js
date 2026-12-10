@@ -909,6 +909,10 @@ function setResidentThinking(active, activity = "thinking") {
     };
     const labelText = labels[activity] || labels.thinking;
     let indicator = chatContainer.querySelector(".resident-thinking");
+    if (active && chatContainer.querySelector(".live-stream-message")) {
+        indicator?.remove();
+        return;
+    }
     if (active && !indicator) {
         indicator = document.createElement("div");
         indicator.className = "resident-thinking";
@@ -1221,8 +1225,8 @@ function closeModal() {
 }
 
 /**
- * Live assistant text is a transient view of normalized House content events.
- * Canonical persisted messages replace these bubbles when the turn is saved.
+ * Live assistant text is rendered from normalized House content events and
+ * recoverable server checkpoints. Canonical messages replace it on completion.
  */
 const liveTurnStreams = new Map();
 
@@ -1272,6 +1276,7 @@ function renderLiveStream(stream) {
         stream.element = message;
         chatContainer.appendChild(message);
     }
+    stream.element.title = stream.error || "";
     const status = stream.element.querySelector(".live-message-status");
     if (status) status.textContent = stream.statusLabel;
     const content = stream.element.querySelector(".message-content");
@@ -1309,7 +1314,9 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
 
     const active = ["pending", "running"].includes(turn.status);
     stream.active = active;
-    if (active) {
+    if (active && turn.error) {
+        stream.statusLabel = "Turn outcome uncertain · partial output preserved";
+    } else if (active) {
         stream.statusLabel = stream.text ? "Resuming live response…" : "Thinking…";
     } else {
         stream.statusLabel = ({
