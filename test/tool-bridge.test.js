@@ -29,7 +29,7 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
     'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_list_capabilities', 'house_list_goals',
     'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
     'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_web_search', 'house_web_read', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_save_memory',
-    'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_delete_scratch',
+    'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_update_scratch', 'house_delete_scratch',
     'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
     'house_update_document', 'house_delete_document', 'house_item_history', 'house_publish_to_house_space', 'house_propose_tool',
   ]);
@@ -50,6 +50,9 @@ test('resident space capabilities keep private notes isolated and publish explic
   });
   assert.equal(persistent.success, true);
   assert.equal(persistent.data.git_versioned, true);
+  const revised = await invoke('house_update_scratch', { item_id: persistent.data.id, content: 'This idea may become a document after revision.' });
+  assert.equal(revised.success, true);
+  assert.equal(revised.data.revision, 2);
 
   const disposable = await invoke('house_save_scratch', {
     title: 'Temporary thought', content: 'Useful only briefly.', disposable: true, ttl_hours: 3,
@@ -153,7 +156,7 @@ test('registered metadata-only custom tools are not exposed as executable SDK to
   assert.ok(names.includes('house_create_goal'));
   assert.ok(names.includes('house_create_task'));
   assert.ok(names.includes('house_list_capabilities'));
-  assert.equal(names.length, 36);
+  assert.equal(names.length, 37);
   assert.equal(executor.getTool('tool-example'), null);
   assert.equal(executor.getAvailableTools('resident-alpha').some((tool) => tool.id === 'tool-example'), false);
 });
