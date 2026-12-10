@@ -40,6 +40,7 @@ test('owner capability revocation persists and disables already-issued resident 
   const tools = executor.getSDKTools(residentId);
   const createGoal = tools.find(tool => tool.name === 'house_create_goal');
   const dreamTool = tools.find(tool => tool.name === 'house_dream');
+  const paletteTool = tools.find(tool => tool.name === 'house_propose_color_palette');
   const dateTool = tools.find(tool => tool.name === 'house_datetime');
 
   const defaults = api.listResidentCapabilities(residentId);
@@ -48,6 +49,7 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
   assert.equal(defaults.data.find(item => item.capability === 'house_dream').enabled, true);
   assert.ok(dreamTool, 'resident session should receive manual dreaming');
+  assert.ok(paletteTool, 'resident session should receive resident-authored palette proposals');
   const dreamResult = parseSDKToolResult(await dreamTool.execute('manual-dream', {}));
   assert.equal(dreamResult.success, true);
   assert.equal(dreamResult.data.trigger, 'manual');
