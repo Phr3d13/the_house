@@ -2286,7 +2286,7 @@ async function init() {
     connectHouseEventStream();
     window.setInterval(syncConversationState, 15_000);
     void checkClientVersion();
-    window.setInterval(() => { void checkClientVersion(); maybeReloadForClientUpdate(); }, 30_000);
+    window.setInterval(() => { void checkClientVersion(); maybeReloadForClientUpdate(); }, 10_000);
     // Lifecycle state is separate from conversation activity and is not yet
     // published as a resident-specific event, so refresh the sidebar quietly.
     window.setInterval(() => {
@@ -2298,6 +2298,10 @@ async function init() {
             void checkClientVersion();
             maybeReloadForClientUpdate();
         }
+    });
+    window.addEventListener("focus", () => {
+        void checkClientVersion();
+        maybeReloadForClientUpdate();
     });
 
     // Load conversation history for the first resident if available
