@@ -1010,7 +1010,7 @@ export class ToolExecutor {
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
       }],
-      ['house_model_inventory', 'Read installed and currently loaded models from the configured local Ollama instance, including Ollama-declared native capabilities (text generation, tool calling, vision, thinking, embeddings), context length, architecture, and reported model/VRAM sizes. Capability profiles are provider-reported metadata, not performance guarantees. Requires owner approval for this invocation.', {
+      ['house_model_inventory', 'Read installed and currently loaded models from the configured local Ollama instance, including Ollama-declared native capabilities (text generation, tool calling, vision, thinking, embeddings), context length, architecture, and reported model/VRAM sizes. Capability profiles are provider-reported metadata, not performance guarantees. Requires the owner to enable this resident capability; individual read-only inventory requests do not require a separate approval prompt.', {
         type: 'object', properties: {},
       }],
       ['house_process_snapshot', 'Read a bounded snapshot of process names/resource use and listening TCP ports. Command lines and environment variables are not exposed. Requires owner approval for this invocation.', {
