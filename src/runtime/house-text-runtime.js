@@ -170,10 +170,8 @@ export class HouseTextResidentRuntime {
     const contextPayload = {
       resident: { name: houseContext.resident.name },
       conversation_summary: houseContext.conversation.summary || null,
-      memories: houseContext.memories,
       goals: houseContext.goals,
       tasks: houseContext.tasks,
-      recent_experiences: houseContext.recent_experiences,
     };
     const messages = [
       { role: 'system', content: `${houseContext.resident.system_prompt}${identityGuidance}${memoryGuidance}` },
