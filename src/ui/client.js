@@ -824,6 +824,149 @@ async function syncConversationState() {
 }
 
 /**
+ * Render a deliberately small, safe Markdown subset into DOM nodes.
+ * Raw HTML is always treated as text; links are limited to http(s) and mailto.
+ */
+function appendInlineMarkdown(parent, source) {
+    const pattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|(\*\*|__)(.+?)\4|~~(.+?)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)/g;
+    let cursor = 0;
+    let match;
+    while ((match = pattern.exec(source))) {
+        if (match.index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, match.index)));
+        if (match[1] !== undefined) {
+            const code = document.createElement("code");
+            code.textContent = match[1];
+            parent.appendChild(code);
+        } else if (match[2] !== undefined) {
+            let safeUrl = null;
+            try {
+                const parsed = new URL(match[3]);
+                if (["http:", "https:", "mailto:"].includes(parsed.protocol)) safeUrl = parsed.href;
+            } catch {}
+            if (safeUrl) {
+                const link = document.createElement("a");
+                link.href = safeUrl;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                appendInlineMarkdown(link, match[2]);
+                parent.appendChild(link);
+            } else {
+                parent.appendChild(document.createTextNode(match[0]));
+            }
+        } else if (match[4] !== undefined) {
+            const strong = document.createElement("strong");
+            appendInlineMarkdown(strong, match[5]);
+            parent.appendChild(strong);
+        } else if (match[6] !== undefined) {
+            const del = document.createElement("del");
+            appendInlineMarkdown(del, match[6]);
+            parent.appendChild(del);
+        } else {
+            const emphasis = document.createElement("em");
+            appendInlineMarkdown(emphasis, match[7] ?? match[8]);
+            parent.appendChild(emphasis);
+        }
+        cursor = pattern.lastIndex;
+    }
+    if (cursor < source.length) parent.appendChild(document.createTextNode(source.slice(cursor)));
+}
+
+function renderMarkdown(container, source) {
+    const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+    const fragment = document.createDocumentFragment();
+    let index = 0;
+
+    const appendParagraph = paragraphLines => {
+        const paragraph = document.createElement("p");
+        paragraphLines.forEach((line, lineIndex) => {
+            if (lineIndex) paragraph.appendChild(document.createElement("br"));
+            appendInlineMarkdown(paragraph, line);
+        });
+        fragment.appendChild(paragraph);
+    };
+
+    while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) { index++; continue; }
+
+        const fence = line.match(/^\s{0,3}```([^\s`]*)\s*$/);
+        if (fence) {
+            index++;
+            const codeLines = [];
+            while (index < lines.length && !/^\s{0,3}```\s*$/.test(lines[index])) {
+                codeLines.push(lines[index++]);
+            }
+            if (index < lines.length) index++;
+            const pre = document.createElement("pre");
+            const code = document.createElement("code");
+            if (fence[1]) code.dataset.language = fence[1].slice(0, 32);
+            code.textContent = codeLines.join("\n");
+            pre.appendChild(code);
+            fragment.appendChild(pre);
+            continue;
+        }
+
+        const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+        if (heading) {
+            const element = document.createElement(`h${heading[1].length}`);
+            appendInlineMarkdown(element, heading[2]);
+            fragment.appendChild(element);
+            index++;
+            continue;
+        }
+
+        if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+            fragment.appendChild(document.createElement("hr"));
+            index++;
+            continue;
+        }
+
+        if (/^\s{0,3}>/.test(line)) {
+            const quote = document.createElement("blockquote");
+            const quoteLines = [];
+            while (index < lines.length && /^\s{0,3}>/.test(lines[index])) {
+                quoteLines.push(lines[index++].replace(/^\s{0,3}>\s?/, ""));
+            }
+            const paragraph = document.createElement("p");
+            quoteLines.forEach((text, lineIndex) => {
+                if (lineIndex) paragraph.appendChild(document.createElement("br"));
+                appendInlineMarkdown(paragraph, text);
+            });
+            quote.appendChild(paragraph);
+            fragment.appendChild(quote);
+            continue;
+        }
+
+        const listMatch = line.match(/^\s{0,3}([-+*]|\d+[.)])\s+(.+)$/);
+        if (listMatch) {
+            const ordered = /^\d/.test(listMatch[1]);
+            const list = document.createElement(ordered ? "ol" : "ul");
+            while (index < lines.length) {
+                const itemMatch = lines[index].match(/^\s{0,3}([-+*]|\d+[.)])\s+(.+)$/);
+                if (!itemMatch || /^\d/.test(itemMatch[1]) !== ordered) break;
+                const item = document.createElement("li");
+                appendInlineMarkdown(item, itemMatch[2]);
+                list.appendChild(item);
+                index++;
+            }
+            fragment.appendChild(list);
+            continue;
+        }
+
+        const paragraphLines = [];
+        while (index < lines.length && lines[index].trim() &&
+            !/^\s{0,3}(```|#{1,6}\s|>|[-+*]\s|\d+[.)]\s)/.test(lines[index]) &&
+            !/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(lines[index])) {
+            paragraphLines.push(lines[index++]);
+        }
+        if (paragraphLines.length) appendParagraph(paragraphLines);
+        else index++;
+    }
+
+    container.replaceChildren(fragment);
+}
+
+/**
  * Render a message in the chat container
  */
 function renderMessage(message) {
@@ -859,7 +1002,7 @@ function renderMessage(message) {
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
-    contentDiv.textContent = message.content;
+    if (message.role === "assistant" || message.role === "user") renderMarkdown(contentDiv, message.content);\n    else contentDiv.textContent = message.content;
 
     messageDiv.appendChild(contentDiv);
     chatContainer.appendChild(messageDiv);
@@ -1300,7 +1443,7 @@ function renderLiveStream(stream) {
     const status = stream.element.querySelector(".live-message-status");
     if (status) status.textContent = stream.statusLabel;
     const content = stream.element.querySelector(".message-content");
-    if (content) content.textContent = stream.text;
+    if (content) renderMarkdown(content, stream.text);
     scrollToBottom();
 }
 
