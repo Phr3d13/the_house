@@ -90,7 +90,7 @@ test('a recovery cancellation already in progress is visible and cannot be start
 test('SSE reconnect preserves the visible prefix while restoring the durable server checkpoint', () => {
   assert.match(source, /Restoring saved live output…/);
   assert.match(source, /restoreConversationStreamCheckpoints\(state, residentId\)/);
-  assert.doesNotMatch(source, /if \(eventStreamHasOpened\) \{[\s\S]*?removeLiveStream\(turnId\)/);
+  assert.match(source, /if \(eventStreamHasOpened\) \{[\s\S]*?for \(const stream of liveTurnStreams\.values\(\)\) \{[\s\S]*?stream\.statusLabel = "Restoring saved live output…";[\s\S]*?renderLiveStream\(stream\)/);
 });
 
 test('resident sidebar labels lifecycle separately from presence and runtime health', () => {
