@@ -75,8 +75,32 @@ export class HouseInferenceBroker {
     return adapter;
   }
 
-  requestResidencyLease(request) {
-    return this.residencyManager.requestLease(request);
+  async requestResidencyLease(request) {
+    const result = this.residencyManager.requestLease(request);
+    if (!result.granted) return result;
+    const [providerId, ...modelParts] = request.modelKey.split('/');
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      this.residencyManager.releaseLease(result.lease.id, request.residentId);
+      return Object.freeze({ granted: false, renewed: false, reason: 'provider_retention_unsupported' });
+    }
+    // A resident requests its lease from inside its own inference. Defer the
+    // provider keep-alive refresh until that inference has ended; do not issue
+    // a competing provider request or disturb active generation.
+    if (this.residencyManager.isModelActive?.(request.modelKey)) {
+      return Object.freeze({ ...result, retention: 'deferred_until_inference_completes' });
+    }
+    try {
+      const retained = await adapter.retainModel(modelParts.join('/'), `${Math.ceil(result.lease.remaining_ms / 1000)}s`);
+      if (!retained?.retained) {
+        this.residencyManager.releaseLease(result.lease.id, request.residentId);
+        return Object.freeze({ granted: false, renewed: false, reason: retained?.reason || 'provider_retention_failed' });
+      }
+      return Object.freeze({ ...result, retention: 'provider_confirmed' });
+    } catch (error) {
+      this.residencyManager.releaseLease(result.lease.id, request.residentId);
+      return Object.freeze({ granted: false, renewed: false, reason: 'provider_retention_failed', detail: error.message });
+    }
   }
 
   releaseResidencyLease(leaseId, residentId) {
@@ -268,6 +292,17 @@ export class HouseInferenceBroker {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
       }
       this.residencyManager.endInference(normalized.request_id);
+      const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
+      if (deferredLeases.length) {
+        const lease = deferredLeases[0];
+        try {
+          const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
+          const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
+          if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
+        } catch {
+          this.residencyManager.releaseLease(lease.id, lease.resident_id);
+        }
+      }
       release?.();
     }
   }
