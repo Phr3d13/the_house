@@ -1,8 +1,9 @@
 /**
  * Minimal House-owned text resident runtime.
  *
- * This native runtime handles bounded text turns with up to twenty-five
- * House-mediated capability calls and twenty-six inference invocations. Calls are
+ * This native runtime handles bounded resident turns with up to twenty-five
+ * House-mediated capability calls and up to fifty-one inference invocations,
+ * including isolated vision-specialist passes. Calls are
  * journaled and executed sequentially by House Core; every continuation is
  * separately admitted by the House inference scheduler. House Core supplies
  * context and owns authorization. This runtime owns no durable identity,
@@ -464,7 +465,7 @@ export class HouseTextResidentRuntime {
     const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
     // Keep turns bounded, but allow substantial multi-step research and work.
     const maxCapabilityCalls = 25;
-    const maxInferenceInvocations = maxCapabilityCalls + 1;
+    const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
     const seenCallIds = new Set();
     const executeCapabilityCall = async call => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
