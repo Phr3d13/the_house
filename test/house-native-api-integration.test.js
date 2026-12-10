@@ -335,7 +335,7 @@ test('native capability execution rechecks House revocation after inference disp
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'failed'), true);
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
   assert.equal(journal.length, 1);
-  assert.equal(journal[0].status, 'failed');
+  assert.equal(journal[0].status, 'not_executed');
   assert.equal(journal[0].result.success, false);
   assert.match(journal[0].error, /capability has been revoked/);
 });
