@@ -412,7 +412,7 @@ export class HouseTextResidentRuntime {
     // This is guidance, not a substitute for validating and executing calls
     // through the normal House capability boundary below.
     if (tools.length) {
-      messages.push({
+      messages.splice(2, 0, {
         role: 'system',
         content: [
           'HOUSE TOOL-USE CONTRACT:',
