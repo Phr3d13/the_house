@@ -2395,7 +2395,7 @@ export class HouseAPI {
       const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
         ? this.storage.markConversationTurnUncertain(turn.id, reason)
         : this.storage.getConversationTurn(turn.id);
-      await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', { error: reason, outcome_uncertain: true });
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', { error: reason, outcome_uncertain: true });
       return {
         success: true,
         data: {
