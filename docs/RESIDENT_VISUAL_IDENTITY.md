@@ -13,7 +13,7 @@ preference, not an owner-assigned label.
 4. The authenticated House owner reviews the proposal in the standalone
    chat/work client and approves or declines it.
 5. Approval makes the palette active for that resident. A later proposal can
-   replace it; previous proposals and review outcomes remain available.
+   replace it; the most recent 20 proposals and their review outcomes remain available.
 
 The current palette fields are `primary`, `accent`, `background`, `surface`,
 `text`, `muted`, `user_message`, `assistant_message`, `border`, and
