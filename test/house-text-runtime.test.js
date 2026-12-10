@@ -1045,3 +1045,26 @@ test('native runtime permits substantial bounded tool workflows beyond the forme
   assert.equal(result.adapter_metadata.inference_invocations, 7);
   await runtime.stop();
 });
+
+
+test('native runtime fallback schemas include resident memory and experience retrieval', async () => {
+  const broker = makeBroker();
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-retrieval' });
+  const execution = executionContext();
+  await runtime.executeTurn({
+    turn_id: 'turn-retrieval-tools',
+    resident_id: 'resident-retrieval',
+    conversation_id: 'conversation-retrieval',
+    house_context: houseContext('resident-retrieval', 'conversation-retrieval'),
+    input: { role: 'user', content: 'Hello' },
+    execution_context: execution.context,
+    available_capabilities: ['house_list_memories', 'house_search_memories', 'house_search_experiences'],
+    capability_executor: async () => ({ success: true, data: {} }),
+  });
+  assert.deepEqual(broker.calls[0].tools.map(tool => tool.function.name), [
+    'house_list_memories', 'house_search_memories', 'house_search_experiences',
+  ]);
+  await runtime.stop();
+});
