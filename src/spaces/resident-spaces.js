@@ -93,10 +93,13 @@ export class ResidentSpaces {
     return path.join('items', `${validateId(id, 'item ID')}.json`);
   }
 
-  async #commit(repo, relativePath, message) {
+  async #commit(repo, relativePath, message, actorId) {
     await this.#git(repo, ['add', '--', relativePath]);
     try {
-      await this.#git(repo, ['commit', '--quiet', '-m', message]);
+      await execFile('git', ['commit', '--quiet', '-m', message], {
+        cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
+        env: { ...process.env, GIT_AUTHOR_NAME: `House resident ${actorId}`, GIT_AUTHOR_EMAIL: `${actorId}@resident.house`, GIT_COMMITTER_NAME: 'The House', GIT_COMMITTER_EMAIL: 'house@localhost' },
+      });
     } catch (error) {
       // Git returns exit 1 when there is nothing new to commit.
       if (!String(error.stderr || '').includes('nothing to commit')) throw error;
@@ -149,7 +152,7 @@ export class ResidentSpaces {
       const absolutePath = path.join(repo, relativePath);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       await fs.writeFile(absolutePath, JSON.stringify(item, null, 2), { flag: 'wx', mode: 0o600 });
-      const commit = await this.#commit(repo, relativePath, `Create ${kind}: ${normalized.title}`);
+      const commit = await this.#commit(repo, relativePath, `Create ${kind}: ${normalized.title} [item:${id}] [resident:${residentId}]`, residentId);
       return { ...item, git_versioned: true, git_commit: commit };
     });
   }
@@ -241,6 +244,9 @@ export class ResidentSpaces {
     const id = validateId(item_id, 'item ID');
     const existing = await this.read({ scope, residentId, item_id: id });
     if (!existing) throw new Error('Space item not found');
+    if (scope === 'house' && existing.created_by_resident_id !== residentId) {
+      throw new Error('Only the House Space item creator may modify this item');
+    }
     const normalized = validateItem({
       title: updates.title ?? existing.title,
       content: updates.content ?? existing.content,
@@ -261,7 +267,8 @@ export class ResidentSpaces {
     return this.#withRepoLock(repo, async () => {
       await this.#ensureRepo(repo);
       await fs.writeFile(path.join(repo, relativePath), JSON.stringify(item, null, 2), { mode: 0o600 });
-      const commit = await this.#commit(repo, relativePath, `Update ${item.kind}: ${item.title}`);
+      item.updated_by_resident_id = validateId(residentId, 'resident ID');
+      const commit = await this.#commit(repo, relativePath, `Update ${item.kind}: ${item.title} [item:${id}] [resident:${residentId}]`, residentId);
       return { ...item, git_versioned: true, git_commit: commit };
     });
   }
@@ -270,6 +277,9 @@ export class ResidentSpaces {
     const id = validateId(item_id, 'item ID');
     const existing = await this.read({ scope, residentId, item_id: id });
     if (!existing) return { deleted: false };
+    if (scope === 'house' && existing.created_by_resident_id !== residentId) {
+      throw new Error('Only the House Space item creator may delete this item');
+    }
     if (!existing.git_versioned) {
       await fs.rm(path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`), { force: true });
       return { deleted: true, git_versioned: false };
@@ -278,7 +288,10 @@ export class ResidentSpaces {
     const relativePath = this.#itemPath(id);
     return this.#withRepoLock(repo, async () => {
       await this.#git(repo, ['rm', '--quiet', '--', relativePath]);
-      const commit = await this.#git(repo, ['commit', '--quiet', '-m', `Delete ${existing.kind}: ${existing.title}`]);
+      await execFile('git', ['commit', '--quiet', '-m', `Delete ${existing.kind}: ${existing.title} [item:${id}] [resident:${residentId}]`], {
+        cwd: repo, timeout: 15000, maxBuffer: 1024 * 1024,
+        env: { ...process.env, GIT_AUTHOR_NAME: `House resident ${residentId}`, GIT_AUTHOR_EMAIL: `${residentId}@resident.house`, GIT_COMMITTER_NAME: 'The House', GIT_COMMITTER_EMAIL: 'house@localhost' },
+      });
       const head = await this.#git(repo, ['rev-parse', 'HEAD']);
       return { deleted: true, git_versioned: true, git_commit: head.stdout.trim() };
     });
