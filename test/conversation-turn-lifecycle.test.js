@@ -617,3 +617,48 @@ test('House does not broadcast assistant text when its durable checkpoint write 
   ]);
   assert.equal(events.some(event => event.data?.text === 'Uncheckpointed text'), false);
 });
+
+
+test('conversation state includes durable tool-use records for the matching turn', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'durable-tool-history',
+    user_message: { id: 'durable-tool-history-user', content: 'Check the House clock' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const call = {
+    turn_id: created.turn.id,
+    call_id: 'durable-clock-call',
+    capability: 'house_datetime',
+    arguments: {},
+  };
+  storage.recordConversationTurnToolCall({ ...call, status: 'requested' });
+  storage.recordConversationTurnToolCall({ ...call, status: 'executing' });
+  storage.recordConversationTurnToolCall({
+    ...call,
+    status: 'succeeded',
+    result: { success: true, data: { datetime: '2026-12-10T12:00:00Z' } },
+  });
+  storage.completeConversationTurn(created.turn.id, {
+    id: 'durable-tool-history-assistant',
+    content: 'It is noon.',
+  });
+
+  const api = new HouseAPI(storage);
+  const state = api.getConversationState('conversation-turn-test');
+  assert.equal(state.success, true);
+  assert.equal(state.data.tool_calls.length, 1);
+  assert.deepEqual(state.data.tool_calls[0], {
+    turn_id: created.turn.id,
+    user_message_id: 'durable-tool-history-user',
+    call_id: 'durable-clock-call',
+    capability: 'house_datetime',
+    status: 'succeeded',
+    error: null,
+    created_at: state.data.tool_calls[0].created_at,
+  });
+  assert.equal(state.data.tool_calls[0].arguments, undefined);
+  assert.equal(state.data.tool_calls[0].result, undefined);
+});
