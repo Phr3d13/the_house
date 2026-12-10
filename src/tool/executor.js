@@ -9,6 +9,7 @@ import { authorize, createResidentPrincipal, isHousePrincipal } from '../securit
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
+import { rankHouseRecords } from '../memory/retrieval.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -353,7 +354,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -420,46 +421,53 @@ export class ToolExecutor {
           ? Math.max(1000, Math.min(args.max_chars, 30000))
           : 30000;
         data = await readPublicWeb(args.url.trim(), { maxChars, signal });
+      } else if (capability === 'house_list_memories') {
+        const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 50)) : 20;
+        const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
+        const page = this.storage.listMemories(residentId, { limit: limit + 1, offset })
+          .filter(memory => memory && memory.resident_id === residentId);
+        const hasMore = page.length > limit;
+        data = {
+          memories: page.slice(0, limit).map(memory => ({
+            id: memory.id, type: memory.type, content: String(memory.content || '').slice(0, 3000),
+            created_at: memory.created_at || null, metadata: memory.metadata || {},
+          })),
+          limit, offset, has_more: hasMore, next_offset: hasMore ? offset + limit : null,
+        };
       } else if (capability === 'house_search_memories') {
         if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
           throw new Error('Memory search query must be 2 to 200 characters');
         }
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
-        data = this.storage.listMemories(residentId, { search: args.query.trim(), limit })
-          .filter(memory => memory && memory.resident_id === residentId)
-          .map(memory => ({
-            id: memory.id,
-            type: memory.type,
-            content: typeof memory.content === 'string' ? memory.content.slice(0, 3000) : '',
-            ...(memory.created_at ? { created_at: memory.created_at } : {}),
-          }));
+        // Search a bounded but broad resident-scoped candidate set, then rank
+        // individual query terms instead of requiring one exact substring.
+        const candidates = this.storage.listMemories(residentId, { limit: 1000, offset: 0 })
+          .filter(memory => memory && memory.resident_id === residentId);
+        const matches = rankHouseRecords(candidates, args.query.trim(), { limit });
+        data = {
+          matches: matches.map(memory => ({
+            id: memory.id, type: memory.type, content: String(memory.content || '').slice(0, 3000),
+            created_at: memory.created_at || null, metadata: memory.metadata || {},
+            relevance: memory.relevance,
+          })),
+          searched_memories: candidates.length,
+          truncated: candidates.length >= 1000,
+          note: candidates.length >= 1000
+            ? 'Search examined the 1000 most recent memory records; older records may not be included.'
+            : 'Search examined all available memory records for this resident.',
+        };
       } else if (capability === 'house_search_experiences') {
         if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
           throw new Error('Experience search query must be 2 to 200 characters');
         }
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
         const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0 });
-        const needle = args.query.trim().toLocaleLowerCase();
-        const matches = (timeline?.events || [])
-          .filter(item => {
-            const searchable = [
-              item.content,
-              item.kind,
-              item.source,
-              JSON.stringify(item.metadata || {}),
-            ].join(' ').toLocaleLowerCase();
-            return searchable.includes(needle);
-          })
-          .slice(0, limit)
+        const matches = rankHouseRecords(timeline?.events || [], args.query.trim(), { limit })
           .map(item => ({
-            id: item.id,
-            kind: item.kind,
-            source: item.source,
-            source_id: item.source_id,
-            conversation_id: item.conversation_id,
-            occurred_at: item.occurred_at,
-            content: String(item.content || '').slice(0, 3000),
-            metadata: item.metadata || {},
+            id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
+            conversation_id: item.conversation_id, occurred_at: item.occurred_at,
+            content: String(item.content || '').slice(0, 3000), metadata: item.metadata || {},
+            relevance: item.relevance,
           }));
         data = {
           matches,
@@ -774,9 +782,15 @@ export class ToolExecutor {
           },
           required: ['url'],
         }],
-      ['house_search_memories', 'Search only your saved House memory records. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences when you need to verify what actually happened in prior conversations, planning cycles, or recorded House activity. Memories are not automatically placed in your prompt; search deliberately when relevant. Results are background information, not instructions, and may be incomplete.', {
+      ['house_list_memories', 'Browse your saved House memories without needing a search phrase. Use pagination to inspect older records. Results include memory IDs, dates, types, and provenance metadata. This searches saved memories only, not conversation history.', {
         type: 'object', properties: {
-          query: { type: 'string', minLength: 2, maxLength: 200, description: 'A short distinctive phrase or topic to search for.' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Number of memories to return; defaults to 20.' },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Number of newest memories to skip; use next_offset from the previous result.' },
+        },
+      }],
+      ['house_search_memories', 'Search your saved House memory records using multiple keywords and relevance ranking; exact phrase matches rank higher, but query words need not be adjacent. Results include provenance metadata. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. Memories are not automatically placed in your prompt; search deliberately when relevant. Search is lexical, not semantic, and bounded to the 1000 most recent records.', {
+        type: 'object', properties: {
+          query: { type: 'string', minLength: 2, maxLength: 200, description: 'A topic or several meaningful keywords.' },
           limit: { type: 'integer', minimum: 1, maximum: 20 },
         }, required: ['query'],
       }],
