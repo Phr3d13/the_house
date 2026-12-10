@@ -2252,7 +2252,10 @@ export class HouseAPI {
       if (message.role !== 'user') continue;
       const turn = this.storage.getConversationTurn(message.id);
       if (!turn || turn.conversation_id !== conversation_id) continue;
-      for (const call of this.storage.listConversationTurnToolCalls(turn.id)) {
+      const persistedCalls = typeof this.storage.listConversationTurnToolCalls === 'function'
+        ? this.storage.listConversationTurnToolCalls(turn.id)
+        : [];
+      for (const call of persistedCalls || []) {
         toolCalls.push({
           turn_id: turn.id,
           user_message_id: turn.user_message_id,
