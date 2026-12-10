@@ -33,6 +33,12 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
     },
   };
 
+  const unsupportedExecutor = new ToolExecutor({ storage });
+  assert.ok(
+    !unsupportedExecutor.getSDKTools(residentId).some(tool => tool.name === 'house_dream'),
+    'runtimes without a dreaming coordinator must not advertise manual dreaming',
+  );
+
   const agencyCycleTools = toolExecutor.getSDKTools(residentId, { agencyCycle: true });
   assert.ok(
     !agencyCycleTools.some(tool => tool.name === 'house_dream'),
