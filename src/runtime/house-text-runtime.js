@@ -319,8 +319,8 @@ export class HouseTextResidentRuntime {
     };
 
     try {
-      if (executionContext.signal.aborted) {
-        throw executionContext.signal.reason || new Error('House turn cancelled before inference dispatch');
+      if (turnSignal.aborted) {
+        throw turnSignal.reason || new Error('House turn cancelled before inference dispatch');
       }
 
       let inferenceInvocations = 0;
@@ -396,8 +396,8 @@ export class HouseTextResidentRuntime {
           })),
         });
         for (const call of invocationCalls) {
-          if (executionContext.signal.aborted) {
-            throw executionContext.signal.reason || new Error('House turn cancelled before capability execution');
+          if (turnSignal.aborted) {
+            throw turnSignal.reason || new Error('House turn cancelled before capability execution');
           }
           const capabilityResult = await executeCapabilityCall(call);
           messages.push({
@@ -409,8 +409,8 @@ export class HouseTextResidentRuntime {
               : { success: false, error: capabilityResult?.error || 'execution was denied' }),
           });
         }
-        if (executionContext.signal.aborted) {
-          throw executionContext.signal.reason || new Error('House turn cancelled before continuation');
+        if (turnSignal.aborted) {
+          throw turnSignal.reason || new Error('House turn cancelled before continuation');
         }
         nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
       }
