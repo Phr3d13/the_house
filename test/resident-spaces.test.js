@@ -79,6 +79,15 @@ test('House Space is a separate shared Git repository and publication copies pri
   assert.notEqual(published.id, privateDoc.id);
   assert.notEqual(published.git_commit, privateDoc.git_commit);
 
+  await assert.rejects(
+    spaces.update({ scope: 'house', residentId: 'resident-beta', item_id: published.id, content: 'Unauthorized edit.' }),
+    /Only the House Space item creator/,
+  );
+  await assert.rejects(
+    spaces.delete({ scope: 'house', residentId: 'resident-beta', item_id: published.id }),
+    /Only the House Space item creator/,
+  );
+
   const houseItems = await spaces.list({ scope: 'house', residentId: 'resident-beta' });
   assert.equal(houseItems.length, 1);
   assert.equal(houseItems[0].id, published.id);
