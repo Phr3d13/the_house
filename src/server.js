@@ -183,6 +183,7 @@ export class HouseServer {
     this.autonomyScheduler = new AutonomyScheduler({
       storage: this.storage,
       api: this.api,
+      turnCoordinator: this.turnCoordinator,
     });
     
   }
