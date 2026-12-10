@@ -190,6 +190,7 @@ export class HouseServer {
         dataDir: this.dataDir,
         toolExecutor: this.toolExecutor,
         maxConcurrentInference: this.maxConcurrentInference,
+        inferenceIdleTimeoutMs: options.inferenceIdleTimeoutMs,
         inferenceScheduler: this.inferenceScheduler,
       });
       // Validate before claiming ownership. An invalid adapter has never
