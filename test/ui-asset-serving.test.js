@@ -42,3 +42,16 @@ test('browser detects stale UI assets and defers automatic reload during active 
   assert.match(clientSource, /window\.location\.reload\(\)/);
   assert.match(clientSource, /maybeReloadForClientUpdate\(\)/);
 });
+
+test('owner authentication uses an in-page password form compatible with browser password managers', () => {
+  assert.match((await readFile(new URL('../index.html', import.meta.url), 'utf8')), /id="ownerLoginForm"[^>]*autocomplete="on"/);
+  const html = readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /type="password"[^>]*id="ownerApiKey"[^>]*name="password"/);
+  assert.match(html, /autocomplete="current-password"/);
+  assert.match(clientSource, /function requestOwnerLogin\(\)/);
+  assert.match(clientSource, /ownerLoginForm\?\.addEventListener\("submit"/);
+  assert.match(clientSource, /JSON\.stringify\(\{ api_key: apiKey \}\)/);
+  assert.match(clientSource, /ownerApiKeyInput\.value = ""/);
+  assert.doesNotMatch(clientSource, /window\.prompt\("Enter the House owner API key/);
+  assert.doesNotMatch(clientSource, /localStorage\.(?:setItem|getItem).*api.?key/i);
+});
