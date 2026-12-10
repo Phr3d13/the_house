@@ -77,7 +77,7 @@ test('event stream reconnect triggers canonical status reconciliation', () => {
 });
 
 test('pending and running turns both participate in resident activity state', () => {
-  assert.equal((source.match(/\["pending", "running"\]\.includes\(turn\.status\)/g) || []).length, 2);
+  assert.equal((source.match(/\["pending", "running"\]\.includes\(turn\.status\)/g) || []).length, 3);
   assert.match(source, /activeTurn && \["pending", "running"\]\.includes\(activeTurn\.status\)/);
 });
 
