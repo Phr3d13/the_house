@@ -152,7 +152,7 @@ export class ToolExecutor {
     this.workspace = options.workspace || null;
     this.spaces = options.spaces || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
-    this.residencyManager = options.residencyManager || null;
+    this.residencyBroker = options.residencyBroker || null;
     this.executedTools = new Map(); // Track execution history
   }
 
@@ -170,8 +170,15 @@ export class ToolExecutor {
     this.storage = storage || null;
   }
 
+  setResidencyBroker(broker) {
+    this.residencyBroker = broker || null;
+  }
+
   setResidencyManager(manager) {
-    this.residencyManager = manager || null;
+    // Backward-compatible injection for callers that only have a manager.
+    this.residencyBroker = manager ? {
+      requestResidencyLease: request => manager.requestLease(request),
+    } : null;
   }
 
   setDreamingCoordinator(coordinator) {
@@ -704,13 +711,13 @@ export class ToolExecutor {
           memory_type: memoryType,
         });
       } else if (capability === 'house_request_model_residency') {
-        if (!this.residencyManager?.requestLease) throw new Error('House model residency manager is unavailable');
+        if (!this.residencyBroker?.requestResidencyLease) throw new Error('House model residency broker is unavailable');
         const configuration = resident.state?.configuration || {};
         const assignedModel = configuration.model || resident.configuration?.model;
         if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) {
           throw new Error('Resident has no explicit provider/model assignment; cannot request a residency lease');
         }
-        const result = this.residencyManager.requestLease({
+        const result = await this.residencyBroker.requestResidencyLease({
           modelKey: assignedModel,
           residentId,
           reason: args.reason,
