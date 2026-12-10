@@ -174,22 +174,6 @@ export class HouseServer {
       this.api.turnCoordinator = this.turnCoordinator;
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
-      if (this.runtimeProfile === 'house-text' && !this.runtimeAdapter && !this.runtime) {
-        const database = this.storage.getDatabase();
-        const tables = database.prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        ).all().map(row => row.name)
-          .filter(name => !['schema_version', 'house_instance_lease', 'shutdown_state', 'server_instance'].includes(name));
-        const populated = tables.filter(name => {
-          const safeName = name.replace(/"/g, '""');
-          return Number(database.prepare(`SELECT COUNT(*) AS count FROM "${safeName}"`).get()?.count || 0) > 0;
-        });
-        if (populated.length) {
-          throw new Error(
-            `HOUSE_RUNTIME=house-text requires a fresh, empty House database; populated tables: ${populated.join(', ')}. Use a separate --data-dir. Existing residents and conversations were not modified.`
-          );
-        }
-      }
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
 
       // Set server instance reference for runtime access.
