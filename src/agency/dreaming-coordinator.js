@@ -46,13 +46,24 @@ function residentModel(resident, fallback) {
 }
 
 function boundedEvent(event) {
+  let metadata = event.metadata || {};
+  try {
+    const serialized = JSON.stringify(metadata);
+    if (serialized.length > 1500) {
+      metadata = { truncated: true, preview: serialized.slice(0, 1500) };
+    } else {
+      metadata = JSON.parse(serialized);
+    }
+  } catch {
+    metadata = {};
+  }
   return {
     id: event.id,
     kind: event.kind,
     source: event.source,
     occurred_at: event.occurred_at,
     content: String(event.content || '').slice(0, MAX_EVENT_CHARS),
-    metadata: event.metadata || {},
+    metadata,
   };
 }
 
