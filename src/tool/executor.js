@@ -961,6 +961,18 @@ export class ToolExecutor {
           limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum matching events to return; defaults to 10.' },
         }, required: ['query'],
       }],
+      ['house_list_autonomy_sessions', 'List your persisted scheduled autonomy planning sessions, including status, timestamps, and wake reason. Results are bounded to recent House history.', {
+        type: 'object', properties: {},
+      }],
+      ['house_read_autonomy_session', 'Read the initiating prompt and final response for one of your own persisted autonomy sessions by turn_id.', {
+        type: 'object', properties: { turn_id: { type: 'string', minLength: 1 } }, required: ['turn_id'],
+      }],
+      ['house_list_dreaming_sessions', 'List your recorded manual and scheduled dreaming reflection sessions with outcomes, experience counts, and memory counts. Older legacy activity without run IDs may appear as individual events.', {
+        type: 'object', properties: {},
+      }],
+      ['house_read_dreaming_session', 'Read the recorded lifecycle events and outcome details for one of your own dreaming sessions by session_id.', {
+        type: 'object', properties: { session_id: { type: 'string', minLength: 1 } }, required: ['session_id'],
+      }],
       ['house_dream', 'Begin a bounded reflection session over your own recent House experiences. This is resident-initiated: it does not require scheduled autonomy to be enabled, does not wait for the automatic dreaming interval, and may run with fewer experiences than scheduled dreaming. It reflects only experiences not already covered by your last successful dream. House records the session and its outcome. You may conclude that no durable memory is warranted; dreaming does not require creating a memory.', {
         type: 'object', properties: {},
       }],
