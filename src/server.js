@@ -537,8 +537,9 @@ export class HouseServer {
         const method = req.method;
 
         // Authenticated owner-only live stream of normalized House runtime
-        // events. This is a transient transport; clients recover missed state
-        // from canonical conversation endpoints after reconnecting.
+        // events. SSE itself is transient; assistant deltas are checkpointed in
+        // durable House turn state so clients can restore output after refresh
+        // or reconnect without relying on transport replay.
         if (pathname === '/api/v1/events' && method === 'GET') {
           let closeStream;
           closeStream = attachHouseEventStream({
