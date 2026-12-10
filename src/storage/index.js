@@ -1368,19 +1368,27 @@ export class DatabaseStorage {
         ':capability': capability, ':arguments': serializedArguments,
       });
     } else {
+      if (status === 'awaiting_approval') {
+        const updated = this.db.prepare(`
+          UPDATE conversation_turn_tool_calls
+          SET awaiting_approval = 1, updated_at = CURRENT_TIMESTAMP
+          WHERE turn_id = :turn_id AND call_id = :call_id AND status = 'requested'
+        `).run({ ':turn_id': turn_id, ':call_id': call_id });
+        if (Number(updated.changes) !== 1) {
+          throw new Error(`Invalid native tool journal transition to awaiting_approval for call ${call_id}`);
+        }
+        return this.getConversationTurnToolCall(turn_id, call_id);
+      }
       const transitions = {
-        awaiting_approval: { from: ['requested'], set: "status = 'awaiting_approval', updated_at = CURRENT_TIMESTAMP" },
-        executing: { from: ['requested', 'awaiting_approval'], set: "status = 'executing', started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        succeeded: { from: ['executing'], set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        failed: { from: ['executing', 'awaiting_approval', 'requested'], set: "status = 'failed', error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        not_executed: { from: ['requested', 'awaiting_approval'], set: "status = 'not_executed', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        uncertain: { from: ['executing'], set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        failed: { from: 'executing', set: "status = 'failed', error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        not_executed: { from: 'requested', set: "status = 'not_executed', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
       };
       const transition = transitions[status];
       if (!transition) throw new TypeError(`Unsupported native tool journal status: ${status}`);
-      const fromPlaceholders = transition.from.map((_, index) => `:from_${index}`);
-      const params = { ':turn_id': turn_id, ':call_id': call_id };
-      transition.from.forEach((value, index) => { params[`:from_${index}`] = value; });
+      const params = { ':turn_id': turn_id, ':call_id': call_id, ':from': transition.from };
       if (['failed', 'not_executed', 'uncertain'].includes(status)) {
         params[':error'] = error === null ? null : String(error);
       }
@@ -1388,7 +1396,7 @@ export class DatabaseStorage {
       const updated = this.db.prepare(`
         UPDATE conversation_turn_tool_calls
         SET ${transition.set}
-        WHERE turn_id = :turn_id AND call_id = :call_id AND status IN (${fromPlaceholders.join(', ')})
+        WHERE turn_id = :turn_id AND call_id = :call_id AND status = :from
       `).run(params);
       if (Number(updated.changes) !== 1) {
         throw new Error(`Invalid native tool journal transition to ${status} for call ${call_id}`);
