@@ -686,7 +686,7 @@ export class HouseTextResidentRuntime {
               if (visionToolCallAttempted) {
                 throw new Error('Vision specialist attempted a tool call despite receiving no House tools');
               }
-              visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes): ${imageObservations.trim()}\\n`;
+              visionObservations += `Image ${taskIndex + 1} (${task.source}, ${task.mime}, ${task.bytes} bytes): ${imageObservations.trim()}\n`;
               inferenceInvocations += 1;
               admissionLease = null;
             }
