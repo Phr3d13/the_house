@@ -911,10 +911,19 @@ function setResidentThinking(active, activity = "thinking") {
     const labels = {
         thinking: "The resident is thinking...",
         responding: "The resident is forming a response...",
+        preparing_resident_runtime: "Preparing the resident runtime...",
+        preparing_context: "Preparing conversation context...",
+        waiting_for_resident_slot: "Waiting for this resident's turn...",
+        waiting_for_model_slot: "Waiting for the model slot...",
+        model_slot_acquired: "Model slot acquired; starting inference...",
+        model_processing: "The model is processing the request...",
+        requested: "The resident requested a House capability...",
         awaiting_approval: "Waiting for your tool approval...",
         executing: "The resident is using a House capability...",
         succeeded: "Tool completed; the resident is continuing...",
         failed: "Tool failed; the resident is continuing...",
+        not_executed: "The requested capability was not executed...",
+        uncertain: "The capability outcome is uncertain...",
     };
     const labelText = labels[activity] || labels.thinking;
     let indicator = chatContainer.querySelector(".resident-thinking");
