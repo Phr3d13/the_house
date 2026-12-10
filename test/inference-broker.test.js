@@ -276,3 +276,46 @@ test('broker rejects a reused coordinator admission lease', async () => {
   });
   assert.equal(scheduler.getStats().active, 0);
 });
+
+test('broker reports scheduler waiting, admission, and dispatch boundaries', async () => {
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [fakeAdapter()],
+  });
+  const phases = [];
+  await broker.execute(request(), {
+    onAdmissionState: state => phases.push(state),
+    onDispatch: () => phases.push('dispatch'),
+  });
+  assert.deepEqual(phases, ['waiting', 'admitted', 'dispatch']);
+});
+
+test('broker detects an inactive provider stream and preserves cancellation uncertainty', async () => {
+  let cancelled = 0;
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { cancelled++; return false; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    idleTimeoutMs: 20,
+  });
+  await assert.rejects(
+    broker.execute(request()),
+    error => error.code === 'inference_cancellation_unconfirmed' &&
+      error.cancellationConfirmed === false &&
+      /no activity for 20ms/.test(error.message),
+  );
+  assert.equal(cancelled, 1);
+  assert.equal(closed, 1);
+  assert.equal(broker.getStats().scheduler.active, 0);
+});
