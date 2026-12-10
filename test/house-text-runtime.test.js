@@ -862,3 +862,45 @@ test('native runtime offers resident memory saving and returns the persisted res
   assert.deepEqual(result.adapter_metadata.tool_calls, ['house_save_memory']);
   await runtime.stop();
 });
+
+
+test('native runtime cancels an active provider turn and reports backend uncertainty', async () => {
+  let dispatchedResolve;
+  const dispatched = new Promise(resolve => { dispatchedResolve = resolve; });
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      dispatchedResolve();
+      return new Promise((resolve, reject) => {
+        const abort = () => {
+          const error = new Error('Provider cancellation could not be confirmed');
+          error.code = 'inference_cancellation_unconfirmed';
+          error.cancellationConfirmed = false;
+          reject(error);
+        };
+        if (request.signal.aborted) abort();
+        else request.signal.addEventListener('abort', abort, { once: true });
+      });
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-cancel' });
+  const execution = executionContext();
+  const turn = runtime.executeTurn({
+    turn_id: 'turn-active-cancel',
+    resident_id: 'resident-cancel',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-cancel', 'conversation-1'),
+    input: { role: 'user', content: 'Keep working until cancelled.' },
+    execution_context: execution.context,
+  });
+  await dispatched;
+  const cancellation = await runtime.cancelResidentTurn('resident-cancel', 'turn-active-cancel');
+  assert.equal(cancellation.cancelled, true);
+  assert.equal(cancellation.backend_confirmed, false);
+  assert.equal(cancellation.outcome_uncertain, true);
+  await assert.rejects(turn, error => error.houseRuntimeOutcomeUncertain === true);
+  assert.equal(runtime.activeTurns.has('resident-cancel'), false);
+  await runtime.stop();
+});
