@@ -216,7 +216,7 @@ export class HouseServer {
 
       // The native runtime exposes House's shared inference broker and selected
       // model. Keep reflection provider-independent at the coordinator boundary;
-      // legacy adapters without this broker simply do not run scheduled dreaming.
+      // legacy adapters without this broker do not expose resident dreaming.
       this.dreamingCoordinator = this.runtime?.broker && this.runtime?.model
         ? new DreamingCoordinator({
             storage: this.storage,
@@ -227,7 +227,7 @@ export class HouseServer {
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
       this.toolExecutor.setDreamingCoordinator(this.dreamingCoordinator);
       if (!this.dreamingCoordinator) {
-        console.warn(`[House dreaming] Scheduled dreaming unavailable for runtime adapter: ${this.runtime?.adapterId || 'unknown'}`);
+        console.warn(`[House dreaming] Dreaming unavailable for runtime adapter: ${this.runtime?.adapterId || 'unknown'}`);
       }
 
       // Resume residents with existing runtime_info (restart scenario).
