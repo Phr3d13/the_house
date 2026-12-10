@@ -609,7 +609,7 @@ export class HouseTextResidentRuntime {
             for (let imageIndex = 0; imageIndex < message.images.length; imageIndex += 1) {
               const dataUrl = message.images[imageIndex];
               const match = typeof dataUrl === 'string'
-                ? dataUrl.match(/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
+                ? dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
                 : null;
               if (!match) throw new Error(`Vision input rejected: ${source} ${imageIndex + 1} has an unsupported image data URL`);
               const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
