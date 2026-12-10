@@ -72,7 +72,7 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.ok(inventoryTool, 'resident session should receive the inventory tool');
   const initialInventory = parseSDKToolResult(await inventoryTool.execute('inventory-initial', {}));
   assert.equal(initialInventory.success, true);
-  assert.equal(initialInventory.data.length, 43);
+  assert.equal(initialInventory.data.length, 44);
   assert.ok(initialInventory.data.every(item => item.registered && item.exposed_to_session));
   assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').enabled, true);
 
