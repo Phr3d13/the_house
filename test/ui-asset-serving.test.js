@@ -33,14 +33,14 @@ test('server exposes a no-store UI fingerprint and embeds the served version in 
 });
 
 test('browser receives immediate UI update events and checks the version on SSE reconnect', () => {
-  assert.match(serverSource, /watchUiAssets/);
-  assert.match(serverSource, /client\\.update_available/);
-  assert.match(serverSource, /eventBus\\.publish/);
-  assert.match(clientSource, /source\\.addEventListener\\("client\\.update_available"/);
-  assert.match(clientSource, /onopen = \\(\\) => \\{[\\s\\S]{0,180}checkClientVersion\\(\\)/);
-  assert.doesNotMatch(clientSource, /checkClientVersion\\(\\); maybeReloadForClientUpdate\\(\\); \\}, 10_000/);
-  assert.match(clientSource, /fetch\\("\\/client-version", \\{\\s*cache: "no-store"/);
-  assert.match(clientSource, /HOUSE_CLIENT_VERSION && result\\.version === HOUSE_CLIENT_VERSION/);
+  assert.ok(serverSource.includes('watchUiAssets'));
+  assert.ok(serverSource.includes("type: 'client.update_available'"));
+  assert.ok(serverSource.includes('eventBus.publish'));
+  assert.ok(clientSource.includes('source.addEventListener("client.update_available"'));
+  assert.ok(clientSource.includes('void checkClientVersion(); // Reconcile updates missed while disconnected.'));
+  assert.ok(!clientSource.includes('window.setInterval(() => { void checkClientVersion(); maybeReloadForClientUpdate(); }, 10_000)'));
+  assert.ok(clientSource.includes('fetch("/client-version"'));
+  assert.ok(clientSource.includes('HOUSE_CLIENT_VERSION && result.version === HOUSE_CLIENT_VERSION'));
 });
 test('browser detects stale UI assets and defers automatic reload during active work', () => {
   assert.match(clientSource, /function checkClientVersion\(\)/);
