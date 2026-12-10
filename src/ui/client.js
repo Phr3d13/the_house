@@ -1253,6 +1253,9 @@ function getOrCreateLiveStream(payload) {
 function renderLiveStream(stream) {
     if (!stream || stream.residentId !== selectedResidentId ||
         stream.conversationId !== activeConversationId) return;
+    // The live bubble now carries its own status, so avoid showing a second
+    // generic thinking indicator beneath it.
+    chatContainer.querySelector(".resident-thinking")?.remove();
     if (!stream.element || !stream.element.isConnected) {
         chatContainer.querySelector(".chat-empty-state")?.remove();
         const message = document.createElement("div");
