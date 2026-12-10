@@ -63,6 +63,29 @@ export function buildHouseResidentContext({
   const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
   const historyMessageChars = positiveLimit(limits.history_message_chars, DEFAULT_LIMITS.history_message_chars, 20000);
   const historyTotalChars = positiveLimit(limits.history_total_chars, DEFAULT_LIMITS.history_total_chars, 50000);
+  const goalLimit = positiveLimit(limits.goals, DEFAULT_LIMITS.goals, 30);
+  const goalFieldChars = positiveLimit(limits.goal_field_chars, DEFAULT_LIMITS.goal_field_chars, 5000);
+  const taskLimit = positiveLimit(limits.tasks, DEFAULT_LIMITS.tasks, 50);
+  const taskFieldChars = positiveLimit(limits.task_field_chars, DEFAULT_LIMITS.task_field_chars, 5000);
+
+  const totalMessages = typeof storage.countConversationMessages === 'function'
+    ? storage.countConversationMessages(conversationId) : null;
+  const offset = Number.isSafeInteger(totalMessages)
+    ? Math.max(0, totalMessages - (historyLimit + 1)) : 0;
+  const rawHistory = storage.listConversationMessages(conversationId, { limit: historyLimit + 1, offset });
+  let remainingHistoryChars = historyTotalChars;
+  const history = [];
+  for (const message of rawHistory || []) {
+    if (!message || message.id === currentMessageId ||
+        !['user', 'assistant'].includes(message.role) ||
+        typeof message.content !== 'string') continue;
+    if (remainingHistoryChars <= 0) break;
+    const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
+    if (!content) continue;
+    history.push({ role: message.role, content,
+      ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}) });
+    remainingHistoryChars -= content.length;
+  }
   const goals = typeof storage.listGoals === 'function'
     ? storage.listGoals(residentId, { status: 'active', limit: goalLimit })
       .filter(goal => goal && goal.resident_id === residentId && goal.status === 'active')
@@ -104,12 +127,10 @@ export function buildHouseResidentContext({
     conversation_history: freezeRows(history),
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
-    recent_experiences: freezeRows(recentExperiences),
     included: Object.freeze({
       history_messages: history.length,
       goals: goals.length,
       tasks: tasks.length,
-      recent_experiences: recentExperiences.length,
     }),
   });
 }
