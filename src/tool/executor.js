@@ -368,8 +368,10 @@ export class ToolExecutor {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing diagnostic tool execution.');
         }
-        await provenance.onApprovalRequired?.();
-        const approval = await this.approvalManager.request({
+        // Register the approval request synchronously before notifying the UI.
+        // This ensures the pending request is already visible when the lifecycle
+        // event prompts the WebUI to refresh its approval queue.
+        const approvalPromise = this.approvalManager.request({
           residentId, residentName: resident.name, toolName: capability,
           description: {
             house_system_resources: 'Read CPU, memory, House data-directory disk space, and available NVIDIA GPU metrics. No system settings are changed.',
@@ -378,6 +380,8 @@ export class ToolExecutor {
           }[capability],
           arguments: args, signal,
         });
+        await provenance.onApprovalRequired?.();
+        const approval = await approvalPromise;
         if (!approval.approved) throw new Error(approval.message || 'Owner denied this tool invocation.');
       }
       if (signal?.aborted) throw new Error('Tool execution cancelled');
