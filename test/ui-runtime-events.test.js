@@ -149,7 +149,7 @@ test('the WebUI creates a live message placeholder when a House turn starts', ()
 
 test('live message bubbles survive terminal reconciliation until canonical text arrives', () => {
   assert.match(source, /stream\.active = false/);
-  assert.match(source, /if \(stream\.residentId === residentId && stream\.active\) removeLiveStream\(turnId\)/);
+  assert.match(source, /stream\.conversationId === activeConversationId &&[\s\S]*?stream\.active\) removeLiveStream\(turnId\)/);
   assert.match(source, /renderActiveStreamsForResident\(residentId\)/);
 });
 
