@@ -742,6 +742,32 @@ export class ToolExecutor {
         recordActivity('model_residency_request', result.granted ? 'granted' : 'denied',
           result.granted ? 'House granted a temporary warm lease for the assigned model' : 'House declined a temporary warm lease for the assigned model',
           { model: assignedModel, reason: args.reason, lease_id: result.lease?.id || null, denial_reason: result.reason || null });
+      } else if (capability === 'house_request_model_handoff') {
+        if (provenance.house_native_runtime !== true || !this.residencyBroker?.prepareResidentModelHandoff) throw new Error('Resident-initiated model handoff is available only in the House-native runtime');
+        const configuration = resident.state?.configuration || {};
+        const assignedModel = configuration.model || resident.configuration?.model;
+        if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) throw new Error('Resident has no explicit assigned model to return to');
+        if (args.model && args.required_capabilities?.length) throw new Error('Specify a target model or required_capabilities, not both');
+        const result = await this.residencyBroker.prepareResidentModelHandoff({
+          residentId, fromModel: assignedModel, model: args.model || null,
+          requiredCapabilities: args.required_capabilities || [], reason: args.reason,
+          expectedReturnMs: args.expected_return_ms,
+        });
+        data = { operation: 'resident_model_handoff', ...result, assigned_model: assignedModel,
+          model_switch_performed: result.switched === true, model_load_requested: false,
+          meaning: result.switched
+            ? 'The next inference invocation will use the selected model. Your assigned model, identity, and memories remain unchanged. Call house_return_to_assigned_model when finished.'
+            : 'You are already using your assigned model; no switch was needed.' };
+        recordActivity('model_handoff_request', result.switched ? 'granted' : 'unchanged',
+          result.switched ? 'Resident requested a temporary model handoff' : 'Resident requested the assigned model',
+          { from_model: assignedModel, to_model: result.selected_model?.model_id || null, lease_id: result.lease?.id || null });
+        return { success: true, data, runtime_control: result.switched ? {
+          action: 'handoff', model: result.selected_model, capabilities: result.selected_capabilities,
+          lease_id: result.lease?.id || null, expires_at: result.lease?.expires_at || null,
+        } : null, executedAt: new Date().toISOString() };
+      } else if (capability === 'house_return_to_assigned_model') {
+        return { success: true, data: { operation: 'return_to_assigned_model', meaning: 'The next inference invocation will use your assigned model.' },
+          runtime_control: { action: 'return_to_assigned_model' }, executedAt: new Date().toISOString() };
       } else if (capability === 'house_system_resources') {
         if (!this.diagnostics?.systemResources) throw new Error('System diagnostics provider is unavailable');
         data = await this.diagnostics.systemResources();
@@ -968,6 +994,17 @@ export class ToolExecutor {
           expected_return_ms: { type: 'integer', minimum: 1000, maximum: 300000, description: 'Your honest estimate for returning to this model, in milliseconds.' },
           requested_ms: { type: 'integer', minimum: 1000, maximum: 300000, description: 'Optional requested lease duration in milliseconds; House applies its own hard cap.' },
         }, required: ['reason', 'expected_return_ms'],
+      }],
+      ['house_request_model_handoff', 'Temporarily hand your current turn to another installed model. Specify either an exact provider/model handle (for example ollama/gemma3:4b) or required_capabilities (for example ["vision"] or ["tools","thinking"]). House verifies installed model metadata and may preserve your assigned model with a short warm lease. Your assigned model, identity, and memories do not change. You remain on the selected model until you call house_return_to_assigned_model or the turn ends. The target is loaded by the next inference request, not preloaded.', {
+        type: 'object', properties: {
+          model: { type: 'string', minLength: 3, maxLength: 300 },
+          required_capabilities: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 40 }, minItems: 1, maxItems: 12 },
+          reason: { type: 'string', minLength: 1, maxLength: 500 },
+          expected_return_ms: { type: 'integer', minimum: 1000, maximum: 90000 },
+        },
+      }],
+      ['house_return_to_assigned_model', 'Return this turn to your assigned model after a temporary model handoff. Your assigned model never changed.', {
+        type: 'object', properties: {},
       }],
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
