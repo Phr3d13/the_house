@@ -103,7 +103,7 @@ export class HouseServer {
     // House contract has been validated during initialize().
     this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
-    this.runtimeProfile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'letta';
+    this.runtimeProfile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'house-text';
     this.nativeModel = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? 'ollama/qwen3:4b-instruct';
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     // Whole-turn inference admission limit; default remains conservative until
