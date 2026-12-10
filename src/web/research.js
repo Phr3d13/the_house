@@ -229,7 +229,7 @@ function decodeSearchUrl(rawUrl) {
   }
 }
 
-function parseDuckDuckGo(html) {
+export function parseDuckDuckGo(html) {
   const results = [];
   const anchors = [...html.matchAll(/<a\\b[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
   for (const anchor of anchors) {
@@ -247,7 +247,7 @@ function parseDuckDuckGo(html) {
   return results;
 }
 
-function parseBing(html) {
+export function parseBing(html) {
   const results = [];
   for (const block of html.matchAll(/<li\\b[^>]*class=["'][^"']*b_algo[^"']*["'][^>]*>([\\s\\S]*?)<\\/li>/gi)) {
     const anchor = block[1].match(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/i);
