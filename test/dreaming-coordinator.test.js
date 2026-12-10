@@ -129,3 +129,31 @@ test('scheduled dreaming does not run for residents who have autonomy disabled',
   assert.deepEqual(result, { status: 'skipped', reason: 'autonomy_disabled' });
   assert.equal(broker.requests.length, 0);
 });
+
+
+test('dreaming uses the resident configured model rather than the server fallback', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `configured-model-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  storage.getResident = id => ({
+    id,
+    state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } },
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'completed');
+  assert.ok(broker.requests.length > 0);
+  assert.ok(broker.requests.every(request =>
+    request.model.model_id === 'qwen3-coder-next:latest'));
+});
