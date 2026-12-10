@@ -53,6 +53,12 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(dreamResult.success, true);
   assert.equal(dreamResult.data.trigger, 'manual');
   assert.equal(manualDreamCalls, 1);
+  const dreamRevoked = api.setResidentCapability(residentId, 'house_dream', { enabled: false });
+  assert.equal(dreamRevoked.success, true);
+  const deniedDream = parseSDKToolResult(await dreamTool.execute('manual-dream-revoked', {}));
+  assert.equal(deniedDream.success, false);
+  assert.match(deniedDream.error, /revoked/);
+  assert.equal(manualDreamCalls, 1, 'revoked dreaming must not reach the coordinator');
   for (const capability of [
     'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
     'house_workspace_list', 'house_workspace_read', 'house_workspace_search',
