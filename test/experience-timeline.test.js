@@ -139,3 +139,76 @@ test('resident experience timeline combines original records without crossing re
   );
   assert.equal(otherResidentHistory.data.matches.length, 0);
 });
+
+
+test('resident memory retrieval ranks multiple keywords and exposes paginated provenance', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-retrieval-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000061',
+    name: 'Memory Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000062',
+    name: 'Other Memory Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000071',
+    resident_id: resident.id,
+    type: 'working_note',
+    content: 'The House architecture uses rooms to represent a resident psyche and its memories.',
+    metadata: { source: 'house-dreaming', dreaming_type: 'insight', source_ids: ['message:source-1'] },
+  });
+  storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000072',
+    resident_id: resident.id,
+    type: 'fact',
+    content: 'The workshop inventory needs labels.',
+    metadata: { source: 'resident-directed' },
+  });
+  storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000073',
+    resident_id: other.id,
+    type: 'fact',
+    content: 'The House architecture and resident memories are private.',
+    metadata: {},
+  });
+
+  const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
+  const search = await executor.executeResidentCapability(
+    resident.id, 'house_search_memories', { query: 'architecture resident psyche', limit: 10 }, principal,
+  );
+  assert.equal(search.success, true);
+  assert.equal(search.data.matches.length, 1);
+  assert.equal(search.data.matches[0].id, '00000000-0000-4000-8000-000000000071');
+  assert.equal(search.data.matches[0].metadata.dreaming_type, 'insight');
+  assert.deepEqual(search.data.matches[0].metadata.source_ids, ['message:source-1']);
+  assert.equal(search.data.matches[0].relevance.query_coverage, 1);
+  assert.equal(search.data.truncated, false);
+
+  const firstPage = await executor.executeResidentCapability(
+    resident.id, 'house_list_memories', { limit: 1, offset: 0 }, principal,
+  );
+  assert.equal(firstPage.success, true);
+  assert.equal(firstPage.data.memories.length, 1);
+  assert.equal(firstPage.data.has_more, true);
+  assert.equal(firstPage.data.next_offset, 1);
+  assert.ok(firstPage.data.memories[0].metadata);
+
+  const secondPage = await executor.executeResidentCapability(
+    resident.id, 'house_list_memories', { limit: 1, offset: firstPage.data.next_offset }, principal,
+  );
+  assert.equal(secondPage.data.memories.length, 1);
+  assert.notEqual(secondPage.data.memories[0].id, firstPage.data.memories[0].id);
+  assert.ok(![firstPage, secondPage].some(page =>
+    page.data.memories.some(memory => memory.resident_id === other.id),
+  ));
+});
