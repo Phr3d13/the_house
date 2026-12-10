@@ -1205,3 +1205,39 @@ test('native runtime continues the text turn when optional image analysis fails'
   }]);
   await runtime.stop();
 });
+
+
+test('native runtime directs residents to House-managed vision routing instead of manual residency', async () => {
+  const broker = makeBroker({ resultText: 'I inspected the image.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-vision-guidance' });
+  const capabilityTools = [{
+    type: 'function',
+    function: {
+      name: 'house_workspace_read',
+      description: 'Read workspace files and images.',
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    },
+  }];
+  await runtime.executeTurn({
+    turn_id: 'turn-vision-guidance',
+    resident_id: 'resident-vision-guidance',
+    conversation_id: 'conversation-vision-guidance',
+    house_context: houseContext('resident-vision-guidance', 'conversation-vision-guidance'),
+    input: { role: 'user', content: 'Inspect the image.' },
+    available_capabilities: ['house_workspace_read'],
+    capability_tools: capabilityTools,
+    capability_executor: async () => ({ success: true, data: { path: 'image.png' } }),
+    execution_context: executionContext().context,
+  });
+  const toolGuidance = broker.calls[0].messages.find(message =>
+    message.role === 'system' && message.content.includes('HOUSE TOOL-USE CONTRACT')
+  );
+  assert.ok(toolGuidance);
+  assert.match(toolGuidance.content, /House automatically routes image input/);
+  assert.match(toolGuidance.content, /Do not call house_request_model_residency for image inspection/);
+  assert.match(toolGuidance.content, /does not select, load, or switch to another model/);
+  assert.doesNotMatch(toolGuidance.content, /invoke house_request_model_residency before beginning/);
+  await runtime.stop();
+});
