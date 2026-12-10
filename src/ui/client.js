@@ -188,6 +188,8 @@ async function checkClientVersion() {
 const residentList = document.getElementById("residentList");
 const chatContainer = document.getElementById("chatContainer");
 const messageInput = document.getElementById("messageInput");
+const imageInput = document.getElementById("imageInput");
+const attachImageBtn = document.getElementById("attachImageBtn");
 const sendBtn = document.getElementById("sendBtn");
 const stopBtn = document.getElementById("stopBtn");
 const addResidentBtn = document.getElementById("addResidentBtn");
@@ -1293,12 +1295,33 @@ function showUncertainTurnNotice(turn) {
  */
 async function sendMessage() {
     const text = messageInput.value.trim();
-    if (!text || !selectedResidentId || !isResidentActive(selectedResidentId) ||
+    const selectedFiles = Array.from(imageInput?.files || []);
+    if ((!text && selectedFiles.length === 0) || !selectedResidentId || !isResidentActive(selectedResidentId) ||
         isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId)) return;
 
     // Freeze the recipient and conversation for this turn. Changing residents
     // while the request is in flight must never retarget or misrender the reply.
     const targetResidentId = selectedResidentId;
+    let imageDataUrls = [];
+    try {
+        if (selectedFiles.length > 4) throw new Error("Attach no more than four images per message.");
+        for (const file of selectedFiles) {
+            if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 6 * 1024 * 1024) {
+                throw new Error("Images must be JPEG, PNG, or WebP files no larger than 6 MiB each.");
+            }
+        }
+        const totalBytes = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+        if (totalBytes > 8 * 1024 * 1024) throw new Error("Combined image size must not exceed 8 MiB.");
+        imageDataUrls = await Promise.all(selectedFiles.map(file => new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+            reader.readAsDataURL(file);
+        })));
+    } catch (error) {
+        showSystemMessage(error.message);
+        return;
+    }
     const selectionRevision = residentSelectionRevision;
     let targetConversationId = activeConversationId;
     sendingResidentIds.add(targetResidentId);
@@ -1307,7 +1330,7 @@ async function sendMessage() {
     const optimisticMessage = {
         id: crypto.randomUUID(),
         role: "user",
-        content: text,
+        content: text || `📷 ${selectedFiles.length} image${selectedFiles.length === 1 ? '' : 's'} attached`,
         resident_id: targetResidentId,
         conversation_id: targetConversationId,
         created_at: new Date().toISOString()
@@ -1315,6 +1338,8 @@ async function sendMessage() {
     renderMessage(optimisticMessage);
     const optimisticElement = chatContainer.lastElementChild;
     messageInput.value = "";
+    if (imageInput) imageInput.value = "";
+    if (attachImageBtn) attachImageBtn.textContent = "Attach image";
     messageInput.style.height = "auto";
 
     // The indicator is also driven by shared House turn state in other clients.
@@ -1341,7 +1366,7 @@ async function sendMessage() {
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text })
+            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -2241,6 +2266,11 @@ async function init() {
 
     // Event listeners
     sendBtn.addEventListener("click", sendMessage);
+    attachImageBtn?.addEventListener("click", () => imageInput?.click());
+    imageInput?.addEventListener("change", () => {
+        const count = imageInput.files?.length || 0;
+        if (attachImageBtn) attachImageBtn.textContent = count ? `Images (${count})` : "Attach image";
+    });
     stopBtn?.addEventListener("click", cancelActiveTurn);
     messageInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
