@@ -71,7 +71,7 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
   assert.deepEqual(
     sessionOptions.tools.map(tool => tool.name),
     [
-      'house_datetime', 'house_system_info', 'house_system_resources',
+      'house_datetime', 'house_system_info', 'house_request_model_residency', 'house_system_resources',
       'house_model_inventory', 'house_process_snapshot',
       'house_workspace_list', 'house_workspace_read', 'house_workspace_search',
       'house_list_capabilities', 'house_list_goals',
