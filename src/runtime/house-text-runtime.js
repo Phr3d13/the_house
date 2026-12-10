@@ -405,6 +405,27 @@ export class HouseTextResidentRuntime {
         )
       : [];
     const exposedToolNames = new Set(tools.map(tool => tool.function.name));
+
+    // Models sometimes narrate an intended tool call as ordinary prose and
+    // then terminate the turn without ever invoking it. Make the execution
+    // contract explicit whenever House has actually supplied callable tools.
+    // This is guidance, not a substitute for validating and executing calls
+    // through the normal House capability boundary below.
+    if (tools.length) {
+      messages.push({
+        role: 'system',
+        content: [
+          'HOUSE TOOL-USE CONTRACT:',
+          'The function tools supplied with this request are real, executable House capabilities.',
+          'When a task requires one of them, invoke the function; do not merely describe, announce, simulate, or promise that you will use it.',
+          'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
+          'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
+          'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
+          'For a planned temporary handoff away from your assigned model, invoke house_request_model_residency before beginning the handoff or running other preparatory tools. Wait for the actual grant/denial result; a narrated intention is not a lease.',
+          'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
+        ].join('\\n'),
+      });
+    }
     const inferenceOptions = {};
     for (const key of ['temperature', 'top_p', 'max_output_tokens', 'stop']) {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
