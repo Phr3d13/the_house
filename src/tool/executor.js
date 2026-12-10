@@ -573,8 +573,12 @@ export class ToolExecutor {
           includeAutonomy: true, limit: 200, offset: 0,
         }).filter(item => item.kind === 'autonomy');
         const sessions = [];
+        let historyTruncated = false;
         for (const conversation of conversations) {
-          const messages = this.storage.listConversationMessages(conversation.id, { limit: 200, offset: 0 });
+          const messageCount = this.storage.countConversationMessages(conversation.id);
+          const messageOffset = Math.max(0, messageCount - 200);
+          if (messageCount > 200) historyTruncated = true;
+          const messages = this.storage.listConversationMessages(conversation.id, { limit: 200, offset: messageOffset });
           for (const message of messages) {
             if (message.role !== 'user' || message.metadata?.source !== 'house-autonomy-cycle') continue;
             const turn = this.storage.getConversationTurn(message.id);
@@ -588,7 +592,7 @@ export class ToolExecutor {
           }
         }
         sessions.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-        data = { sessions: sessions.slice(0, 50), truncated: sessions.length > 50 || conversations.length >= 200,
+        data = { sessions: sessions.slice(0, 50), truncated: historyTruncated || sessions.length > 50 || conversations.length >= 200,
           scanned_conversations: conversations.length };
       } else if (capability === 'house_read_autonomy_session') {
         if (typeof args.turn_id !== 'string' || !args.turn_id.trim()) throw new Error('turn_id is required');
