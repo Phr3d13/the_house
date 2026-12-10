@@ -149,18 +149,34 @@ export class DreamingCoordinator {
   }
 
   async runIfDue(residentId) {
+    return this.#run(residentId, { trigger: 'scheduled' });
+  }
+
+  // A resident may explicitly choose to reflect without enabling scheduled
+  // autonomy or waiting for the automatic interval/experience threshold.
+  async runManual(residentId, { signal = null } = {}) {
+    return this.#run(residentId, { trigger: 'manual', signal });
+  }
+
+  async #run(residentId, { trigger, signal = null } = {}) {
     if (this.active.has(residentId)) {
       return { status: 'skipped', reason: 'dreaming_already_active' };
+    }
+    if (signal?.aborted) {
+      return { status: 'cancelled', error: signal.reason?.message || 'Dreaming was cancelled' };
     }
     const resident = this.storage.getResident(residentId);
     if (!resident) return { status: 'skipped', reason: 'resident_not_found' };
     const model = residentModel(resident, this.model);
     const settings = this.storage.getResidentAutonomySettings(residentId);
-    if (!settings?.enabled) return { status: 'skipped', reason: 'autonomy_disabled' };
+    if (trigger === 'scheduled' && !settings?.enabled) {
+      return { status: 'skipped', reason: 'autonomy_disabled' };
+    }
 
     const now = this.now();
-    const lastDreamed = settings.last_dreamed_at ? timestampMs(settings.last_dreamed_at) : NaN;
-    if (Number.isFinite(lastDreamed) && now.getTime() - lastDreamed < this.minIntervalMs) {
+    const lastDreamed = settings?.last_dreamed_at ? timestampMs(settings.last_dreamed_at) : NaN;
+    if (trigger === 'scheduled' && Number.isFinite(lastDreamed) &&
+        now.getTime() - lastDreamed < this.minIntervalMs) {
       return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
     }
 
@@ -174,7 +190,7 @@ export class DreamingCoordinator {
         (event.occurred_at && timestampMs(event.occurred_at) > lastDreamed))
       .map(boundedEvent);
 
-    if (experiences.length < this.minExperiences) {
+    if (trigger === 'scheduled' && experiences.length < this.minExperiences) {
       return {
         status: 'skipped',
         reason: 'not_enough_new_experience',
@@ -182,9 +198,38 @@ export class DreamingCoordinator {
         required: this.minExperiences,
       };
     }
+    if (trigger === 'manual' && experiences.length === 0) {
+      return {
+        status: 'skipped',
+        reason: 'no_new_experiences',
+        experience_count: 0,
+      };
+    }
 
     const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(
+      signal?.reason instanceof Error ? signal.reason : new Error('Dreaming was cancelled with the resident turn'),
+    );
+    signal?.addEventListener('abort', abortFromCaller, { once: true });
+    if (signal?.aborted) abortFromCaller();
     this.active.set(residentId, controller);
+    const recordActivity = (status, summary, details = {}) => {
+      try {
+        this.storage.addAgencyActivity?.({
+          resident_id: residentId,
+          activity_type: 'note',
+          status,
+          summary,
+          details: { source: 'house-dreaming', trigger, ...details },
+        });
+      } catch (activityError) {
+        console.error(`[House dreaming] Could not record ${trigger} activity for resident ${residentId}: ${activityError.message}`);
+      }
+    };
+    recordActivity('started', `Resident started a ${trigger} dreaming reflection pass`, {
+      experience_count: experiences.length,
+    });
+
     try {
       const result = await runDreaming({
         residentId,
@@ -216,60 +261,51 @@ export class DreamingCoordinator {
         ),
         now: () => this.now().toISOString(),
       });
-      const latest = this.storage.getResidentAutonomySettings(residentId);
+      const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const completedAt = this.now().toISOString();
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
         last_dreamed_at: completedAt,
         last_dream_status: 'completed',
+        last_dream_trigger: trigger,
         last_dream_error: null,
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
       });
-      try {
-        this.storage.addAgencyActivity?.({
-          resident_id: residentId,
-          activity_type: 'note',
-          status: 'completed',
-          summary: 'Resident completed a dreaming reflection pass',
-          details: {
-            source: 'house-dreaming',
-            experience_count: result.source_count,
-            memory_count: result.memory_count,
-            timeline_truncated: timeline.truncated_sources,
-            reflected_at: completedAt,
-          },
-        });
-      } catch (activityError) {
-        console.error(`[House dreaming] Could not record completion activity for resident ${residentId}: ${activityError.message}`);
-      }
-      return { status: 'completed', ...result, timeline_truncated: timeline.truncated_sources };
+      recordActivity('completed', `Resident completed a ${trigger} dreaming reflection pass`, {
+        experience_count: result.source_count,
+        memory_count: result.memory_count,
+        timeline_truncated: timeline.truncated_sources,
+        reflected_at: completedAt,
+      });
+      return {
+        status: 'completed',
+        trigger,
+        ...result,
+        timeline_truncated: timeline.truncated_sources,
+      };
     } catch (error) {
-      const latest = this.storage.getResidentAutonomySettings(residentId);
+      const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
         last_dream_status: failureStatus,
+        last_dream_trigger: trigger,
         last_dream_error: error.message,
       });
-      try {
-        this.storage.addAgencyActivity?.({
-          resident_id: residentId,
-          activity_type: 'note',
-          status: failureStatus,
-          summary: controller.signal.aborted
-            ? 'Resident dreaming reflection was cancelled'
-            : 'Resident dreaming reflection failed',
-          details: { source: 'house-dreaming', error: error.message },
-        });
-      } catch (activityError) {
-        console.error(`[House dreaming] Could not record failure activity for resident ${residentId}: ${activityError.message}`);
-      }
+      recordActivity(
+        failureStatus,
+        controller.signal.aborted
+          ? `Resident ${trigger} dreaming reflection was cancelled`
+          : `Resident ${trigger} dreaming reflection failed`,
+        { error: error.message },
+      );
       if (controller.signal.aborted) {
-        return { status: 'cancelled', error: error.message };
+        return { status: 'cancelled', trigger, error: error.message };
       }
       throw error;
     } finally {
+      signal?.removeEventListener('abort', abortFromCaller);
       this.active.delete(residentId);
     }
   }
