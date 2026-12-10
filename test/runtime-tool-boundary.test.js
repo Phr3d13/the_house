@@ -16,7 +16,10 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
       ),
     addAgencyActivity: () => {},
   };
-  const toolExecutor = new ToolExecutor({ storage });
+  const toolExecutor = new ToolExecutor({
+    storage,
+    dreamingCoordinator: { async runManual() { return { status: 'completed' }; } },
+  });
   let sessionOptions;
   const session = {
     async getDeviceStatus() {
