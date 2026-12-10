@@ -137,7 +137,7 @@ test('live assistant bubbles are scoped to the originating conversation', () => 
   assert.match(source, /typeof payload\.conversation_id !== "string"\) return null/);
   assert.match(source, /conversationId: payload\.conversation_id/);
   assert.match(source, /stream\.conversationId !== activeConversationId/);
-  assert.match(source, /stream\.conversationId === message\.conversation_id/);
+  assert.match(source, /stream\.conversationId === activeConversationId/);
 });
 
 test('the WebUI creates a live message placeholder when a House turn starts', () => {
