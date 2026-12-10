@@ -157,3 +157,21 @@ test('House runtime event emitter accepts normalized tool lifecycle and uncertai
   assert.equal(events[0].source.kind, 'runtime_adapter');
   assert.equal(events[1].data.error, 'Backend cancellation was not confirmed.');
 });
+
+
+test('House runtime events carry their canonical conversation identity when supplied', async () => {
+  const events = [];
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-conversation',
+    residentId: 'resident-conversation',
+    conversationId: 'conversation-canonical',
+    adapterId: 'house-text',
+    sink: event => events.push(event),
+  });
+
+  await emit('turn.started');
+  await emit('assistant.content.delta', { text: 'Live text' });
+
+  assert.ok(events.every(event => event.conversation_id === 'conversation-canonical'));
+  assert.equal(events[1].data.text, 'Live text');
+});
