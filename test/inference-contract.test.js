@@ -184,3 +184,18 @@ test('inference contract preserves bounded assistant tool calls and linked tool 
     messages: [{ role: 'assistant', content: '', tool_calls: [] }],
   })), /1 to 16 calls/);
 });
+
+
+test('inference contract accepts bounded Ollama keep-alive duration hints', () => {
+  assert.equal(normalizeInferenceRequest(makeRequest({
+    options: { keep_alive: '30m' },
+  })).options.keep_alive, '30m');
+  assert.equal(normalizeInferenceRequest(makeRequest({
+    options: { keep_alive: 0 },
+  })).options.keep_alive, 0);
+  for (const keep_alive of ['forever', '-1m', '10x', -1, Infinity, {}]) {
+    assert.throws(() => normalizeInferenceRequest(makeRequest({
+      options: { keep_alive },
+    })), /keep_alive/);
+  }
+});
