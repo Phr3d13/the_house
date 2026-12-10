@@ -147,6 +147,7 @@ export class ToolExecutor {
     this.approvalManager = options.approvalManager || null;
     this.diagnostics = options.diagnostics || null;
     this.workspace = options.workspace || null;
+    this.dreamingCoordinator = options.dreamingCoordinator || null;
     this.executedTools = new Map(); // Track execution history
   }
 
@@ -162,6 +163,13 @@ export class ToolExecutor {
 
   setStorage(storage) {
     this.storage = storage || null;
+  }
+
+  setDreamingCoordinator(coordinator) {
+    if (coordinator !== null && typeof coordinator?.runManual !== 'function') {
+      throw new TypeError('Dreaming coordinator must expose runManual()');
+    }
+    this.dreamingCoordinator = coordinator || null;
   }
 
   /**
@@ -447,6 +455,14 @@ export class ToolExecutor {
             ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
             : 'Search covered the currently available bounded House experience timeline.',
         };
+      } else if (capability === 'house_dream') {
+        if (!this.dreamingCoordinator || typeof this.dreamingCoordinator.runManual !== 'function') {
+          throw new Error('House dreaming is unavailable for the active runtime');
+        }
+        data = await this.dreamingCoordinator.runManual(residentId, { signal });
+        if (data?.status === 'cancelled') {
+          throw new Error(data.error || 'Resident-initiated dreaming was cancelled');
+        }
       } else if (capability === 'house_save_memory') {
         if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
           throw new Error('Memory content is required and must be at most 12000 characters');
@@ -645,7 +661,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory', 'house_dream']);
     const definitions = [
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
@@ -731,6 +747,9 @@ export class ToolExecutor {
           limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum matching events to return; defaults to 10.' },
         }, required: ['query'],
       }],
+      ['house_dream', 'Begin a bounded reflection session over your own recent House experiences. This is resident-initiated: it does not require scheduled autonomy to be enabled, does not wait for the automatic dreaming interval, and may run with fewer experiences than scheduled dreaming. House records the session and its outcome. You may conclude that no durable memory is warranted; dreaming does not require creating a memory.', {
+        type: 'object', properties: {},
+      }],
       ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Always honor an explicit owner request to remember something. Otherwise save only durable, reliable, novel information with clear future usefulness (such as stable preferences, ongoing project decisions, consequential experiences, or reusable lessons). Do not save routine conversation, temporary details, speculation, duplicates, or sensitive personal information without explicit permission. Store a concise takeaway, not a transcript. Include why it will matter later. Never claim success unless this tool succeeds.', {
         type: 'object', properties: {
           content: { type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' },
@@ -757,6 +776,9 @@ export class ToolExecutor {
     ];
 
     for (const [name, description, parameters] of definitions) {
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
       tools.push({
         name,
         label: name.replaceAll('_', ' '),
