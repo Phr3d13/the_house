@@ -67,12 +67,13 @@ test('diagnostic resident capabilities wait for one-shot approval before executi
     'house_model_inventory',
     'house_process_snapshot',
   ]) {
+    const executedBeforeApproval = executed.length;
     const invocation = executor.executeResidentCapability(
       residentId, capability, { scope: 'test' }, principal,
     );
     const [pending] = manager.listPending();
     assert.equal(pending.tool_name, capability);
-    assert.deepEqual(executed, []);
+    assert.equal(executed.length, executedBeforeApproval);
     assert.equal(manager.decide(pending.id, { decision: 'approve' }, createOwnerPrincipal()).success, true);
     const result = await invocation;
     assert.equal(result.success, true);
