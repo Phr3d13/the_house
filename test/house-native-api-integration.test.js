@@ -408,7 +408,7 @@ test('native tool journal reconciles crash boundaries without replaying capabili
 
 test('native tool journal records owner approval waits without marking execution started', async t => {
   const harness = await createNativeToolHarness(t);
-  const { storage, resident, conversation } = harness;
+  const { storage, resident, conversation, api } = harness;
   const created = storage.createConversationTurn({
     resident_id: resident.id,
     conversation_id: conversation.id,
@@ -433,6 +433,9 @@ test('native tool journal records owner approval waits without marking execution
   const waiting = storage.listConversationTurnToolCalls(created.turn.id)[0];
   assert.equal(waiting.status, 'requested');
   assert.equal(waiting.awaiting_approval, 1);
+  const apiJournal = api.listConversationTurnToolCalls(conversation.id, created.turn.id);
+  assert.equal(apiJournal.data.calls[0].status, 'awaiting_approval');
+  assert.equal(apiJournal.data.calls[0].reconciliation.classification, 'owner_decision_pending');
   storage.recordConversationTurnToolCall({
     turn_id: created.turn.id,
     call_id: 'approval-call',
