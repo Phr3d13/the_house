@@ -3,6 +3,7 @@
  * Handles the runtime execution of tool calls from residents
  */
 
+import { randomUUID } from 'node:crypto';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
@@ -383,6 +384,31 @@ export class ToolExecutor {
       let data;
       if (capability === 'house_datetime') {
         data = new Date().toISOString();
+      } else if (capability === 'house_save_memory') {
+        if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
+          throw new Error('Memory content is required and must be at most 12000 characters');
+        }
+        optionalText(args, 'reason', 2000);
+        const memoryType = args.type ?? 'working_note';
+        if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
+          throw new Error('Memory type must be fact, preference, or working_note');
+        }
+        const createdAt = new Date().toISOString();
+        data = this.storage.createMemory({
+          id: randomUUID(),
+          resident_id: residentId,
+          type: memoryType,
+          content: args.content.trim(),
+          metadata: {
+            source: 'resident-directed',
+            save_reason: args.reason?.trim() || 'Resident judged this worth remembering',
+            captured_at: createdAt,
+            version: 1,
+          },
+        });
+        recordActivity('memory_saved', 'succeeded', 'Resident saved a durable memory', {
+          memory_id: data.id, memory_type: memoryType,
+        });
       } else if (capability === 'house_system_resources') {
         if (!this.diagnostics?.systemResources) throw new Error('System diagnostics provider is unavailable');
         data = await this.diagnostics.systemResources();
@@ -547,7 +573,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory']);
     const definitions = [
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
@@ -620,6 +646,13 @@ export class ToolExecutor {
           next_action: { type: 'string' },
           status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
         }, required: ['checkpoint_id'],
+      }],
+      ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Use this when the owner explicitly asks you to remember something, or when you independently judge an experience, preference, fact, realization, or lesson to be worth retaining. Save only meaningful, useful information; do not store every conversational detail. Never claim a memory was saved unless this tool succeeds.', {
+        type: 'object', properties: {
+          content: { type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' },
+          type: { type: 'string', enum: ['fact', 'preference', 'working_note'], description: 'Memory category; defaults to working_note.' },
+          reason: { type: 'string', maxLength: 2000, description: 'Why this is worth remembering.' },
+        }, required: ['content'],
       }],
       ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
         type: 'object', properties: {
