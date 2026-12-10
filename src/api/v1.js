@@ -1706,7 +1706,7 @@ export class HouseAPI {
         const match = typeof image === 'string'
           ? image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
           : null;
-        if (!match || image.length > 6 * 1024 * 1024) {
+        if (!match || image.length > 8 * 1024 * 1024) {
           return ApiResponseSchema.parse({ success: false, error: 'Images must be JPEG, PNG, or WebP data URLs no larger than 6 MiB each', timestamp });
         }
         totalImageBytes += Math.floor(match[2].length * 3 / 4);
