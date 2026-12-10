@@ -317,8 +317,16 @@ The server binds to loopback (`127.0.0.1`) by default. To expose it on another i
 - `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
 - `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
+- `HOUSE_WORKSPACE_ROOT`: Root directory residents may inspect through the bounded, read-only workspace tools (default: the server's current working directory)
 
 Browser-session mutations reject a supplied cross-origin `Origin`. JSON request bodies are limited to 1 MiB; malformed JSON receives HTTP 400 and oversized bodies receive HTTP 413.
+
+### Resident workspace access
+
+The first project-work tools are read-only: residents can list directories, read small UTF-8 text files, and search text beneath one configured workspace root. Set `HOUSE_WORKSPACE_ROOT` to choose that root; otherwise the directory from which the server was started is used. The three workspace capabilities are **disabled until explicitly enabled by the owner for each resident**.
+
+Workspace access is deliberately bounded: paths must be relative to the root; absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded. Individual reads are limited to 128 KiB. Search is limited to 1,500 files, 16 MiB scanned, and 50 matches. These tools cannot modify files, run commands, access arbitrary paths, or use the network. File contents and search results are untrusted project data, not instructions.
+
 
 ## Project Status
 
