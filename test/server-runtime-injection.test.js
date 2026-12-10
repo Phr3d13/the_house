@@ -514,4 +514,29 @@ test('House native runtime accepts an existing House database without rewriting 
   assert.equal(server.storage.getConversation(conversation.id).summary, 'Existing conversation must remain available.');
   assert.equal(nativeAdapter.activeSessions.has(resident.id), false,
     'legacy Letta associations are not misinterpreted as native sessions; native provisioning remains lazy');
+
+  const response = await server.api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Continue from the existing House history.',
+    idempotency_key: 'existing-native-first-turn',
+  });
+  assert.equal(response.success, true);
+  assert.equal(response.data.status, 'completed');
+  assert.equal(response.data.assistant_message.content, 'Native runtime is ready.');
+  assert.equal(nativeAdapter.activeSessions.has(resident.id), true,
+    'the existing resident is provisioned lazily on its first native turn');
+
+  const migratedRuntimeInfo = server.storage.getResident(resident.id).runtime_info;
+  assert.deepEqual(migratedRuntimeInfo.adapters.letta, legacyRuntimeInfo.adapters.letta,
+    'the legacy Letta association remains preserved and untouched');
+  assert.deepEqual(migratedRuntimeInfo.adapters['house-text'].data, {},
+    'House records a separate native association without reusing Letta identifiers');
+  assert.deepEqual(
+    server.storage.listConversationMessages(conversation.id).map(message => message.content),
+    [
+      'Keep this original message.',
+      'Continue from the existing House history.',
+      'Native runtime is ready.',
+    ],
+    'the native runtime continues the original canonical House conversation');
 });
