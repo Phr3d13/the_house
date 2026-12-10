@@ -955,7 +955,7 @@ export class HouseServer {
         receivedBytes += chunk.length;
         if (receivedBytes > maxBodyBytes) {
           settled = true;
-          const error = new Error('Request body exceeds the 1 MiB limit');
+          const error = new Error(`Request body exceeds the ${Math.ceil(maxBodyBytes / (1024 * 1024))} MiB limit`);
           error.statusCode = 413;
           error.publicMessage = error.message;
           reject(error);
