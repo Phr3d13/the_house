@@ -338,6 +338,9 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
     'turn.completed',
   ]);
   assert.deepEqual(events.map(event => event.sequence), [1, 2, 3, 4, 5]);
+  assert.equal(events[0].type, 'turn.started');
+  assert.equal(events[0].data.user_message.id, result.data.user_message.id);
+  assert.equal(events[0].data.user_message.content, 'Hello');
   assert.equal(checkpointAtPublish, 'Hello back');
   assert.equal(storage.getConversationTurn(result.data.turn.id).stream_content, '');
   assert.ok(events.every(event =>
