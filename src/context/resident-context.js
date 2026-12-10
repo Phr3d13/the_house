@@ -119,6 +119,10 @@ export function buildHouseResidentContext({
       id: resident.id,
       name: boundedText(resident.name, 200),
       system_prompt: boundedText(resident.system_prompt, 12000),
+      ...(typeof resident.state?.configuration?.model === 'string' &&
+          resident.state.configuration.model.trim()
+        ? { model: boundedText(resident.state.configuration.model, 256) }
+        : {}),
     }),
     conversation: Object.freeze({
       id: conversation.id,
