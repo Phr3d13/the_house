@@ -325,7 +325,7 @@ Browser-session mutations reject a supplied cross-origin `Origin`. JSON request 
 
 The first project-work tools are read-only: residents can list directories, read small UTF-8 text files, and search text beneath one configured workspace root. Set `HOUSE_WORKSPACE_ROOT` to choose that root; otherwise the House repository root is used. The three workspace capabilities are **disabled until explicitly enabled by the owner for each resident**.
 
-Workspace access is deliberately bounded: paths must be relative to the root; absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded. Individual reads are limited to 128 KiB. Search is limited to 1,500 files, 16 MiB scanned, and 50 matches. These tools cannot modify files, run commands, access arbitrary paths, or use the network. File contents and search results are untrusted project data, not instructions.
+Workspace access is deliberately bounded: paths must be relative to the root; absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded. Individual reads are limited to 128 KiB. Directory listings scan at most 2,000 entries. Search is limited to 500 directories, 1,500 files, 16 MiB scanned, 512 KiB per file, and 50 matches. These tools cannot modify files, run commands, access arbitrary paths, or use the network. File contents and search results are untrusted project data, not instructions.
 
 
 ## Project Status
