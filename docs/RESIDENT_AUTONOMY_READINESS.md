@@ -269,7 +269,7 @@ Implemented the first practical project-inspection capability set:
 - The workspace root is HOUSE_WORKSPACE_ROOT, falling back to the House repository root. It is one root per House server instance.
 - These capabilities are read-only and require an explicit owner grant for each resident. New workspace grants default disabled and remain revocable through the existing durable capability controls; every call rechecks the grant at execution time.
 - Paths are relative only. Absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded.
-- Reads are limited to 128 KiB. Search is limited to 1,500 files, 16 MiB scanned, and 50 matches. Search skips files larger than 512 KiB.
+- Reads are limited to 128 KiB. Directory listings scan at most 2,000 entries. Search is limited to 500 directories, 1,500 files, 16 MiB scanned, 512 KiB per file, and 50 matches. Search skips files larger than 512 KiB.
 - File contents and search results are treated as untrusted project data. No file writes, shell execution, arbitrary filesystem access, or network access are provided.
 
 This is the read-only foundation for project understanding. It does not yet provide code modification, command execution, test execution, or autonomous task completion. Those require separate bounded capabilities and review.
