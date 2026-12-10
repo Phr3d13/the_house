@@ -580,12 +580,16 @@ export class HouseTextResidentRuntime {
             model: assignedModel,
           });
           if (visionHandoff.switched && typeof request.event_reporter === 'function') {
-            await request.event_reporter('turn.progress', {
-              status: 'vision_model_handoff',
-              phase: 'model_handoff',
-              model: visionHandoff.selected_model.model_id,
-              returning_to: assignedModel.model_id,
-            });
+            // Model-handoff progress is observational; a disconnected UI
+            // must not prevent the resident from using the selected model.
+            try {
+              await request.event_reporter('turn.progress', {
+                status: 'vision_model_handoff',
+                phase: 'model_handoff',
+                model: visionHandoff.selected_model.model_id,
+                returning_to: assignedModel.model_id,
+              });
+            } catch { /* best-effort progress notification */ }
           }
         }
         if (turnHasImages) {
