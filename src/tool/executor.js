@@ -149,6 +149,7 @@ export class ToolExecutor {
     this.approvalManager = options.approvalManager || null;
     this.diagnostics = options.diagnostics || null;
     this.workspace = options.workspace || null;
+    this.spaces = options.spaces || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
     this.executedTools = new Map(); // Track execution history
   }
@@ -354,7 +355,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents']);
     const authorization = authorize(
       principal,
       readOnlyCapabilities.has(capability) ? 'resident:read' : 'resident:write',
@@ -403,7 +404,83 @@ export class ToolExecutor {
       executionStarted = true;
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       let data;
-      if (capability === 'house_datetime') {
+      if (capability === 'house_save_scratch') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        optionalText(args, 'description', 2000);
+        if (args.disposable !== undefined && typeof args.disposable !== 'boolean') throw new Error('disposable must be a boolean');
+        if (args.ttl_hours !== undefined && (!Number.isInteger(args.ttl_hours) || args.ttl_hours < 1 || args.ttl_hours > 720)) throw new Error('ttl_hours must be an integer from 1 to 720');
+        if (args.tags !== undefined) validateStringArray(args, 'tags');
+        data = await this.spaces.create({
+          scope: 'personal', residentId, kind: 'scratch', title: args.title,
+          content: args.content, description: args.description, tags: args.tags,
+          disposable: args.disposable === true, ttl_hours: args.ttl_hours,
+        });
+        recordActivity('note', 'succeeded', 'Resident saved a Personal Space scratch note', {
+          event_type: 'scratch_saved', item_id: data.id, disposable: data.disposable === true,
+        });
+      } else if (capability === 'house_list_scratch') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        data = await this.spaces.list({ scope: 'personal', residentId, kind: 'scratch', limit: args.limit });
+      } else if (capability === 'house_search_scratch') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        data = await this.spaces.search({ scope: 'personal', residentId, query: args.query, limit: args.limit });
+      } else if (capability === 'house_delete_scratch') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const item = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
+        if (!item || item.kind !== 'scratch') throw new Error('Scratch note not found in this resident Personal Space');
+        data = await this.spaces.delete({ scope: 'personal', residentId, item_id: args.item_id });
+      } else if (capability === 'house_create_document') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        optionalText(args, 'description', 2000);
+        if (args.tags !== undefined) validateStringArray(args, 'tags');
+        data = await this.spaces.create({
+          scope, residentId, kind: 'document', title: args.title, content: args.content,
+          description: args.description, tags: args.tags,
+        });
+      } else if (capability === 'house_list_documents') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        data = await this.spaces.list({ scope, residentId, kind: 'document', limit: args.limit });
+      } else if (capability === 'house_read_document') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        data = await this.spaces.read({ scope, residentId, item_id: args.item_id });
+        if (!data || data.kind !== 'document') throw new Error('Document not found in the requested space');
+      } else if (capability === 'house_search_documents') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        data = await this.spaces.search({ scope, residentId, query: args.query, limit: args.limit });
+        data = data.filter(item => item.kind === 'document');
+      } else if (capability === 'house_update_document') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        const existing = await this.spaces.read({ scope, residentId, item_id: args.item_id });
+        if (!existing || existing.kind !== 'document') throw new Error('Document not found in the requested space');
+        optionalText(args, 'description', 2000);
+        if (args.tags !== undefined) validateStringArray(args, 'tags');
+        data = await this.spaces.update({
+          scope, residentId, item_id: args.item_id,
+          title: args.title, content: args.content, description: args.description, tags: args.tags,
+        });
+      } else if (capability === 'house_delete_document') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
+        const existing = await this.spaces.read({ scope, residentId, item_id: args.item_id });
+        if (!existing || existing.kind !== 'document') throw new Error('Document not found in the requested space');
+        data = await this.spaces.delete({ scope, residentId, item_id: args.item_id });
+      } else if (capability === 'house_publish_to_house_space') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
+        if (!existing || existing.kind !== 'document') throw new Error('Only a personal document can be published');
+        data = await this.spaces.publish({ residentId, item_id: args.item_id });
+      } else if (capability === 'house_datetime') {
         data = new Date().toISOString();
       } else if (capability === 'house_system_info') {
         data = (await builtinTools.systemInfo.execute()).data;
@@ -690,7 +767,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory', 'house_dream']);
+    const mutatingCapabilities = new Set(['house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_propose_tool', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
     const definitions = [
       ['house_system_resources', 'Read a bounded, read-only overview of CPU load, system memory, House data-directory disk space, and available NVIDIA GPU metrics. Requires owner approval for this invocation.', {
         type: 'object', properties: {},
@@ -809,6 +886,53 @@ export class ToolExecutor {
           type: { type: 'string', enum: ['fact', 'preference', 'working_note'], description: 'Memory category; defaults to working_note.' },
           reason: { type: 'string', maxLength: 2000, description: 'Why this is worth remembering.' },
         }, required: ['content'],
+      }],
+      ['house_save_scratch', 'Save a note in your private Personal Space scratchpad. Persistent notes are Git-versioned. Set disposable=true for temporary notes that expire after ttl_hours (1–720, default 24) and are deliberately kept outside Git history. Scratch notes are not Memory Palace memories.', {
+        type: 'object', properties: {
+          title: { type: 'string', minLength: 1, maxLength: 300 },
+          content: { type: 'string', minLength: 1, maxLength: 100000 },
+          description: { type: 'string', maxLength: 2000 },
+          tags: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 30 },
+          disposable: { type: 'boolean' }, ttl_hours: { type: 'integer', minimum: 1, maximum: 720 },
+        }, required: ['title', 'content'],
+      }],
+      ['house_list_scratch', 'List your own Personal Space scratch notes, including persistent and unexpired disposable notes.', {
+        type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } },
+      }],
+      ['house_search_scratch', 'Search your own Personal Space scratch notes. Disposable notes are searched while they remain unexpired.', {
+        type: 'object', properties: { query: { type: 'string', minLength: 2, maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['query'],
+      }],
+      ['house_delete_scratch', 'Delete one of your own Personal Space scratch notes. Persistent-note deletion creates a Git commit; prior versions remain in history.', {
+        type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
+      }],
+      ['house_create_document', 'Create a document in your private Personal Space or, when explicitly requested, directly in shared House Space. Both are Git-versioned.', {
+        type: 'object', properties: {
+          scope: { type: 'string', enum: ['personal', 'house'], description: 'Defaults to private personal. Use house only when you intend household-wide publication.' },
+          title: { type: 'string', minLength: 1, maxLength: 300 }, content: { type: 'string', minLength: 1, maxLength: 100000 },
+          description: { type: 'string', maxLength: 2000 }, tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
+        }, required: ['title', 'content'],
+      }],
+      ['house_list_documents', 'List documents in your private Personal Space or shared House Space. House Space documents are visible to all residents.', {
+        type: 'object', properties: { scope: { type: 'string', enum: ['personal', 'house'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
+      }],
+      ['house_read_document', 'Read a document by ID from your private Personal Space or shared House Space.', {
+        type: 'object', properties: { scope: { type: 'string', enum: ['personal', 'house'] }, item_id: { type: 'string' } }, required: ['item_id'],
+      }],
+      ['house_search_documents', 'Search documents in your private Personal Space or shared House Space.', {
+        type: 'object', properties: { scope: { type: 'string', enum: ['personal', 'house'] }, query: { type: 'string', minLength: 2, maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['query'],
+      }],
+      ['house_update_document', 'Update a document in your private Personal Space or shared House Space. Each durable update creates a Git version.', {
+        type: 'object', properties: {
+          scope: { type: 'string', enum: ['personal', 'house'] }, item_id: { type: 'string' },
+          title: { type: 'string', maxLength: 300 }, content: { type: 'string', maxLength: 100000 },
+          description: { type: 'string', maxLength: 2000 }, tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
+        }, required: ['item_id'],
+      }],
+      ['house_delete_document', 'Delete a document from Personal Space or House Space. Git history retains earlier versions.', {
+        type: 'object', properties: { scope: { type: 'string', enum: ['personal', 'house'] }, item_id: { type: 'string' } }, required: ['item_id'],
+      }],
+      ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
+        type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
       }],
       ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
         type: 'object', properties: {
