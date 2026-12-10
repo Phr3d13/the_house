@@ -247,3 +247,32 @@ test('incremental dreaming treats SQLite timestamps as UTC and only reflects new
     ['message:incremental-5', 'message:incremental-4'],
   );
 });
+
+
+test('dreaming preserves valid reflection batches when another batch is malformed', async () => {
+  const events = Array.from({ length: 6 }, (_, index) => ({
+    id: `partial-${index}`, content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const broker = { async execute(request, { onEvent }) {
+    const payload = JSON.parse(request.messages[1].content);
+    const response = payload.purpose === 'reflect_batch'
+      ? (payload.batch_index === 0
+        ? '[{"type":"lesson","content":"Valid lesson","source_ids":["message:partial-0"]}]'
+        : '[{"type":"lesson","content":')
+      : '[]';
+    await onEvent({ type: 'content.delta', data: { text: response } });
+    return { status: 'completed' };
+  }};
+  const coordinator = new DreamingCoordinator({
+    storage, broker, model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'), batchSize: 3,
+  });
+  const result = await coordinator.runManual('resident-a');
+  assert.equal(result.status, 'partial');
+  assert.equal(result.memory_count, 1);
+  assert.equal(result.reflection_errors.length, 1);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dreamed_at, undefined);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
+});
