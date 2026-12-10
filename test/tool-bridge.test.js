@@ -33,6 +33,24 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
 });
 
+test('native runtime schemas mirror only the resident capabilities House enables', async () => {
+  const executor = new ToolExecutor({ storage: residentStorage });
+  const definitions = executor.getNativeToolDefinitions('resident-alpha', [
+    'house_datetime', 'house_system_info', 'house_create_goal',
+  ]);
+  assert.deepEqual(definitions.map(tool => tool.function.name), [
+    'house_datetime', 'house_system_info', 'house_create_goal',
+  ]);
+  assert.ok(definitions.every(tool => tool.type === 'function'));
+  assert.ok(definitions.every(tool => tool.function.parameters.type === 'object'));
+
+  const systemInfo = await executor.executeResidentCapability(
+    'resident-alpha', 'house_system_info', {}, createResidentPrincipal('resident-alpha'),
+  );
+  assert.equal(systemInfo.success, true);
+  assert.equal(systemInfo.data.platform, process.platform);
+});
+
 test('House tools return the AgentToolResult envelope required by the Letta SDK', async () => {
   const executor = new ToolExecutor({
     storage: {
