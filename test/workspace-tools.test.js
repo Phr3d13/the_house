@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkspaceTools } from '../src/tool/workspace.js';
@@ -24,7 +24,7 @@ async function withWorkspace(run) {
   await writeFile(outside, 'outside-root secret phrase\n');
   await symlink(outside, path.join(root, 'outside-link.txt'));
   try {
-    await run({ root, outside, tools: createWorkspaceTools({ rootDir: root }) });
+    await run({ root, tools: createWorkspaceTools({ rootDir: root }) });
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
@@ -79,10 +79,11 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
 
 test('workspace capabilities execute only for the bound resident and return SDK-safe read-only results', async () => {
   await withWorkspace(async ({ root }) => {
+    let workspaceEnabled = true;
     const storage = {
       getResident: id => id === 'resident-workspace' ? { id, name: 'Jarvis', status: 'active' } : null,
       isResidentCapabilityEnabled: (id, capability) =>
-        id === 'resident-workspace' && capability.startsWith('house_workspace_'),
+        id === 'resident-workspace' && capability.startsWith('house_workspace_') && workspaceEnabled,
       addAgencyActivity: () => {},
     };
     const executor = new ToolExecutor({
@@ -99,6 +100,10 @@ test('workspace capabilities execute only for the bound resident and return SDK-
     const payload = JSON.parse(result.content[0].text);
     assert.equal(payload.success, true);
     assert.match(payload.data.content, /Workspace capability test phrase/);
+    workspaceEnabled = false;
+    const revoked = JSON.parse((await read.execute('read-after-revoke', { path: 'README.md' })).content[0].text);
+    assert.equal(revoked.success, false);
+    assert.match(revoked.error, /revoked/);
     const denied = await executor.executeResidentCapability(
       'resident-workspace', 'house_workspace_read', { path: 'README.md' },
       createResidentPrincipal('different-resident'),
