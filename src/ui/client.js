@@ -917,6 +917,7 @@ function setResidentThinking(active, activity = "thinking") {
         waiting_for_model_slot: "Waiting for the model slot...",
         model_slot_acquired: "Model slot acquired; starting inference...",
         model_processing: "The model is processing the request...",
+        model_thinking: "The model is thinking; private reasoning is hidden...",
         requested: "The resident requested a House capability...",
         awaiting_approval: "Waiting for your tool approval...",
         executing: "The resident is using a House capability...",
@@ -1509,6 +1510,7 @@ function connectHouseEventStream() {
             waiting_for_model_slot: "Waiting for the model slot…",
             model_slot_acquired: "Model slot acquired · starting inference…",
             model_processing: "Model is processing…",
+            model_thinking: "Model is thinking · private reasoning hidden…",
         };
         const label = labels[status];
         if (!label) return;
