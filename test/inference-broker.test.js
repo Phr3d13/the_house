@@ -319,3 +319,33 @@ test('broker detects an inactive provider stream and preserves cancellation unce
   assert.equal(closed, 1);
   assert.equal(broker.getStats().scheduler.active, 0);
 });
+
+test('broker resets the inactivity timer when private-safe provider activity arrives', async () => {
+  const requestId = 'activity-timeout-reset';
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () {
+          for (let sequence = 1; sequence <= 3; sequence++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            yield event(requestId, sequence, 'activity', { kind: 'thinking' });
+          }
+          yield event(requestId, 4, 'content.delta', { text: 'Finished.' });
+          yield event(requestId, 5, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    idleTimeoutMs: 20,
+  });
+  const result = await broker.execute(request({ request_id: requestId }));
+  assert.equal(result.status, 'completed');
+  assert.equal(result.events.filter(item => item.type === 'activity').length, 3);
+});
