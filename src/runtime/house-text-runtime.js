@@ -227,7 +227,7 @@ export class HouseTextResidentRuntime {
     const finished = new Promise(resolve => { resolveFinished = resolve; });
     const active = {
       turnId, residentId, controller: turnController, signal: turnSignal,
-      dispatched: false, backendCancellationConfirmed: false, finished, resolveFinished,
+      dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false, finished, resolveFinished,
     };
     this.activeTurns.set(residentId, active);
     const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
@@ -314,7 +314,10 @@ export class HouseTextResidentRuntime {
       while (inferenceInvocations < maxInferenceInvocations) {
         const invocationCalls = [];
         const invocationContent = [];
-        const result = await this.broker.execute({
+        active.inferenceInFlight = true;
+        let result;
+        try {
+          result = await this.broker.execute({
           request_id: nextRequestId,
           turn_id: turnId,
           resident_id: residentId,
@@ -344,6 +347,10 @@ export class HouseTextResidentRuntime {
             }
           },
         });
+        } finally {
+          active.inferenceInFlight = false;
+          if (!turnSignal.aborted) active.backendCancellationConfirmed = true;
+        }
         admissionLease = null;
         inferenceInvocations += 1;
         if (result.status !== 'completed') {
@@ -437,8 +444,8 @@ export class HouseTextResidentRuntime {
     await active.finished;
     return {
       cancelled: true,
-      backend_confirmed: active.backendCancellationConfirmed,
-      outcome_uncertain: active.dispatched && !active.backendCancellationConfirmed,
+      backend_confirmed: !active.inferenceInFlight && active.backendCancellationConfirmed,
+      outcome_uncertain: active.dispatched && (active.inferenceInFlight || !active.backendCancellationConfirmed),
     };
   }
 
