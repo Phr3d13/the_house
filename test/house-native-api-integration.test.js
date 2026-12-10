@@ -155,7 +155,7 @@ test('House API persists multi-turn conversations through the native runtime and
 });
 
 
-function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = false } = {}) {
+function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = false, toolCalls = [{ name: 'house_datetime', arguments: {} }] } = {}) {
   const requests = [];
   return {
     requests,
@@ -190,13 +190,15 @@ function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = f
       await beforeToolCall?.();
       return {
         events: (async function* () {
+          for (let index = 0; index < toolCalls.length; index += 1) {
+            yield {
+              schema_version: 1, request_id: request.request_id, sequence: index + 1,
+              type: 'tool.call', occurred_at: new Date().toISOString(),
+              data: { id: `fake-call-${index + 1}`, ...toolCalls[index] },
+            };
+          }
           yield {
-            schema_version: 1, request_id: request.request_id, sequence: 1,
-            type: 'tool.call', occurred_at: new Date().toISOString(),
-            data: { id: 'fake-call-1', name: 'house_datetime', arguments: {} },
-          };
-          yield {
-            schema_version: 1, request_id: request.request_id, sequence: 2,
+            schema_version: 1, request_id: request.request_id, sequence: toolCalls.length + 1,
             type: 'completed', occurred_at: new Date().toISOString(),
             data: { finish_reason: 'tool_calls' },
           };
@@ -208,7 +210,7 @@ function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = f
   };
 }
 
-async function createNativeToolHarness(t, { beforeToolCall, failContinuation = false } = {}) {
+async function createNativeToolHarness(t, { beforeToolCall, failContinuation = false, toolCalls } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-native-tool-'));
   const storage = new DatabaseStorage(join(dataDir, 'house.db'));
   await storage.initialize();
@@ -269,7 +271,7 @@ test('native resident tool call executes a read-only House capability through th
   assert.equal(exposedNativeTools.includes('house_create_goal'), true);
   assert.equal(exposedNativeTools.includes('house_workspace_read'), false);
   assert.equal(exposedNativeTools.includes('house_system_resources'), false);
-  assert.deepEqual(adapter.requests[1].tools, []);
+  assert.deepEqual(adapter.requests[1].tools.map(tool => tool.function.name).sort(), expectedNativeTools);
   assert.equal(adapter.requests[1].messages.at(-1).role, 'tool');
   const activity = storage.listAgencyActivity(resident.id);
   assert.equal(activity.some(item => item.activity_type === 'tool_invocation' && item.status === 'started'), true);
@@ -280,6 +282,35 @@ test('native resident tool call executes a read-only House capability through th
   assert.equal(journal[0].capability, 'house_datetime');
   assert.deepEqual(journal[0].arguments, {});
   assert.equal(journal[0].result.success, true);
+});
+
+test('native API journals and persists multiple capability calls in one turn', async t => {
+  const harness = await createNativeToolHarness(t, {
+    toolCalls: [
+      { name: 'house_datetime', arguments: {} },
+      { name: 'house_save_memory', arguments: {
+        content: 'The native runtime can complete bounded multi-tool workflows.',
+        type: 'working_note',
+        reason: 'A verified runtime capability milestone.',
+      } },
+    ],
+  });
+  const { storage, resident, conversation, api } = harness;
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Check the time and remember that this runtime supports multi-tool workflows.',
+  }, { idempotency_key: 'native-multi-tool-turn' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.match(result.data.assistant_message.content, /current date and time/i);
+  const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
+  assert.deepEqual(journal.map(item => item.capability), ['house_datetime', 'house_save_memory']);
+  assert.ok(journal.every(item => item.status === 'succeeded'));
+  const memories = storage.listMemories(resident.id);
+  assert.equal(memories.some(memory => memory.content.includes('bounded multi-tool workflows')), true);
+  assert.equal(storage.listAgencyActivity(resident.id)
+    .filter(item => item.activity_type === 'tool_result' && item.status === 'succeeded').length, 2);
 });
 
 test('native capability execution rechecks House revocation after inference dispatch', async t => {
