@@ -111,14 +111,16 @@ test('resident experience timeline combines original records without crossing re
     createResidentPrincipal(resident.id),
   );
   assert.equal(history.success, true);
-  assert.ok(history.data.some(item =>
+  assert.ok(history.data.matches.some(item =>
     item.kind === 'conversation_message' &&
     item.conversation_id === autonomy.id &&
     item.content.includes('autonomy'),
   ));
-  assert.ok(history.data.some(item =>
+  assert.ok(history.data.matches.some(item =>
     item.kind === 'conversation' &&
     item.metadata.conversation_kind === 'autonomy',
   ));
-  assert.ok(!history.data.some(item => item.content.includes('Other resident')));
+  assert.ok(!history.data.matches.some(item => item.content.includes('Other resident')));
+  assert.equal(history.data.truncated, false);
+  assert.ok(history.data.searched_events >= 6);
 });
