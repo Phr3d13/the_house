@@ -233,3 +233,14 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.match(source, /userMessage\.after\(notice\)/);
   assert.match(source, /tool-use-notice/);
 });
+
+test('server admin chat loads and reviews resident-authored palette proposals', () => {
+  assert.match(source, /loadResidentPaletteProposals\(residentId, revision\)/);
+  assert.match(source, /visual-identity\/proposals/);
+  assert.match(source, /Approve palette/);
+  assert.match(source, /Decline/);
+  assert.match(source, /resident-palette-review/);
+  assert.match(source, /result\.success/);
+  assert.match(source, /Palette approved\./);
+  assert.match(source, /Palette declined\./);
+});
