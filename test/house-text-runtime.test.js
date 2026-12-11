@@ -1339,3 +1339,79 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     else process.env.HOUSE_VISION_ROUTING = previousMode;
   }
 });
+
+
+test('chained model handoffs preserve a renewed assigned-model residency lease', async () => {
+  const requests = [];
+  const releasedLeases = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      const step = requests.length;
+      if (step === 1 || step === 2) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: `handoff-${step}`, name: 'house_request_model_handoff',
+            arguments: { required_capabilities: ['tools'], reason: 'Use another specialist.' },
+          },
+        });
+      } else if (step === 3) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'return-assigned', name: 'house_return_to_assigned_model', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'Finished on the assigned model.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+    releaseResidencyLease(id, residentId) { releasedLeases.push({ id, residentId }); return true; },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/assigned-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-chained-handoff' });
+  const execution = executionContext();
+  let handoffCount = 0;
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-chained-handoff',
+    resident_id: 'resident-chained-handoff',
+    conversation_id: 'conversation-chained-handoff',
+    house_context: houseContext('resident-chained-handoff', 'conversation-chained-handoff'),
+    input: { role: 'user', content: 'Use two specialists, then return.' },
+    available_capabilities: ['house_request_model_handoff', 'house_return_to_assigned_model'],
+    capability_tools: [
+      { type: 'function', function: { name: 'house_request_model_handoff', description: 'Handoff.', parameters: { type: 'object', properties: {} } } },
+      { type: 'function', function: { name: 'house_return_to_assigned_model', description: 'Return.', parameters: { type: 'object', properties: {} } } },
+    ],
+    capability_executor: async name => {
+      if (name === 'house_request_model_handoff') {
+        handoffCount += 1;
+        return {
+          success: true, data: {},
+          runtime_control: {
+            action: 'handoff',
+            model: { provider_id: 'ollama', model_id: handoffCount === 1 ? 'specialist-a' : 'specialist-b' },
+            capabilities: ['tools'], lease_id: 'assigned-lease',
+          },
+        };
+      }
+      return { success: true, data: {}, runtime_control: { action: 'return_to_assigned_model' } };
+    },
+    execution_context: execution.context,
+  });
+
+  assert.deepEqual(requests.map(request => request.model.model_id), [
+    'assigned-model', 'specialist-a', 'specialist-b', 'assigned-model',
+  ]);
+  assert.deepEqual(releasedLeases, [{ id: 'assigned-lease', residentId: 'resident-chained-handoff' }]);
+  assert.equal(result.content, 'Finished on the assigned model.');
+  await runtime.stop();
+});
