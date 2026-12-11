@@ -1001,7 +1001,11 @@ test('native runtime cancels an active provider turn and reports backend uncerta
   assert.equal(cancellation.outcome_uncertain, true);
   await assert.rejects(turn, error => error.houseRuntimeOutcomeUncertain === true);
   assert.equal(runtime.activeTurns.has('resident-cancel'), false);
-  await runtime.stop();
+  assert.throws(
+    () => runtime.assertShutdownReady(),
+    /cannot confirm backend termination/i,
+  );
+  await assert.rejects(runtime.stop(), /cannot confirm backend termination/i);
 });
 
 
