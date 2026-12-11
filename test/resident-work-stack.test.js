@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+
+function createStorage() {
+  const settings = new Map();
+  return {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        enabled: true,
+        lifecycle: { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+  };
+}
+
+test('resident work stack prioritizes owner messages while preserving FIFO within priority', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-a', { id: 'desire-1', type: 'desire', payload: { text: 'research' } });
+  await stack.enqueue('resident-a', { id: 'owner-1', type: 'owner_message', payload: { text: 'first' } });
+  await stack.enqueue('resident-a', { id: 'owner-2', type: 'owner_message', payload: { text: 'second' } });
+
+  const first = await stack.claimNext('resident-a');
+  assert.equal(first.id, 'owner-1');
+  assert.equal(first.attempts, 1);
+  assert.equal((await stack.settle('resident-a', first.id, first.lease_id)).success, true);
+
+  const second = await stack.claimNext('resident-a');
+  assert.equal(second.id, 'owner-2');
+});
+
+test('work stack deduplicates source events and rejects stale lease settlement', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const first = await stack.enqueue('resident-a', {
+    id: 'tool-event-1', type: 'tool_result', source_id: 'tool-call-1',
+  });
+  const duplicate = await stack.enqueue('resident-a', {
+    id: 'tool-event-2', type: 'tool_result', source_id: 'tool-call-1',
+  });
+  assert.equal(first.duplicate, false);
+  assert.equal(duplicate.duplicate, true);
+  const claimed = await stack.claimNext('resident-a');
+  assert.deepEqual(
+    await stack.settle('resident-a', claimed.id, 'expired-lease'),
+    { success: false, code: 'STALE_WORK_LEASE' },
+  );
+  assert.equal((await stack.settle('resident-a', claimed.id, claimed.lease_id)).success, true);
+});
+
+test('expired work leases are recovered after a process interruption', async () => {
+  const storage = createStorage();
+  let now = new Date('2026-12-11T07:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+  await stack.enqueue('resident-a', { id: 'continuation-1', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-a');
+  now = new Date('2026-12-11T07:00:02.000Z');
+  const recovered = await stack.claimNext('resident-a');
+  assert.equal(recovered.id, claimed.id);
+  assert.equal(recovered.attempts, 2);
+  assert.notEqual(recovered.lease_id, claimed.lease_id);
+});
+
+test('desires wake a sleeping resident and prevent sleeping with pending work', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  assert.equal((await stack.setMode('resident-a', 'asleep', 'no worthwhile work')).success, true);
+  const added = await stack.addDesire('resident-a', {
+    content: 'Investigate a question from a past conversation',
+    source_ids: ['experience-1'],
+  });
+  assert.equal(added.duplicate, false);
+  assert.equal(stack.list('resident-a').mode, 'awake');
+  assert.equal(stack.list('resident-a').reason, 'new_desire');
+  const sleep = await stack.setMode('resident-a', 'asleep', 'should not sleep yet');
+  assert.equal(sleep.success, false);
+  assert.equal(sleep.code, 'WORK_REMAINS_PENDING');
+});
+
+test('completed work can be followed by sleep without losing desire history', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.addDesire('resident-a', { content: 'Explore a useful topic' });
+  const item = await stack.claimNext('resident-a');
+  await stack.settle('resident-a', item.id, item.lease_id);
+  const sleeping = await stack.setMode('resident-a', 'asleep', 'no worthwhile work remains');
+  assert.equal(sleeping.success, true);
+  assert.equal(stack.list('resident-a').desires[0].content, 'Explore a useful topic');
+});
