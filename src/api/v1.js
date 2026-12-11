@@ -2141,12 +2141,56 @@ export class HouseAPI {
             lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
           })
         : null;
+      // Autonomous follow-up work can reuse image attachments from the exact
+      // owner interaction that created it. Hydrate only resident-owned,
+      // message-scoped persisted attachments; never search the workspace or
+      // accept arbitrary attachment IDs from model-generated content.
+      let lifecycleImages = [];
+      let lifecycleImageMessageId = null;
+      if (!images?.length && runtimeOptions.lifecycleWorkItem?.payload) {
+        const workPayload = runtimeOptions.lifecycleWorkItem.payload;
+        const sourceTurn = typeof workPayload.turn_id === 'string'
+          ? this.storage.getConversationTurn?.(workPayload.turn_id) : null;
+        if (!sourceTurn || sourceTurn.resident_id === residentId) {
+          lifecycleImageMessageId = workPayload.message_id || sourceTurn?.user_message_id || null;
+          const sourceMessage = lifecycleImageMessageId
+            ? this.storage.getConversationMessage?.(lifecycleImageMessageId) : null;
+          const sourceConversation = sourceMessage
+            ? this.storage.getConversation(sourceMessage.conversation_id) : null;
+          if (sourceMessage?.role === 'user' && sourceConversation?.resident_id === residentId) {
+            const attachments = Array.isArray(sourceMessage.attachments) ? sourceMessage.attachments.slice(0, 4) : [];
+            let totalBytes = 0;
+            for (const attachment of attachments) {
+              const stored = this.storage.getConversationAttachment?.(
+                sourceConversation.id, sourceMessage.id, attachment.id,
+              );
+              if (!stored || !['image/jpeg', 'image/png', 'image/webp'].includes(stored.mime_type)) continue;
+              const data = Buffer.from(stored.data);
+              totalBytes += data.length;
+              if (data.length > 6 * 1024 * 1024 || totalBytes > 8 * 1024 * 1024) {
+                lifecycleImages = [];
+                break;
+              }
+              lifecycleImages.push(`data:${stored.mime_type};base64,${data.toString('base64')}`);
+            }
+          }
+        }
+      }
+      const turnImages = images?.length ? images : lifecycleImages;
+      const historicalImageContext = !images?.length && turnImages.length > 0
+        ? { source: 'prior_owner_interaction', message_id: lifecycleImageMessageId }
+        : null;
       const executeAdmittedTurn = async (executionContext = {}) => {
         const turnRequest = {
           turn_id: turn.id,
           resident_id: residentId,
           conversation_id,
-          input: { role: 'user', content: content.trim() ? content : 'Please inspect the attached image.', ...(images ? { images } : {}) },
+          input: {
+            role: 'user',
+            content: content.trim() ? content : 'Please inspect the attached image.',
+            ...(turnImages.length ? { images: turnImages } : {}),
+            ...(historicalImageContext ? { image_context: historicalImageContext } : {}),
+          },
           options: runtimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
