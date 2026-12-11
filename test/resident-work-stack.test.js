@@ -88,3 +88,22 @@ test('completed work can be followed by sleep without losing desire history', as
   assert.equal(sleeping.success, true);
   assert.equal(stack.list('resident-a').desires[0].content, 'Explore a useful topic');
 });
+
+test('memory review is a distinct work phase and deduplicates by experience source', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const first = await stack.enqueueMemoryReview('resident-a', {
+    source_id: 'experience-42',
+    reason: 'meaningful decision',
+    payload: { summary: 'A durable project decision was made.' },
+  });
+  const duplicate = await stack.enqueueMemoryReview('resident-a', {
+    source_id: 'experience-42',
+    reason: 'retry after reconnect',
+  });
+  assert.equal(first.item.type, 'memory_review');
+  assert.equal(first.item.priority, 78);
+  assert.equal(duplicate.duplicate, true);
+  const claimed = await stack.claimNext('resident-a');
+  assert.equal(claimed.type, 'memory_review');
+  assert.equal(claimed.payload.reason, 'meaningful decision');
+});
