@@ -951,3 +951,62 @@ test('resident can choose an immediate continuation and then choose sleep', asyn
   assert.equal(stack.list('resident-continuous').session_slices, 0);
   assert.equal(stack.list('resident-continuous').last_session_slices, 2);
 });
+
+
+test('scheduler holds the resident model while awake and releases it on sleep', async () => {
+  const clock = fakeClock('2026-12-11T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: clock.now().toISOString(),
+    lifecycle: {
+      version: 1, mode: 'awake', phase: 'considering', reason: 'startup',
+      desires: [], intentions: [], items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-warmth', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+  };
+  const residencyEvents = [];
+  const residencyBroker = {
+    async setResidentAwake(input) {
+      residencyEvents.push({ type: 'awake', ...input });
+      return { retained: true };
+    },
+    setResidentAsleep(residentId) {
+      residencyEvents.push({ type: 'asleep', residentId });
+      return true;
+    },
+  };
+  const api = {
+    async runAgencyCycle() {
+      return {
+        success: true,
+        data: {
+          status: 'completed',
+          assistant_message: { content: 'Nothing else to pursue. HOUSE_NEXT: {"continue":false,"reason":"sleep"}' },
+        },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, now: clock.now, residencyBroker,
+    resolveModelKey: () => 'ollama/qwen3:4b',
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  for (let attempt = 0; attempt < 20 && settings.lifecycle?.mode !== 'asleep'; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await scheduler.stop();
+
+  assert.ok(residencyEvents.some(event => event.type === 'awake' &&
+    event.modelKey === 'ollama/qwen3:4b'));
+  assert.ok(residencyEvents.some(event => event.type === 'asleep' &&
+    event.residentId === 'resident-warmth'));
+  assert.equal(settings.lifecycle.mode, 'asleep');
+});
