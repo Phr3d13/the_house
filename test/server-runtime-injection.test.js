@@ -15,13 +15,14 @@ test('HouseServer initializes through an injected runtime adapter without spawni
   const adapter = {
     contractVersion: 1,
     isInitialized: false,
+    adapterId: 'house-text-test',
     runtimeId: 'mock-house-runtime',
     activeSessions: new Map(),
     async initialize() { initializeCalls += 1; this.isInitialized = true; },
-    async createResident() { return { agentId: 'mock-agent', conversationId: 'mock-conversation' }; },
-    async resumeResident() { return { agentId: 'mock-agent', conversationId: 'mock-conversation' }; },
-    async generateResponse() { return { content: 'mock response', runtimeMessageIds: [] }; },
-    async deleteResident() {},
+    async provisionResident(resident) { this.activeSessions.set(resident.id, { resident_id: resident.id }); return { association: {} }; },
+    async restoreResident(id) { this.activeSessions.set(id, { resident_id: id }); return { association: {} }; },
+    async executeTurn() { return { content: 'mock response' }; },
+    async deleteResident(id) { this.activeSessions.delete(id); },
     async stop() {},
   };
   const server = new HouseServer({
@@ -66,11 +67,12 @@ test('HouseServer defaults runtime inference concurrency to one', async (t) => {
   const adapter = {
     contractVersion: 1,
     isInitialized: false,
+    adapterId: 'house-text-test',
     runtimeId: 'mock-default-concurrency',
     async initialize() { this.isInitialized = true; },
-    async createResident() {},
-    async resumeResident() {},
-    async generateResponse() {},
+    async provisionResident() { return { association: {} }; },
+    async restoreResident() { return { association: {} }; },
+    async executeTurn() { return { content: 'unused' }; },
     async deleteResident() {},
     async stop() {},
   };
@@ -112,11 +114,12 @@ test('HouseServer releases the database lease and stops a partially initialized 
   const adapter = {
     contractVersion: 1,
     isInitialized: false,
+    adapterId: 'house-text-test',
     runtimeId: 'mock-failing-runtime',
     async initialize() { throw new Error('mock runtime startup failure'); },
-    async createResident() {},
-    async resumeResident() {},
-    async generateResponse() {},
+    async provisionResident() { return { association: {} }; },
+    async restoreResident() { return { association: {} }; },
+    async executeTurn() { return { content: 'unused' }; },
     async deleteResident() {},
     async stop() { stopCalls += 1; this.isInitialized = false; },
   };
@@ -160,11 +163,12 @@ function makeLifecycleAdapter({ stopError = null } = {}) {
   return {
     contractVersion: 1,
     isInitialized: false,
+    adapterId: 'house-text-test',
     runtimeId: 'mock-lifecycle-runtime',
     async initialize() { this.isInitialized = true; },
-    async createResident() { return { agentId: 'agent', conversationId: 'conversation' }; },
-    async resumeResident() { return { agentId: 'agent', conversationId: 'conversation' }; },
-    async generateResponse() { return { content: 'response', runtimeMessageIds: [] }; },
+    async provisionResident(resident) { return { association: { resident_id: resident.id } }; },
+    async restoreResident(id) { return { association: { resident_id: id } }; },
+    async executeTurn() { return { content: 'response' }; },
     async deleteResident() {},
     async stop() {
       this.isInitialized = false;
@@ -292,7 +296,7 @@ test('HouseServer reconciles unfinished turns only after runtime initialization 
 });
 
 
-test('resident provisioning persists a namespaced adapter association and legacy Letta-compatible fields only for Letta', async (t) => {
+test('resident provisioning persists a namespaced adapter association without provider-specific fields', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-association-'));
   const adapter = {
     contractVersion: 1,
@@ -301,12 +305,13 @@ test('resident provisioning persists a namespaced adapter association and legacy
     runtimeId: 'runtime-house-native-test',
     activeSessions: new Map(),
     async initialize() { this.isInitialized = true; },
-    async createResident() {
-      return { agentId: 'opaque-agent-ref', conversationId: 'opaque-conversation-ref', runtimeId: this.runtimeId };
+    async provisionResident(resident) {
+      this.activeSessions.set(resident.id, { resident_id: resident.id });
+      return { association: { agent_id: 'opaque-agent-ref', conversation_id: 'opaque-conversation-ref' } };
     },
-    async resumeResident() { throw new Error('not expected during initial provisioning'); },
-    async generateResponse() { return { content: 'ok', runtimeMessageIds: [] }; },
-    async deleteResident() {},
+    async restoreResident(id) { this.activeSessions.set(id, { resident_id: id }); return { association: {} }; },
+    async executeTurn() { return { content: 'ok' }; },
+    async deleteResident(id) { this.activeSessions.delete(id); },
     async stop() {},
   };
   const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
@@ -324,7 +329,7 @@ test('resident provisioning persists a namespaced adapter association and legacy
     agent_id: 'opaque-agent-ref',
     conversation_id: 'opaque-conversation-ref',
   });
-  assert.equal(resident.runtime_info.agentId, undefined, 'non-Letta adapters must not write legacy Letta fields');
+  assert.equal(resident.runtime_info.agentId, undefined, 'House-native adapters must not write provider-specific legacy fields');
   assert.equal(resident.runtime_info.conversationId, undefined);
 });
 
