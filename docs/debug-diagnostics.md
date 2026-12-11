@@ -29,14 +29,18 @@ Debug mode is off by default.
 - **residency** — resident model holds and temporary lease grant/renew/release.
 - **autonomy** — wake requests, scheduler ticks, resident eligibility snapshots,
   and tick duration.
+- **work_stack** — durable work-item enqueue, claim, settlement, and lifecycle
+  mode changes (IDs and types only; never work payloads).
 - **dreaming** — manual/scheduled run requests, selected model, experience/batch
   counts, completion outcome, and failures.
-- **tools** — tool invocation start/end, resident, outcome, and duration.
-  Memory and experience operations are visible by their tool identifiers.
+- **memory** — memory/experience tool invocation start/end, resident, outcome,
+  and duration; no memory text or search terms.
+- **tools** — other tool invocation start/end, resident, outcome, and duration.
+- **shutdown** — phased server shutdown, runtime stop, and autonomy drain outcomes.
 
 These events are intended to let an operator correlate a resident turn with
 the model it used, the provider request lifecycle, tool activity, autonomy
-wakes, and model residency transitions.
+wakes, model residency transitions, durable work-stack movement, and phased shutdown.
 
 ## Privacy
 
