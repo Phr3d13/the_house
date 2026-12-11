@@ -369,6 +369,10 @@ export class AutonomyScheduler {
           .filter(item => item.status === 'pending')
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       }
+      if (lifecycle.mode === 'awake') {
+        try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
+        catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
+      }
       let hasPendingWork = pendingWork.length > 0;
       // An awake resident remains entitled to resume after a House restart.
       // Do not rely on an old timer or a generated continuation token to
