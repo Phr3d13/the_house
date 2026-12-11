@@ -670,6 +670,61 @@ export class HouseAPI {
     return { success: true, data: this.storage.getResidentAutonomySettings(residentId), timestamp: new Date().toISOString() };
   }
 
+  getResidentLifecycle(residentId) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+    const state = this.workStack?.list?.(residentId) || settings.lifecycle || {
+      mode: settings.enabled ? 'awake' : 'asleep',
+      phase: settings.enabled ? 'considering' : 'asleep',
+      reason: 'lifecycle_not_initialized',
+      desires: [], intentions: [], items: [],
+    };
+    const items = Array.isArray(state.items) ? state.items : [];
+    const pending = items.filter(item => item.status === 'pending')
+      .sort((a, b) => (b.priority || 0) - (a.priority || 0) ||
+        String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    const claimed = items.find(item => item.status === 'claimed') || null;
+    const currentIntention = (state.intentions || []).find(item =>
+      item.id === state.current_intention_id && item.status === 'active') || null;
+    const stats = this.autonomyScheduler?.getStats?.() || null;
+    return {
+      success: true,
+      data: {
+        resident_id: residentId,
+        enabled: settings.enabled === true,
+        mode: state.mode || 'asleep',
+        phase: state.phase || (state.mode === 'asleep' ? 'asleep' : 'considering'),
+        reason: state.reason || null,
+        current_action: state.current_action || (claimed ? {
+          work_item_id: claimed.id, type: claimed.type,
+          summary: claimed.payload?.title || claimed.payload?.content || claimed.type,
+          started_at: claimed.updated_at || null,
+        } : null),
+        current_intention: currentIntention,
+        active_intentions: (state.intentions || []).filter(item => item.status === 'active'),
+        desires: state.desires || [],
+        pending_work: pending.slice(0, 30),
+        recent_work: items.slice(-30).reverse(),
+        session_slices: state.session_slices || 0,
+        last_session_slices: state.last_session_slices || 0,
+        next_wake_at: settings.next_wake_at || null,
+        last_wake_at: settings.last_wake_at || null,
+        last_status: settings.last_status || null,
+        last_error: settings.last_error || null,
+        scheduler: stats ? {
+          running: stats.running,
+          tick_active: stats.tick_active,
+          active: stats.active_residents.includes(residentId),
+          deferred_busy: stats.deferred_busy_residents.includes(residentId),
+          pending_wake: stats.pending_wake_residents.includes(residentId),
+        } : null,
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   updateResidentAutonomy(residentId, body = {}) {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
