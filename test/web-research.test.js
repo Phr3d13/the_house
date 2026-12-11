@@ -149,6 +149,20 @@ test('web reader rejects private DNS answers and IPv4-mapped private IPv6 before
   assert.equal(requests, 0);
 });
 
+test('web DNS lookup respects cancellation before opening a network connection', async () => {
+  const controller = new AbortController();
+  let requests = 0;
+  const pending = readPublicWeb('https://slow-dns.example/', {
+    signal: controller.signal,
+    dnsLookup: () => new Promise(resolve => setTimeout(() =>
+      resolve([{ address: '93.184.216.34', family: 4 }]), 100)),
+    requestImpl: () => { requests += 1; throw new Error('must not connect'); },
+  });
+  setTimeout(() => controller.abort(new Error('owner cancelled DNS lookup')), 5);
+  await assert.rejects(pending, /owner cancelled DNS lookup/);
+  assert.equal(requests, 0);
+});
+
 test('web reader cancels an oversized response stream instead of leaving it draining', async () => {
   let cancelled = false;
   const fetchImpl = async () => new Response(new ReadableStream({
