@@ -637,7 +637,7 @@ export const DATABASE_MIGRATIONS = [
         task_id TEXT,
         activity_type TEXT NOT NULL CHECK(activity_type IN (
           'decision','checkpoint','tool_invocation','tool_result','note',
-          'model_residency_request','handoff'
+          'model_residency_request','model_handoff_request'
         )),
         status TEXT NOT NULL DEFAULT 'recorded',
         summary TEXT NOT NULL,
