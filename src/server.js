@@ -272,7 +272,11 @@ export class HouseServer {
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
-      this.autonomyScheduler.setResidencyBroker(this.runtime?.broker || null, residentId => {
+      const residencyBroker = this.runtime?.broker &&
+        typeof this.runtime.broker.setResidentAwake === 'function' &&
+        typeof this.runtime.broker.setResidentAsleep === 'function'
+        ? this.runtime.broker : null;
+      this.autonomyScheduler.setResidencyBroker(residencyBroker, residentId => {
         const resident = this.storage.getResident(residentId);
         const configured = resident?.model || resident?.model_config?.model ||
           resident?.configuration?.model || this.runtime?.model;
