@@ -152,7 +152,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_dream',
-      description: 'Begin a bounded reflection session over your own recent House experiences. This is resident-initiated: it does not require scheduled autonomy to be enabled, does not wait for the automatic dreaming interval, and may run with fewer experiences than scheduled dreaming. It reflects only experiences not already covered by your last successful dream. House records the session and its outcome. You may conclude that no durable memory is warranted; dreaming does not require creating a memory.',
+      description: 'Begin a bounded reflection session over your own recent House experiences. This is resident-initiated: it does not require scheduled autonomy to be enabled, does not wait for the automatic dreaming interval, and may run with fewer experiences than scheduled dreaming. It reflects only experiences not already covered by your last successful dream, may save durable memories, and may surface a small number of grounded resident-owned desires that wake you for future work. No memory or desire is required; returning nothing is valid. House records the session and its outcome.',
       parameters: Object.freeze({
         type: 'object',
         properties: Object.freeze({}),
