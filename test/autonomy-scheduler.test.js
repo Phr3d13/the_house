@@ -822,6 +822,10 @@ test('event-driven wake dispatches pending work without waiting for the polling 
   let settings = {
     enabled: true, interval_minutes: 60, timeout_ms: 60000,
     next_wake_at: '2026-12-09T18:00:00.000Z',
+    lifecycle: {
+      version: 1, mode: 'asleep', reason: 'no_pending_work',
+      desires: [], intentions: [], items: [],
+    },
   };
   const storage = {
     listResidents: () => [{ id: 'resident-event-wake', status: 'active' }],
