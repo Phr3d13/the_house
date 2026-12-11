@@ -1390,9 +1390,8 @@ test('current-turn attachments are automatically inspected even when resident-di
 
 
 
-test('native runtime refuses a redundant vision handoff after inspecting a current-turn attachment', async () => {
+test('native runtime retains current-turn images for an explicit second-opinion vision handoff', async () => {
   const requests = [];
-  const releasedLeases = [];
   const broker = {
     async prepareVisionHandoff({ model }) {
       return {
@@ -1407,45 +1406,30 @@ test('native runtime refuses a redundant vision handoff after inspecting a curre
       requests.push(structuredClone(request));
       options.onDispatch?.();
       const step = requests.length;
-      if (step === 1) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'The image contains a red circle.' },
-        });
-      } else if (step === 2) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: {
-            id: 'redundant-vision-handoff',
-            name: 'house_request_model_handoff',
-            arguments: { required_capabilities: ['vision'], reason: 'Inspect the attached image.' },
-          },
-        });
-      } else {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'I can use the observations already provided.' },
-        });
-      }
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: step === 2 ? 'tool.call' : 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: step === 2
+          ? {
+              id: 'second-opinion-vision-handoff',
+              name: 'house_request_model_handoff',
+              arguments: { required_capabilities: ['vision'], reason: 'Get a second visual opinion.' },
+            }
+          : { text: step === 1 ? 'Initial image observations.' : 'Second opinion received.' },
+      });
       return { status: 'completed' };
     },
-    releaseResidencyLease(id, residentId) {
-      releasedLeases.push({ id, residentId });
-      return true;
-    },
+    releaseResidencyLease() { return true; },
   };
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
   await runtime.initialize();
-  await runtime.provisionResident({ id: 'resident-no-redundant-vision-handoff' });
-  const toolResults = [];
+  await runtime.provisionResident({ id: 'resident-second-opinion-vision' });
   const result = await runtime.executeTurn({
-    turn_id: 'turn-no-redundant-vision-handoff',
-    resident_id: 'resident-no-redundant-vision-handoff',
-    conversation_id: 'conversation-no-redundant-vision-handoff',
-    house_context: houseContext('resident-no-redundant-vision-handoff', 'conversation-no-redundant-vision-handoff'),
+    turn_id: 'turn-second-opinion-vision',
+    resident_id: 'resident-second-opinion-vision',
+    conversation_id: 'conversation-second-opinion-vision',
+    house_context: houseContext('resident-second-opinion-vision', 'conversation-second-opinion-vision'),
     input: { role: 'user', content: 'What is in this image?', images: ['data:image/png;base64,aGVsbG8='] },
     available_capabilities: ['house_request_model_handoff'],
     capability_tools: [{
@@ -1457,27 +1441,24 @@ test('native runtime refuses a redundant vision handoff after inspecting a curre
       },
     }],
     capability_executor: async () => ({
-      success: true,
-      data: { selected_model: 'ollama/gemma3:4b' },
+      success: true, data: {},
       runtime_control: {
         action: 'handoff',
         model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
         capabilities: ['vision'],
-        lease_id: 'redundant-vision-lease',
+        lease_id: 'second-opinion-lease',
       },
     }),
     execution_context: executionContext().context,
   });
-  assert.deepEqual(requests.map(request => request.model.model_id), [
-    'gemma3:4b', 'qwen3-coder-next:latest', 'qwen3-coder-next:latest',
-  ]);
-  assert.equal(requests[1].messages.some(message => message.images?.length), false);
-  assert.deepEqual(releasedLeases, [{
-    id: 'redundant-vision-lease', residentId: 'resident-no-redundant-vision-handoff',
-  }]);
-  assert.match(requests[2].messages.at(-1).content, /already been inspected automatically by House/);
-  assert.match(result.content, /observations already provided/);
-  assert.deepEqual(result.adapter_metadata.sensory_evidence?.map(item => item.status), ['processed']);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].model.model_id, 'gemma3:4b', 'House performs the initial automatic inspection');
+  assert.deepEqual(requests[0].messages.at(-1).images, ['data:image/png;base64,aGVsbG8=']);
+  assert.equal(requests[1].model.model_id, 'qwen3-coder-next:latest');
+  assert.equal(requests[1].messages.some(message => message.images?.length), false, 'assigned model receives derived observations, not image bytes');
+  assert.equal(requests[2].model.model_id, 'gemma3:4b');
+  assert.deepEqual(requests[2].messages.at(-1).images, ['data:image/png;base64,aGVsbG8='], 'second-opinion specialist receives retained original image bytes');
+  assert.equal(result.content, 'Second opinion received.');
   await runtime.stop();
 });
 
