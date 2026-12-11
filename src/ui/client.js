@@ -1196,12 +1196,12 @@ function updateTurnControls() {
         stopBtn.hidden = !activeTurnId && !recoveryPending;
         stopBtn.disabled = isCancellingTurn || recoveryCancelling || unresolvedTurn || (!activeTurnId && !recoveryPending);
         stopBtn.textContent = unresolvedTurn
-            ? "Unresolved"
+            ? "Stop requested"
             : (recoveryCancelling
                 ? "Cancelling…"
                 : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop")));
         stopBtn.title = unresolvedTurn
-            ? "The House turn is still unresolved, but runtime cancellation was not confirmed. Do not resend the message; refresh/check the runtime before retrying."
+            ? "House has stopped processing this turn. The provider has not confirmed that backend generation stopped, so this control is disabled and the turn must not be resent yet."
             : (recoveryCancelling
                 ? "A runtime recovery cancellation is already in progress."
                 : (recoveryPending
