@@ -229,7 +229,7 @@ export class ResidentWorkStack {
       // Keep the same idempotency identity when a claimed item is recovered
       // after a crash. A new key is minted only after House has observed a
       // safe, completed failure and explicitly scheduled another attempt.
-      if (!next.active_attempt_key) {
+      if (typeof next.active_attempt_key !== 'string' || !/^lifecycle:[a-f0-9]{64}$/.test(next.active_attempt_key)) {
         const digest = createHash('sha256')
           .update(`${residentId}\0${next.id}\0${next.attempts}`)
           .digest('hex');
