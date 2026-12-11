@@ -98,6 +98,7 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
   assert.equal(calls[0].body.timeout, 60000);
   assert.equal(calls[0].options.source, 'autonomy');
   assert.equal(calls[0].options.wake_reason, 'scheduled');
+  assert.equal(calls[0].options.work_item.type, 'self_directed');
   assert.equal(settings.get('due').last_status, 'completed');
   assert.equal(settings.get('due').last_error, null);
   assert.equal(Date.parse(settings.get('due').next_wake_at), Date.parse('2026-12-09T13:00:00.000Z'));
@@ -774,4 +775,43 @@ test('autonomy scheduler invokes the separate dreaming coordinator after a compl
 
   assert.deepEqual(dreamCalls, ['resident-dreaming']);
   assert.equal(settings.last_status, 'completed');
+});
+
+test('autonomy scheduler immediately resumes pending resident work before the scheduled wake', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T18:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-continuation', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-continuation', {
+    id: 'continuation-after-owner',
+    type: 'continuation',
+    source_id: 'owner-turn:completed-1',
+    payload: { reason: 'owner_turn_completed' },
+  });
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push({ id, body, options });
+      return { success: true, data: { status: 'completed', turn: { id: 'internal-turn-1' } } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.work_item.type, 'continuation');
+  assert.equal(calls[0].options.wake_reason, 'work:continuation');
+  assert.equal(stack.list('resident-continuation').mode, 'asleep');
+  assert.equal(stack.list('resident-continuation').items.find(item => item.id === 'continuation-after-owner').status, 'completed');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T13:00:00.000Z'));
 });
