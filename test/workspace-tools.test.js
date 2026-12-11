@@ -210,6 +210,9 @@ test('workspace writes support bounded create, update, and delete while rejectin
     await assert.rejects(tools.write({ operation: 'update', path: 'outside-link.txt', content: 'escape' }), /Symbolic links/);
     await assert.rejects(tools.write({ operation: 'delete', path: 'src' }), /regular files/);
     await assert.rejects(tools.write({ operation: 'update', path: 'missing.js', content: 'x' }), /does not exist/);
+    await writeFile(path.join(root, 'src', 'binary-target.dat'), Buffer.from([0, 1, 2]));
+    await assert.rejects(tools.write({ operation: 'update', path: 'src/binary-target.dat', content: 'text' }), /Binary files/);
+    await assert.rejects(tools.write({ operation: 'delete', path: 'src/binary-target.dat' }), /Binary files/);
     await assert.rejects(tools.write({ operation: 'create', path: 'src/binary.js', content: 'bad\0content' }), /UTF-8 text/);
     const deleted = await tools.write({ operation: 'delete', path: 'src/generated.js' });
     assert.equal(deleted.deleted, true);
