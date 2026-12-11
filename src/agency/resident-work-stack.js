@@ -34,6 +34,10 @@ function normalizeItem(input, now) {
   const id = typeof input.id === 'string' && input.id.trim()
     ? input.id.trim()
     : `work:${now.getTime()}:${Math.random().toString(36).slice(2)}`;
+  const payload = input.payload === undefined ? null : JSON.parse(JSON.stringify(input.payload));
+  if (JSON.stringify(payload).length > MAX_PAYLOAD_CHARS) {
+    throw new Error(`Work item payload exceeds the ${MAX_PAYLOAD_CHARS}-character limit`);
+  }
   return {
     id,
     type,
@@ -41,7 +45,7 @@ function normalizeItem(input, now) {
       ? Math.max(0, Math.min(100, Math.trunc(input.priority)))
       : PRIORITY[type],
     status: 'pending',
-    payload: input.payload === undefined ? null : JSON.parse(JSON.stringify(input.payload)),
+    payload,
     created_at: now.toISOString(),
     updated_at: now.toISOString(),
     attempts: 0,
@@ -107,6 +111,18 @@ export class ResidentWorkStack {
   }
 
   #write(residentId, settings, state) {
+    const items = Array.isArray(state.items) ? state.items : [];
+    const nonTerminalItems = items.filter(item => !TERMINAL.has(item.status));
+    if (nonTerminalItems.length > MAX_ITEMS) {
+      throw new Error(`Resident work stack is full (${MAX_ITEMS} non-terminal items); House will not discard pending or claimed work`);
+    }
+    const terminalItems = items.filter(item => TERMINAL.has(item.status));
+    const terminalCapacity = MAX_ITEMS - nonTerminalItems.length;
+    const retainedTerminal = terminalCapacity > 0 ? terminalItems.slice(-terminalCapacity) : [];
+    const retainedTerminalIds = new Set(retainedTerminal.map(item => item.id));
+    const boundedItems = items.filter(item =>
+      !TERMINAL.has(item.status) || retainedTerminalIds.has(item.id)
+    );
     const next = {
       ...settings,
       lifecycle: {
@@ -123,7 +139,7 @@ export class ResidentWorkStack {
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
         intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
-        items: Array.isArray(state.items) ? state.items.slice(-MAX_ITEMS) : [],
+        items: boundedItems,
       },
     };
     this.storage.updateResidentAutonomySettings(residentId, next);
