@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile, utimes, readFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkspaceTools } from '../src/tool/workspace.js';
@@ -159,5 +159,56 @@ test('workspace capabilities execute only for the bound resident and return SDK-
       createResidentPrincipal('different-resident'),
     ).catch(error => error);
     assert.match(denied.message, /trusted principal/);
+  });
+});
+
+
+test('recent workspace changes are bounded, read-only, path-scoped, and extension-filtered', async () => {
+  await withWorkspace(async ({ root, tools }) => {
+    await writeFile(path.join(root, 'src', 'recent.js'), 'export const recent = true;\\n');
+    await writeFile(path.join(root, 'src', 'recent.json'), '{"recent":true}\\n');
+    const oldPath = path.join(root, 'src', 'old.js');
+    await writeFile(oldPath, 'export const old = true;\\n');
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await utimes(oldPath, old, old);
+
+    const result = await tools.listRecentChanges({
+      since_hours: 24, path: 'src', extensions: ['.js'],
+    });
+    const paths = result.changes.map(change => change.path);
+    assert.ok(paths.includes('src/recent.js'));
+    assert.ok(paths.includes('src/server.js'));
+    assert.ok(!paths.includes('src/recent.json'));
+    assert.ok(!paths.includes('src/old.js'));
+    assert.equal(result.read_only, true);
+    assert.equal(result.path, 'src');
+    assert.ok(result.changes.every(change => typeof change.modified_at === 'string' && Number.isFinite(change.size_bytes)));
+    await assert.rejects(tools.listRecentChanges({ since_hours: 0 }), /since_hours/);
+    await assert.rejects(tools.listRecentChanges({ path: '../outside.txt' }), /Parent traversal/);
+    await assert.rejects(tools.listRecentChanges({ extensions: ['js'] }), /file extensions/);
+  });
+});
+
+test('workspace writes support bounded create, update, and delete while rejecting unsafe targets', async () => {
+  await withWorkspace(async ({ root, tools }) => {
+    const created = await tools.write({ operation: 'create', path: 'src/generated.js', content: 'export const value = 1;\\n' });
+    assert.equal(created.operation, 'create');
+    assert.equal(created.read_only, false);
+    assert.equal(await readFile(path.join(root, 'src', 'generated.js'), 'utf8'), 'export const value = 1;\\n');
+    await assert.rejects(tools.write({ operation: 'create', path: 'src/generated.js', content: 'duplicate' }), /already exists/);
+
+    const updated = await tools.write({ operation: 'update', path: 'src/generated.js', content: 'export const value = 2;\\n' });
+    assert.equal(updated.operation, 'update');
+    assert.equal(await readFile(path.join(root, 'src', 'generated.js'), 'utf8'), 'export const value = 2;\\n');
+
+    await assert.rejects(tools.write({ operation: 'update', path: '.env', content: 'secret' }), /hidden workspace paths|excluded from resident access/);
+    await assert.rejects(tools.write({ operation: 'create', path: '../outside.txt', content: 'escape' }), /Parent traversal/);
+    await assert.rejects(tools.write({ operation: 'update', path: 'outside-link.txt', content: 'escape' }), /Symbolic links/);
+    await assert.rejects(tools.write({ operation: 'delete', path: 'src' }), /regular files/);
+    await assert.rejects(tools.write({ operation: 'update', path: 'missing.js', content: 'x' }), /does not exist/);
+    await assert.rejects(tools.write({ operation: 'create', path: 'src/binary.js', content: 'bad\\0content' }), /UTF-8 text/);
+    const deleted = await tools.write({ operation: 'delete', path: 'src/generated.js' });
+    assert.equal(deleted.deleted, true);
+    await assert.rejects(access(path.join(root, 'src', 'generated.js')));
   });
 });
