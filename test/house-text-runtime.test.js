@@ -1249,6 +1249,66 @@ test('native runtime directs residents to House-managed vision routing instead o
 });
 
 
+
+test('resident-directed vision falls back to automatic inspection when handoff is not exposed', async () => {
+  const previousMode = process.env.HOUSE_VISION_ROUTING;
+  process.env.HOUSE_VISION_ROUTING = 'resident';
+  const requests = [];
+  const broker = {
+    async prepareVisionHandoff({ model }) {
+      return {
+        switched: true,
+        original_model: `${model.provider_id}/${model.model_id}`,
+        selected_model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+        lease: null,
+        reason: 'original_model_was_not_loaded',
+      };
+    },
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: request.model.model_id === 'gemma3:4b'
+          ? 'The image contains a cyan focal point.'
+          : 'I inspected the attached image.' },
+      });
+      return { status: 'completed' };
+    },
+    releaseResidencyLease() { return true; },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  try {
+    await runtime.initialize();
+    await runtime.provisionResident({ id: 'resident-vision-no-handoff' });
+    const result = await runtime.executeTurn({
+      turn_id: 'turn-vision-no-handoff',
+      resident_id: 'resident-vision-no-handoff',
+      conversation_id: 'conversation-vision-no-handoff',
+      house_context: houseContext('resident-vision-no-handoff', 'conversation-vision-no-handoff'),
+      input: {
+        role: 'user', content: 'Inspect this attached image.',
+        images: ['data:image/png;base64,aGVsbG8='],
+      },
+      available_capabilities: [],
+      capability_tools: [],
+      execution_context: executionContext().context,
+    });
+    assert.equal(requests.length, 2, 'House performs specialist inspection then continues on the assigned model');
+    assert.equal(requests[0].model.model_id, 'gemma3:4b');
+    assert.deepEqual(requests[0].messages.at(-1).images, ['data:image/png;base64,aGVsbG8=']);
+    assert.equal(requests[1].model.model_id, 'qwen3:4b');
+    assert.equal(requests[1].messages.some(message => message.images?.length), false);
+    assert.deepEqual(result.adapter_metadata.sensory_evidence?.map(item => item.status), ['processed']);
+    assert.equal(result.content, 'I inspected the attached image.');
+  } finally {
+    await runtime.stop();
+    if (previousMode === undefined) delete process.env.HOUSE_VISION_ROUTING;
+    else process.env.HOUSE_VISION_ROUTING = previousMode;
+  }
+});
+
 test('resident-directed vision mode attaches held images only after a vision-capable model handoff', async () => {
   const previousMode = process.env.HOUSE_VISION_ROUTING;
   process.env.HOUSE_VISION_ROUTING = 'resident';
