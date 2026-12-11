@@ -747,4 +747,22 @@ test('model residency requests are accepted and persisted as agency activity', a
     storage.listAgencyActivity('resident-residency-activity')[0].id,
     activity.id,
   );
+
+  const handoff = storage.addAgencyActivity({
+    resident_id: 'resident-residency-activity',
+    activity_type: 'handoff',
+    status: 'succeeded',
+    summary: 'Resident temporarily handed off to a vision specialist',
+    details: {
+      from_model: 'ollama/qwen3-coder-next:latest',
+      to_model: 'ollama/gemma3:4b',
+      returned_to_assigned_model: true,
+    },
+  });
+  assert.equal(handoff.activity_type, 'handoff');
+  assert.equal(handoff.details.to_model, 'ollama/gemma3:4b');
+  assert.equal(
+    storage.listAgencyActivity('resident-residency-activity').some(entry => entry.id === handoff.id),
+    true,
+  );
 });
