@@ -244,8 +244,21 @@ export class HouseInferenceBroker {
     }
   }
 
-  setResidentAsleep(residentId) {
-    return this.residencyManager.setResidentAsleep(residentId);
+  async setResidentAsleep(residentId) {
+    const hold = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
+    const released = this.residencyManager.setResidentAsleep(residentId);
+    if (!released || !hold) return released;
+    const separator = hold.model.indexOf('/');
+    const adapter = this.adapters.get(hold.model.slice(0, separator));
+    if (!adapter || typeof adapter.retainModel !== 'function') return released;
+    // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
+    // If the model has already unloaded, retainModel reports model_not_loaded.
+    try {
+      const result = await adapter.retainModel(hold.model.slice(separator + 1), '0');
+      return result?.retained === true || result?.reason === 'model_not_loaded' ? released : released;
+    } catch {
+      return released;
+    }
   }
 
   releaseResidencyLease(leaseId, residentId) {
@@ -274,7 +287,7 @@ export class HouseInferenceBroker {
       ...initial,
       options: {
         ...initial.options,
-        keep_alive: initial.options.keep_alive ?? this.residencyManager.getKeepAlive(modelKey),
+        keep_alive: initial.options.keep_alive ?? (this.residencyManager.getKeepAlive(modelKey) === '0' ? (this.residencyManager.defaultKeepAlive || '30s') : this.residencyManager.getKeepAlive(modelKey)),
       },
     });
     const adapter = this.adapters.get(normalized.model.provider_id);
