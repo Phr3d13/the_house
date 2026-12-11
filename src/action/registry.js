@@ -4,6 +4,7 @@
  */
 
 import fs from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { validateSchedule, createSchedule } from './schemas.js';
@@ -121,8 +122,8 @@ export class ScheduleRegistry {
 
     const schedule = createSchedule(scheduleData);
 
-    this.schedules.set(schedule.id, schedule);
     await this.#saveSchedule(schedule);
+    this.schedules.set(schedule.id, schedule);
 
     return schedule;
   }
@@ -149,8 +150,8 @@ export class ScheduleRegistry {
       updatedAt: new Date().toISOString()
     });
 
-    this.schedules.set(scheduleId, updated);
     await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
 
     return updated;
   }
@@ -169,8 +170,8 @@ export class ScheduleRegistry {
       return false;
     }
 
-    this.schedules.delete(scheduleId);
     await this.#deleteScheduleFile(scheduleId);
+    this.schedules.delete(scheduleId);
 
     return true;
   }
@@ -202,8 +203,8 @@ export class ScheduleRegistry {
       updatedAt: new Date().toISOString()
     });
 
-    this.schedules.set(scheduleId, updated);
     await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
   }
 
   /**
@@ -259,8 +260,14 @@ export class ScheduleRegistry {
 
     const schedulesDir = path.join(this.dataDir, 'schedules');
     const filePath = path.join(schedulesDir, `${schedule.id}.json`);
-
-    await fs.writeFile(filePath, JSON.stringify(schedule, null, 2), { mode: 0o600 });
+    const temporary = `${filePath}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(schedule, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, filePath);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   /**
@@ -277,9 +284,7 @@ export class ScheduleRegistry {
     try {
       await fs.unlink(filePath);
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.warn(`Failed to delete schedule file ${scheduleId}: ${error.message}`);
-      }
+      if (error.code !== 'ENOENT') throw error;
     }
   }
 
