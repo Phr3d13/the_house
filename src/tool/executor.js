@@ -924,7 +924,7 @@ export class ToolExecutor {
               exposed_to_session: exposed,
               availability: !enabled ? 'disabled_by_owner' : exposed ? 'available' : 'not_exposed_to_this_turn',
               request_via: registeredCapability,
-              requires_owner_approval: DIAGNOSTIC_CAPABILITIES.has(registeredCapability),
+              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability),
               ...(registeredCapability === 'house_workspace_read' ? {
                 supports_images: false,
                 image_handling: 'Text files only. For PNG, JPEG, or WebP files, use house_workspace_read_image.',
