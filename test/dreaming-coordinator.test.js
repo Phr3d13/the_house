@@ -222,6 +222,31 @@ test('dreaming uses the resident configured model rather than the server fallbac
 });
 
 
+test('dreaming uses the canonical legacy model assignment when primary config is invalid', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `legacy-model-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  storage.getResident = id => ({
+    id,
+    state: { configuration: { model: { provider_id: 'ollama' } } },
+    model: 'ollama/gemma3:4b',
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+  });
+  const result = await coordinator.runIfDue('resident-a');
+  assert.equal(result.status, 'completed');
+  assert.ok(broker.requests.length > 0);
+  assert.ok(broker.requests.every(request => request.model.model_id === 'gemma3:4b'));
+});
+
 test('incremental dreaming treats SQLite timestamps as UTC and only reflects new experiences', async () => {
   const events = Array.from({ length: 6 }, (_, index) => ({
     id: `incremental-${index}`,
