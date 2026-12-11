@@ -76,10 +76,21 @@ export function buildHouseResidentContext({
   const offset = Number.isSafeInteger(totalMessages)
     ? Math.max(0, totalMessages - (historyLimit + 1)) : 0;
   const rawHistory = storage.listConversationMessages(conversationId, { limit: historyLimit + 1, offset });
+  // Older House builds stored scheduled autonomy prompts and their replies in
+  // the owner's visible conversation. Those turns now belong to a separate
+  // hidden autonomy conversation; exclude the legacy pair when restoring the
+  // owner's clean chat context, using durable provenance rather than wording.
+  const legacyAutonomyPromptIds = new Set((rawHistory || [])
+    .filter(message => message?.role === 'user' &&
+      message.metadata?.source === 'house-autonomy-cycle' &&
+      typeof message.id === 'string')
+    .map(message => message.id));
   let remainingHistoryChars = historyTotalChars;
   const history = [];
   for (const message of rawHistory || []) {
     if (!message || message.id === currentMessageId ||
+        legacyAutonomyPromptIds.has(message.id) ||
+        legacyAutonomyPromptIds.has(message.metadata?.reply_to_message_id) ||
         !['user', 'assistant'].includes(message.role) ||
         typeof message.content !== 'string') continue;
     if (remainingHistoryChars <= 0) break;
