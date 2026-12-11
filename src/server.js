@@ -278,7 +278,11 @@ export class HouseServer {
         ? this.runtime.broker : null;
       this.autonomyScheduler.setResidencyBroker(residencyBroker, residentId => {
         const resident = this.storage.getResident(residentId);
-        const configured = resident?.model || resident?.model_config?.model ||
+        // Resident capability execution treats state.configuration.model as
+        // the authoritative assignment. Resolve residency from that same
+        // source before falling back to legacy/top-level runtime settings.
+        const configured = resident?.state?.configuration?.model ||
+          resident?.model || resident?.model_config?.model ||
           resident?.configuration?.model || this.runtime?.model;
         if (typeof configured === 'string' && configured.includes('/')) return configured;
         if (configured && typeof configured === 'object' &&
