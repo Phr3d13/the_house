@@ -1015,7 +1015,12 @@ export class HouseTextResidentRuntime {
           const runtimeControl = capabilityResult?.runtime_control;
           if (runtimeControl?.action === 'handoff') {
             if (!runtimeControl.model?.provider_id || !runtimeControl.model?.model_id) throw new Error('House returned an invalid model handoff selection');
-            if (activeModelHandoff?.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
+            // The residency manager renews an existing lease for the same
+            // assigned model/resident pair. Do not release that same lease ID
+            // when chaining from one specialist model to another.
+            if (activeModelHandoff?.lease_id && activeModelHandoff.lease_id !== runtimeControl.lease_id) {
+              this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
+            }
             const capabilities = Array.isArray(runtimeControl.capabilities) ? runtimeControl.capabilities : [];
             activeModelHandoff = {
               model: Object.freeze({ provider_id: runtimeControl.model.provider_id, model_id: runtimeControl.model.model_id }),
