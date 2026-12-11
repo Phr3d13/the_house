@@ -187,6 +187,7 @@ export class HouseServer {
     });
     this.api.autonomyScheduler = this.autonomyScheduler;
     this.api.workStack = this.autonomyScheduler.workStack;
+    this.toolExecutor.workStack = this.autonomyScheduler.workStack;
     
   }
 
