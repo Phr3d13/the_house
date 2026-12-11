@@ -165,6 +165,12 @@ test('durable intentions persist across bounded slices and can be updated or com
     title: 'Understand the new autonomy lifecycle',
     description: 'Trace the scheduler and runtime context end to end.',
     next_action: 'Inspect the first autonomous continuation.',
+    source_context: {
+      turn_id: 'owner-turn-1',
+      conversation_id: 'owner-conversation-1',
+      message_id: 'owner-message-1',
+      owner_message: 'Please follow up on this.',
+    },
   });
   assert.equal(created.intention.status, 'active');
   assert.equal(stack.list('resident-a').phase, 'considering');
@@ -172,6 +178,8 @@ test('durable intentions persist across bounded slices and can be updated or com
   const first = await stack.claimNext('resident-a');
   assert.equal(first.type, 'intention');
   assert.equal(first.payload.intention_id, created.intention.id);
+  assert.equal(first.payload.turn_id, 'owner-turn-1');
+  assert.equal(first.payload.owner_message, 'Please follow up on this.');
   assert.equal(stack.list('resident-a').phase, 'acting');
   await stack.settle('resident-a', first.id, first.lease_id, 'completed');
   assert.equal(stack.list('resident-a').phase, 'reviewing');
