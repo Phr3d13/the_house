@@ -2224,6 +2224,7 @@ export class HouseAPI {
                     conversation_id,
                     turn_id: turn.id,
                     source_message_id: userMessage.id,
+                    lifecycle_work_item: runtimeOptions.lifecycleWorkItem || null,
                     agency_cycle: runtimeOptions.agencyCycle === true,
                     available_capabilities: availableCapabilities,
                     house_native_runtime: this.runtime?.adapterId === 'house-text',
