@@ -6,7 +6,7 @@ A local-first, self-hosted environment for independent AI residents.
 
 The House Core provides the foundation for *The House* vision: a persistent, server-hosted environment where AI residents maintain their own identity, memories, and relationships - independent of any specific AI runtime.
 
-The current implementation includes the persistent House core and early resident-agency foundations. House owns resident identity and durable state; the current Letta integration is a replaceable runtime adapter, not the source of truth for House identity or history. The active autonomy-readiness work is tracked on the `resident-autonomy-readiness` branch.
+The current implementation includes the persistent House core and resident-agency foundations. House owns resident identity and durable state; the House-native text runtime is the default cognition path, while Letta remains an optional compatibility adapter. The active autonomy-readiness work is tracked on the `resident-autonomy-readiness` branch.
 
 ## Features
 
@@ -36,7 +36,7 @@ The architecture follows a three-layer model:
               ↓
 ┌─────────────────────────────────────────┐
 │       Replaceable Runtime Adapter       │
-│       Current implementation: Letta    │
+│   Default: House-native · Optional: Letta │
 └─────────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────────┐
