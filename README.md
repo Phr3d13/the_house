@@ -308,7 +308,7 @@ The browser UI prompts for this key when it first receives an authentication cha
 
 If neither the process environment nor the optional config file supplies a valid key, protected API calls fail closed with HTTP 503. There is deliberately no built-in/default credential. Restarting the server invalidates browser sessions.
 
-The server binds to loopback (`127.0.0.1`) by default. To expose it on another interface, explicitly set `HOUSE_HOST` (for example, `0.0.0.0`) and provide appropriate network-level protection and HTTPS. Do not expose an HTTP owner key over an untrusted network.
+The server binds to loopback (`127.0.0.1`) by default. Non-loopback HTTP binds fail closed unless `HOUSE_ALLOW_INSECURE_REMOTE=true` is explicitly set. That override does not enable TLS; keep House on loopback behind a trusted HTTPS reverse proxy for remote access. Do not expose owner credentials or session traffic over untrusted HTTP.
 
 ### Environment Variables
 
@@ -316,6 +316,7 @@ The server binds to loopback (`127.0.0.1`) by default. To expose it on another i
 - `DATA_DIR`: Data directory for database (default: `./data`)
 - `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
+- `HOUSE_ALLOW_INSECURE_REMOTE`: Explicitly permit a non-loopback plain-HTTP bind (default: `false`; trusted networks only)
 - `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
 - `HOUSE_WORKSPACE_ROOT`: Root directory residents may inspect through the bounded, read-only workspace tools (default: the House repository root)
 
