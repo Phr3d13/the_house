@@ -1,3 +1,5 @@
+import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+
 /**
  * House-owned, permission-scoped context assembly for resident turns.
  *
@@ -174,9 +176,8 @@ export function buildHouseResidentContext({
       id: resident.id,
       name: boundedText(resident.name, 200),
       system_prompt: boundedText(resident.system_prompt, 12000),
-      ...(typeof resident.state?.configuration?.model === 'string' &&
-          resident.state.configuration.model.trim()
-        ? { model: boundedText(resident.state.configuration.model, 256) }
+      ...(resolveResidentModelSelection(resident)
+        ? { model: boundedText(resolveResidentModelSelection(resident), 256) }
         : {}),
     }),
     conversation: Object.freeze({
