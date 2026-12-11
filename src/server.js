@@ -1043,6 +1043,7 @@ export class HouseServer {
 
       req.on('end', () => {
         if (settled) return;
+        settled = true;
         try {
           // Decode once after concatenation: decoding each network chunk
           // independently corrupts UTF-8 characters split across chunks.
