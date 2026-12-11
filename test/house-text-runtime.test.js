@@ -107,7 +107,7 @@ test('native text runtime sends system prompt and current user input through bro
     { role: 'assistant', content: 'Earlier answer' },
     { role: 'user', content: 'Hello' },
   ]);
-
+  assert.deepEqual(reported, [
     { type: 'turn.progress', data: { status: 'model_processing', phase: 'inference', invocation: 1 } },
     { type: 'assistant.content.delta', data: { text: 'A native answer.' } },
   ]);
