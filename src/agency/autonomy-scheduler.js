@@ -217,10 +217,19 @@ export class AutonomyScheduler {
       }
       if (this.activeResidents.has(resident.id)) continue;
 
-      const settings = this.storage.getResidentAutonomySettings(resident.id);
+      let settings = this.storage.getResidentAutonomySettings(resident.id);
       if (!settings?.enabled) {
         this.deferredResidents.delete(resident.id);
         continue;
+      }
+      // Upgrade residents who already had autonomy enabled before the
+      // lifecycle stack existed: give their first bounded self-directed turn
+      // immediately rather than waiting out an old long interval.
+      if (!settings.lifecycle && !settings.last_wake_at) {
+        settings = this.storage.updateResidentAutonomySettings(resident.id, {
+          ...settings,
+          next_wake_at: now.toISOString(),
+        });
       }
       let lifecycle = this.workStack.list(resident.id);
       const hasUnexpiredClaim = lifecycle.items.some(item =>
