@@ -148,6 +148,8 @@ export class ResidentWorkStack {
           queuedContinuation.source_id = item.source_id || queuedContinuation.source_id;
           queuedContinuation.updated_at = this.now().toISOString();
           state.mode = 'awake';
+          state.phase = 'considering';
+          state.current_action = null;
           state.reason = 'continuation_coalesced';
           this.#write(residentId, settings, state);
           return { item: queuedContinuation, duplicate: true, coalesced: true, state };
@@ -437,7 +439,7 @@ export class ResidentWorkStack {
           intention.updated_at = now.toISOString();
           const alreadyQueued = state.items.some(item =>
             item.type === 'intention' && item.payload?.intention_id === intention.id &&
-            ['pending', 'claimed'].includes(item.status));
+            item.status === 'pending');
           if (!alreadyQueued) {
             state.items.push(normalizeItem({
               id: `intention-update:${intention.id}:${now.getTime()}`,
@@ -460,7 +462,7 @@ export class ResidentWorkStack {
           if (state.current_intention_id === intention.id) state.current_intention_id = null;
           for (const item of state.items) {
             if (item.type === 'intention' && item.payload?.intention_id === intention.id &&
-                ['pending', 'claimed'].includes(item.status)) {
+                item.status === 'pending') {
               item.status = 'superseded';
               item.lease_id = null;
               item.lease_expires_at = null;
