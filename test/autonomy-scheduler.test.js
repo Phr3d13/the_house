@@ -855,3 +855,49 @@ test('event-driven wake dispatches pending work without waiting for the polling 
   assert.deepEqual(calls, ['tool_result']);
   assert.equal(stack.list('resident-event-wake').mode, 'asleep');
 });
+
+test('a dream-created desire wakes a sleeping resident into one bounded work turn', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { version: 1, mode: 'asleep', reason: 'no_pending_work', desires: [], intentions: [], items: [] },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-dream-wake', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  let dreams = 0;
+  const dreamingCoordinator = {
+    async runIfDue() {
+      dreams += 1;
+      return stack.addDesire('resident-dream-wake', {
+        content: 'Investigate a question that surfaced in a recent experience',
+        source_ids: ['experience-dream-1'],
+      });
+    },
+  };
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push(options.work_item);
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, dreamingCoordinator, now: clock.now,
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dreams, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].type, 'desire');
+  assert.equal(stack.list('resident-dream-wake').mode, 'asleep');
+  assert.equal(stack.list('resident-dream-wake').desires[0].status, 'pursued');
+  assert.equal(settings.next_wake_at, null);
+});
