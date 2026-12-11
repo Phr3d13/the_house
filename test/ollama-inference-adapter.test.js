@@ -325,3 +325,49 @@ test('broker applies conservative residency defaults and honors a granted tempor
   assert.equal(broker.releaseResidencyLease(lease.lease.id, 'resident-1'), true);
   assert.equal(broker.getResidencyStatus().leases.length, 0);
 });
+
+
+test('awake resident hold keeps a cold Ollama model indefinitely after its first inference', async () => {
+  const bodies = [];
+  const retentionCalls = [];
+  let loaded = false;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/ps')) {
+        return { ok: true, json: async () => ({ models: loaded ? [{ name: 'qwen3:4b', model: 'qwen3:4b' }] : [] }) };
+      }
+      if (url.endsWith('/api/generate')) {
+        retentionCalls.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ done: true, response: '' }) };
+      }
+      const body = JSON.parse(options.body);
+      bodies.push(body);
+      loaded = true;
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Continuing.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  const wake = await broker.setResidentAwake({
+    residentId: 'resident-1',
+    modelKey: 'ollama/qwen3:4b',
+    reason: 'resident_awake',
+  });
+  assert.equal(wake.retained, true);
+  assert.equal(wake.deferred, true, 'a cold model remains held for its first inference');
+  assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
+
+  await broker.execute(request());
+  assert.equal(bodies[0].keep_alive, '-1');
+  assert.equal(retentionCalls.at(-1).keep_alive, '-1');
+  assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
+
+  broker.setResidentAsleep('resident-1');
+  assert.equal(broker.getResidencyStatus().resident_holds.length, 0);
+});
