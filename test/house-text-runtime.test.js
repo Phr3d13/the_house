@@ -1451,13 +1451,15 @@ test('native runtime retains current-turn images for an explicit second-opinion 
     }),
     execution_context: executionContext().context,
   });
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4, 'the second-opinion specialist automatically returns control to the assigned model');
   assert.equal(requests[0].model.model_id, 'gemma3:4b', 'House performs the initial automatic inspection');
   assert.deepEqual(requests[0].messages.at(-1).images, ['data:image/png;base64,aGVsbG8=']);
   assert.equal(requests[1].model.model_id, 'qwen3-coder-next:latest');
   assert.equal(requests[1].messages.some(message => message.images?.length), false, 'assigned model receives derived observations, not image bytes');
   assert.equal(requests[2].model.model_id, 'gemma3:4b');
   assert.deepEqual(requests[2].messages.at(-1).images, ['data:image/png;base64,aGVsbG8='], 'second-opinion specialist receives retained original image bytes');
+  assert.equal(requests[3].model.model_id, 'qwen3-coder-next:latest', 'House returns to the assigned resident model after the specialist');
+  assert.equal(requests[3].messages.some(message => message.images?.length), false, 'original image bytes are not forwarded after the specialist finishes');
   assert.equal(result.content, 'Second opinion received.');
   await runtime.stop();
 });
