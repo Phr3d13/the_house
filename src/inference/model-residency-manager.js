@@ -1,9 +1,10 @@
 /**
  * House-owned, provider-neutral model residency policy.
  *
- * A lease is a bounded request to keep an idle model available for a short
- * handoff. It never preempts active inference and never guarantees VRAM
- * placement; providers may honor the keep-alive hint using their own policy.
+ * Temporary leases preserve a model for specialist handoffs. Resident holds
+ * are lifecycle-owned: an awake resident keeps their assigned model warm until
+ * House explicitly transitions them to rest. Providers may honor the keep-alive
+ * hint using their own policy; this does not guarantee VRAM placement.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -39,6 +40,7 @@ export class ModelResidencyManager {
     }
     this.active = new Map();
     this.leases = new Map();
+    this.residentHolds = new Map();
   }
 
   beginInference(modelKey, requestId) {
@@ -54,6 +56,41 @@ export class ModelResidencyManager {
 
   isModelActive(modelKey) {
     return [...this.active.values()].some(item => item.modelKey === modelKey);
+  }
+
+  /**
+   * Keep a resident's assigned model loaded for the full awake interval.
+   * The hold is intentionally not time-limited; it ends only on an explicit
+   * sleep/deactivation transition or when the process exits.
+   */
+  setResidentAwake(residentId, modelKey, reason = 'resident_awake') {
+    this.#required(residentId, 'residentId');
+    this.#required(modelKey, 'modelKey');
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) {
+      throw new TypeError('Resident residency reason must be 1 to 500 characters');
+    }
+    const previous = this.residentHolds.get(residentId);
+    const hold = Object.freeze({
+      resident_id: residentId,
+      model: modelKey,
+      reason: reason.trim(),
+      started_at: previous?.model === modelKey ? previous.started_at : new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    this.residentHolds.set(residentId, hold);
+    return hold;
+  }
+
+  setResidentAsleep(residentId) {
+    return this.residentHolds.delete(residentId);
+  }
+
+  releaseResident(residentId) {
+    return this.setResidentAsleep(residentId);
+  }
+
+  getResidentHolds() {
+    return [...this.residentHolds.values()];
   }
 
   getLeases() {
@@ -113,12 +150,12 @@ export class ModelResidencyManager {
 
   getKeepAlive(modelKey) {
     this.#prune();
+    if ([...this.residentHolds.values()].some(item => item.model === modelKey)) return '-1';
     const active = [...this.active.values()].some(item => item.modelKey === modelKey);
     if (active) return this.defaultKeepAlive;
     const lease = [...this.leases.values()].find(item => item.modelKey === modelKey);
-    if (!lease) return this.defaultKeepAlive;
-    const remaining = Math.max(0, lease.expiresAt - Date.now());
-    return `${Math.ceil(remaining / 1000)}s`;
+    if (lease) return `${Math.ceil(Math.max(0, lease.expiresAt - Date.now()) / 1000)}s`;
+    return '0';
   }
 
   getStatus() {
@@ -133,6 +170,7 @@ export class ModelResidencyManager {
       active: Object.freeze([...this.active.entries()].map(([requestId, item]) => Object.freeze({
         request_id: requestId, model: item.modelKey, started_at: new Date(item.startedAt).toISOString(),
       }))),
+      resident_holds: Object.freeze(this.getResidentHolds()),
       leases: Object.freeze([...this.leases.values()].map(lease => this.#publicLease(lease))),
     });
   }
