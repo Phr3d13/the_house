@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * Durable resident work stack and lifecycle state.
  *
@@ -43,6 +45,7 @@ function normalizeItem(input, now) {
     created_at: now.toISOString(),
     updated_at: now.toISOString(),
     attempts: 0,
+    active_attempt_key: null,
     available_at: null,
     lease_id: null,
     lease_expires_at: null,
@@ -204,6 +207,15 @@ export class ResidentWorkStack {
       state.current_intention_id = typeof next.payload?.intention_id === 'string'
         ? next.payload.intention_id : state.current_intention_id;
       next.attempts += 1;
+      // Keep the same idempotency identity when a claimed item is recovered
+      // after a crash. A new key is minted only after House has observed a
+      // safe, completed failure and explicitly scheduled another attempt.
+      if (!next.active_attempt_key) {
+        const digest = createHash('sha256')
+          .update(`${residentId}\0${next.id}\0${next.attempts}`)
+          .digest('hex');
+        next.active_attempt_key = `lifecycle:${digest}`;
+      }
       next.lease_id = `lease:${nowMs}:${Math.random().toString(36).slice(2)}`;
       next.lease_expires_at = new Date(nowMs + leaseMs).toISOString();
       next.updated_at = now.toISOString();
@@ -225,6 +237,11 @@ export class ResidentWorkStack {
       item.status = outcome;
       item.available_at = outcome === 'pending' && typeof details?.retry_after_at === 'string'
         ? details.retry_after_at : null;
+      if (outcome === 'pending' && item.available_at) {
+        // This is a deliberate retry after a known-safe provider failure.
+        // The next claim receives a fresh turn idempotency key.
+        item.active_attempt_key = null;
+      }
       if (item.type === 'desire' && item.payload?.desire_id) {
         const desire = state.desires.find(entry => entry.id === item.payload.desire_id);
         if (desire) {
