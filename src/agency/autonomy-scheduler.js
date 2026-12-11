@@ -10,7 +10,7 @@ import { ResidentWorkStack } from './resident-work-stack.js';
 const MAX_CONSECUTIVE_WORK_SLICES = 6;
 
 function readContinuationDirective(content) {
-  const matches = [...String(content || '').matchAll(/^\\s*HOUSE_NEXT:\\s*(\\{[^\\r\\n]*\\})\\s*$/gm)];
+  const matches = [...String(content || '').matchAll(/^\s*HOUSE_NEXT:\s*(\{[^\r\n]*\})\s*$/gm)];
   if (!matches.length) return null;
   try {
     const value = JSON.parse(matches.at(-1)[1]);
