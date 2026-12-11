@@ -9,8 +9,8 @@
     "dev": "node --watch src/server.js",
     "smoke:ollama-native": "node scripts/ollama-native-smoke.js",
     "smoke:ollama-native-conversation": "node scripts/ollama-native-conversation-smoke.js",
-    "test": "node --test --test-concurrency=1",
-    "test:watch": "node --test --test-concurrency=1 --watch",
+    "test": "node scripts/run-tests.js",
+    "test:watch": "node scripts/run-tests.js --watch",
     "smoke:ollama-native-capability": "node scripts/ollama-native-capability-smoke.js"
   },
   "dependencies": {
