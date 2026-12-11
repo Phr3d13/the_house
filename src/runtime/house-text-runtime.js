@@ -75,6 +75,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
           content: Object.freeze({ type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' }),
           type: Object.freeze({ type: 'string', enum: Object.freeze(['fact', 'preference', 'working_note']) }),
           reason: Object.freeze({ type: 'string', maxLength: 2000, description: 'Why this is worth remembering.' }),
+          source_experience_ids: Object.freeze({ type: 'array', maxItems: 20, items: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }), description: 'IDs of House experiences that support this memory, when known.' }),
         }),
         required: Object.freeze(['content']),
         additionalProperties: false,
