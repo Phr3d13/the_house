@@ -1221,7 +1221,7 @@ function updateTurnControls() {
                 ? "Cancelling…"
                 : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop")));
         stopBtn.title = unresolvedTurn
-            ? "House has stopped processing this turn. The provider has not confirmed that backend generation stopped, so this control is disabled and the turn must not be resent yet."
+            ? "House has stopped processing this turn. The provider has not confirmed that backend generation stopped, so this control is disabled. Do not resend the message until the previous backend operation is confirmed stopped."
             : (recoveryCancelling
                 ? "A runtime recovery cancellation is already in progress."
                 : (recoveryPending
