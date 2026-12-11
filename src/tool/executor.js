@@ -730,12 +730,16 @@ export class ToolExecutor {
         if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
           throw new Error('Memory type must be fact, preference, or working_note');
         }
-        try {
-          await this.workStack?.setPhase?.(residentId, 'saving_memory', {
-            reason: 'resident_memory_checkpoint',
-          });
-        } catch (phaseError) {
-          console.warn('[House lifecycle] Could not publish memory-save phase:', phaseError.message);
+        const trackMemoryPhase = provenance.agency_cycle === true &&
+          typeof this.workStack?.setPhase === 'function';
+        if (trackMemoryPhase) {
+          try {
+            await this.workStack.setPhase(residentId, 'saving_memory', {
+              reason: 'resident_memory_checkpoint',
+            });
+          } catch (phaseError) {
+            console.warn('[House lifecycle] Could not publish memory-save phase:', phaseError.message);
+          }
         }
         try {
           const createdAt = new Date().toISOString();
@@ -762,12 +766,14 @@ export class ToolExecutor {
             memory_type: memoryType,
           });
         } finally {
-          try {
-            await this.workStack?.setPhase?.(residentId, 'acting', {
-              reason: 'memory_checkpoint_finished',
-            });
-          } catch (phaseError) {
-            console.warn('[House lifecycle] Could not restore acting phase after memory save:', phaseError.message);
+          if (trackMemoryPhase) {
+            try {
+              await this.workStack.setPhase(residentId, 'acting', {
+                reason: 'memory_checkpoint_finished',
+              });
+            } catch (phaseError) {
+              console.warn('[House lifecycle] Could not restore acting phase after memory save:', phaseError.message);
+            }
           }
         }
       } else if (capability === 'house_request_model_residency') {
