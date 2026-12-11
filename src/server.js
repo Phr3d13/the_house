@@ -186,6 +186,7 @@ export class HouseServer {
       turnCoordinator: this.turnCoordinator,
     });
     this.api.autonomyScheduler = this.autonomyScheduler;
+    this.api.workStack = this.autonomyScheduler.workStack;
     
   }
 
@@ -266,6 +267,7 @@ export class HouseServer {
             storage: this.storage,
             broker: this.runtime.broker,
             model: this.runtime.model,
+            workStack: this.autonomyScheduler.workStack,
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
