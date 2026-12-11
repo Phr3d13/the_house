@@ -226,7 +226,8 @@ export class ToolExecutor {
    */
   async executeTool(toolId, args = {}, residentId = null) {
     const startTime = Date.now();
-    houseDebug.log('tools', 'invocation_started', { tool_id: toolId, resident_id: residentId });
+    const diagnosticCategory = /memory|experience/i.test(toolId) ? 'memory' : /dream/i.test(toolId) ? 'dreaming' : 'tools';
+    houseDebug.log(diagnosticCategory, 'invocation_started', { tool_id: toolId, resident_id: residentId });
 
     // A resident-bound invocation must resolve to an active canonical
     // House resident, including built-ins reached through scheduled actions.
@@ -341,7 +342,7 @@ export class ToolExecutor {
       lastExecuted: new Date().toISOString()
     });
 
-    houseDebug.log('tools', 'invocation_finished', { tool_id: toolId, resident_id: residentId, success: result.success === true, elapsed_ms: result.durationMs });
+    houseDebug.log(diagnosticCategory, 'invocation_finished', { tool_id: toolId, resident_id: residentId, success: result.success === true, elapsed_ms: result.durationMs });
     return result;
   }
 
