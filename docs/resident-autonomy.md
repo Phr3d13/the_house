@@ -86,6 +86,29 @@ A durable House user message is not, by itself, evidence that the resident runti
 
 The dispatch callbacks are emitted by the Letta adapter at the actual send boundary. The House conversation record remains durable even when dispatch fails, so the owner can see what was attempted without mistaking it for a delivered prompt. A turn can be accepted and still fail later because of a timeout, provider error, or missing assistant response.
 
+## Durable continuity and lifecycle inspection
+
+The current lifecycle implementation extends the original periodic planning loop with a durable resident work stack. Owner messages, tool results, continuations, desires, and intentions are persisted in the resident autonomy settings record. Each claimed item receives a lease and is processed as one bounded House turn.
+
+Autonomous turns remain in a separate internal conversation, but House assembles the work item's source context before inference. When work follows an owner-facing turn, the context package includes the original owner message and the resident's completed response, subject to resident/conversation ownership checks. Persisted image attachments from that exact owner message are also rehydrated ephemerally for relevant follow-up turns; the database remains the durable source and image bytes are not copied into the autonomy transcript.
+
+Residents can manage durable intentions through the House-native `house_manage_intention` capability:
+
+- `create`: establish an objective with a title, description, and next action.
+- `update`: revise the objective or next action; House queues another bounded intention slice.
+- `complete` / `abandon`: settle the objective and supersede its pending work.
+- `list`: inspect active and historical intentions.
+
+The owner can inspect the live lifecycle through the authenticated endpoint:
+
+```http
+GET /api/v1/residents/{resident_id}/lifecycle
+```
+
+The response includes awake/asleep mode, current phase (considering, acting, reviewing, dreaming, or asleep), current action, active intentions, desires, pending/recent work, session slice counts, wake timestamps, and scheduler admission state. This is an inspection endpoint; it does not change resident state.
+
+The work stack remains authoritative for lifecycle state. The internal autonomy conversation remains separate from owner chat history. Owner interaction and persisted attachments are supplied as bounded context only when a queued work item references that interaction.
+
 ## Current limitations
 
 This is the first scheduling milestone, not the complete Resident Autonomy Loop.
