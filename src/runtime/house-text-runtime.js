@@ -1275,6 +1275,7 @@ export class HouseTextResidentRuntime {
             }
             if (activeModelHandoff?.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
             if (activeModelHandoff) {
+              houseDebug.log('runtime', 'model_handoff_returned', { turn_id: turnId, resident_id: residentId, assigned_model: `${assignedModel.provider_id}/${assignedModel.model_id}` });
               modelHandoffHistory.push({ action: 'returned', model: assignedModel.model_id, at: new Date().toISOString() });
               await reportEvent('turn.progress', { status: 'resident_model_returned', phase: 'model_handoff', model: assignedModel.model_id });
             }
