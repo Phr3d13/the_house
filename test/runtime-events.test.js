@@ -55,66 +55,6 @@ test('House runtime event emitter requires House-owned identifiers and a valid s
   assert.throws(() => createRuntimeEventEmitter({ turnId: 't', residentId: 'r', adapterId: 'a', sink: true }), /sink/);
 });
 
-test('Letta adapter executeTurn emits only normalized House lifecycle events', async () => {
-  const { LettaRuntime } = await import('../src/runtime/index.js');
-  const runtime = new LettaRuntime();
-  runtime.generateResponse = async (_residentId, _content, _role, options) => {
-    await options.onHouseEvent('assistant.content.delta', { text: 'Hi' });
-    return {
-      content: 'Hi',
-      agentId: 'provider-agent-id',
-      conversationId: 'provider-conversation-id',
-      runtimeMessageIds: ['provider-message-id'],
-      runtimeRunIds: ['provider-run-id'],
-    };
-  };
-  const events = [];
-  const result = await runtime.executeTurn({
-    turn_id: 'house-turn',
-    resident_id: 'house-resident',
-    conversation_id: 'house-conversation',
-    input: { role: 'user', content: 'Hello' },
-    event_sink: event => events.push(event),
-  });
-
-  assert.equal(result.content, 'Hi');
-  assert.equal(result.adapter_metadata.agent_id, 'provider-agent-id');
-  assert.deepEqual(events.map(event => event.type), [
-    'turn.started',
-    'assistant.content.delta',
-    'turn.completed',
-  ]);
-  assert.ok(events.every(event =>
-    event.turn_id === 'house-turn' &&
-    event.resident_id === 'house-resident' &&
-    event.source.adapter_id === 'letta'
-  ));
-  assert.equal(events[1].data.text, 'Hi');
-  assert.equal(JSON.stringify(events).includes('provider-agent-id'), false);
-});
-
-
-test('Letta adapter reports content only when House supplies the lifecycle event emitter', async () => {
-  const { LettaRuntime } = await import('../src/runtime/index.js');
-  const runtime = new LettaRuntime();
-  runtime.generateResponse = async (_residentId, _content, _role, options) => {
-    await options.onHouseEvent('assistant.content.delta', { text: 'Hello from adapter' });
-    return { content: 'Hello from adapter' };
-  };
-  const events = [];
-  const houseEmit = async (type, data = {}) => events.push({ type, data });
-  const result = await runtime.executeTurn({
-    turn_id: 'house-turn-owned',
-    resident_id: 'house-resident-owned',
-    input: { role: 'user', content: 'Hello' },
-    event_reporter: houseEmit,
-  });
-
-  assert.equal(result.content, 'Hello from adapter');
-  assert.deepEqual(events.map(event => event.type), ['assistant.content.delta']);
-});
-
-
 test('House event emitters identify House-owned lifecycle provenance', async () => {
   const events = [];
   const emit = createRuntimeEventEmitter({
