@@ -74,3 +74,24 @@ test('residency manager validates requests and caps lease duration', () => {
   });
   assert.ok(result.lease.remaining_ms <= 5_000);
 });
+
+
+test('awake residents hold their assigned model indefinitely until sleep', () => {
+  const manager = new ModelResidencyManager();
+  const hold = manager.setResidentAwake('jarvis', 'ollama/qwen3-coder-next:latest', 'self_directed_work');
+  assert.equal(hold.resident_id, 'jarvis');
+  assert.equal(manager.getKeepAlive('ollama/qwen3-coder-next:latest'), '-1');
+  assert.equal(manager.getStatus().resident_holds.length, 1);
+  assert.equal(manager.setResidentAsleep('jarvis'), true);
+  assert.equal(manager.getKeepAlive('ollama/qwen3-coder-next:latest'), '0');
+  assert.equal(manager.getStatus().resident_holds.length, 0);
+});
+
+test('resident model holds can move models without leaving the previous model warm', () => {
+  const manager = new ModelResidencyManager();
+  manager.setResidentAwake('jarvis', 'ollama/qwen3:4b', 'awake');
+  manager.setResidentAwake('jarvis', 'ollama/qwen3-coder-next:latest', 'model_changed');
+  assert.equal(manager.getKeepAlive('ollama/qwen3:4b'), '0');
+  assert.equal(manager.getKeepAlive('ollama/qwen3-coder-next:latest'), '-1');
+  assert.equal(manager.getResidentHolds().length, 1);
+});
