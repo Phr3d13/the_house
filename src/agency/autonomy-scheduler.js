@@ -272,7 +272,7 @@ export class AutonomyScheduler {
     for (const resident of roundRobinResidents) {
       if (!this.isRunning || this.isStopping) break;
       if (!resident) continue;
-      houseDebug.log('autonomy', 'resident_evaluated', { resident_id: resident.id, status: resident.status, enabled: this.storage.getResidentAutonomySettings(resident.id)?.enabled === true });
+      if (houseDebug.enabled) houseDebug.log('autonomy', 'resident_evaluated', { resident_id: resident.id, status: resident.status, enabled: this.storage.getResidentAutonomySettings(resident.id)?.enabled === true });
       if (resident.status !== 'active') {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
