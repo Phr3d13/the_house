@@ -269,9 +269,20 @@ export class DreamingCoordinator {
 
     try {
       if (trigger === 'scheduled') {
+        const latest = this.storage.getResidentAutonomySettings(residentId) || {};
+        const priorFailures = Number.isSafeInteger(latest.last_dream_failure_count)
+          ? Math.max(0, latest.last_dream_failure_count) : 0;
+        const crashRetryDelay = Math.min(
+          MAX_FAILURE_BACKOFF_MS,
+          this.failureBackoffMs * (2 ** Math.min(20, priorFailures)),
+        );
         this.storage.updateResidentAutonomySettings(residentId, {
-          ...this.storage.getResidentAutonomySettings(residentId),
+          ...latest,
           last_dream_attempted_at: now.toISOString(),
+          // If the process exits mid-dream before the catch/finally path can
+          // persist an outcome, retain a bounded retry wake instead of
+          // immediately launching the same failed inference after restart.
+          last_dream_next_retry_at: new Date(now.getTime() + crashRetryDelay).toISOString(),
         });
       }
       const reflectionErrors = [];
