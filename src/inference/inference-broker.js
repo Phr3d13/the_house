@@ -260,20 +260,23 @@ export class HouseInferenceBroker {
     }
   }
 
-  async setResidentAsleep(residentId) {
+  async setResidentAsleep(residentId, modelKey = null) {
     const hold = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const released = this.residencyManager.setResidentAsleep(residentId);
-    if (!released || !hold) return released;
-    if (this.residencyManager.getResidentHolds?.().some(item => item.model === hold.model)) return released;
-    if (this.residencyManager.isModelActive(hold.model)) {
-      this.pendingResidencyReleases.add(hold.model);
+    // The model key lets startup recovery clear an Ollama -1 keep-alive left
+    // behind by a previous House process whose in-memory hold map was lost.
+    const model = hold?.model || modelKey;
+    if (!model) return released;
+    if (this.residencyManager.getResidentHolds?.().some(item => item.model === model)) return released;
+    if (this.residencyManager.isModelActive(model)) {
+      this.pendingResidencyReleases.add(model);
       return released;
     }
-    const separator = hold.model.indexOf('/');
-    const adapter = this.adapters.get(hold.model.slice(0, separator));
+    const separator = model.indexOf('/');
+    const adapter = this.adapters.get(model.slice(0, separator));
     if (!adapter || typeof adapter.retainModel !== 'function') return released;
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
-    try { await adapter.retainModel(hold.model.slice(separator + 1), '0'); }
+    try { await adapter.retainModel(model.slice(separator + 1), '0'); }
     catch { /* the model may already have unloaded or the provider may be stopping */ }
     return released;
   }
