@@ -1820,7 +1820,7 @@ export class HouseAPI {
     }
 
     const durableAttachments = (images || []).map((image, index) => {
-      const match = image.match(/^data:(image\\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/);
+      const match = image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/);
       const data = Buffer.from(match[2], 'base64');
       return { id: createId(), index, mime_type: match[1], data };
     });
