@@ -1572,7 +1572,7 @@ export class HouseServer {
               'Cache-Control': 'private, max-age=31536000, immutable',
               'X-Content-Type-Options': 'nosniff',
             },
-            body: attachment.data,
+            body: Buffer.from(attachment.data),
           };
         }
       }
