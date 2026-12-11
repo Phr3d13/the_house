@@ -120,6 +120,28 @@ test('native text runtime sends system prompt and current user input through bro
   await runtime.stop();
 });
 
+test('native text runtime converts timeout_ms into an absolute inference deadline', async () => {
+  const broker = makeBroker({ resultText: 'Bounded response.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-timeout' });
+  const execution = executionContext();
+  const before = Date.now();
+  await runtime.executeTurn({
+    turn_id: 'turn-timeout',
+    resident_id: 'resident-timeout',
+    conversation_id: 'conversation-timeout',
+    house_context: houseContext('resident-timeout', 'conversation-timeout'),
+    input: { role: 'user', content: 'Respond within the configured timeout.' },
+    runtime_options: { timeout: 5000 },
+    execution_context: execution.context,
+  });
+  const deadline = Date.parse(broker.calls[0].deadline_at);
+  assert.ok(Number.isFinite(deadline));
+  assert.ok(deadline >= before + 4500 && deadline <= before + 5500);
+  await runtime.stop();
+});
+
 test('native text runtime honors the resident-specific configured model', async () => {
   const broker = makeBroker({ resultText: 'Configured model response.' });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b-instruct' });
