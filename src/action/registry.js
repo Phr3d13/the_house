@@ -208,10 +208,13 @@ export class ScheduleRegistry {
    * Persist a trigger lease before executing the action. This makes a crash
    * distinguishable from a trigger that was never started.
    */
-  async beginTrigger(scheduleId, triggerId) {
+  async beginTrigger(scheduleId, triggerId, { requireEnabled = false } = {}) {
     if (!this.isInitialized) throw new Error('Schedule registry not initialized');
     const schedule = this.schedules.get(scheduleId);
     if (!schedule) return { accepted: false, reason: 'schedule_not_found' };
+    if (requireEnabled && !schedule.enabled) {
+      return { accepted: false, reason: 'schedule_disabled' };
+    }
     if (['running', 'uncertain'].includes(schedule.lastTriggerStatus)) {
       return { accepted: false, reason: 'schedule_outcome_uncertain' };
     }
