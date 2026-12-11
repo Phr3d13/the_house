@@ -308,8 +308,15 @@ export class AutonomyScheduler {
       // A still-live lease belongs to the previous bounded worker. Wait for
       // expiry before recovering it; never start a second slice alongside it.
       if (hasUnexpiredClaim) continue;
-      const isRecoverable = item => item.status === 'pending' ||
-        (item.status === 'claimed' && Date.parse(item.lease_expires_at || '') <= nowMs);
+      const isRecoverable = item => {
+        if (item.status === 'claimed') {
+          return Date.parse(item.lease_expires_at || '') <= nowMs;
+        }
+        if (item.status !== 'pending') return false;
+        if (!item.available_at) return true;
+        const availableAt = Date.parse(item.available_at);
+        return !Number.isFinite(availableAt) || availableAt <= nowMs;
+      };
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
@@ -370,8 +377,27 @@ export class AutonomyScheduler {
         }
         lifecycle = this.workStack.list(resident.id);
         pendingWork = lifecycle.items
-          .filter(item => item.status === 'pending')
+          .filter(isRecoverable)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      }
+      // A crash can occur after the work item receives its retry timestamp but
+      // before autonomy settings are updated. Reconstruct the wake from the
+      // durable work stack instead of waiting for the ordinary long interval.
+      const futureWorkAt = lifecycle.items
+        .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
+        .map(item => Date.parse(item.available_at))
+        .filter(timestamp => Number.isFinite(timestamp) && timestamp > nowMs)
+        .sort((a, b) => a - b)[0] ?? null;
+      if (futureWorkAt !== null) {
+        const configuredWake = Date.parse(settings.next_wake_at || '');
+        if (!Number.isFinite(configuredWake) || futureWorkAt < configuredWake) {
+          const nextWakeAt = new Date(futureWorkAt).toISOString();
+          settings = this.storage.updateResidentAutonomySettings(resident.id, {
+            ...settings,
+            next_wake_at: nextWakeAt,
+            last_status: 'work_waiting',
+          }) || { ...settings, next_wake_at: nextWakeAt, last_status: 'work_waiting' };
+        }
       }
       if (lifecycle.mode === 'awake') {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
