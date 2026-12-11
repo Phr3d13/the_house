@@ -453,7 +453,7 @@ export class HouseInferenceBroker {
         events: Object.freeze(emitted),
       });
     } catch (error) {
-      houseDebug.error('inference', 'request_failed', error, { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt, emitted_event_count: emitted.length });
+      houseDebug.error('inference', 'request_failed', error, { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt, emitted_event_count: emitted.length, provider_diagnostics: error?.diagnostics ? { done_reason: error.diagnostics.done_reason, prompt_eval_count: error.diagnostics.prompt_eval_count, eval_count: error.diagnostics.eval_count, total_duration: error.diagnostics.total_duration, load_duration: error.diagnostics.load_duration, prompt_eval_duration: error.diagnostics.prompt_eval_duration, eval_duration: error.diagnostics.eval_duration, saw_thinking: error.diagnostics.saw_thinking, saw_content: error.diagnostics.saw_content, saw_tool_call: error.diagnostics.saw_tool_call } : null });
       if (controller.signal.aborted && !dispatched) {
         throw this.#abortError(controller.signal, false);
       }
