@@ -618,7 +618,16 @@ export class HouseTextResidentRuntime {
       dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false, finished, resolveFinished,
     };
     this.activeTurns.set(residentId, active);
-    const deadlineAt = typeof options.deadline_at === 'string' ? options.deadline_at : null;
+    const timeoutMs = Number.isSafeInteger(options.timeout) && options.timeout > 0
+      ? options.timeout : null;
+    const deadlineAt = typeof options.deadline_at === 'string'
+      ? options.deadline_at
+      : timeoutMs ? new Date(Date.now() + timeoutMs).toISOString() : null;
+    const turnTimeout = timeoutMs ? setTimeout(() => {
+      const timeoutError = new Error(`House turn exceeded its ${timeoutMs}ms execution timeout`);
+      timeoutError.code = 'house_turn_timeout';
+      turnController.abort(timeoutError);
+    }, timeoutMs) : null;
     // Keep turns bounded, but allow substantial multi-step research and work.
     const maxCapabilityCalls = 25;
     const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
@@ -1333,6 +1342,10 @@ export class HouseTextResidentRuntime {
         }),
       });
     } catch (error) {
+      // A failed inference after a successful capability may have followed an
+      // externally visible side effect. Autonomy recovery must not replay that
+      // work item automatically without an explicit reconciliation step.
+      error.houseRuntimeSideEffects = executedCapabilities.length > 0;
       if (error?.code === 'inference_cancellation_unconfirmed' ||
           error?.cancellationConfirmed === false) {
         error.houseRuntimeOutcomeUncertain = true;
@@ -1346,6 +1359,7 @@ export class HouseTextResidentRuntime {
       }
       throw error;
     } finally {
+      if (turnTimeout) clearTimeout(turnTimeout);
       // Drop all retained image references at the end of this turn, including
       // cancellation and error paths. Nothing is written to persistent storage.
       retainedCurrentTurnImages.length = 0;
