@@ -101,3 +101,25 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
     globalThis.fetch = originalFetch;
   }
 });
+
+test('web reader cancels an oversized response stream instead of leaving it draining', async () => {
+  const originalFetch = globalThis.fetch;
+  let cancelled = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(2 * 1024 * 1024 + 1));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }), { status: 200, headers: { 'content-type': 'text/plain' } });
+  try {
+    await assert.rejects(
+      readPublicWeb('https://93.184.216.34/oversized'),
+      /2 MiB safety limit/,
+    );
+    assert.equal(cancelled, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
