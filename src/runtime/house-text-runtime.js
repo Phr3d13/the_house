@@ -417,6 +417,11 @@ export class HouseTextResidentRuntime {
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
     const identityGuidance = `\n\nRESIDENT IDENTITY AND SPEAKER GROUNDING: You are the House resident named ${houseContext.resident.name}. The owner is the person speaking to you; you are not the owner. Keep first-person references (I, me, my) anchored to yourself and second-person references (you, your) anchored to the person being addressed in the conversation. Do not reflexively mirror or swap pronouns, possessives, experiences, or goals. When the owner explicitly attributes an experience, decision, or journey to you, do not reframe it as the owner's experience or describe yourself as merely accompanying them. If a reference is genuinely ambiguous and the distinction matters, ask rather than guess. EVIDENCE AND ACTION PROVENANCE: Do not claim to have seen, inspected, read, searched, checked, or executed anything unless the House runtime supplies a successful evidence record for that action in this turn. Distinguish direct observations from inference and unknowns. Conversation history, filenames, prior screenshots, and plausible context are not evidence about a newly attached image. If no successful sensory evidence is supplied for an attachment, say that its contents were not verified. Never invent visual details or tool results.`;
+    const hasCurrentImageAttachments = Array.isArray(input.images) && input.images.length > 0;
+    const currentImageGrounding = hasCurrentImageAttachments ? {
+      role: 'system',
+      content: 'CURRENT-TURN IMAGE REFERENCE: The user attached image(s) directly to this message. In phrases such as “this image”, “the attached image”, “this picture”, or “what do you see here”, “this” refers first to the image payload(s) attached to the current user message. Use House’s image-inspection path for those attachments. Do not substitute a workspace file, search for a filename, reopen an image from an earlier turn, or assume the attachment is a particular named file. Only use a workspace file when the user explicitly asks you to inspect that file or identifies it by path/name. The attachment itself may have no meaningful filename; its visual content is the target.'
+    } : null;
     const contextPayload = {
       resident: { name: houseContext.resident.name },
       conversation_summary: houseContext.conversation.summary || null,
@@ -433,6 +438,7 @@ export class HouseTextResidentRuntime {
         role: message.role,
         content: message.content,
       })),
+      ...(currentImageGrounding ? [currentImageGrounding] : []),
       { role: 'user', content: input.content || 'Please inspect the attached image.', ...(input.images ? { images: input.images } : {}) },
     ];
     // Optional comparison mode: let the resident decide when to hand off to a
