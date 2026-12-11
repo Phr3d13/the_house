@@ -11,6 +11,7 @@ import { buildResidentExperienceTimeline } from '../agency/experience-timeline.j
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
 import { proposeResidentPalette } from '../identity/resident-visual-identity.js';
+import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -778,10 +779,9 @@ export class ToolExecutor {
         }
       } else if (capability === 'house_request_model_residency') {
         if (!this.residencyBroker?.requestResidencyLease) throw new Error('House model residency broker is unavailable');
-        const configuration = resident.state?.configuration || {};
-        const assignedModel = configuration.model || resident.configuration?.model;
+        const assignedModel = resolveResidentModelSelection(resident);
         if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) {
-          throw new Error('Resident has no explicit provider/model assignment; cannot request a residency lease');
+          throw new Error('Resident has no resolvable provider/model assignment; cannot request a residency lease');
         }
         const result = await this.residencyBroker.requestResidencyLease({
           modelKey: assignedModel,
@@ -806,9 +806,8 @@ export class ToolExecutor {
           { model: assignedModel, reason: args.reason, lease_id: result.lease?.id || null, denial_reason: result.reason || null });
       } else if (capability === 'house_request_model_handoff') {
         if (provenance.house_native_runtime !== true || !this.residencyBroker?.prepareResidentModelHandoff) throw new Error('Resident-initiated model handoff is available only in the House-native runtime');
-        const configuration = resident.state?.configuration || {};
-        const assignedModel = configuration.model || resident.configuration?.model;
-        if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) throw new Error('Resident has no explicit assigned model to return to');
+        const assignedModel = resolveResidentModelSelection(resident);
+        if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) throw new Error('Resident has no resolvable assigned model to return to');
         if (args.model && args.required_capabilities?.length) throw new Error('Specify a target model or required_capabilities, not both');
         const result = await this.residencyBroker.prepareResidentModelHandoff({
           residentId, fromModel: assignedModel, model: args.model || null,
