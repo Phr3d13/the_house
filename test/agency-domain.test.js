@@ -750,7 +750,7 @@ test('model residency requests are accepted and persisted as agency activity', a
 
   const handoff = storage.addAgencyActivity({
     resident_id: 'resident-residency-activity',
-    activity_type: 'handoff',
+    activity_type: 'model_handoff_request',
     status: 'succeeded',
     summary: 'Resident temporarily handed off to a vision specialist',
     details: {
@@ -759,7 +759,7 @@ test('model residency requests are accepted and persisted as agency activity', a
       returned_to_assigned_model: true,
     },
   });
-  assert.equal(handoff.activity_type, 'handoff');
+  assert.equal(handoff.activity_type, 'model_handoff_request');
   assert.equal(handoff.details.to_model, 'ollama/gemma3:4b');
   assert.equal(
     storage.listAgencyActivity('resident-residency-activity').some(entry => entry.id === handoff.id),
