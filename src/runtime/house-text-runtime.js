@@ -275,7 +275,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_request_model_handoff',
-      description: 'Choose a different installed model for this turn. Specify model as provider/model or required_capabilities such as ["vision"], ["tools"], or ["thinking"]. House verifies provider-declared capabilities and preserves your assigned model with a bounded warm lease when it is loaded. This is a resident-initiated temporary handoff, not a change to your assigned model or identity. The target loads on the next inference request. When finished, call house_return_to_assigned_model.',
+      description: 'Choose a different installed model for a separate task in this turn. Specify model as provider/model or required_capabilities such as ["vision"], ["tools"], or ["thinking"]. House verifies provider-declared capabilities and preserves your assigned model with a bounded warm lease when it is loaded. This is a resident-initiated temporary handoff, not a change to your assigned model or identity. The target loads on the next inference request. Current-turn image attachments have already been inspected automatically before you respond; do not hand off to vision to inspect those same images because their bytes have been discarded. When finished, call house_return_to_assigned_model.',
       parameters: Object.freeze({ type: 'object', properties: Object.freeze({
         model: Object.freeze({ type: 'string', minLength: 3, maxLength: 300 }),
         required_capabilities: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string', minLength: 1, maxLength: 40 }), minItems: 1, maxItems: 12 }),
@@ -511,7 +511,7 @@ export class HouseTextResidentRuntime {
           'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read.',
           residentVisionRouting
             ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
-            : 'House automatically routes image input through a vision specialist when needed. Do not call house_request_model_residency for image inspection; House handles that automatic specialist route itself. This automatic path does not prevent you from independently requesting a different model for other tasks or for a deliberate model handoff.',
+            : 'House automatically inspects current-turn image attachments before your assigned model responds. The image bytes are removed after that inspection; the resulting HOUSE SENSORY PROCESSING RECORD and untrusted vision observations are supplied in your context. Do not request a vision-capable model handoff to inspect the same attachment again: the original image payload is no longer available to a later handoff. If the record says inspection failed, report that failure rather than retrying a manual vision handoff. You may still request another model for a separate task. Workspace images are different and use house_workspace_read_image.',
           'When you judge that another model would materially improve a task, inspect house_model_inventory if available, reason about the required capabilities, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
           'You remain on the selected model until you call house_return_to_assigned_model or the turn ends. Return when specialist work is complete and your assigned model is suitable for continuing. A handoff does not change your identity, memories, conversation, or assigned model.',
           'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
@@ -633,6 +633,25 @@ export class HouseTextResidentRuntime {
         }
         error.houseRuntimeOutcomeUncertain = true;
         throw error;
+      }
+      // Current-turn attachments are inspected before the assigned resident model
+      // runs, and their binary payloads are deliberately removed before the
+      // resident can request another handoff. Refuse a redundant vision handoff
+      // instead of switching to a model that would receive no image.
+      const alreadyInspectedCurrentAttachment = sensoryEvidence.some(item =>
+        item.kind === 'image' && item.source === 'direct conversation attachment' && item.status === 'processed'
+      );
+      const handoffControl = capabilityResult?.runtime_control;
+      if (call.name === 'house_request_model_handoff' &&
+          alreadyInspectedCurrentAttachment &&
+          handoffControl?.action === 'handoff' &&
+          Array.isArray(handoffControl.capabilities) &&
+          handoffControl.capabilities.includes('vision')) {
+        if (handoffControl.lease_id) this.broker.releaseResidencyLease(handoffControl.lease_id, residentId);
+        capabilityResult = {
+          success: false,
+          error: 'This current-turn attachment has already been inspected automatically by House. The original image bytes are no longer available for another handoff. Use the HOUSE SENSORY PROCESSING RECORD and its observations; do not retry vision handoff for this attachment.',
+        };
       }
       const { ephemeral_images: ephemeralImages = [], ...durableCapabilityResult } = capabilityResult || {};
       try {
