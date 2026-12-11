@@ -131,3 +131,31 @@ test('capability controls reject unknown capabilities and non-boolean state', as
   assert.equal(api.setResidentCapability(residentId, 'house_create_goal', null).success, false);
   assert.equal(storage.isResidentCapabilityEnabled(residentId, 'house_create_goal'), true);
 });
+
+test('capability revocation during the journal transition blocks the operation', async () => {
+  const residentId = '00000000-0000-4000-8000-0000000000a1';
+  let enabled = true;
+  let mutations = 0;
+  const resident = { id: residentId, name: 'Revocation Race', status: 'active' };
+  const storage = {
+    getResident: id => id === residentId ? resident : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === residentId && capability === 'house_create_goal' && enabled,
+    addAgencyActivity: () => {},
+    createGoal: () => { mutations += 1; return { id: 'should-not-exist' }; },
+  };
+  const executor = new ToolExecutor({ storage });
+  const result = await executor.executeResidentCapability(
+    residentId,
+    'house_create_goal',
+    { title: 'Must be blocked after revocation' },
+    (await import('../src/security/authorization.js')).createResidentPrincipal(residentId),
+    null,
+    {
+      onExecutionStarting: async () => { enabled = false; },
+    },
+  );
+  assert.equal(result.success, false);
+  assert.match(result.error, /revoked/);
+  assert.equal(mutations, 0);
+});
