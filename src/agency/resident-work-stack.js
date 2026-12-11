@@ -241,7 +241,8 @@ export class ResidentWorkStack {
       state.phase = 'reviewing';
       state.current_action = null;
       if (item.type === 'intention' && item.payload?.intention_id) {
-        state.current_intention_id = item.payload.intention_id;
+        const intention = state.intentions.find(entry => entry.id === item.payload.intention_id);
+        state.current_intention_id = intention?.status === 'active' ? intention.id : null;
       }
       this.#write(residentId, settings, state);
       return { success: true, item: JSON.parse(JSON.stringify(item)) };
