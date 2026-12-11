@@ -270,9 +270,11 @@ async function fetchPublic(rawUrl, {
   dnsLookup = dns.lookup,
 } = {}) {
   let target = await assertPublicUrl(rawUrl, { dnsLookup });
+  // One timeout covers DNS-pinned redirects and body reads for the entire
+  // logical request; redirects cannot reset the total time budget.
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const requestSignal = combineSignals(signal, timeout);
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const requestSignal = combineSignals(signal, timeout);
     const response = fetchImpl
       ? await fetchImpl(target.url, {
         redirect: 'manual',
