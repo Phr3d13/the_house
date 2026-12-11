@@ -582,6 +582,18 @@ export class ToolExecutor {
             ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
             : 'Search covered the currently available bounded House experience timeline.',
         };
+      } else if (capability === 'house_manage_intention') {
+        if (!this.workStack || typeof this.workStack.manageIntention !== 'function') {
+          throw new Error('House resident intention management is unavailable');
+        }
+        if (!['create', 'update', 'complete', 'abandon', 'list'].includes(args.action)) {
+          throw new Error('Intention action must be create, update, complete, abandon, or list');
+        }
+        data = await this.workStack.manageIntention(residentId, args);
+        recordActivity('decision', 'succeeded', 'Resident managed a durable intention', {
+          action: args.action,
+          intention_id: data?.intention?.id || args.intention_id || null,
+        });
       } else if (capability === 'house_list_autonomy_sessions') {
         const conversations = this.storage.listConversations(residentId, {
           includeAutonomy: true, limit: 200, offset: 0,
