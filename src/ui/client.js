@@ -1104,13 +1104,27 @@ function renderMessage(message) {
         ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
         : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
     const messageSource = metadata.source;
-    if (Array.isArray(metadata.attachments) && metadata.attachments.some(item => item?.type === "image")) {
-        const count = metadata.attachments.filter(item => item?.type === "image").length;
+    const imageAttachments = Array.isArray(message.attachments)
+        ? message.attachments.filter(item => item?.mime_type?.startsWith("image/"))
+        : [];
+    if (imageAttachments.length) {
         const attachmentLabel = document.createElement("div");
         attachmentLabel.className = "message-origin-label";
-        attachmentLabel.textContent = `📷 ${count} image${count === 1 ? "" : "s"} attached`;
-        attachmentLabel.title = "Image data was delivered to the resident for this turn only and is not retained in the conversation history.";
+        attachmentLabel.textContent = `📷 ${imageAttachments.length} image${imageAttachments.length === 1 ? "" : "s"} attached`;
+        attachmentLabel.title = "Original image files are retained with this conversation.";
         messageDiv.appendChild(attachmentLabel);
+        const gallery = document.createElement("div");
+        gallery.className = "message-attachments";
+        for (const attachment of imageAttachments) {
+            const image = document.createElement("img");
+            image.className = "message-attachment-image";
+            image.alt = "Image attached to this message";
+            image.loading = "lazy";
+            image.decoding = "async";
+            image.src = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+            gallery.appendChild(image);
+        }
+        messageDiv.appendChild(gallery);
     }
 
     if (message.role === "user" && messageSource === "house-autonomy-cycle") {
