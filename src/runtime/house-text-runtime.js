@@ -9,9 +9,22 @@
  * context and owns authorization. This runtime owns no durable identity,
  * persistence, memory retrieval, or autonomy.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
+
+// Opt-in, structured diagnostics for tracing image perception end to end.
+// Never log image bytes. The raw specialist text is included only when explicitly enabled.
+function logVisionDebug(event, details = {}) {
+  if (process.env.HOUSE_VISION_DEBUG !== '1') return;
+  try {
+    console.info('[HOUSE_VISION_DEBUG] ' + JSON.stringify({
+      timestamp: new Date().toISOString(), event, ...details,
+    }));
+  } catch (error) {
+    console.warn('[HOUSE_VISION_DEBUG] Could not serialize vision diagnostic:', error.message);
+  }
+}
 
 function normalizeModel(model) {
   if (model && typeof model === 'object') {
@@ -674,6 +687,19 @@ export class HouseTextResidentRuntime {
                 throw new Error('House native runtime reached its bounded inference invocation limit during image analysis');
               }
               const task = imageTasks[taskIndex];
+              const visionRequestId = `${turnId}:vision:${inferenceInvocations + 1}`;
+              const imageBase64 = task.dataUrl.slice(task.dataUrl.indexOf(',') + 1);
+              const imageSha256 = createHash('sha256').update(Buffer.from(imageBase64, 'base64')).digest('hex');
+              const visionStartedAt = Date.now();
+              logVisionDebug('image_dispatch', {
+                turn_id: turnId, resident_id: residentId, request_id: visionRequestId,
+                source: task.source, mime_type: task.mime, byte_length: task.bytes,
+                sha256: imageSha256, image_index: taskIndex + 1, image_count: imageTasks.length,
+                assigned_model: assignedModel.model_id,
+                specialist_model: visionHandoff.selected_model.model_id,
+                specialist_provider: visionHandoff.selected_model.provider_id,
+                switched_model: visionHandoff.switched === true,
+              });
               const isolatedMessages = [
                 imageSystem,
                 { ...task.message, images: [task.dataUrl] },
@@ -682,7 +708,7 @@ export class HouseTextResidentRuntime {
               let imageSucceeded = false;
               try {
                 const visionResult = await this.broker.execute({
-                  request_id: `${turnId}:vision:${inferenceInvocations + 1}`,
+                  request_id: visionRequestId,
                   turn_id: turnId,
                   resident_id: residentId,
                   model: visionHandoff.selected_model,
@@ -716,6 +742,16 @@ export class HouseTextResidentRuntime {
                     else if (event.type === 'tool.call') visionToolCallAttempted = true;
                   },
                 });
+                logVisionDebug('specialist_response', {
+                  turn_id: turnId, resident_id: residentId, request_id: visionRequestId,
+                  specialist_model: visionHandoff.selected_model.model_id,
+                  inference_status: visionResult.status,
+                  elapsed_ms: Date.now() - visionStartedAt,
+                  response_characters: imageObservations.length,
+                  // This is the exact text emitted by the specialist, before Jarvis sees it.
+                  raw_observations: imageObservations.slice(0, 16000),
+                  response_truncated: imageObservations.length > 16000,
+                });
                 if (visionResult.status !== 'completed' || !imageObservations.trim()) {
                   throw new Error('Vision specialist did not return usable image observations');
                 }
@@ -729,6 +765,14 @@ export class HouseTextResidentRuntime {
                   throw error;
                 }
                 const failureCode = typeof error?.code === 'string' ? error.code : 'vision_processing_failed';
+                logVisionDebug('specialist_failure', {
+                  turn_id: turnId, resident_id: residentId, request_id: visionRequestId,
+                  specialist_model: visionHandoff.selected_model.model_id,
+                  elapsed_ms: Date.now() - visionStartedAt,
+                  error_code: failureCode, error_message: String(error?.message || error).slice(0, 2000),
+                  partial_response_characters: imageObservations.length,
+                  partial_raw_observations: imageObservations.slice(0, 16000),
+                });
                 sensoryEvidence.push(Object.freeze({
                   kind: 'image', source: task.source, index: task.imageIndex + 1,
                   mime_type: task.mime, byte_length: task.bytes,
@@ -772,6 +816,12 @@ export class HouseTextResidentRuntime {
           // Remove image payloads from the continuing resident context as soon
           // as specialist analysis completes. Only derived text crosses stages.
           for (const message of messages) delete message.images;
+          logVisionDebug('observations_delivered_to_resident', {
+            turn_id: turnId, resident_id: residentId,
+            evidence: sensoryEvidence,
+            delivered_observations: visionObservations.slice(0, 20000),
+            delivery_truncated: visionObservations.length > 20000,
+          });
           messages.push({
             role: 'system',
             content: [
