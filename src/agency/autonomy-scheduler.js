@@ -218,8 +218,16 @@ export class AutonomyScheduler {
         continue;
       }
       let lifecycle = this.workStack.list(resident.id);
+      const hasUnexpiredClaim = lifecycle.items.some(item =>
+        item.status === 'claimed' && Date.parse(item.lease_expires_at || '') > nowMs,
+      );
+      // A still-live lease belongs to the previous bounded worker. Wait for
+      // expiry before recovering it; never start a second slice alongside it.
+      if (hasUnexpiredClaim) continue;
+      const isRecoverable = item => item.status === 'pending' ||
+        (item.status === 'claimed' && Date.parse(item.lease_expires_at || '') <= nowMs);
       let pendingWork = lifecycle.items
-        .filter(item => item.status === 'pending')
+        .filter(isRecoverable)
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       // Sleeping residents do not receive routine autonomy turns. Their only
       // background inference is a due dreaming pass, which may create a desire
@@ -232,7 +240,7 @@ export class AutonomyScheduler {
         }
         lifecycle = this.workStack.list(resident.id);
         pendingWork = lifecycle.items
-          .filter(item => item.status === 'pending')
+          .filter(isRecoverable)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       }
       // Reconcile a crash after the direct owner turn completed but before its
