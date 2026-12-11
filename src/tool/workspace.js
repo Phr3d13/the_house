@@ -6,7 +6,7 @@
  * excluded. This module never writes, executes, or follows links.
  */
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import path from 'node:path';\nimport { randomUUID as randomWriteId } from 'node:crypto';
 
 const MAX_LIST_ENTRIES = 100;
 const MAX_LIST_SCAN_ENTRIES = 2000;
@@ -316,5 +316,136 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     };
   }
 
-  return Object.freeze({ list, read, readImage, search });
+  async function listRecentChanges({ since_hours = 24, path: relativePath = '.', extensions, limit = 100 } = {}) {
+    if (!Number.isInteger(since_hours) || since_hours < 1 || since_hours > 8760) {
+      throw new Error('since_hours must be an integer from 1 to 8760');
+    }
+    if (extensions !== undefined &&
+        (!Array.isArray(extensions) || extensions.length > 20 ||
+         extensions.some(value => typeof value !== 'string' || !/^\\.[a-z0-9][a-z0-9._+-]{0,19}$/i.test(value)))) {
+      throw new Error('extensions must contain at most 20 file extensions beginning with a dot');
+    }
+    const start = await resolveEntry(relativePath, {});
+    if (!start.stat.isDirectory()) throw new Error('Recent-change path must be a directory');
+    const allowedExtensions = extensions ? new Set(extensions.map(value => value.toLowerCase())) : null;
+    const cutoff = Date.now() - since_hours * 60 * 60 * 1000;
+    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_LIST_ENTRIES)) : MAX_LIST_ENTRIES;
+    const pending = [start.absolutePath];
+    const changes = [];
+    let entriesScanned = 0;
+    let directoriesScanned = 0;
+    let truncated = false;
+
+    while (pending.length) {
+      if (directoriesScanned >= 500 || entriesScanned >= 10000) {
+        truncated = true;
+        break;
+      }
+      const directoryPath = pending.pop();
+      let directory;
+      try { directory = await fs.opendir(directoryPath); }
+      catch { continue; }
+      directoriesScanned += 1;
+      for await (const item of directory) {
+        if (entriesScanned >= 10000 || directoriesScanned + pending.length >= 500) {
+          truncated = true;
+          break;
+        }
+        entriesScanned += 1;
+        if (item.isSymbolicLink()) continue;
+        if (item.isDirectory()) {
+          if (!isIgnoredDirectory(item.name)) pending.push(path.join(directoryPath, item.name));
+          continue;
+        }
+        if (!item.isFile() || isIgnoredFile(item.name)) continue;
+        const absolutePath = path.join(directoryPath, item.name);
+        let realPath;
+        let stat;
+        try {
+          realPath = await fs.realpath(absolutePath);
+          if (!isWithinRoot(start.root, realPath)) continue;
+          stat = await fs.stat(realPath);
+        } catch { continue; }
+        if (!stat.isFile() || stat.mtimeMs < cutoff) continue;
+        const extension = path.extname(item.name).toLowerCase();
+        if (allowedExtensions && !allowedExtensions.has(extension)) continue;
+        changes.push({
+          path: path.relative(start.root, realPath).split(path.sep).join('/'),
+          modified_at: stat.mtime.toISOString(),
+          size_bytes: stat.size,
+          extension: extension || null,
+        });
+      }
+      if (truncated) break;
+    }
+    changes.sort((a, b) => b.modified_at.localeCompare(a.modified_at) || a.path.localeCompare(b.path));
+    return {
+      path: start.relativePath,
+      since_hours,
+      extensions: allowedExtensions ? [...allowedExtensions] : null,
+      changes: changes.slice(0, safeLimit),
+      total_changes: changes.length,
+      entries_scanned: entriesScanned,
+      directories_scanned: directoriesScanned,
+      truncated: truncated || changes.length > safeLimit,
+      read_only: true,
+      note: 'Modification times are filesystem metadata, not proof of Git changes. Results exclude hidden, sensitive, dependency, generated, and symlink paths.',
+    };
+  }
+
+  async function write({ operation, path: relativePath, content } = {}) {
+    if (!['create', 'update', 'delete'].includes(operation)) {
+      throw new Error('operation must be create, update, or delete');
+    }
+    if (typeof relativePath !== 'string' || !relativePath) throw new Error('A workspace file path is required');
+    const parts = validateRelativePath(relativePath);
+    if (!parts.length) throw new Error('A workspace file path is required');
+    const fileName = parts.at(-1);
+    if (isIgnoredFile(fileName)) throw new Error('This workspace path is excluded from resident access');
+    const parentPath = parts.slice(0, -1).join('/') || '.';
+    const parent = await resolveEntry(parentPath, { expectedType: 'directory' });
+    const target = path.join(parent.absolutePath, fileName);
+    let existing = null;
+    try {
+      existing = await fs.lstat(target);
+      if (existing.isSymbolicLink()) throw new Error('Symbolic links are not accessible through workspace tools');
+      if (!existing.isFile()) throw new Error('Workspace writes are limited to regular files; directories cannot be replaced or deleted');
+      if (isSensitiveFile(fileName)) throw new Error('This workspace path is excluded from resident access');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+
+    if (operation === 'create') {
+      if (existing) throw new Error('File already exists; use update after reviewing its current contents');
+      if (typeof content !== 'string' || content.includes('\\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
+        throw new Error('New file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes');
+      }
+      await fs.writeFile(target, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      const stat = await fs.stat(target);
+      return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
+        size_bytes: stat.size, modified_at: stat.mtime.toISOString(), read_only: false };
+    }
+    if (!existing) throw new Error('Workspace file does not exist');
+    if (operation === 'delete') {
+      await fs.unlink(target);
+      return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
+        deleted: true, read_only: false };
+    }
+    if (typeof content !== 'string' || content.includes('\\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
+      throw new Error('Updated file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes');
+    }
+    const temporary = path.join(parent.absolutePath, '.house-write-' + randomWriteId() + '.tmp');
+    try {
+      await fs.writeFile(temporary, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      await fs.rename(temporary, target);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
+    const stat = await fs.stat(target);
+    return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
+      size_bytes: stat.size, modified_at: stat.mtime.toISOString(), read_only: false };
+  }
+
+  return Object.freeze({ list, read, readImage, search, listRecentChanges, write });
 }
