@@ -122,9 +122,6 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
         adapter_metadata: { internal_handle: 'opaque-runtime-handle' },
       };
     },
-    async generateResponse() {
-      throw new Error('House must not fall back to the removed legacy runtime contract');
-    },
   };
   const { api, messages } = createApi(runtime);
   const result = await api.addConversationMessage('house-conversation-1', {
