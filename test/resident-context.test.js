@@ -142,3 +142,42 @@ test('House context does not expose shared projects or other residents through b
   assert.equal(Object.hasOwn(context, 'projects'), false);
   assert.equal(JSON.stringify(context).includes('Shared project context'), false);
 });
+
+test('autonomous work context includes the complete owner exchange and active intentions', () => {
+  const base = makeStorage();
+  const messages = [
+    { id: 'owner-message', conversation_id: 'conversation-a', role: 'user', content: 'Can you investigate this?' },
+    { id: 'assistant-message', conversation_id: 'conversation-a', role: 'assistant', content: 'I will investigate the underlying issue.' },
+  ];
+  const storage = {
+    ...base,
+    getConversationTurn: id => id === 'owner-turn'
+      ? { id, resident_id: 'resident-a', conversation_id: 'conversation-a',
+          user_message_id: 'owner-message', assistant_message_id: 'assistant-message' }
+      : null,
+    getConversationMessage: id => messages.find(message => message.id === id) || null,
+    getResidentAutonomySettings: () => ({
+      lifecycle: {
+        intentions: [{
+          id: 'intention-1', title: 'Investigate the underlying issue',
+          description: 'Follow the open question.', next_action: 'Check the relevant evidence.',
+          status: 'active', created_at: '2026-12-11T00:00:00.000Z',
+        }],
+      },
+    }),
+  };
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: 'continuation-1', type: 'continuation',
+      payload: { turn_id: 'owner-turn', conversation_id: 'conversation-a' },
+    },
+  });
+  assert.equal(context.lifecycle_work.owner_interaction.user_message, 'Can you investigate this?');
+  assert.equal(context.lifecycle_work.owner_interaction.assistant_response,
+    'I will investigate the underlying issue.');
+  assert.equal(context.active_intentions[0].id, 'intention-1');
+});
