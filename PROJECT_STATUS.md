@@ -4,11 +4,11 @@
 
 **Stage: Local resident POC / autonomy-readiness work in progress.**
 
-The House is a local-first, self-hosted environment for persistent AI residents. House-owned services are the source of truth for resident identity, canonical conversations, goals, tasks, projects, relationships, permissions, and activity. The House-native text runtime is the default cognition path; Letta remains an explicit compatibility adapter, not the owner of House identity or durable history. Ollama remains the replaceable inference provider.
+The House is a local-first, self-hosted environment for persistent AI residents. House-owned services are the source of truth for resident identity, canonical conversations, goals, tasks, projects, relationships, permissions, and activity. The House-native text runtime is the default cognition path. Legacy Letta packages and compatibility code still exist in this snapshot; their removal is not yet complete and remains required by the House-owned architecture decision. Ollama remains the replaceable inference provider.
 
-The current readiness implementation is being developed on the `resident-autonomy-readiness` branch. It has **not** been merged to `main` and has not been installed into or tested against the user's live House instance.
+The `resident-autonomy-readiness` work was merged into the canonical `main` branch on 2026-12-11 (merge commit `f8d4eece`). The merged source has not been verified against the user's live House instance.
 
-## Implemented foundations on the readiness branch
+## Implemented foundations in the current main snapshot
 
 ### House identity and persistence
 - Persistent House resident identities and SQLite-backed state.
