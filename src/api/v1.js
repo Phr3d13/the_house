@@ -1819,6 +1819,11 @@ export class HouseAPI {
       });
     }
 
+    const durableAttachments = (images || []).map((image, index) => {
+      const match = image.match(/^data:(image\\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/);
+      const data = Buffer.from(match[2], 'base64');
+      return { id: createId(), index, mime_type: match[1], data };
+    });
     let persisted;
     try {
       persisted = this.storage.createConversationTurn({
@@ -1830,16 +1835,19 @@ export class HouseAPI {
           content: content.trim() ? content : 'Please inspect the attached image.',
           metadata: {
             ...(metadata && typeof metadata === 'object' ? metadata : {}),
-            ...(images ? { attachments: images.map((image, index) => ({
+            ...(durableAttachments.length ? { attachments: durableAttachments.map((attachment, index) => ({
+              id: attachment.id,
               type: 'image',
               index,
-              mime_type: image.slice(5, image.indexOf(';')),
-              delivery: 'current_turn_only',
+              mime_type: attachment.mime_type,
+              byte_size: attachment.data.length,
+              delivery: 'persistent',
             })) } : {}),
             source: metadata?.source || 'house_api',
             created_at: timestamp,
           },
         },
+        attachments: durableAttachments,
       });
     } catch (error) {
       return ApiResponseSchema.parse({
