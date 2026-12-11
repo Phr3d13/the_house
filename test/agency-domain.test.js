@@ -201,6 +201,10 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
   assert.equal(calls[0].options.houseConversationId, result.data.conversation_id);
   assert.equal(calls[0].options.maxToolMutations, 1);
   assert.match(calls[0].prompt, /Do not mark tasks completed or cancelled/);
+  assert.match(calls[0].prompt, /House has made a bounded planning opportunity available/);
+  assert.match(calls[0].prompt, /Your goals, interests, beliefs, and intentions are your own/);
+  assert.match(calls[0].prompt, /You may disagree, decline, wait, rest/);
+  assert.doesNotMatch(calls[0].prompt, /The House owner explicitly requested this bounded review/);
   const messages = storage.listConversationMessages(result.data.conversation_id);
   assert.equal(messages.length, 2);
   assert.equal(messages[0].metadata.source, 'house-agency-cycle');
