@@ -255,10 +255,16 @@ export class AutonomyScheduler {
       const configuredWake = Date.parse(settings.next_wake_at || '');
       if (!settings.lifecycle && !settings.last_wake_at &&
           (!Number.isFinite(configuredWake) || configuredWake > nowMs)) {
-        settings = this.storage.updateResidentAutonomySettings(resident.id, {
+        const updatedSettings = this.storage.updateResidentAutonomySettings(resident.id, {
           ...settings,
           next_wake_at: now.toISOString(),
         });
+        // Storage adapters may persist the update without returning the
+        // resulting row. Keep the in-memory snapshot usable in either case.
+        settings = updatedSettings || {
+          ...settings,
+          next_wake_at: now.toISOString(),
+        };
       }
       let lifecycle = this.workStack.list(resident.id);
       const hasUnexpiredClaim = lifecycle.items.some(item =>
