@@ -1388,6 +1388,99 @@ test('current-turn attachments are automatically inspected even when resident-di
 });
 
 
+
+
+test('native runtime refuses a redundant vision handoff after inspecting a current-turn attachment', async () => {
+  const requests = [];
+  const releasedLeases = [];
+  const broker = {
+    async prepareVisionHandoff({ model }) {
+      return {
+        switched: true,
+        original_model: `${model.provider_id}/${model.model_id}`,
+        selected_model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+        lease: null,
+        reason: 'original_model_was_not_loaded',
+      };
+    },
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      const step = requests.length;
+      if (step === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The image contains a red circle.' },
+        });
+      } else if (step === 2) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'redundant-vision-handoff',
+            name: 'house_request_model_handoff',
+            arguments: { required_capabilities: ['vision'], reason: 'Inspect the attached image.' },
+          },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I can use the observations already provided.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+    releaseResidencyLease(id, residentId) {
+      releasedLeases.push({ id, residentId });
+      return true;
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-no-redundant-vision-handoff' });
+  const toolResults = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-no-redundant-vision-handoff',
+    resident_id: 'resident-no-redundant-vision-handoff',
+    conversation_id: 'conversation-no-redundant-vision-handoff',
+    house_context: houseContext('resident-no-redundant-vision-handoff', 'conversation-no-redundant-vision-handoff'),
+    input: { role: 'user', content: 'What is in this image?', images: ['data:image/png;base64,aGVsbG8='] },
+    available_capabilities: ['house_request_model_handoff'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_request_model_handoff',
+        description: 'Request a temporary model handoff.',
+        parameters: { type: 'object', properties: { required_capabilities: { type: 'array', items: { type: 'string' } }, reason: { type: 'string' } }, required: ['required_capabilities', 'reason'] },
+      },
+    }],
+    capability_executor: async () => ({
+      success: true,
+      data: { selected_model: 'ollama/gemma3:4b' },
+      runtime_control: {
+        action: 'handoff',
+        model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+        capabilities: ['vision'],
+        lease_id: 'redundant-vision-lease',
+      },
+    }),
+    execution_context: executionContext().context,
+  });
+  assert.deepEqual(requests.map(request => request.model.model_id), [
+    'gemma3:4b', 'qwen3-coder-next:latest', 'qwen3-coder-next:latest',
+  ]);
+  assert.equal(requests[1].messages.some(message => message.images?.length), false);
+  assert.deepEqual(releasedLeases, [{
+    id: 'redundant-vision-lease', residentId: 'resident-no-redundant-vision-handoff',
+  }]);
+  assert.match(requests[2].messages.at(-1).content, /already been inspected automatically by House/);
+  assert.match(result.content, /observations already provided/);
+  assert.deepEqual(result.adapter_metadata.sensory_evidence?.map(item => item.status), ['processed']);
+  await runtime.stop();
+});
+
 test('chained model handoffs preserve a renewed assigned-model residency lease', async () => {
   const requests = [];
   const releasedLeases = [];
