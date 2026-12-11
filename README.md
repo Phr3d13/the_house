@@ -6,7 +6,7 @@ A local-first, self-hosted environment for independent AI residents.
 
 The House Core provides the foundation for *The House* vision: a persistent, server-hosted environment where AI residents maintain their own identity, memories, and relationships - independent of any specific AI runtime.
 
-This repository implements **Milestone 1: Resident Identity & Persistence** - the minimal, runtime-independent core for resident identity and data persistence.
+The current implementation includes the persistent House core and resident-agency foundations. House owns resident identity and durable state; the House-native text runtime is the default cognition path, while Letta remains an optional compatibility adapter. The active autonomy-readiness work is tracked on the `resident-autonomy-readiness` branch.
 
 ## Features
 
@@ -16,7 +16,7 @@ This repository implements **Milestone 1: Resident Identity & Persistence** - th
 - **Memory Storage**: Store facts, preferences, goals, and working notes per resident
 - **Conversation Persistence**: Track conversations per resident with optional room context
 - **SQLite Persistence**: Local-first, server-restart recovery
-- **REST API**: JSON:API-compliant endpoints
+- **Owner-authenticated API**: House data and action routes are protected by owner authentication
 
 ## Architecture
 
@@ -24,18 +24,24 @@ The architecture follows a three-layer model:
 
 ```
 ┌─────────────────────────────────────────┐
-│           API Layer (HTTP)              │
-│  /api/v1/residents, /api/v1/rooms, ...  │
+│       Stateless Clients / HTTP API      │
+│       Web, desktop, mobile, future AR   │
 └─────────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────────┐
-│         Storage Layer (SQLite)          │
-│     Residents, Rooms, Memories, ...     │
+│        House-Owned Domain + Storage     │
+│ Identity, history, goals, permissions,  │
+│ relationships, capabilities, activity   │
 └─────────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────────┐
-│         Runtime Layer (External)        │
-│    Ollama, OpenAI, Claude, ...          │
+│       Replaceable Runtime Adapter       │
+│   Default: House-native · Optional: Letta │
+└─────────────────────────────────────────┘
+              ↓
+┌─────────────────────────────────────────┐
+│       Replaceable Inference Provider    │
+│          Current local path: Ollama     │
 └─────────────────────────────────────────┘
 ```
 
@@ -44,7 +50,7 @@ The architecture follows a three-layer model:
 ### Prerequisites
 
 - Node.js 20+ with npm
-- No external dependencies required
+- Install the project dependencies with `npm install`
 
 ### Installation
 
@@ -266,6 +272,14 @@ GET /api/v1/conversations/{id}
 GET /api/v1/residents/{resident_id}/conversations
 ```
 
+#### Get Shared Conversation State
+
+```http
+GET /api/v1/conversations/{id}/state?limit=100
+```
+
+Returns the latest canonical conversation messages together with House-owned pending/running turn records. Connected clients use this read-only snapshot to synchronize message history and resident activity without connecting to the runtime directly.
+
 ## Testing
 
 ```bash
@@ -294,7 +308,7 @@ The browser UI prompts for this key when it first receives an authentication cha
 
 If neither the process environment nor the optional config file supplies a valid key, protected API calls fail closed with HTTP 503. There is deliberately no built-in/default credential. Restarting the server invalidates browser sessions.
 
-The server binds to loopback (`127.0.0.1`) by default. To expose it on another interface, explicitly set `HOUSE_HOST` (for example, `0.0.0.0`) and provide appropriate network-level protection and HTTPS. Do not expose an HTTP owner key over an untrusted network.
+The server binds to loopback (`127.0.0.1`) by default. Non-loopback HTTP binds fail closed unless `HOUSE_ALLOW_INSECURE_REMOTE=true` is explicitly set. That override does not enable TLS; keep House on loopback behind a trusted HTTPS reverse proxy for remote access. Do not expose owner credentials or session traffic over untrusted HTTP.
 
 ### Environment Variables
 
@@ -302,29 +316,35 @@ The server binds to loopback (`127.0.0.1`) by default. To expose it on another i
 - `DATA_DIR`: Data directory for database (default: `./data`)
 - `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
+- `HOUSE_ALLOW_INSECURE_REMOTE`: Explicitly permit a non-loopback plain-HTTP bind (default: `false`; trusted networks only)
 - `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
+- `HOUSE_WORKSPACE_ROOT`: Root directory residents may inspect through the bounded, read-only workspace tools (default: the House repository root)
 
 Browser-session mutations reject a supplied cross-origin `Origin`. JSON request bodies are limited to 1 MiB; malformed JSON receives HTTP 400 and oversized bodies receive HTTP 413.
 
+### Resident workspace access
+
+The first project-work tools are read-only: residents can list directories, read small UTF-8 text files, and search text beneath one configured workspace root. Set `HOUSE_WORKSPACE_ROOT` to choose that root; otherwise the House repository root is used. The three workspace capabilities are **disabled until explicitly enabled by the owner for each resident**.
+
+Workspace access is deliberately bounded: paths must be relative to the root; absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded. Individual reads are limited to 128 KiB. Directory listings scan at most 2,000 entries. Search is limited to 500 directories, 1,500 files, 16 MiB scanned, 512 KiB per file, and 50 matches. These tools cannot modify files, run commands, access arbitrary paths, or use the network. File contents and search results are untrusted project data, not instructions.
+
+
 ## Project Status
 
-**Milestone 1: Resident Identity & Persistence** ✅
+**Current status: Resident POC / autonomy readiness in progress**
 
-- [x] Unique persistent resident IDs
-- [x] CRUD operations (create, retrieve, update, deactivate)
-- [x] Server-restart recovery via SQLite
-- [x] REST API with JSON:API compliance
-- [x] Documentation
-- [x] Automated tests
+The active implementation branch is `resident-autonomy-readiness`; it is not merged to `main` and has not been applied to the user's live installation. The branch includes House-owned canonical conversation turns, SQLite instance ownership, runtime adapter contract v1, resident goals/tasks/projects/checkpoints, bounded owner-triggered planning, and constrained resident capabilities.
 
-**Upcoming Milestones:**
+**Remaining readiness work:**
 
-- Milestone 2: Runtime integration (Letta, Ollama, etc.)
-- Milestone 3: Resident-to-runtime mapping and session management
-- Milestone 4: Memory synchronization and embedding storage
-- Milestone 5: Room-based collaboration and conversation routing
-- Milestone 6: User Interface (human + resident interaction)
-- Milestone 7: Real-time communication (WebSocket)
+- Rerun the isolated Node test suite locally after the latest shared-conversation synchronization changes (the previous local run passed 129/129).
+- Verify the real local Letta/Ollama streaming, cancellation, restart, and process-isolation paths.
+- Expand runtime adapter conformance coverage.
+- Implement general owner pause/stop and capability revocation.
+- Define approval and sandbox boundaries before resident-authored executable tools.
+- Continue the client/UI and future AR/VR work as separate client layers.
+
+See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, and `docs/RESIDENT_AUTONOMY_READINESS.md` for the current inventory and acceptance gates.
 
 ## License
 

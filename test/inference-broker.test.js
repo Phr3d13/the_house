@@ -1,0 +1,351 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
+import { INFERENCE_ADAPTER_CONTRACT_VERSION, INFERENCE_EVENT_SCHEMA_VERSION } from '../src/inference/contract.js';
+
+function event(requestId, sequence, type, data) {
+  return {
+    schema_version: INFERENCE_EVENT_SCHEMA_VERSION,
+    request_id: requestId,
+    sequence,
+    type,
+    occurred_at: new Date().toISOString(),
+    data,
+  };
+}
+
+function request(overrides = {}) {
+  return {
+    request_id: 'req-1',
+    turn_id: 'turn-1',
+    resident_id: 'resident-1',
+    model: { provider_id: 'fake', model_id: 'fake-model' },
+    messages: [{ role: 'user', content: 'Hello' }],
+    ...overrides,
+  };
+}
+
+function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true } = {}) {
+  return {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      onStart?.(req);
+      return {
+        events: (async function* () {
+          for (const item of events ?? [
+            event(req.request_id, 1, 'content.delta', { text: 'Hello' }),
+            event(req.request_id, 2, 'completed', { finish_reason: 'stop' }),
+          ]) yield item;
+        })(),
+        async cancel() { return cancelResult; },
+        async close() { return closeResult; },
+      };
+    },
+  };
+}
+
+test('broker invokes the House dispatch marker exactly once after validation and before provider start', async () => {
+  const scheduler = new InferenceScheduler();
+  let marked = false;
+  let starts = 0;
+  const adapter = fakeAdapter({
+    onStart: () => {
+      starts++;
+      assert.equal(marked, true, 'House dispatch marker must precede provider start');
+    },
+  });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const result = await broker.execute(request(), {
+    onDispatch() {
+      assert.equal(marked, false);
+      marked = true;
+    },
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(marked, true);
+  assert.equal(starts, 1);
+});
+
+test('broker does not mark dispatch when validation or the dispatch gate fails', async () => {
+  const scheduler = new InferenceScheduler();
+  let starts = 0;
+  let dispatches = 0;
+  const broker = new HouseInferenceBroker({
+    scheduler,
+    adapters: [fakeAdapter({ onStart: () => starts++ })],
+  });
+  await assert.rejects(
+    broker.execute(request({ model: { provider_id: 'missing', model_id: 'x' } }), {
+      onDispatch() { dispatches++; },
+    }),
+    /No inference adapter/,
+  );
+  await assert.rejects(
+    broker.execute(request(), {
+      onDispatch() {
+        dispatches++;
+        throw new Error('House dispatch gate rejected the turn');
+      },
+    }),
+    /House dispatch gate rejected/,
+  );
+  assert.equal(dispatches, 1);
+  assert.equal(starts, 0);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker admits through the shared scheduler and forwards normalized fake events', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter()] });
+  const received = [];
+  const result = await broker.execute(request(), { onEvent: event => received.push(event) });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'completed']);
+  assert.deepEqual(received, result.events);
+  assert.deepEqual(scheduler.getStats(), { maxConcurrent: 1, active: 0, queued: 0, closed: false });
+});
+
+test('broker serializes requests through the same scheduler and releases permits', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  let active = 0;
+  let maximum = 0;
+  const adapter = fakeAdapter({
+    onStart: () => { active++; maximum = Math.max(maximum, active); },
+  });
+  const original = adapter.startInference.bind(adapter);
+  adapter.startInference = async req => {
+    const handle = await original(req);
+    const source = handle.events;
+    return {
+      ...handle,
+      events: (async function* () {
+        await new Promise(resolve => setTimeout(resolve, 15));
+        try { yield* source; } finally { active--; }
+      })(),
+    };
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const [a, b] = await Promise.all([
+    broker.execute(request({ request_id: 'req-a' })),
+    broker.execute(request({ request_id: 'req-b' })),
+  ]);
+  assert.equal(a.status, 'completed');
+  assert.equal(b.status, 'completed');
+  assert.equal(maximum, 1);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker rejects expired requests before admission and never dispatches them', async () => {
+  const scheduler = new InferenceScheduler();
+  let starts = 0;
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter({ onStart: () => starts++ })] });
+  await assert.rejects(
+    broker.execute(request({ deadline_at: new Date(Date.now() - 1000).toISOString() })),
+    error => error.code === 'inference_cancelled_before_dispatch',
+  );
+  assert.equal(starts, 0);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker rejects queued requests when their caller cancels before dispatch', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const blocker = await scheduler.acquire();
+  let starts = 0;
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter({ onStart: () => starts++ })] });
+  const controller = new AbortController();
+  const pending = broker.execute(request({ signal: controller.signal }));
+  controller.abort(new Error('owner cancelled'));
+  await assert.rejects(pending, error => error.code === 'inference_cancelled_before_dispatch');
+  blocker();
+  assert.equal(starts, 0);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker requires a terminal event and propagates normalized backend failures', async () => {
+  const scheduler = new InferenceScheduler();
+  const noTerminal = new HouseInferenceBroker({
+    scheduler,
+    adapters: [fakeAdapter({ events: [event('req-1', 1, 'content.delta', { text: 'partial' })] })],
+  });
+  await assert.rejects(noTerminal.execute(request()), /without a terminal event/);
+
+  const failed = new HouseInferenceBroker({
+    scheduler,
+    adapters: [fakeAdapter({ events: [event('req-1', 1, 'failed', {
+      code: 'backend_error', message: 'Model failed', retryable: true,
+    })] })],
+  });
+  await assert.rejects(failed.execute(request()), error =>
+    error.code === 'backend_error' && error.retryable === true &&
+    error.inferenceResult.status === 'failed',
+  );
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker rejects unknown providers, duplicate adapters and registration after close', () => {
+  const scheduler = new InferenceScheduler();
+  const adapter = fakeAdapter();
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  assert.throws(() => broker.registerAdapter(adapter), /already registered/);
+  assert.rejects(broker.execute(request({ model: { provider_id: 'missing', model_id: 'x' } })), /No inference adapter/);
+  broker.close();
+  assert.throws(() => broker.registerAdapter(fakeAdapter()), /closed/);
+  assert.equal(broker.getStats().registered_providers, 0);
+});
+
+
+test('broker enforces a deadline during streaming and requires confirmed backend cancellation', async () => {
+  const scheduler = new InferenceScheduler();
+  let cancelled = 0;
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () {
+          await new Promise(() => {});
+        })(),
+        async cancel() { cancelled++; return true; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const result = await broker.execute(request({
+    deadline_at: new Date(Date.now() + 20).toISOString(),
+  }));
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.terminal.data.confirmed, true);
+  assert.equal(cancelled, 1);
+  assert.equal(closed, 1);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker reports dispatched cancellation as uncertain when backend does not confirm', async () => {
+  const scheduler = new InferenceScheduler();
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { return false; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  await assert.rejects(
+    broker.execute(request({ deadline_at: new Date(Date.now() + 20).toISOString() })),
+    error => error.code === 'inference_cancellation_unconfirmed' && error.cancellationConfirmed === false,
+  );
+  assert.equal(closed, 1);
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker borrows coordinator admission without acquiring a second scheduler permit', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter()] });
+  await coordinator.runTurn({ turnId: 'borrow-turn', residentId: 'resident-1' }, async context => {
+    assert.equal(scheduler.getStats().active, 1);
+    const result = await broker.execute(request(), {
+      admissionLease: context.inferenceAdmission,
+      onEvent: () => assert.equal(scheduler.getStats().active, 1),
+    });
+    assert.equal(result.status, 'completed');
+    assert.equal(scheduler.getStats().active, 0, 'broker releases the transferred permit');
+  });
+  assert.equal(scheduler.getStats().active, 0, 'coordinator fallback release is idempotent');
+});
+
+test('broker rejects a reused coordinator admission lease', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [fakeAdapter()] });
+  await coordinator.runTurn({ turnId: 'reuse-turn', residentId: 'resident-1' }, async context => {
+    await broker.execute(request(), { admissionLease: context.inferenceAdmission });
+    await assert.rejects(
+      broker.execute(request({ request_id: 'second' }), { admissionLease: context.inferenceAdmission }),
+      /already been claimed/,
+    );
+  });
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('broker reports scheduler waiting, admission, and dispatch boundaries', async () => {
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [fakeAdapter()],
+  });
+  const phases = [];
+  await broker.execute(request(), {
+    onAdmissionState: state => phases.push(state),
+    onDispatch: () => phases.push('dispatch'),
+  });
+  assert.deepEqual(phases, ['waiting', 'admitted', 'dispatch']);
+});
+
+test('broker detects an inactive provider stream and preserves cancellation uncertainty', async () => {
+  let cancelled = 0;
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { cancelled++; return false; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    idleTimeoutMs: 20,
+  });
+  await assert.rejects(
+    broker.execute(request()),
+    error => error.code === 'inference_cancellation_unconfirmed' &&
+      error.cancellationConfirmed === false &&
+      /no activity for 20ms/.test(error.message),
+  );
+  assert.equal(cancelled, 1);
+  assert.equal(closed, 1);
+  assert.equal(broker.getStats().scheduler.active, 0);
+});
+
+test('broker resets the inactivity timer when private-safe provider activity arrives', async () => {
+  const requestId = 'activity-timeout-reset';
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () {
+          for (let sequence = 1; sequence <= 3; sequence++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            yield event(requestId, sequence, 'activity', { kind: 'thinking' });
+          }
+          yield event(requestId, 4, 'content.delta', { text: 'Finished.' });
+          yield event(requestId, 5, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    idleTimeoutMs: 20,
+  });
+  const result = await broker.execute(request({ request_id: requestId }));
+  assert.equal(result.status, 'completed');
+  assert.equal(result.events.filter(item => item.type === 'activity').length, 3);
+});

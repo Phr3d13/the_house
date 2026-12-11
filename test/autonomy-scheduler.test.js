@@ -1,0 +1,1241 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+
+test('resident autonomy settings are owner-controlled, durable, bounded, and OFF by default', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-settings-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-autonomy', name: 'Autonomy', system_prompt: 'Test', state: {} });
+  const api = new HouseAPI(storage);
+
+  const defaults = api.getResidentAutonomy('resident-autonomy');
+  assert.equal(defaults.success, true);
+  assert.equal(defaults.data.enabled, false);
+  const listedDefaults = api.listResidents();
+  assert.equal(listedDefaults.data.data[0].autonomy.enabled, false);
+  assert.equal(defaults.data.interval_minutes, 360);
+  assert.equal(defaults.data.next_wake_at, null);
+
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 30 }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 600001 }).success, false);
+
+  const enabled = api.updateResidentAutonomy('resident-autonomy', {
+    enabled: true, interval_minutes: 120, timeout_ms: 600000,
+  });
+  assert.equal(enabled.success, true);
+  assert.equal(enabled.data.enabled, true);
+  assert.equal(enabled.data.interval_minutes, 120);
+  assert.equal(enabled.data.timeout_ms, 600000);
+  assert.ok(Math.abs(Date.parse(enabled.data.next_wake_at) - Date.now()) < 1000, 'enabling autonomy wakes the resident immediately');
+  const listedEnabled = api.listResidents();
+  assert.equal(listedEnabled.data.data[0].autonomy.enabled, true);
+  assert.equal(listedEnabled.data.data[0].autonomy.next_wake_at, enabled.data.next_wake_at);
+
+  const reopened = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.close();
+  await reopened.initialize();
+  assert.deepEqual(reopened.getResidentAutonomySettings('resident-autonomy'), enabled.data);
+  const reopenedApi = new HouseAPI(reopened);
+  const disabled = reopenedApi.updateResidentAutonomy('resident-autonomy', { enabled: false });
+  assert.equal(disabled.data.enabled, false);
+  assert.equal(disabled.data.next_wake_at, null);
+  await reopened.close();
+});
+
+function fakeClock(iso) {
+  let current = new Date(iso);
+  return {
+    now: () => new Date(current),
+    advance(ms) { current = new Date(current.getTime() + ms); },
+  };
+}
+
+test('autonomy scheduler dispatches only enabled, active residents whose durable wake is due', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const residents = [
+    { id: 'due', status: 'active' },
+    { id: 'future', status: 'active' },
+    { id: 'disabled', status: 'active' },
+    { id: 'inactive', status: 'deactivated' },
+  ];
+  const settings = new Map([
+    ['due', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:59:00.000Z' }],
+    ['future', { enabled: true, interval_minutes: 60, timeout_ms: 60000, last_wake_at: '2026-12-09T10:00:00.000Z', next_wake_at: '2026-12-09T12:01:00.000Z' }],
+    ['disabled', { enabled: false, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
+    ['inactive', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
+  ]);
+  const storage = {
+    listResidents: () => residents,
+    getResidentAutonomySettings: id => ({ ...settings.get(id) }),
+    updateResidentAutonomySettings: (id, value) => { settings.set(id, { ...value }); },
+  };
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push({ id, body, options });
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].id, 'due');
+  assert.equal(calls[0].body.timeout, 60000);
+  assert.equal(calls[0].options.source, 'autonomy');
+  assert.equal(calls[0].options.wake_reason, 'scheduled');
+  assert.equal(calls[0].options.work_item.type, 'self_directed');
+  assert.equal(settings.get('due').last_status, 'completed');
+  assert.equal(settings.get('due').last_error, null);
+  assert.equal(settings.get('due').next_wake_at, null, 'a resident with no remaining work sleeps until a new event or dream');
+});
+
+test('autonomy scheduler defers a due cycle until the resident has no active or queued turns', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const originalWake = '2026-12-09T11:59:00.000Z';
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: originalWake,
+  };
+  let turnStats = { active: 1, queued: 0, turn_ids: ['owner-turn'] };
+  let calls = 0;
+  const storage = {
+    listResidents: () => [{ id: 'resident-busy', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const turnCoordinator = {
+    getResidentStats: () => ({ ...turnStats }),
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, turnCoordinator, now: clock.now,
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls, 0);
+  assert.equal(settings.last_status, 'deferred_busy');
+  assert.equal(settings.next_wake_at, originalWake,
+    'deferral must not consume or reschedule the durable wake');
+  assert.deepEqual(scheduler.getStats().deferred_busy_residents, ['resident-busy']);
+
+  // A queued owner turn is just as important as an active one.
+  turnStats = { active: 0, queued: 1, turn_ids: ['queued-owner-turn'] };
+  await scheduler.tick();
+  assert.equal(calls, 0);
+
+  turnStats = { active: 0, queued: 0, turn_ids: [] };
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.equal(calls, 1);
+  assert.equal(settings.last_status, 'completed');
+  assert.notEqual(settings.next_wake_at, originalWake);
+  assert.deepEqual(scheduler.getStats().deferred_busy_residents, []);
+});
+
+test('autonomy scheduler records failures and does not retry before the next interval', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const resident = { id: 'resident-fail', status: 'active' };
+  let settings = {
+    enabled: true, interval_minutes: 15, timeout_ms: 30000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  let calls = 0;
+  const storage = {
+    listResidents: () => [resident],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: false, error: 'runtime unavailable' };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls, 1);
+  assert.equal(settings.last_status, 'failed');
+  assert.equal(settings.last_error, 'runtime unavailable');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:15:00.000Z'));
+});
+
+test('autonomy scheduler retries only safe transient failures with a fresh idempotency key', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 120, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-safe-retry', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-safe-retry', {
+    id: 'continuation-retry',
+    type: 'continuation',
+    payload: { reason: 'continue a bounded investigation' },
+  });
+  const idempotencyKeys = [];
+  let calls = 0;
+  const api = {
+    async runAgencyCycle(_id, _body, options) {
+      calls += 1;
+      idempotencyKeys.push(options.idempotency_key);
+      if (calls === 1) {
+        return {
+          success: true,
+          data: {
+            status: 'failed',
+            error: 'fetch failed',
+            error_code: 'ollama_transport_error',
+            retryable: true,
+            safe_to_retry: true,
+          },
+        };
+      }
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+
+  let state = stack.list('resident-safe-retry');
+  const pending = state.items.find(item => item.id === 'continuation-retry');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.attempts, 1);
+  assert.equal(settings.last_status, 'retry_scheduled');
+  assert.equal(Date.parse(pending.available_at), Date.parse('2026-12-09T12:00:05.000Z'));
+
+  clock.advance(5000);
+  await scheduler.tick();
+  await scheduler.stop();
+
+  state = stack.list('resident-safe-retry');
+  const completed = state.items.find(item => item.id === 'continuation-retry');
+  assert.equal(calls, 2);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.attempts, 2);
+  assert.notEqual(idempotencyKeys[0], idempotencyKeys[1]);
+  assert.equal(settings.last_status, 'completed');
+});
+
+test('autonomy scheduler preserves delayed retries while processing other pending work', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 120, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-delayed-work', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-delayed-work', { id: 'first-retry', type: 'continuation' });
+  await stack.enqueue('resident-delayed-work', { id: 'second-work', type: 'continuation' });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return calls === 1
+        ? { success: true, data: { status: 'failed', error: 'temporary transport failure',
+            retryable: true, safe_to_retry: true } }
+        : { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  for (let i = 0; i < 100 && settings.last_status !== 'work_waiting'; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  assert.equal(calls, 2, 'the second pending item should run before the delayed retry');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:00:05.000Z'));
+  assert.equal(settings.last_status, 'work_waiting');
+  assert.equal(stack.list('resident-delayed-work').items.find(item => item.id === 'first-retry').status, 'pending');
+
+  clock.advance(5000);
+  await scheduler.tick();
+  for (let i = 0; i < 50 && calls < 3; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  await scheduler.stop();
+  assert.equal(calls, 3);
+  assert.equal(stack.list('resident-delayed-work').items.find(item => item.id === 'first-retry').status, 'completed');
+});
+
+test('autonomy scheduler reconstructs a missing wake from durable delayed work', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 120, timeout_ms: 60000,
+    next_wake_at: null,
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-recovered-wake', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-recovered-wake', { id: 'delayed-after-crash', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-recovered-wake');
+  await stack.settle('resident-recovered-wake', claimed.id, claimed.lease_id, 'pending', {
+    retry_after_at: '2026-12-09T12:00:05.000Z',
+  });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls, 0, 'future work must not be claimed early');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:00:05.000Z'));
+
+  clock.advance(5000);
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.equal(calls, 1);
+  assert.equal(stack.list('resident-recovered-wake').items.find(item => item.id === 'delayed-after-crash').status, 'completed');
+});
+
+test('autonomy scheduler does not replay work after a transient failure with possible side effects', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-unsafe-retry', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-unsafe-retry', { id: 'possibly-mutated', type: 'continuation' });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return {
+        success: true,
+        data: {
+          status: 'failed', error: 'transport failed after tool success',
+          retryable: true, safe_to_retry: false,
+        },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+  const item = stack.list('resident-unsafe-retry').items.find(entry => entry.id === 'possibly-mutated');
+  assert.equal(calls, 1);
+  assert.equal(item.status, 'failed');
+  assert.equal(settings.last_status, 'failed');
+});
+
+test('autonomy scheduler preserves nested conversation-turn errors', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-turn-failed', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      return {
+        success: true,
+        data: { status: 'failed', error: 'Runtime completed without producing assistant text' },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(settings.last_status, 'failed');
+  assert.equal(settings.last_error, 'Runtime completed without producing assistant text');
+});
+
+test('agency activity history hydrates existing conversation-turn failure details', () => {
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    listAgencyActivity: () => [{
+      id: 'activity-old-failure',
+      resident_id: 'resident-old-failure',
+      details: { conversation_id: 'conversation-old', turn_id: 'turn-old-failure' },
+    }],
+    getConversationTurn: id => id === 'turn-old-failure'
+      ? { id, status: 'failed', error: 'Resident runtime is already processing work' }
+      : null,
+  };
+  const api = new HouseAPI(storage);
+  const result = api.listAgencyActivity('resident-old-failure');
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].details.turn_status, 'failed');
+  assert.equal(result.data[0].details.turn_error, 'Resident runtime is already processing work');
+});
+
+test('agency activity retains the underlying failed conversation-turn error', async () => {
+  const activities = [];
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getConversationTurnByIdempotencyKey: () => null,
+    listConversations: () => [{ id: 'conversation-failed', resident_id: 'resident-failed' }],
+    addAgencyActivity: value => activities.push(value),
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  api.addConversationMessage = async () => ({
+    success: true,
+    data: {
+      status: 'failed',
+      error: 'Runtime turn exceeded its 60000ms timeout',
+      turn: { id: 'turn-failed', status: 'failed', error: 'Runtime turn exceeded its 60000ms timeout' },
+    },
+  });
+
+  const result = await api.runAgencyCycle('resident-failed', {}, {
+    idempotency_key: 'autonomy-failed-test',
+    source: 'autonomy',
+    wake_reason: 'scheduled',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'failed');
+  assert.equal(activities[0].status, 'failed');
+  assert.equal(activities[0].details.error, 'Runtime turn exceeded its 60000ms timeout');
+});
+
+test('autonomy scheduler serializes ticks and drains an accepted cycle on stop', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let release;
+  let started;
+  const startedPromise = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const storage = {
+    listResidents: () => [{ id: 'resident-blocked', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      started();
+      await gate;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await startedPromise;
+  const concurrentTick = scheduler.tick();
+  const stopping = scheduler.stop();
+  release();
+  await Promise.all([concurrentTick, stopping]);
+
+  assert.equal(calls, 1);
+  assert.equal(scheduler.getStats().running, false);
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
+
+test('agency-cycle cancellation preserves the shutdown reason through runtime and House state', async () => {
+  const calls = [];
+  let storedCancellationReason = null;
+  const turn = { id: 'turn-shutdown-reason', status: 'running' };
+  const storage = {
+    getConversationTurnByIdempotencyKey: () => turn,
+    cancelConversationTurn: (turnId, reason) => {
+      storedCancellationReason = reason;
+      return {
+        ...turn,
+        id: turnId,
+        status: 'cancelled',
+        error: reason,
+      };
+    },
+  };
+  const runtime = {
+    async cancelResidentTurn(residentId, turnId, reason) {
+      calls.push({ residentId, turnId, reason });
+      return { cancelled: true, requestId: turnId };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  api.agencyCyclesInFlight.add('resident-shutdown-reason');
+  api.activeAgencyCycleKeys.set('resident-shutdown-reason', 'autonomy-shutdown-key');
+
+  const result = await api.cancelAgencyCycle('resident-shutdown-reason', {
+    reason: 'House server shutdown',
+  });
+
+  assert.deepEqual(calls, [{
+    residentId: 'resident-shutdown-reason',
+    turnId: 'turn-shutdown-reason',
+    reason: 'House server shutdown',
+  }]);
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(storedCancellationReason, 'House server shutdown');
+});
+
+test('agency-cycle cancellation refuses to report success when backend cancellation is uncertain', async () => {
+  let markedUncertain = null;
+  let cancelledDurably = false;
+  const turn = { id: 'turn-uncertain-shutdown', status: 'running' };
+  const storage = {
+    getConversationTurnByIdempotencyKey: () => turn,
+    markConversationTurnUncertain: (turnId, reason) => {
+      markedUncertain = { turnId, reason };
+      return { ...turn, status: 'uncertain', error: reason };
+    },
+    cancelConversationTurn: () => {
+      cancelledDurably = true;
+      return { ...turn, status: 'cancelled' };
+    },
+  };
+  const runtime = {
+    async cancelResidentTurn() {
+      return {
+        cancelled: true,
+        backend_confirmed: false,
+        outcome_uncertain: true,
+      };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  api.agencyCyclesInFlight.add('resident-uncertain-shutdown');
+  api.activeAgencyCycleKeys.set('resident-uncertain-shutdown', 'uncertain-key');
+
+  const result = await api.cancelAgencyCycle('resident-uncertain-shutdown', {
+    reason: 'House server shutdown',
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED');
+  assert.equal(result.outcome_uncertain, true);
+  assert.equal(markedUncertain.turnId, turn.id);
+  assert.equal(cancelledDurably, false);
+});
+
+test('autonomy scheduler cancels an active cycle before draining on shutdown', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let releaseCycle;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const cycleGate = new Promise(resolve => { releaseCycle = resolve; });
+  const cancellations = [];
+  const storage = {
+    listResidents: () => [{ id: 'resident-shutdown', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      markStarted();
+      await cycleGate;
+      return { success: true, data: { status: 'cancelled', error: 'House server shutdown' } };
+    },
+    async cancelAgencyCycle(residentId, options) {
+      cancellations.push({ residentId, options });
+      releaseCycle();
+      return {
+        success: true,
+        data: { turn_id: 'shutdown-turn', status: 'cancelled' },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await started;
+  await scheduler.stop();
+
+  assert.deepEqual(cancellations, [{
+    residentId: 'resident-shutdown',
+    options: { reason: 'House server shutdown' },
+  }]);
+  assert.equal(settings.last_status, 'cancelled');
+  assert.equal(scheduler.getStats().running, false);
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
+
+test('autonomy shutdown retries the brief gap before the durable turn is registered', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let releaseCycle;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const cycleGate = new Promise(resolve => { releaseCycle = resolve; });
+  let cancellationAttempts = 0;
+  const storage = {
+    listResidents: () => [{ id: 'resident-shutdown-race', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      markStarted();
+      await cycleGate;
+      return { success: true, data: { status: 'cancelled', error: 'House server shutdown' } };
+    },
+    async cancelAgencyCycle() {
+      cancellationAttempts += 1;
+      if (cancellationAttempts === 1) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_NOT_CANCELLABLE',
+          error: 'The agency cycle has not persisted its House turn yet',
+        };
+      }
+      releaseCycle();
+      return { success: true, data: { status: 'cancelled' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await started;
+  await scheduler.stop();
+
+  assert.equal(cancellationAttempts, 2);
+  assert.equal(settings.last_status, 'cancelled');
+  assert.equal(scheduler.getStats().running, false);
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
+
+test('autonomy scheduler refuses shutdown when active-cycle cancellation is unconfirmed', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:00:00.000Z',
+  };
+  let releaseCycle;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const cycleGate = new Promise(resolve => { releaseCycle = resolve; });
+  const storage = {
+    listResidents: () => [{ id: 'resident-uncertain-shutdown', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const api = {
+    async runAgencyCycle() {
+      markStarted();
+      await cycleGate;
+      return { success: true, data: { status: 'completed' } };
+    },
+    async cancelAgencyCycle() {
+      return {
+        success: false,
+        code: 'AGENCY_CYCLE_NOT_CANCELLED',
+        error: 'Backend cancellation was not confirmed',
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
+  scheduler.start();
+  await started;
+  const pendingTick = scheduler.tickPromise;
+
+  await assert.rejects(
+    scheduler.stop(),
+    /Autonomy scheduler could not confirm cancellation/i,
+  );
+  assert.deepEqual(scheduler.getStats().active_residents, ['resident-uncertain-shutdown']);
+
+  releaseCycle();
+  await pendingTick;
+  await scheduler.stop();
+  assert.deepEqual(scheduler.getStats().active_residents, []);
+});
+
+test('autonomy cycles are labeled as House-scheduled rather than owner-triggered', async () => {
+  const activities = [];
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getConversationTurnByIdempotencyKey: () => null,
+    listConversations: () => [],
+    createConversation: value => ({ id: 'conversation-autonomy', ...value }),
+    addAgencyActivity: value => activities.push(value),
+  };
+  const api = new HouseAPI(storage, {
+    runtime: { isInitialized: true },
+  });
+  let submitted;
+  api.addConversationMessage = async (conversationId, message, options) => {
+    submitted = { conversationId, message, options };
+    return {
+      success: true,
+      data: { status: 'completed', turn: { id: 'turn-autonomy' } },
+    };
+  };
+
+  const result = await api.runAgencyCycle('resident-scheduled', {}, {
+    idempotency_key: 'autonomy-test-001',
+    source: 'autonomy',
+    wake_reason: 'scheduled',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.owner_triggered, false);
+  assert.equal(submitted.message.metadata.source, 'house-autonomy-cycle');
+  assert.equal(submitted.message.metadata.owner_triggered, false);
+  assert.equal(submitted.message.metadata.wake_reason, 'scheduled');
+  assert.match(submitted.message.content, /SCHEDULED AUTONOMY CYCLE/);
+  assert.match(submitted.message.content, /Response format \(do not repeat or quote these instructions\)/);
+  assert.match(submitted.message.content, /DECISION:/);
+  assert.match(submitted.message.content, /One mutating tool-call attempt maximum/);
+  assert.equal(submitted.options.runtime_options.agencyCycle, true);
+  assert.equal(submitted.options.runtime_options.maxToolMutations, 1);
+  assert.equal(activities[0].summary, 'Resident autonomy cycle completed');
+  assert.equal(activities[0].details.source, 'house-autonomy-cycle');
+});
+
+test('agency cycles use a separate hidden House conversation from owner chat', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-isolation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-isolation', name: 'Isolation', system_prompt: 'Test', state: {} });
+  const ownerConversation = storage.createConversation({
+    resident_id: 'resident-isolation',
+    summary: 'Owner chat',
+  });
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  let captured = null;
+  api.addConversationMessage = async (conversationId, message, options) => {
+    captured = { conversationId, message, options };
+    return {
+      success: true,
+      data: {
+        status: 'completed',
+        turn: { id: 'autonomy-turn', status: 'completed' },
+      },
+    };
+  };
+
+  const result = await api.runAgencyCycle('resident-isolation', {}, {
+    idempotency_key: 'autonomy-isolation-test',
+    source: 'autonomy',
+    wake_reason: 'scheduled',
+  });
+
+  assert.equal(result.success, true);
+  assert.ok(captured);
+  assert.notEqual(captured.conversationId, ownerConversation.id);
+  assert.equal(captured.options.runtime_options.isolatedConversation, true);
+  assert.equal(captured.options.runtime_options.agencyCycle, true);
+  assert.equal(captured.options.runtime_options.maxToolMutations, 1);
+
+  const autonomyConversation = storage.getConversation(captured.conversationId);
+  assert.equal(autonomyConversation.kind, 'autonomy');
+  assert.equal(storage.getResidentAutonomySettings('resident-isolation').conversation_id, captured.conversationId);
+  assert.deepEqual(storage.listConversations('resident-isolation').map(item => item.id), [ownerConversation.id]);
+  assert.deepEqual(
+    storage.listConversations('resident-isolation', { includeAutonomy: true }).map(item => item.kind || 'chat').sort(),
+    ['autonomy', 'chat'],
+  );
+});
+
+
+test('legacy autonomy turns are excluded when House restores a clean owner chat context', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-legacy-autonomy-recovery-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-legacy', name: 'Jarvis', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-legacy',
+    summary: 'Existing owner chat',
+  });
+  const separateOwnerConversation = storage.createConversation({
+    resident_id: 'resident-legacy',
+    summary: 'Another owner chat',
+  });
+  storage.createConversationMessage({
+    id: 'owner-before-cycle',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'We were discussing the House roadmap.',
+    metadata: { source: 'house_api' },
+  });
+  storage.createConversationMessage({
+    id: 'resident-before-cycle',
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'We were prioritizing reliable autonomy.',
+    metadata: { source: 'house_runtime', reply_to_message_id: 'owner-before-cycle' },
+  });
+  storage.createConversationMessage({
+    id: 'legacy-autonomy-prompt',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'SCHEDULED AUTONOMY CYCLE: respond in DECISION/REVIEW/CHANGE/NEXT format.',
+    metadata: { source: 'house-autonomy-cycle' },
+  });
+  storage.createConversationMessage({
+    id: 'legacy-autonomy-reply',
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'DECISION: Waiting. REVIEW: Reviewed goals. CHANGE: None. NEXT: Await owner.',
+    metadata: { source: 'house_runtime', reply_to_message_id: 'legacy-autonomy-prompt' },
+  });
+
+  const capturedTurns = [];
+  const runtime = {
+    adapterId: 'letta',
+    isInitialized: true,
+    activeSessions: new Map([['resident-legacy', { agentId: 'agent-legacy' }]]),
+    async executeTurn(request) {
+      capturedTurns.push(request);
+      request.options.onRuntimeDispatchStarted?.();
+      request.options.onRuntimeDispatchAccepted?.();
+      return { content: 'I am here. What would you like to work on?' };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Can you reply normally now?',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(capturedTurns.length, 1);
+  const recoveredTurn = capturedTurns[0];
+  assert.equal(recoveredTurn.input.content, 'Can you reply normally now?');
+  assert.equal(recoveredTurn.options.isolatedConversation, true);
+  assert.equal(recoveredTurn.options.houseConversationId, conversation.id);
+  assert.match(recoveredTurn.options.conversationContext, /We were discussing the House roadmap/);
+  assert.match(recoveredTurn.options.conversationContext, /We were prioritizing reliable autonomy/);
+  assert.doesNotMatch(recoveredTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
+  assert.doesNotMatch(recoveredTurn.options.conversationContext, /DECISION: Waiting/);
+  assert.equal(
+    storage.getResidentAutonomySettings('resident-legacy').legacy_autonomy_context_contaminated,
+    true,
+  );
+  assert.ok(
+    storage.getResidentAutonomySettings('resident-legacy')
+      .legacy_owner_context_recovered_conversations.includes(conversation.id),
+  );
+
+  const second = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'And what should we do next?',
+  });
+  assert.equal(second.success, true);
+  assert.equal(capturedTurns.length, 2);
+  assert.equal(capturedTurns[1].options.isolatedConversation, true);
+  assert.equal(capturedTurns[1].options.conversationContext, undefined,
+    'the historical context bootstrap must not be repeated after accepted dispatch');
+
+  const third = await api.addConversationMessage(separateOwnerConversation.id, {
+    role: 'user',
+    content: 'This is a separate House chat.',
+  });
+  assert.equal(third.success, true);
+  assert.equal(capturedTurns.length, 3);
+  assert.equal(capturedTurns[2].options.isolatedConversation, true,
+    'other owner chats must also avoid the contaminated legacy Letta thread');
+  assert.ok(capturedTurns[2].options.conversationContext,
+    'each House chat receives its own bounded context bootstrap');
+});
+
+
+
+test('every clean Letta owner chat gets its own provider conversation', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-clean-owner-isolation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'resident-clean', name: 'Jarvis', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-clean',
+    summary: 'Clean owner chat',
+  });
+  storage.createConversationMessage({
+    id: 'clean-owner-history',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'We were discussing the House architecture.',
+    metadata: { source: 'house_api' },
+  });
+
+  const capturedTurns = [];
+  const runtime = {
+    adapterId: 'letta',
+    isInitialized: true,
+    activeSessions: new Map([['resident-clean', { agentId: 'agent-clean' }]]),
+    async executeTurn(request) {
+      capturedTurns.push(request);
+      request.options.onRuntimeDispatchStarted?.();
+      request.options.onRuntimeDispatchAccepted?.();
+      return { content: 'I am ready to continue our discussion.' };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'How are things going?',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(capturedTurns.length, 1);
+  assert.equal(capturedTurns[0].options.isolatedConversation, true);
+  assert.equal(capturedTurns[0].options.houseConversationId, conversation.id);
+  assert.match(capturedTurns[0].options.conversationContext, /We were discussing the House architecture/);
+  assert.match(capturedTurns[0].options.conversationContext, /ordinary conversation with the House owner/);
+  assert.ok(
+    storage.getResidentAutonomySettings('resident-clean')
+      .legacy_owner_context_recovered_conversations.includes(conversation.id),
+    'the bounded bootstrap is recorded only after provider dispatch is accepted',
+  );
+});
+
+
+test('autonomy scheduler invokes the separate dreaming coordinator after a completed cycle', async () => {
+  const now = new Date('2026-12-10T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-10T11:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-dreaming', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  let resolveDream;
+  const dreamInvoked = new Promise(resolve => { resolveDream = resolve; });
+  const dreamCalls = [];
+  const dreamingCoordinator = {
+    async runIfDue(residentId) {
+      dreamCalls.push(residentId);
+      resolveDream();
+      return { status: 'skipped', reason: 'not_enough_new_experience' };
+    },
+  };
+  const api = {
+    async runAgencyCycle() {
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api,
+    dreamingCoordinator,
+    now: () => now,
+    setIntervalFn: () => ({ unref() {} }),
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await dreamInvoked;
+  await scheduler.tickPromise;
+  await scheduler.stop();
+
+  assert.deepEqual(dreamCalls, ['resident-dreaming']);
+  assert.equal(settings.last_status, 'completed');
+});
+
+test('autonomy scheduler immediately resumes pending resident work before the scheduled wake', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    last_wake_at: '2026-12-09T10:00:00.000Z',
+    next_wake_at: '2026-12-09T18:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-continuation', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-continuation', {
+    id: 'continuation-after-owner',
+    type: 'continuation',
+    source_id: 'owner-turn:completed-1',
+    payload: { reason: 'owner_turn_completed' },
+  });
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push({ id, body, options });
+      return { success: true, data: { status: 'completed', turn: { id: 'internal-turn-1' } } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.work_item.type, 'continuation');
+  assert.equal(calls[0].options.wake_reason, 'work:continuation');
+  assert.equal(stack.list('resident-continuation').mode, 'asleep');
+  assert.equal(stack.list('resident-continuation').items.find(item => item.id === 'continuation-after-owner').status, 'completed');
+  assert.equal(settings.next_wake_at, null, 'a completed continuation sleeps instead of scheduling another routine turn');
+});
+
+test('event-driven wake dispatches pending work without waiting for the polling interval', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T18:00:00.000Z',
+    lifecycle: {
+      version: 1, mode: 'asleep', reason: 'no_pending_work',
+      desires: [], intentions: [], items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-event-wake', status: 'active' }],
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push(options.work_item.type);
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await stack.enqueue('resident-event-wake', {
+    id: 'tool-result-wake',
+    type: 'tool_result',
+    source_id: 'tool-call:event-wake',
+    payload: { capability: 'house_web_search', status: 'succeeded' },
+  });
+  scheduler.wakeResident('resident-event-wake');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await scheduler.stop();
+
+  assert.deepEqual(calls, ['tool_result']);
+  assert.equal(stack.list('resident-event-wake').mode, 'asleep');
+});
+
+test('a dream-created desire wakes a sleeping resident into one bounded work turn', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { version: 1, mode: 'asleep', reason: 'no_pending_work', desires: [], intentions: [], items: [] },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-dream-wake', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  let dreams = 0;
+  const dreamingCoordinator = {
+    async runIfDue() {
+      dreams += 1;
+      if (dreams > 1) return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
+      return stack.addDesire('resident-dream-wake', {
+        content: 'Investigate a question that surfaced in a recent experience',
+        source_ids: ['experience-dream-1'],
+      });
+    },
+  };
+  const calls = [];
+  const api = {
+    async runAgencyCycle(id, body, options) {
+      calls.push(options.work_item);
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, dreamingCoordinator, now: clock.now,
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dreams, 2, 'one sleeping dream pass and one post-work throttled check');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].type, 'desire');
+  assert.equal(stack.list('resident-dream-wake').mode, 'asleep');
+  assert.equal(stack.list('resident-dream-wake').desires[0].status, 'pursued');
+  assert.equal(settings.next_wake_at, null);
+});
+
+test('active durable intentions resume beyond six slices and permit rest without scheduler markers', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T12:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-continuous', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const calls = [];
+  let intentionId = null;
+  const api = {
+    async runAgencyCycle(_id, _body, options) {
+      calls.push(options.work_item.type);
+      if (calls.length === 1) {
+        const created = await stack.manageIntention('resident-continuous', {
+          action: 'create',
+          title: 'Verify the useful lead',
+          description: 'Follow up on the research lead from the previous work slice.',
+          next_action: 'Check the source and confirm whether the lead is reliable.',
+        });
+        intentionId = created.intention.id;
+      } else if (calls.length === 8) {
+        await stack.manageIntention('resident-continuous', {
+          action: 'complete', intention_id: intentionId,
+        });
+      }
+      return {
+        success: true,
+        data: { status: 'completed', assistant_message: { content: 'Work checkpoint complete.' } },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  for (let attempt = 0; attempt < 200 && (calls.length < 8 || stack.list('resident-continuous').mode !== 'asleep'); attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await scheduler.stop();
+
+  assert.deepEqual(calls, ['self_directed', ...Array(7).fill('intention')]);
+  assert.equal(stack.list('resident-continuous').mode, 'asleep');
+  assert.equal(stack.list('resident-continuous').session_slices, 0);
+  assert.equal(stack.list('resident-continuous').last_session_slices, 8);
+});
+test('scheduler holds the resident model while awake and releases it on sleep', async () => {
+  const clock = fakeClock('2026-12-11T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: clock.now().toISOString(),
+    lifecycle: {
+      version: 1, mode: 'awake', phase: 'considering', reason: 'startup',
+      desires: [], intentions: [], items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-warmth', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+  };
+  const residencyEvents = [];
+  const residencyBroker = {
+    async setResidentAwake(input) {
+      residencyEvents.push({ type: 'awake', ...input });
+      return { retained: true };
+    },
+    setResidentAsleep(residentId) {
+      residencyEvents.push({ type: 'asleep', residentId });
+      return true;
+    },
+  };
+  const api = {
+    async runAgencyCycle() {
+      return {
+        success: true,
+        data: {
+          status: 'completed',
+          assistant_message: { content: 'Nothing else worthwhile remains; I am resting.' },
+        },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, now: clock.now, residencyBroker,
+    resolveModelKey: () => 'ollama/qwen3:4b',
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  for (let attempt = 0; attempt < 20 && settings.lifecycle?.mode !== 'asleep'; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await scheduler.stop();
+
+  assert.ok(residencyEvents.some(event => event.type === 'awake' &&
+    event.modelKey === 'ollama/qwen3:4b'));
+  assert.ok(residencyEvents.some(event => event.type === 'asleep' &&
+    event.residentId === 'resident-warmth'));
+  assert.equal(settings.lifecycle.mode, 'asleep');
+});

@@ -42,7 +42,7 @@ export const ToolSchema = z.object({
    * Which residents are allowed to use this tool
    * null = all residents, array of resident IDs = specific residents only
    */
-  allowedResidentIds: z.array(z.string()).nullable().optional(),
+  allowedResidentIds: z.array(z.string()).nullable().default([]),
   
   /**
    * When the tool was created (ISO timestamp)
@@ -139,7 +139,7 @@ export const CreateToolInputSchema = z.object({
     properties: z.record(z.any()),
     required: z.array(z.string()).optional()
   }).optional(),
-  allowedResidentIds: z.array(z.string()).nullable().optional(),
+  allowedResidentIds: z.array(z.string()).nullable().default([]),
   enabled: z.boolean().optional()
 });
 
@@ -189,7 +189,7 @@ export function createTool({
   name,
   description,
   parameters = { type: 'object', properties: {} },
-  allowedResidentIds = null,
+  allowedResidentIds = [],
   enabled = true
 }) {
   const now = new Date().toISOString();
@@ -223,4 +223,76 @@ export function createBuiltinTool(name, description, parameters = { type: 'objec
     allowedResidentIds: null, // All residents can use builtin tools
     enabled: true
   });
+}
+
+
+/**
+ * House-owned resident tool proposal. This is review metadata only; it never
+ * contains executable source and approval does not install an implementation.
+ */
+function isBoundedJsonValue(value, depth = 0, seen = new Set(), budget = { nodes: 0 }) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object' || depth > 12) return false;
+  budget.nodes += 1;
+  if (budget.nodes > 1000 || seen.has(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false;
+  seen.add(value);
+  const values = Array.isArray(value) ? value : Object.values(value);
+  const valid = values.every(item => isBoundedJsonValue(item, depth + 1, seen, budget));
+  seen.delete(value);
+  return valid;
+}
+
+const ProposalJsonValueSchema = z.custom(
+  value => isBoundedJsonValue(value),
+  'Parameter schema values must be bounded, finite JSON data',
+);
+
+const ToolProposalParametersSchema = z.object({
+  type: z.literal('object'),
+  properties: z.record(ProposalJsonValueSchema),
+  required: z.array(z.string().max(100)).max(100).optional(),
+}).strict();
+
+/**
+ * Tool proposal schemas accept only inert, bounded JSON metadata. They do
+ * not accept functions, class instances, cyclic objects, or executable source.
+ */
+export const ToolProposalSchema = z.object({
+  id: z.string().regex(/^proposal-[a-f0-9-]+$/),
+  name: z.string().min(1).max(100),
+  description: z.string().min(10).max(2000),
+  rationale: z.string().min(1).max(4000),
+  parameters: ToolProposalParametersSchema.default({ type: 'object', properties: {} }),
+  proposedByResidentId: z.string().min(1),
+  status: z.enum(['pending', 'approved', 'rejected']),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  reviewedAt: z.string().nullable().default(null),
+  reviewedByOwnerId: z.string().min(1).nullable().default(null),
+  reviewNote: z.string().max(4000).nullable().default(null),
+}).strict();
+
+export const CreateToolProposalInputSchema = z.object({
+  name: z.string().min(1).max(100),
+  description: z.string().min(10).max(2000),
+  rationale: z.string().min(1).max(4000),
+  parameters: ToolProposalParametersSchema.optional(),
+}).strict();
+
+export function validateToolProposal(rawData) {
+  try {
+    const proposal = ToolProposalSchema.parse(rawData);
+    if (JSON.stringify(proposal.parameters).length > 32000) {
+      throw new Error('Tool proposal parameter schema exceeds 32 KB');
+    }
+    return proposal;
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      throw new Error(`Tool proposal validation failed: ${error.errors.map(e => e.message).join(', ')}`);
+    }
+    throw error;
+  }
 }

@@ -1,0 +1,214 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
+
+test('resident experience timeline combines original records without crossing resident boundaries', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-experience-timeline-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000031',
+    name: 'Timeline Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000032',
+    name: 'Other Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+
+  const chat = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000041',
+    resident_id: resident.id,
+    summary: 'A conversation about the workshop',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000051',
+    conversation_id: chat.id,
+    role: 'user',
+    content: 'We should organize the workshop.',
+    metadata: { source: 'test' },
+  });
+  const autonomy = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000042',
+    resident_id: resident.id,
+    summary: 'Autonomy planning cycle',
+    kind: 'autonomy',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000052',
+    conversation_id: autonomy.id,
+    role: 'assistant',
+    content: 'I should inspect the task list.',
+  });
+
+  const activity = storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'decision',
+    status: 'completed',
+    summary: 'Selected the next workshop task',
+    details: { source: 'test' },
+  });
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: autonomy.id,
+    intent: 'Organize the workshop tools',
+    completed_steps: ['Reviewed existing tools'],
+    findings: ['Tools need clearer grouping'],
+    unresolved_questions: ['Which labels should be used?'],
+    next_action: 'Propose categories',
+    status: 'active',
+  });
+
+  storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000043',
+    resident_id: other.id,
+    summary: 'Other resident private conversation',
+  });
+  storage.addAgencyActivity({
+    resident_id: other.id,
+    activity_type: 'decision',
+    summary: 'Other resident private activity',
+  });
+
+  const api = new HouseAPI(storage);
+  const response = api.listExperiences(resident.id, { limit: 200 });
+  assert.equal(response.success, true);
+  const { events, total, source_counts } = response.data;
+  assert.equal(total, 6);
+  assert.equal(events.length, 6);
+  assert.ok(events.every(item => item.resident_id === resident.id));
+  assert.ok(events.some(item => item.id === `message:00000000-0000-4000-8000-000000000051`));
+  assert.ok(events.some(item => item.id === `message:00000000-0000-4000-8000-000000000052`));
+  assert.ok(events.some(item => item.source_id === activity.id && item.kind === 'agency_activity'));
+  assert.ok(events.some(item => item.source_id === checkpoint.id && item.kind === 'work_checkpoint'));
+  assert.equal(source_counts.conversations, 2);
+  assert.equal(source_counts.messages, 2);
+  assert.equal(source_counts.agency_activity, 1);
+  assert.equal(source_counts.checkpoints, 1);
+  assert.ok(!events.some(item => item.content.includes('Other resident')));
+
+  const page = api.listExperiences(resident.id, { limit: 2, offset: 1 });
+  assert.equal(page.data.events.length, 2);
+  assert.equal(page.data.total, 6);
+  assert.equal(api.listExperiences('missing-resident').success, false);
+
+  const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
+  const history = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { query: 'autonomy', limit: 10 },
+    principal,
+  );
+  assert.equal(history.success, true);
+  assert.ok(history.data.matches.some(item =>
+    item.kind === 'conversation' &&
+    item.metadata.conversation_kind === 'autonomy',
+  ));
+  assert.equal(history.data.truncated, false);
+  assert.ok(history.data.searched_events >= 6);
+
+  const messageHistory = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { query: 'task list', limit: 10 },
+    principal,
+  );
+  assert.ok(messageHistory.data.matches.some(item =>
+    item.kind === 'conversation_message' &&
+    item.conversation_id === autonomy.id &&
+    item.content.includes('task list'),
+  ));
+
+  const otherResidentHistory = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { query: 'Other resident private conversation', limit: 10 },
+    principal,
+  );
+  assert.equal(otherResidentHistory.data.matches.length, 0);
+});
+
+
+test('resident memory retrieval ranks multiple keywords and exposes paginated provenance', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-retrieval-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000061',
+    name: 'Memory Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000062',
+    name: 'Other Memory Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000071',
+    resident_id: resident.id,
+    type: 'working_note',
+    content: 'The House architecture uses rooms to represent a resident psyche and its memories.',
+    metadata: { source: 'house-dreaming', dreaming_type: 'insight', source_ids: ['message:source-1'] },
+  });
+  storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000072',
+    resident_id: resident.id,
+    type: 'fact',
+    content: 'The workshop inventory needs labels.',
+    metadata: { source: 'resident-directed' },
+  });
+  storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000073',
+    resident_id: other.id,
+    type: 'fact',
+    content: 'The House architecture and resident memories are private.',
+    metadata: {},
+  });
+
+  const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
+  const search = await executor.executeResidentCapability(
+    resident.id, 'house_search_memories', { query: 'architecture resident psyche', limit: 10 }, principal,
+  );
+  assert.equal(search.success, true);
+  assert.equal(search.data.matches.length, 1);
+  assert.equal(search.data.matches[0].id, '00000000-0000-4000-8000-000000000071');
+  assert.equal(search.data.matches[0].metadata.dreaming_type, 'insight');
+  assert.deepEqual(search.data.matches[0].metadata.source_ids, ['message:source-1']);
+  assert.equal(search.data.matches[0].relevance.query_coverage, 1);
+  assert.equal(search.data.truncated, false);
+
+  const firstPage = await executor.executeResidentCapability(
+    resident.id, 'house_list_memories', { limit: 1, offset: 0 }, principal,
+  );
+  assert.equal(firstPage.success, true);
+  assert.equal(firstPage.data.memories.length, 1);
+  assert.equal(firstPage.data.has_more, true);
+  assert.equal(firstPage.data.next_offset, 1);
+  assert.ok(firstPage.data.memories[0].metadata);
+
+  const secondPage = await executor.executeResidentCapability(
+    resident.id, 'house_list_memories', { limit: 1, offset: firstPage.data.next_offset }, principal,
+  );
+  assert.equal(secondPage.data.memories.length, 1);
+  assert.notEqual(secondPage.data.memories[0].id, firstPage.data.memories[0].id);
+  assert.ok(![firstPage, secondPage].some(page =>
+    page.data.memories.some(memory => memory.resident_id === other.id),
+  ));
+});

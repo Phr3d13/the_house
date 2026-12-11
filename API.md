@@ -19,11 +19,7 @@ All responses follow this structure:
 
 ## Authentication
 
-The API currently does not implement authentication. In production, you should add:
-
-- API key authentication via `X-API-Key` header
-- Role-based access control
-- Request rate limiting
+The API requires owner authentication. Supply the configured owner API key using the `X-API-Key` header or a Bearer token, or authenticate through the owner browser session. Requests without valid owner credentials are rejected.
 
 ## Endpoints
 
@@ -549,3 +545,10 @@ const listMemories = async (residentId, params = {}) => {
   return response.json();
 };
 ```
+
+
+## Ollama model discovery
+
+`GET /api/v1/providers/ollama/models` queries the configured local Ollama server for its installed model inventory, inspects each model's metadata and capabilities, and joins that information with the currently loaded model list.
+
+The endpoint uses the standard House API envelope: `success`, `data`, and `timestamp`. Within `data`, the response distinguishes `advertised_context_length` (model metadata) from `allocated_context_length` (the running-model context reported by Ollama's `/api/ps`, when supported by the installed daemon). Older daemon versions may omit that field. Loaded-model VRAM usage is exposed separately as `size_vram`. The model's advertised capability list and optional `thinking` controls (supported values and default) are returned separately. The route is owner-authenticated like the other `/api/v1` routes. Metadata inspection is read-only and does not load models. Individual inspection failures are returned per model without discarding the rest of the inventory.

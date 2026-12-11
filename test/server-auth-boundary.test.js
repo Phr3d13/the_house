@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
+import { ToolRegistry } from '../src/tool/registry.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-http-auth-'));
@@ -31,6 +32,17 @@ async function startIsolatedServer(t) {
   return { server, baseUrl };
 }
 
+test('House refuses non-loopback HTTP binds unless the operator explicitly accepts the risk', () => {
+  assert.throws(
+    () => new HouseServer({ host: '0.0.0.0' }),
+    /HOUSE_ALLOW_INSECURE_REMOTE=true/
+  );
+  assert.throws(
+    () => new HouseServer({ host: '192.168.1.20' }),
+    /unencrypted/
+  );
+});
+
 test('House HTTP API fails closed without a valid owner credential', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
 
@@ -47,10 +59,38 @@ test('House HTTP API fails closed without a valid owner credential', async (t) =
   });
   assert.equal(valid.status, 200);
   assert.equal((await valid.json()).success, true);
+  assert.equal(valid.headers.get('cache-control'), 'no-store');
+  assert.equal(valid.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(valid.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(valid.headers.get('x-frame-options'), 'DENY');
 
   server.ownerApiKey = null;
   const unconfigured = await fetch(`${baseUrl}/api/v1/residents`);
   assert.equal(unconfigured.status, 503);
+});
+
+test('owner login endpoint rate-limits failed credentials and clears the bucket after success', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const login = async apiKey => fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: apiKey }),
+  });
+
+  for (let attempt = 0; attempt < 9; attempt += 1) {
+    const response = await login('incorrect-owner-key');
+    assert.equal(response.status, 401);
+  }
+  const successfulLogin = await login(TEST_OWNER_API_KEY);
+  assert.equal(successfulLogin.status, 200);
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const response = await login('incorrect-owner-key');
+    assert.equal(response.status, 401);
+  }
+  const limited = await login('incorrect-owner-key');
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) >= 1);
 });
 
 test('browser owner sessions reject cross-origin login, mutations, and logout', async (t) => {
@@ -96,9 +136,9 @@ test('browser owner sessions reject cross-origin login, mutations, and logout', 
       'Content-Type': 'application/json',
       Origin: baseUrl,
     },
-    body: JSON.stringify({ name: 'Allowed owner-created resident' }),
+    body: JSON.stringify({ name: 'Allowed owner-created resident', system_prompt: 'A test resident.' }),
   });
-  assert.equal(allowedMutation.status, 200);
+  assert.equal(allowedMutation.status, 201);
   assert.equal((await allowedMutation.json()).success, true);
 
   const forgedLogout = await fetch(`${baseUrl}/api/auth/logout`, {
@@ -194,4 +234,637 @@ test('resident reactivation is exposed as an explicit authenticated lifecycle ro
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'active');
   assert.equal(result.data.status_reason, null);
+});
+
+
+test('conversation routes forward the Idempotency-Key header into the durable turn pipeline', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-idempotency-resident',
+    name: 'HTTP Idempotency Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: 'http-idempotency-conversation',
+    resident_id: resident.id,
+  });
+  const endpoint = `${baseUrl}/api/v1/conversations/${conversation.id}/messages`;
+  const headers = {
+    'X-API-Key': TEST_OWNER_API_KEY,
+    'Content-Type': 'application/json',
+    'Idempotency-Key': 'http-turn-retry-001',
+  };
+  const body = JSON.stringify({ role: 'user', content: 'Persist this once.' });
+
+  const firstResponse = await fetch(endpoint, { method: 'POST', headers, body });
+  assert.equal(firstResponse.status, 201);
+  const first = await firstResponse.json();
+  assert.equal(first.success, true);
+  assert.equal(first.data.status, 'failed'); // No runtime is attached in this HTTP-boundary fixture.
+  assert.equal(first.data.turn.idempotency_key, 'http-turn-retry-001');
+
+  const retryResponse = await fetch(endpoint, { method: 'POST', headers, body });
+  assert.equal(retryResponse.status, 201);
+  const retry = await retryResponse.json();
+  assert.equal(retry.success, true);
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.turn.id, first.data.turn.id);
+  assert.equal(server.storage.listConversationMessages(conversation.id).length, 1);
+});
+
+
+test('native tool-call journal is owner-authenticated and scoped to its conversation turn', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-tool-journal-resident', name: 'Journal Resident', system_prompt: 'Test', state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: 'http-tool-journal-conversation', resident_id: resident.id,
+  });
+  const otherConversation = server.storage.createConversation({
+    id: 'http-tool-journal-other-conversation', resident_id: resident.id,
+  });
+  const created = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'http-tool-journal-turn',
+    user_message: { id: 'http-tool-journal-user', content: 'Inspect the journal', metadata: {} },
+  });
+  server.storage.startConversationTurn(created.turn.id);
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
+    arguments: {}, status: 'executing',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-1', capability: 'house_datetime',
+    arguments: {}, status: 'succeeded', result: { success: true, data: '2026-12-09T12:00:00.000Z' },
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-requested', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-executing', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-executing', capability: 'house_datetime',
+    arguments: {}, status: 'executing',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-not-executed', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'journal-call-not-executed', capability: 'house_datetime',
+    arguments: {}, status: 'not_executed', error: 'Recovered before execution',
+  });
+  for (const [callId, finalStatus] of [
+    ['journal-call-uncertain', 'uncertain'],
+    ['journal-call-failed', 'failed'],
+  ]) {
+    server.storage.recordConversationTurnToolCall({
+      turn_id: created.turn.id, call_id: callId, capability: 'house_datetime',
+      arguments: {}, status: 'requested',
+    });
+    server.storage.recordConversationTurnToolCall({
+      turn_id: created.turn.id, call_id: callId, capability: 'house_datetime',
+      arguments: {}, status: 'executing',
+    });
+    server.storage.recordConversationTurnToolCall({
+      turn_id: created.turn.id, call_id: callId, capability: 'house_datetime',
+      arguments: {}, status: finalStatus,
+      ...(finalStatus === 'failed' ? { error: 'Simulated failure', result: { success: false } } : {}),
+    });
+  }
+
+  const endpoint = baseUrl + '/api/v1/conversations/' + conversation.id + '/turns/' + created.turn.id + '/tool-calls';
+  const unauthorized = await fetch(endpoint);
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(endpoint, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.turn_id, created.turn.id);
+  assert.equal(result.data.calls.length, 6);
+  assert.equal(result.data.calls[0].status, 'succeeded');
+  assert.deepEqual(result.data.calls[0].result, { success: true, data: '2026-12-09T12:00:00.000Z' });
+  assert.equal(result.data.automatic_retry, false);
+  const byId = Object.fromEntries(result.data.calls.map(call => [call.call_id, call]));
+  assert.equal(byId['journal-call-1'].reconciliation.classification, 'execution_confirmed');
+  assert.equal(byId['journal-call-1'].reconciliation.automatic_resolution, false);
+  assert.equal(byId['journal-call-requested'].reconciliation.classification, 'not_started');
+  assert.equal(byId['journal-call-executing'].reconciliation.classification, 'in_progress_or_interrupted');
+  assert.equal(byId['journal-call-executing'].reconciliation.owner_review_required, true);
+  assert.equal(byId['journal-call-not-executed'].reconciliation.classification, 'execution_not_started');
+  assert.equal(byId['journal-call-not-executed'].reconciliation.owner_review_required, false);
+  assert.equal(byId['journal-call-uncertain'].reconciliation.classification, 'outcome_unknown');
+  assert.equal(byId['journal-call-uncertain'].reconciliation.owner_review_required, true);
+  assert.match(byId['journal-call-uncertain'].reconciliation.recommended_review, /Do not retry/);
+  assert.equal(byId['journal-call-uncertain'].reconciliation.automatic_retry, false);
+  assert.equal(byId['journal-call-failed'].reconciliation.classification, 'execution_reported_failure');
+  assert.equal(byId['journal-call-failed'].reconciliation.owner_review_required, true);
+
+  const mismatched = await fetch(
+    baseUrl + '/api/v1/conversations/' + otherConversation.id + '/turns/' + created.turn.id + '/tool-calls',
+    { headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(mismatched.status, 404);
+  assert.equal((await mismatched.json()).success, false);
+});
+
+
+test('native tool-call owner reconciliation is append-only, authenticated, and never authorizes retry', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-tool-review-resident', name: 'Review Resident', system_prompt: 'Test', state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: 'http-tool-review-conversation', resident_id: resident.id,
+  });
+  const created = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'http-tool-review-turn',
+    user_message: { id: 'http-tool-review-user', content: 'Review this call', metadata: {} },
+  });
+  server.storage.startConversationTurn(created.turn.id);
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
+    arguments: {}, status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
+    arguments: {}, status: 'executing',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
+    arguments: {}, status: 'uncertain', error: 'Simulated interrupted execution',
+  });
+
+  const endpoint = `${baseUrl}/api/v1/conversations/${conversation.id}/turns/${created.turn.id}/tool-calls/review-call/reviews`;
+  const payload = {
+    decision: 'unable_to_determine',
+    evidence_note: 'Checked the available target-system history; it does not establish whether the operation took effect.',
+    external_reference: 'incident-123',
+  };
+  const unauthorized = await fetch(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.review.decision, 'unable_to_determine');
+  assert.equal(result.data.review.reviewed_by, 'owner');
+  assert.equal(result.data.journal_status_unchanged, true);
+  assert.equal(result.data.retry_authorized, false);
+  assert.equal(server.storage.getConversationTurnToolCall(created.turn.id, 'review-call').status, 'uncertain');
+
+  const invalid = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'retry_now', evidence_note: 'Try again' }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const journal = await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/turns/${created.turn.id}/tool-calls`,
+    { headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  const journalResult = await journal.json();
+  assert.equal(journalResult.data.calls[0].status, 'uncertain');
+  assert.equal(journalResult.data.calls[0].owner_reviews.length, 1);
+  assert.equal(journalResult.data.calls[0].owner_reviews[0].external_reference, 'incident-123');
+});
+
+test('schedule action routes resolve the schedule ID before the operation suffix', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const schedule = { id: 'schedule-route-test', name: 'Route test', action: { type: 'custom', payload: {} } };
+  server.scheduleRegistry.getSchedule = (id) => id === schedule.id ? schedule : null;
+  let triggeredId = null;
+  server.actionScheduler.triggerSchedule = async (value) => {
+    triggeredId = value.id;
+    return { success: true, schedule_id: value.id };
+  };
+
+  const response = await fetch(
+    `${baseUrl}/api/actions/schedules/${schedule.id}/trigger`,
+    {
+      method: 'PATCH',
+      headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+    },
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { success: true, schedule_id: schedule.id });
+  assert.equal(triggeredId, schedule.id);
+});
+
+
+test('crash recovery clear route preserves the complete resident ID', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const residentId = 'crash-recovery-route-resident';
+  server.storage.createResident({
+    id: residentId,
+    name: 'Crash Recovery Route',
+    system_prompt: 'Test',
+    state: {},
+  });
+  server.storage.setCrashRecovery(residentId, true);
+
+  const response = await fetch(
+    `${baseUrl}/api/v1/residents/${residentId}/crash-recovery/cleared`,
+    { method: 'POST', headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.id, residentId);
+  assert.equal(server.storage.getCrashRecoveryList().length, 0);
+});
+
+
+test('tool and schedule stats routes are matched before generic ID routes', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.toolExecutor.getStats = () => ({ route: 'tool-stats' });
+  server.actionScheduler.getStats = () => ({ route: 'schedule-stats' });
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY };
+
+  const toolStats = await fetch(`${baseUrl}/api/tools/tools/stats`, { headers });
+  assert.equal(toolStats.status, 200);
+  assert.deepEqual(await toolStats.json(), { route: 'tool-stats' });
+
+  const scheduleStats = await fetch(`${baseUrl}/api/actions/schedules/stats`, { headers });
+  assert.equal(scheduleStats.status, 200);
+  assert.deepEqual(await scheduleStats.json(), { route: 'schedule-stats' });
+});
+
+
+test('owner-triggered agency route forwards idempotency keys into canonical turns', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const residentId = 'http-agency-cycle-resident';
+  server.storage.createResident({
+    id: residentId, name: 'HTTP Agency Cycle', system_prompt: 'Test', state: {},
+  });
+  let runtimeCalls = 0;
+  server.api.runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'http-agency-runtime',
+    async createResident() {
+      return {
+        agentId: 'http-agency-agent',
+        runtimeId: 'http-agency-runtime',
+        conversationId: 'http-agency-runtime-conversation',
+      };
+    },
+    async generateResponse() {
+      runtimeCalls += 1;
+      return { content: 'I reviewed my work and chose to wait.', runtimeMessageIds: [] };
+    },
+  };
+
+  const endpoint = `${baseUrl}/api/v1/residents/${residentId}/agency/cycle`;
+  const headers = {
+    'X-API-Key': TEST_OWNER_API_KEY,
+    'Content-Type': 'application/json',
+    'Idempotency-Key': 'http-agency-cycle-001',
+  };
+  const firstResponse = await fetch(endpoint, { method: 'POST', headers, body: '{}' });
+  assert.equal(firstResponse.status, 200);
+  const first = await firstResponse.json();
+  assert.equal(first.success, true);
+  assert.equal(first.data.turn.idempotency_key, 'http-agency-cycle-001');
+
+  const retryResponse = await fetch(endpoint, { method: 'POST', headers, body: '{}' });
+  assert.equal(retryResponse.status, 200);
+  const retry = await retryResponse.json();
+  assert.equal(retry.success, true);
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.owner_triggered, true);
+  assert.equal(runtimeCalls, 1);
+});
+
+
+test('agency cancellation route is owner-authenticated and rejects nonexistent cycles', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const endpoint = `${baseUrl}/api/v1/residents/resident-no-cycle/agency/cycle/cancel`;
+
+  const unauthenticated = await fetch(endpoint, { method: 'POST' });
+  assert.equal(unauthenticated.status, 401);
+
+  const ownerResponse = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerResponse.status, 409);
+  const result = await ownerResponse.json();
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'NO_AGENCY_CYCLE');
+});
+
+
+test('every sensitive HTTP API namespace requires owner authentication', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const protectedRoutes = [
+    ['GET', '/api/v1/settings'],
+    ['PATCH', '/api/v1/settings'],
+    ['GET', '/api/v1/models'],
+    ['GET', '/api/v1/residents'],
+    ['GET', '/api/v1/residents/resident-a/memories'],
+    ['GET', '/api/v1/residents/resident-a/conversations'],
+    ['GET', '/api/v1/residents/resident-a/goals'],
+    ['GET', '/api/v1/residents/resident-a/capabilities'],
+    ['PATCH', '/api/v1/residents/resident-a/capabilities/house_create_goal'],
+    ['POST', '/api/v1/residents/resident-a/agency/cycle'],
+    ['POST', '/api/v1/residents/resident-a/agency/cycle/cancel'],
+    ['GET', '/api/v1/conversations/conversation-a/messages'],
+    ['POST', '/api/v1/conversations/conversation-a/messages'],
+    ['GET', '/api/v1/memories/memory-a'],
+    ['DELETE', '/api/v1/memories/memory-a'],
+    ['GET', '/api/tools/tools'],
+    ['GET', '/api/tools/proposals'],
+    ['POST', '/api/tools/proposals/proposal-example/review'],
+    ['POST', '/api/tools/tools'],
+    ['POST', '/api/tools/tools/example/execute'],
+    ['GET', '/api/actions/schedules'],
+    ['POST', '/api/actions/schedules'],
+    ['PATCH', '/api/actions/schedules/example/trigger'],
+  ];
+
+  for (const [method, route] of protectedRoutes) {
+    const response = await fetch(`${baseUrl}${route}`, { method });
+    assert.equal(
+      response.status,
+      401,
+      `${method} ${route} must reject unauthenticated access`,
+    );
+  }
+});
+
+test('health and authentication-status endpoints expose only their intended public status', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+
+  const health = await fetch(`${baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).success, true);
+
+  const session = await fetch(`${baseUrl}/api/auth/session`);
+  assert.equal(session.status, 200);
+  assert.deepEqual((await session.json()).data, { authenticated: false });
+});
+
+
+test('HTTP listener applies explicit request and header resource bounds', async (t) => {
+  const { server } = await startIsolatedServer(t);
+  assert.equal(server.server.requestTimeout, 120000);
+  assert.equal(server.server.headersTimeout, 30000);
+  assert.equal(server.server.keepAliveTimeout, 5000);
+  assert.equal(server.server.maxHeadersCount, 100);
+});
+
+
+test('owner can inspect and revoke a resident capability through the HTTP API', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const residentId = '00000000-0000-4000-8000-000000000010';
+  const created = await server.api.createResident({
+    id: residentId,
+    name: 'HTTP Capability Resident',
+    system_prompt: 'Test resident',
+  });
+  assert.equal(created.success, true);
+
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const listed = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities`, { headers });
+  assert.equal(listed.status, 200);
+  const listBody = await listed.json();
+  assert.equal(listBody.success, true);
+  assert.equal(listBody.data.find(item => item.capability === 'house_create_goal').enabled, true);
+
+  const revoked = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities/house_create_goal`, {
+    method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await revoked.json()).data.enabled, false);
+
+  const after = await fetch(`${baseUrl}/api/v1/residents/${residentId}/capabilities`, { headers });
+  const afterBody = await after.json();
+  assert.equal(afterBody.data.find(item => item.capability === 'house_create_goal').enabled, false);
+});
+test('owner can inspect and review resident tool proposals without installing executable tools', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const proposalDataDir = await mkdtemp(join(tmpdir(), 'house-tool-review-route-'));
+  t.after(() => rm(proposalDataDir, { recursive: true, force: true }));
+  server.toolRegistry = new ToolRegistry();
+  await server.toolRegistry.initialize(proposalDataDir);
+
+  const proposal = await server.toolRegistry.createToolProposal('resident-route-alpha', {
+    name: 'bounded_document_lookup',
+    description: 'Look up documents in an owner-approved workspace.',
+    rationale: 'The resident needs to find project references.',
+  });
+
+  const unauthenticated = await fetch(baseUrl + '/api/tools/proposals');
+  assert.equal(unauthenticated.status, 401);
+
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const listed = await fetch(baseUrl + '/api/tools/proposals?status=pending', { headers });
+  assert.equal(listed.status, 200);
+  assert.equal((await listed.json()).proposals[0].id, proposal.id);
+
+  const reviewed = await fetch(baseUrl + '/api/tools/proposals/' + proposal.id + '/review', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      decision: 'approved',
+      reviewNote: 'Approved for a separate implementation review.',
+    }),
+  });
+  assert.equal(reviewed.status, 200);
+  const body = await reviewed.json();
+  assert.equal(body.proposal.status, 'approved');
+  assert.equal(body.proposal.reviewedByOwnerId, 'house-owner');
+  assert.ok(body.proposal.reviewedAt);
+  assert.equal(server.toolRegistry.getTool(proposal.id), null);
+  assert.equal(server.toolExecutor.getTool(proposal.id), null);
+});
+
+test('Ollama model discovery is owner-authenticated and uses the injected House provider service', async (t) => {
+  let discoveryCalls = 0;
+  const expected = {
+    provider: 'ollama',
+    models: [{ name: 'qwen3:0.6b', capabilities: ['completion', 'tools'] }],
+  };
+  const server = new HouseServer({
+    dataDir: await mkdtemp(join(tmpdir(), 'house-ollama-route-')),
+    ownerApiKey: TEST_OWNER_API_KEY,
+    ollamaDiscovery: {
+      async discover() {
+        discoveryCalls += 1;
+        return expected;
+      },
+    },
+  });
+  server.port = 0;
+  server.initialize = async function initializeForOllamaRouteTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  const directory = server.dataDir;
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const denied = await fetch(`${baseUrl}/api/v1/providers/ollama/models`);
+  assert.equal(denied.status, 401);
+  assert.equal(discoveryCalls, 0, 'unauthenticated requests must not reach the provider');
+
+  const response = await fetch(`${baseUrl}/api/v1/providers/ollama/models`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.success, true);
+  assert.deepEqual(body.data, expected);
+  assert.equal(typeof body.timestamp, 'string');
+  assert.equal(discoveryCalls, 1);
+});
+
+
+test('House runtime event stream is owner-authenticated and closes during shutdown', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+
+  const unauthorized = await fetch(`${baseUrl}/api/v1/events`);
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(`${baseUrl}/api/v1/events`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+  assert.equal(server.eventBus.subscriberCount, 1);
+
+  const reader = response.body.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  assert.match(new TextDecoder().decode(first.value), /house-event-stream/);
+
+  await server.eventBus.publish({
+    schema_version: 1,
+    event_id: 'sse-http-turn:1',
+    turn_id: 'sse-http-turn',
+    resident_id: 'sse-http-resident',
+    sequence: 1,
+    type: 'turn.started',
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'runtime_adapter', adapter_id: 'test-adapter' },
+    data: {},
+  });
+
+  let received = '';
+  while (!received.includes('event: turn.started')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += new TextDecoder().decode(chunk.value);
+  }
+  assert.match(received, /sse-http-turn:1/);
+
+  await server.stop();
+  assert.equal(server.eventBus.subscriberCount, 0);
+  assert.equal(server.eventStreams.size, 0);
+  await reader.cancel();
+});
+
+
+test('owner HTTP approval queue exposes pending invocations and accepts one-shot decisions', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+
+  const approvalPromise = server.toolApprovalManager.request({
+    residentId: 'approval-resident',
+    residentName: 'Jarvis',
+    toolName: 'house_system_resources',
+    description: 'Read system resource metrics.',
+    arguments: { includeGpu: true },
+  });
+  const [pending] = server.toolApprovalManager.listPending();
+  assert.ok(pending);
+
+  const unauthenticatedQueue = await fetch(`${baseUrl}/api/v1/tool-approvals`);
+  assert.equal(unauthenticatedQueue.status, 401);
+
+  const queue = await fetch(`${baseUrl}/api/v1/tool-approvals`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(queue.status, 200);
+  const queueResult = await queue.json();
+  assert.equal(queueResult.success, true);
+  assert.equal(queueResult.data.length, 1);
+  assert.equal(queueResult.data[0].id, pending.id);
+  assert.deepEqual(queueResult.data[0].arguments, { includeGpu: true });
+
+  const unauthorizedDecision = await fetch(
+    `${baseUrl}/api/v1/tool-approvals/${pending.id}/decision`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve' }),
+    },
+  );
+  assert.equal(unauthorizedDecision.status, 401);
+
+  const decision = await fetch(
+    `${baseUrl}/api/v1/tool-approvals/${pending.id}/decision`,
+    {
+      method: 'POST',
+      headers: {
+        'X-API-Key': TEST_OWNER_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ decision: 'approve' }),
+    },
+  );
+  assert.equal(decision.status, 200);
+  assert.equal((await decision.json()).success, true);
+  assert.equal((await approvalPromise).approved, true);
+  assert.equal(server.toolApprovalManager.listPending().length, 0);
+
+  const deniedPromise = server.toolApprovalManager.request({
+    residentId: 'approval-resident',
+    toolName: 'house_model_inventory',
+  });
+  const [denied] = server.toolApprovalManager.listPending();
+  const denial = await fetch(
+    `${baseUrl}/api/v1/tool-approvals/${denied.id}/decision`,
+    {
+      method: 'POST',
+      headers: {
+        'X-API-Key': TEST_OWNER_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ decision: 'deny', reason: 'Not now' }),
+    },
+  );
+  assert.equal(denial.status, 200);
+  const deniedResult = await deniedPromise;
+  assert.equal(deniedResult.approved, false);
+  assert.equal(deniedResult.reason, 'owner_denied');
 });

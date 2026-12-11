@@ -1,0 +1,391 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OllamaInferenceAdapter, mapOllamaInferenceOptions } from '../src/inference/ollama-adapter.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
+
+const request = (overrides = {}) => ({
+  request_id: 'ollama-1',
+  turn_id: 'turn-1',
+  resident_id: 'resident-1',
+  model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+  messages: [{ role: 'system', content: 'Be concise.' }, { role: 'user', content: 'Hello' }],
+  options: { temperature: 0.2, top_p: 0.8, max_output_tokens: 64, stop: ['END'] },
+  ...overrides,
+});
+
+function ndjsonResponse(chunks, status = 200) {
+  const body = chunks.map(chunk => JSON.stringify(chunk)).join('\n') + '\n';
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/x-ndjson' },
+  });
+}
+
+test('Ollama adapter maps normalized requests to local /api/chat and emits normalized events', async () => {
+  let called;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options) => {
+      called = { url, options };
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Hello ' }, done: false },
+        { message: { role: 'assistant', content: 'there.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 12, eval_count: 3 },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request());
+  assert.equal(called.url, 'http://127.0.0.1:11434/api/chat');
+  assert.equal(called.options.method, 'POST');
+  const body = JSON.parse(called.options.body);
+  assert.equal(body.model, 'qwen3:4b');
+  assert.equal(body.stream, true);
+  assert.equal(body.think, undefined);
+  assert.deepEqual(body.options, { temperature: 0.2, top_p: 0.8, num_predict: 64, stop: ['END'] });
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'content.delta', 'usage', 'completed']);
+  assert.equal(result.events[0].data.text, 'Hello ');
+  assert.deepEqual(result.events[2].data, { input_tokens: 12, output_tokens: 3, total_tokens: 15 });
+});
+
+test('Ollama starts the HTTP request at startInference, before stream consumption', async () => {
+  let fetchStarted = false;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => {
+      fetchStarted = true;
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Started eagerly.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 1, eval_count: 2 },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request());
+  assert.equal(fetchStarted, true);
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  await handle.close();
+});
+
+test('Ollama adapter translates HTTP errors into normalized failures', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({ error: 'model not found' }), {
+      status: 404, headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_http_404' && /model not found/.test(error.message) && error.retryable === false,
+  );
+});
+
+test('Ollama adapter preserves underlying transport error diagnostics', async () => {
+  const root = new Error('fetch failed');
+  root.cause = Object.assign(new Error('socket hang up'), {
+    code: 'ECONNRESET', name: 'SocketError',
+  });
+  const adapter = new OllamaInferenceAdapter({ fetchImpl: async () => { throw root; } });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_transport_error' &&
+    error.retryable === true &&
+    error.diagnostics?.cause_code === 'ECONNRESET' &&
+    error.diagnostics?.cause_message === 'socket hang up',
+  );
+});
+
+test('Ollama adapter maps normalized tool continuation messages to its chat protocol', async () => {
+  assert.throws(() => new OllamaInferenceAdapter({ baseUrl: 'https://example.com' }), /local HTTP endpoint/);
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'The clock says noon.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 8, eval_count: 6 },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request({
+    messages: [
+      { role: 'assistant', content: 'Checking.', tool_calls: [
+        { id: 'call-1', name: 'house_datetime', arguments: {} },
+      ] },
+      { role: 'tool', tool_call_id: 'call-1', name: 'house_datetime', content: '{"success":true}' },
+    ],
+  }));
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(body.messages, [
+    { role: 'assistant', content: 'Checking.', tool_calls: [
+      { function: { name: 'house_datetime', arguments: {} } },
+    ] },
+    { role: 'tool', content: '{"success":true}', tool_name: 'house_datetime' },
+  ]);
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  await handle.close();
+});
+
+test('Ollama generation option mapping is provider-local', () => {
+  assert.deepEqual(mapOllamaInferenceOptions({ temperature: 0.5, max_output_tokens: 50 }), {
+    temperature: 0.5, num_predict: 50,
+  });
+});
+
+test('Ollama cancellation does not claim backend confirmation', async () => {
+  let abortSeen = false;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, { signal }) => {
+      signal.addEventListener('abort', () => { abortSeen = true; }, { once: true });
+      markStarted();
+      return await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('fetch aborted')), { once: true });
+      });
+    },
+  });
+  const handle = await adapter.startInference(request());
+  const iterator = handle.events[Symbol.asyncIterator]();
+  const pending = iterator.next();
+  await started;
+  assert.equal(await handle.cancel(), false);
+  assert.equal(abortSeen, true);
+  await assert.rejects(pending);
+  await handle.close();
+});
+
+test('Ollama adapter can explicitly disable thinking for bounded text turns', async () => {
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    think: false,
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Visible answer.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 2, eval_count: 3 },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request());
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.equal(body.think, false);
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  await handle.close();
+});
+
+test('Ollama adapter preserves finish reason and token metadata for empty completions', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', thinking: 'Internal reasoning only.', content: '' }, done: false },
+      { done: true, done_reason: 'length', prompt_eval_count: 2, eval_count: 64, total_duration: 9000, load_duration: 1000 },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_empty_response' &&
+    error.retryable === false &&
+    /thinking output but no assistant content/.test(error.message) &&
+    error.diagnostics?.done_reason === 'length' &&
+    error.diagnostics?.prompt_eval_count === 2 &&
+    error.diagnostics?.eval_count === 64 &&
+    error.diagnostics?.total_duration === 9000 &&
+    error.diagnostics?.model === 'qwen3:4b',
+  );
+});
+
+test('Ollama adapter never forwards provider thinking fields as assistant content', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    think: false,
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', thinking: 'private provider reasoning', content: '' }, done: false },
+      { message: { role: 'assistant', thinking: 'more provider reasoning', content: 'My name is Tester and I like red balloons.' }, done: false },
+      { done: true, done_reason: 'stop', prompt_eval_count: 10, eval_count: 12 },
+    ]),
+  });
+  const handle = await adapter.startInference(request());
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(
+    events.filter(item => item.type === 'content.delta').map(item => item.data.text),
+    ['My name is Tester and I like red balloons.'],
+  );
+  assert.ok(events.some(item => item.type === 'activity' && item.data.kind === 'thinking'));
+  assert.equal(events.some(item => JSON.stringify(item).includes('private provider reasoning')), false);
+  await handle.close();
+});
+
+
+test('Ollama adapter normalizes function calls but leaves execution to House', async () => {
+  let body;
+  const tool = {
+    type: 'function',
+    function: {
+      name: 'house_datetime',
+      description: 'Read the House clock.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    },
+  };
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        {
+          message: {
+            role: 'assistant',
+            tool_calls: [{ function: { name: 'house_datetime', arguments: {} } }],
+          },
+          done: true,
+          done_reason: 'stop',
+          prompt_eval_count: 12,
+          eval_count: 4,
+        },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request({ tools: [tool] }));
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.deepEqual(body.tools, [tool]);
+  assert.deepEqual(events.map(item => item.type), ['tool.call', 'usage', 'completed']);
+  assert.deepEqual(events[0].data, {
+    id: 'ollama-ollama-1-tool-0',
+    name: 'house_datetime',
+    arguments: {},
+  });
+  await handle.close();
+});
+
+
+test('Ollama adapter forwards structured JSON response formats to /api/chat', async () => {
+  let body;
+  const schema = { type: 'array', items: { type: 'string' } };
+  const adapter = new OllamaInferenceAdapter({ fetchImpl: async (_url, options) => {
+    body = JSON.parse(options.body);
+    return ndjsonResponse([{ message: { role: 'assistant', content: '[]' }, done: false }, { done: true }]);
+  }});
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await broker.execute(request({ response_format: schema }));
+  assert.deepEqual(body.format, schema);
+});
+
+
+test('Ollama adapter forwards keep_alive as a top-level residency hint', async () => {
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Warm.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  await broker.execute(request({ options: { keep_alive: '30m' } }));
+  assert.equal(body.keep_alive, '30m');
+  assert.deepEqual(body.options, {});
+});
+
+
+test('broker applies conservative residency defaults and honors a granted temporary lease', async () => {
+  const bodies = [];
+  const retentionCalls = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/ps')) {
+        return { ok: true, json: async () => ({ models: [{ name: 'qwen3:4b', model: 'qwen3:4b' }] }) };
+      }
+      if (url.endsWith('/api/generate')) {
+        retentionCalls.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ done: true, response: '' }) };
+      }
+      bodies.push(JSON.parse(options.body));
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Ready.' }, done: false },
+        { done: true, done_reason: 'stop', prompt_eval_count: 1, eval_count: 1 },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  await broker.execute(request());
+  assert.equal(bodies[0].keep_alive, '30s');
+  assert.equal(retentionCalls.length, 0);
+
+  const lease = await broker.requestResidencyLease({
+    modelKey: 'ollama/qwen3:4b',
+    residentId: 'resident-1',
+    reason: 'Temporarily switching to a vision-capable model.',
+    expectedReturnMs: 45_000,
+  });
+  assert.equal(lease.granted, true);
+  assert.equal(lease.retention, 'provider_confirmed');
+  assert.equal(retentionCalls[0].keep_alive, '45s');
+  await broker.execute(request({ request_id: 'ollama-2' }));
+  assert.match(bodies[1].keep_alive, /^4[0-5]s$/);
+  assert.equal(broker.getResidencyStatus().leases.length, 1);
+  assert.equal(broker.releaseResidencyLease(lease.lease.id, 'resident-1'), true);
+  assert.equal(broker.getResidencyStatus().leases.length, 0);
+});
+
+
+test('awake resident hold keeps a cold Ollama model indefinitely after its first inference', async () => {
+  const bodies = [];
+  const retentionCalls = [];
+  let loaded = false;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/ps')) {
+        return { ok: true, json: async () => ({ models: loaded ? [{ name: 'qwen3:4b', model: 'qwen3:4b' }] : [] }) };
+      }
+      if (url.endsWith('/api/generate')) {
+        retentionCalls.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ done: true, response: '' }) };
+      }
+      const body = JSON.parse(options.body);
+      bodies.push(body);
+      loaded = true;
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Continuing.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  const wake = await broker.setResidentAwake({
+    residentId: 'resident-1',
+    modelKey: 'ollama/qwen3:4b',
+    reason: 'resident_awake',
+  });
+  assert.equal(wake.retained, true);
+  assert.equal(wake.deferred, true, 'a cold model remains held for its first inference');
+  assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
+
+  await broker.execute(request());
+  assert.deepEqual(
+    broker.getResidencyStatus().active,
+    [],
+    'completed inference must leave no active-model residency entry before rest',
+  );
+  assert.equal(bodies[0].keep_alive, -1);
+  assert.equal(retentionCalls.at(-1).keep_alive, -1);
+  assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
+
+  await broker.setResidentAsleep('resident-1');
+  assert.equal(retentionCalls.at(-1).keep_alive, 0, 'rest explicitly releases the indefinite provider keep-alive');
+  assert.equal(broker.getResidencyStatus().resident_holds.length, 0);
+});

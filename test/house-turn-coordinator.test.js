@@ -1,0 +1,235 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test('House turn coordinator serializes one resident and admits another resident fairly', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const firstGate = deferred();
+  const order = [];
+
+  const first = coordinator.runTurn({ turnId: 'a1', residentId: 'resident-a' }, async () => {
+    order.push('a1:start');
+    await firstGate.promise;
+    order.push('a1:end');
+  });
+  await new Promise(resolve => setImmediate(resolve));
+
+  const second = coordinator.runTurn({ turnId: 'a2', residentId: 'resident-a' }, async () => {
+    order.push('a2:start');
+    order.push('a2:end');
+  });
+  const otherResident = coordinator.runTurn({ turnId: 'b1', residentId: 'resident-b' }, async () => {
+    order.push('b1:start');
+    order.push('b1:end');
+  });
+
+  assert.deepEqual(order, ['a1:start']);
+  assert.equal(coordinator.getResidentStats('resident-a').queued, 1);
+  assert.equal(scheduler.getStats().active, 1);
+  firstGate.resolve();
+  await Promise.all([first, second, otherResident]);
+  assert.deepEqual(order, ['a1:start', 'a1:end', 'b1:start', 'b1:end', 'a2:start', 'a2:end']);
+  assert.deepEqual(coordinator.getStats(), { closed: false, active: 0, queued: 0, residents: 0 });
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('House turn coordinator cancels a queued resident turn without dispatch', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const gate = deferred();
+  let secondDispatched = false;
+
+  const first = coordinator.runTurn({ turnId: 'resident-a-1', residentId: 'resident-a' }, () => gate.promise);
+  await new Promise(resolve => setImmediate(resolve));
+  const second = coordinator.runTurn({ turnId: 'resident-a-2', residentId: 'resident-a' }, () => {
+    secondDispatched = true;
+  });
+  let thirdDispatched = false;
+  const third = coordinator.runTurn({ turnId: 'resident-a-3', residentId: 'resident-a' }, () => {
+    thirdDispatched = true;
+  });
+  assert.equal(coordinator.cancelQueuedTurn('resident-a-2'), true);
+  await assert.rejects(second, error => error.houseRuntimeCancelled === true);
+  assert.equal(secondDispatched, false);
+  assert.equal(thirdDispatched, false, 'a later turn must not overtake the still-running predecessor');
+  gate.resolve();
+  await Promise.all([first, third]);
+  await coordinator.waitForResidentIdle('resident-a');
+  assert.equal(thirdDispatched, true);
+  assert.deepEqual(coordinator.getResidentStats('resident-a'), { active: 0, queued: 0, turn_ids: [] });
+});
+
+test('House turn coordinator cancellation distinguishes queued from active turns', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const gate = deferred();
+  const active = coordinator.runTurn({ turnId: 'active-turn', residentId: 'resident-a' }, async context => {
+    context.markDispatched();
+    return gate.promise;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(coordinator.isTurnActive('active-turn'), true);
+  assert.equal(coordinator.cancelQueuedTurn('active-turn'), false);
+  gate.resolve();
+  await active;
+  assert.equal(coordinator.isTurnActive('active-turn'), false);
+});
+
+test('House turn coordinator cancellation while waiting for a global permit releases resident FIFO', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const gate = deferred();
+  const first = coordinator.runTurn({ turnId: 'blocker', residentId: 'resident-b' }, () => gate.promise);
+  await new Promise(resolve => setImmediate(resolve));
+
+  let dispatched = false;
+  const queued = coordinator.runTurn({ turnId: 'waiting', residentId: 'resident-a' }, () => {
+    dispatched = true;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(coordinator.getResidentStats('resident-a').queued, 1);
+  assert.equal(coordinator.cancelQueuedTurn('waiting'), true);
+  await assert.rejects(queued, error => error.houseRuntimeCancelled === true);
+  assert.equal(dispatched, false);
+  gate.resolve();
+  await first;
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('House turn coordinator labels late shutdown admissions as cancelled', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  coordinator.close(new Error('House server is shutting down'));
+
+  await assert.rejects(
+    coordinator.runTurn({ turnId: 'late-shutdown-turn', residentId: 'resident-a' }, async () => {
+      assert.fail('a closed coordinator must never dispatch new work');
+    }),
+    error => error.houseRuntimeCancelled === true &&
+      error.houseRuntimeCancellationReason === 'House server is shutting down',
+  );
+  assert.equal(scheduler.getStats().active, 0);
+  assert.equal(scheduler.getStats().queued, 0);
+  scheduler.close();
+});
+
+test('House turn coordinator exposes admitted pre-dispatch phase and aborts it on close', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let executionSignal;
+  const turn = coordinator.runTurn(
+    { turnId: 'admitted-before-dispatch', residentId: 'resident-a' },
+    context => new Promise((_, reject) => {
+      executionSignal = context.signal;
+      context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
+    }),
+  );
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(coordinator.getTurnExecutionPhase('admitted-before-dispatch'), 'admitted');
+  coordinator.close(new Error('House server is shutting down'));
+  assert.equal(executionSignal.aborted, true);
+  await assert.rejects(
+    turn,
+    error => error.houseRuntimeCancelled === true &&
+      error.houseRuntimeCancellationReason === 'House server is shutting down',
+  );
+  assert.equal(coordinator.getTurnExecutionPhase('admitted-before-dispatch'), null);
+  scheduler.close();
+});
+
+test('House turn coordinator close rejects queued work but does not interrupt admitted work', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const gate = deferred();
+  const active = coordinator.runTurn({ turnId: 'active', residentId: 'resident-a' }, context => {
+    context.markDispatched();
+    return gate.promise;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const queued = coordinator.runTurn({ turnId: 'queued', residentId: 'resident-a' }, async () => {
+    assert.fail('queued operation must not run after close');
+  });
+  coordinator.close();
+  await assert.rejects(queued, error => error.houseRuntimeCancelled === true);
+  assert.equal(coordinator.isTurnActive('active'), true);
+  gate.resolve();
+  await active;
+  assert.equal(coordinator.getStats().active, 0);
+});
+
+import { HouseTurnExecutionLease } from '../src/turn/execution-lease.js';
+
+test('House execution lease enforces the admitted-to-dispatched boundary', () => {
+  const lease = new HouseTurnExecutionLease({ turnId: 'lease-1', residentId: 'resident-a' });
+  assert.equal(lease.getSnapshot().phase, 'queued');
+  assert.equal(lease.cancelBeforeDispatch(), true);
+  assert.equal(lease.signal.aborted, true);
+  assert.throws(() => lease.markAdmitted(), /Turn cancelled by House owner before runtime dispatch/);
+  assert.equal(lease.signal.reason.houseRuntimeCancelled, true);
+  assert.equal(lease.getSnapshot().phase, 'queued');
+});
+
+test('House execution lease refuses cancellation after dispatch', () => {
+  const lease = new HouseTurnExecutionLease({ turnId: 'lease-2', residentId: 'resident-a' });
+  lease.markAdmitted();
+  const context = lease.context;
+  assert.equal(Object.isFrozen(context), true);
+  assert.equal(context.inferenceAdmitted, true);
+  context.markDispatched();
+  assert.equal(lease.getSnapshot().phase, 'dispatched');
+  assert.equal(typeof lease.getSnapshot().dispatched_at, 'string');
+  assert.equal(context.cancelBeforeDispatch(), false);
+  assert.equal(lease.signal.aborted, false);
+  assert.throws(() => context.markDispatched(), /Cannot dispatch.*dispatched/);
+  lease.markSettled();
+  assert.equal(lease.getSnapshot().phase, 'settled');
+  assert.equal(context.cancelBeforeDispatch(), false);
+});
+
+test('House execution lease cancellation is idempotent before dispatch', () => {
+  const lease = new HouseTurnExecutionLease({ turnId: 'lease-3', residentId: 'resident-a' });
+  const reason = new Error('owner requested cancellation');
+  assert.equal(lease.cancelBeforeDispatch(reason), true);
+  assert.equal(lease.cancelBeforeDispatch(reason), true);
+  assert.equal(lease.signal.reason, reason);
+  assert.equal(lease.signal.reason.houseRuntimeCancelled, true);
+});
+
+test('coordinator transfers its single scheduler permit to the inference broker', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let releaseFromBroker;
+  await coordinator.runTurn({ turnId: 'transfer-1', residentId: 'resident-a' }, async context => {
+    assert.equal(scheduler.getStats().active, 1);
+    assert.equal(context.inferenceAdmitted, true);
+    releaseFromBroker = context.inferenceAdmission.claim();
+    assert.equal(scheduler.getStats().active, 1);
+    releaseFromBroker();
+    assert.equal(scheduler.getStats().active, 0);
+  });
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('House turn coordinator reports resident and inference queue phases in order', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const phases = [];
+  await coordinator.runTurn({
+    turnId: 'phase-reporting-turn',
+    residentId: 'resident-phase',
+    onPhase: phase => phases.push(phase),
+  }, async () => 'done');
+  assert.deepEqual(phases, ['resident_queue', 'inference_queue', 'active']);
+  assert.equal(coordinator.getStats().active, 0);
+  assert.equal(scheduler.getStats().active, 0);
+});

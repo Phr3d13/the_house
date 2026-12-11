@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { isValidCronExpression } from './cron.js';
 
 /**
  * Action Schedule Schema
@@ -76,7 +77,16 @@ export const ActionScheduleSchema = z.object({
    * When the schedule was last triggered (ISO timestamp)
    */
   lastTriggeredAt: z.string().optional(),
-  
+
+  /**
+   * Durable execution state. A process restart while running is converted
+   * to uncertain and is never replayed automatically.
+   */
+  lastTriggerId: z.string().optional(),
+  lastTriggerStatus: z.enum(['running', 'completed', 'failed', 'uncertain']).optional(),
+  lastTriggerStartedAt: z.string().optional(),
+  lastTriggerError: z.string().max(2000).nullable().optional(),
+
   /**
    * Number of times the schedule has been triggered
    */
@@ -88,9 +98,17 @@ export const ActionScheduleSchema = z.object({
   expiresAt: z.string().optional(),
   
   /**
-   * Optional timezone (IANA timezone name)
+   * Reserved for future timezone-aware scheduling. Recurring expressions are
+   * currently evaluated in UTC; this field does not change their timezone.
    */
   timezone: z.string().optional()
+}).superRefine((schedule, context) => {
+  if (schedule.triggerType === 'recurring' && !isValidCronExpression(schedule.trigger)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trigger'], message: 'Recurring schedules require a valid five-field UTC cron expression' });
+  }
+  if (schedule.triggerType === 'once' && Number.isNaN(Date.parse(schedule.trigger))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trigger'], message: 'One-time schedules require a valid date/time' });
+  }
 });
 
 /**
@@ -111,8 +129,7 @@ export const ActionPayloadSchemas = {
    */
   'call-tool': z.object({
     toolId: z.string(),
-    arguments: z.record(z.any()).optional(),
-    residentId: z.string().optional()
+    arguments: z.record(z.any()).optional()
   }),
   
   /**
@@ -191,17 +208,20 @@ export function validateSchedule(rawData) {
  * @returns {Object} Validated schedule object
  */
 export function createSchedule(options) {
+  const input = CreateScheduleInputSchema.parse(options);
   const now = new Date().toISOString();
-  
+
+  // Schedule identity and execution history are House-owned. Only fields in
+  // the create schema may come from the API caller.
   const schedule = {
     id: `schedule-${crypto.randomUUID()}`,
     createdAt: now,
     updatedAt: now,
     triggerCount: 0,
     enabled: true,
-    ...options
+    ...input,
   };
-  
+
   return validateSchedule(schedule);
 }
 

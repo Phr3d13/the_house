@@ -23,3 +23,7 @@ build/
 .env
 .env.local
 .env.*.local
+
+# Local runtime and integration-test state
+.letta/settings.local.json
+test_integration/.test-data/

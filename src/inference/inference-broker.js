@@ -1,0 +1,560 @@
+import {
+  assertInferenceAdapter,
+  assertInferenceExecutionHandle,
+  cancelInferenceConfirmed,
+  createInferenceEventValidator,
+  normalizeInferenceRequest,
+} from './contract.js';
+import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
+import { ModelResidencyManager } from './model-residency-manager.js';
+
+
+function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Inference cancelled'));
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+      if (timer) clearTimeout(timer);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason ?? new Error('Inference cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    timer = idleTimeoutMs > 0 ? setTimeout(onIdleTimeout, idleTimeoutMs) : null;
+    Promise.resolve().then(() => iterator.next()).then(
+      value => { cleanup(); resolve(value); },
+      error => { cleanup(); reject(error); },
+    );
+  });
+}
+
+/**
+ * House-owned admission and execution boundary for provider inference.
+ *
+ * This first broker is intentionally small: it selects an already-registered
+ * adapter, obtains a permit from the existing House InferenceScheduler,
+ * enforces an absolute deadline, validates/forwards normalized events, and
+ * closes the backend handle on every exit. It does not assemble context,
+ * manage resident sessions, or authorize tools.
+ */
+export class HouseInferenceBroker {
+  constructor({ scheduler, adapters = [], idleTimeoutMs = 10 * 60 * 1000, residencyManager = new ModelResidencyManager() } = {}) {
+    if (!scheduler || typeof scheduler.acquire !== 'function') {
+      throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
+    }
+    if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 0) {
+      throw new TypeError('Inference idleTimeoutMs must be a non-negative safe integer');
+    }
+    if (!residencyManager || typeof residencyManager.beginInference !== 'function' ||
+        typeof residencyManager.endInference !== 'function' ||
+        typeof residencyManager.requestLease !== 'function' ||
+        typeof residencyManager.getKeepAlive !== 'function') {
+      throw new TypeError('HouseInferenceBroker requires a valid model residency manager');
+    }
+    this.scheduler = scheduler;
+    this.residencyManager = residencyManager;
+    this.idleTimeoutMs = idleTimeoutMs;
+    this.adapters = new Map();
+    this.pendingResidencyReleases = new Set();
+    this.closed = false;
+    for (const adapter of adapters) this.registerAdapter(adapter);
+  }
+
+  registerAdapter(adapter) {
+    assertInferenceAdapter(adapter);
+    const providerId = adapter.providerId;
+    if (typeof providerId !== 'string' || !providerId.trim()) {
+      throw new TypeError('Inference adapter providerId must be a non-empty string');
+    }
+    if (this.adapters.has(providerId)) {
+      throw new Error(`Inference adapter already registered for provider: ${providerId}`);
+    }
+    if (this.closed) throw new Error('House inference broker is closed');
+    this.adapters.set(providerId, adapter);
+    return adapter;
+  }
+
+  async requestResidencyLease(request) {
+    const result = this.residencyManager.requestLease(request);
+    if (!result.granted) return result;
+    const [providerId, ...modelParts] = request.modelKey.split('/');
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      this.residencyManager.releaseLease(result.lease.id, request.residentId);
+      return Object.freeze({ granted: false, renewed: false, reason: 'provider_retention_unsupported' });
+    }
+    // A resident requests its lease from inside its own inference. Defer the
+    // provider keep-alive refresh until that inference has ended; do not issue
+    // a competing provider request or disturb active generation.
+    if (this.residencyManager.isModelActive?.(request.modelKey)) {
+      return Object.freeze({ ...result, retention: 'deferred_until_inference_completes' });
+    }
+    try {
+      const retained = await adapter.retainModel(modelParts.join('/'), `${Math.ceil(result.lease.remaining_ms / 1000)}s`);
+      if (!retained?.retained) {
+        this.residencyManager.releaseLease(result.lease.id, request.residentId);
+        return Object.freeze({ granted: false, renewed: false, reason: retained?.reason || 'provider_retention_failed' });
+      }
+      return Object.freeze({ ...result, retention: 'provider_confirmed' });
+    } catch (error) {
+      this.residencyManager.releaseLease(result.lease.id, request.residentId);
+      return Object.freeze({ granted: false, renewed: false, reason: 'provider_retention_failed', detail: error.message });
+    }
+  }
+
+  /**
+   * Prepare a temporary vision handoff. The original model receives a bounded
+   * residency lease when it is already loaded; a cold original needs no warm
+   * lease because there is nothing resident to preserve.
+   */
+  async prepareVisionHandoff({ residentId, model, requiresTools = false } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) throw new TypeError('Vision handoff requires a resident ID');
+    const original = typeof model === 'string' ? model : `${model?.provider_id}/${model?.model_id}`;
+    const separator = original.indexOf('/');
+    if (separator <= 0 || separator === original.length - 1) throw new TypeError('Vision handoff requires provider/model format');
+    const providerId = original.slice(0, separator);
+    const originalModelId = original.slice(separator + 1);
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.listModelsWithCapabilities !== 'function') {
+      throw new Error(`Provider ${providerId} cannot discover vision-capable models`);
+    }
+    const candidates = await adapter.listModelsWithCapabilities();
+    // Vision is a specialist stage with no House tools. Tool execution stays
+    // with the resident's assigned model after observations return as text.
+    const selected = candidates.find(candidate => candidate.model_id === originalModelId) || candidates[0];
+    if (!selected) {
+      throw new Error('No installed model declares vision capability.');
+    }
+    if (selected.model_id === originalModelId) {
+      return Object.freeze({
+        switched: false,
+        original_model: original,
+        selected_model: Object.freeze({ provider_id: providerId, model_id: originalModelId }),
+        lease: null,
+        reason: 'assigned_model_already_supports_vision',
+      });
+    }
+    const leaseResult = await this.requestResidencyLease({
+      modelKey: original,
+      residentId,
+      reason: 'Temporary vision-capability handoff; return to the resident model after image processing.',
+      expectedReturnMs: 90_000,
+      requestedMs: 90_000,
+    });
+    if (!leaseResult.granted && leaseResult.reason !== 'model_not_loaded') {
+      throw new Error(`Vision handoff was denied by House residency policy: ${leaseResult.reason}`);
+    }
+    return Object.freeze({
+      switched: true,
+      original_model: original,
+      selected_model: Object.freeze({ provider_id: providerId, model_id: selected.model_id }),
+      lease: leaseResult.granted ? leaseResult.lease : null,
+      reason: leaseResult.granted ? 'original_model_leased' : 'original_model_was_not_loaded',
+    });
+  }
+
+  async listAvailableModels(providerId = null) {
+    const adapters = providerId ? [this.adapters.get(providerId)].filter(Boolean) : [...this.adapters.values()];
+    const results = [];
+    for (const adapter of adapters) if (typeof adapter.listModels === 'function') results.push(...await adapter.listModels());
+    return results;
+  }
+
+  async prepareResidentModelHandoff({ residentId, fromModel, model = null, requiredCapabilities = [], reason,
+    expectedReturnMs = 90_000 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) throw new TypeError('Model handoff requires a resident ID');
+    if (typeof fromModel !== 'string' || !fromModel.includes('/')) throw new TypeError('Model handoff requires the assigned provider/model');
+    if (!Array.isArray(requiredCapabilities) || requiredCapabilities.length > 12 ||
+        requiredCapabilities.some(value => typeof value !== 'string' || !value.trim())) throw new TypeError('requiredCapabilities must be an array of capability names');
+    const candidates = await this.listAvailableModels();
+    let selected;
+    if (typeof model === 'string' && model.trim()) {
+      const separator = model.indexOf('/');
+      if (separator <= 0 || separator === model.length - 1) throw new TypeError('Target model must use provider/model format');
+      selected = candidates.find(item => item.provider_id === model.slice(0, separator) && item.model_id === model.slice(separator + 1));
+      if (!selected) throw new Error('Requested model is not installed or could not be inspected: ' + model);
+    } else if (requiredCapabilities.length) {
+      selected = candidates.filter(item => requiredCapabilities.every(capability => item.capabilities.includes(capability)))
+        .sort((left, right) => Number(right.loaded) - Number(left.loaded) ||
+          (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
+          left.model_id.localeCompare(right.model_id))[0];
+      if (!selected) throw new Error('No installed model declares all requested capabilities: ' + requiredCapabilities.join(', '));
+    } else throw new TypeError('Specify either a target model or at least one required capability');
+    if (selected.inspection_error) throw new Error('Could not verify target model capabilities: ' + selected.inspection_error);
+    if (requiredCapabilities.length && !requiredCapabilities.every(capability => selected.capabilities.includes(capability))) throw new Error('Selected model does not declare every requested capability');
+    if (selected.provider_id + '/' + selected.model_id === fromModel) return Object.freeze({
+      switched: false, selected_model: Object.freeze({ provider_id: selected.provider_id, model_id: selected.model_id }),
+      selected_capabilities: Object.freeze([...selected.capabilities]), reason: 'already_assigned_model', lease: null,
+    });
+    const fromProvider = fromModel.slice(0, fromModel.indexOf('/'));
+    const fromId = fromModel.slice(fromModel.indexOf('/') + 1);
+    const fromAdapter = this.adapters.get(fromProvider);
+    const fromInventory = typeof fromAdapter?.listModels === 'function' ? await fromAdapter.listModels() : [];
+    const fromLoaded = fromInventory.some(item => item.model_id === fromId && item.loaded);
+    let lease = null;
+    if (fromLoaded) {
+      const leaseResult = await this.requestResidencyLease({
+        modelKey: fromModel, residentId,
+        reason: typeof reason === 'string' && reason.trim() ? reason.trim() : 'Resident-requested temporary model handoff',
+        expectedReturnMs, requestedMs: expectedReturnMs,
+      });
+      if (!leaseResult.granted) throw new Error('House could not preserve the assigned model for return: ' + leaseResult.reason);
+      lease = leaseResult.lease;
+    }
+    return Object.freeze({
+      switched: true, original_model: fromModel,
+      selected_model: Object.freeze({ provider_id: selected.provider_id, model_id: selected.model_id }),
+      selected_capabilities: Object.freeze([...selected.capabilities]), selected_was_loaded: selected.loaded === true,
+      lease, reason: fromLoaded ? 'assigned_model_leased' : 'assigned_model_was_not_loaded',
+    });
+  }
+
+  async setResidentAwake({ residentId, modelKey, reason = 'resident_awake' } = {}) {
+    const previous = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
+    const hold = this.residencyManager.setResidentAwake(residentId, modelKey, reason);
+    if (previous?.model === modelKey) {
+      return Object.freeze({ retained: true, deferred: false, existing: true, hold });
+    }
+    if (previous && previous.model !== modelKey &&
+        !this.residencyManager.getResidentHolds?.().some(item => item.model === previous.model)) {
+      const previousSeparator = previous.model.indexOf('/');
+      const previousAdapter = this.adapters.get(previous.model.slice(0, previousSeparator));
+      if (previousAdapter?.retainModel && !this.residencyManager.isModelActive(previous.model)) {
+        try { await previousAdapter.retainModel(previous.model.slice(previousSeparator + 1), 0); }
+        catch { /* the previous model may already have unloaded */ }
+      } else if (this.residencyManager.isModelActive(previous.model)) {
+        this.pendingResidencyReleases.add(previous.model);
+      }
+    }
+    const separator = modelKey.indexOf('/');
+    const providerId = modelKey.slice(0, separator);
+    const modelId = modelKey.slice(separator + 1);
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      this.residencyManager.setResidentAsleep(residentId);
+      return Object.freeze({ retained: false, reason: 'provider_retention_unsupported' });
+    }
+    // If this is the model currently generating, its request already carries
+    // the persistent keep-alive hint. Avoid a competing provider request.
+    if (this.residencyManager.isModelActive(modelKey)) {
+      return Object.freeze({ retained: true, deferred: true, hold });
+    }
+    try {
+      const result = await adapter.retainModel(modelId, -1);
+      // A cold model is not a failed hold: the next inference will load it
+      // with keep_alive=-1, then the post-inference refresh will pin it.
+      if (!result?.retained && result?.reason !== 'model_not_loaded') {
+        this.residencyManager.setResidentAsleep(residentId);
+        return Object.freeze({ retained: false, reason: result?.reason || 'provider_retention_failed' });
+      }
+      return Object.freeze({
+        retained: true,
+        deferred: result?.reason === 'model_not_loaded',
+        hold,
+      });
+    } catch (error) {
+      this.residencyManager.setResidentAsleep(residentId);
+      return Object.freeze({ retained: false, reason: 'provider_retention_failed', detail: error.message });
+    }
+  }
+
+  async setResidentAsleep(residentId, modelKey = null) {
+    const hold = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
+    const released = this.residencyManager.setResidentAsleep(residentId);
+    // The model key lets startup recovery clear an Ollama -1 keep-alive left
+    // behind by a previous House process whose in-memory hold map was lost.
+    const model = hold?.model || modelKey;
+    if (!model) {
+      console.info('[Inference broker] Resident rest had no model to release', { residentId, released });
+      return released;
+    }
+    const remainingHolds = this.residencyManager.getResidentHolds?.() || [];
+    if (remainingHolds.some(item => item.model === model)) {
+      console.info(`[Inference broker] Resident model ${model} remains held by another resident`);
+      return released;
+    }
+    if (this.residencyManager.isModelActive(model)) {
+      this.pendingResidencyReleases.add(model);
+      console.info(`[Inference broker] Resident model ${model} release deferred; inference remains active`);
+      return released;
+    }
+    const separator = model.indexOf('/');
+    const providerId = model.slice(0, separator);
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      console.warn('[Inference broker] No provider adapter available for resident model release', { model, providerId, adapters: [...this.adapters.keys()] });
+      return released;
+    }
+    // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
+    try {
+      const result = await adapter.retainModel(model.slice(separator + 1), 0);
+      console.info(`[Inference broker] Resident model ${model} release result:`, result);
+    } catch (error) {
+      // Keep rest non-fatal, but never hide why the provider rejected the release.
+      console.warn(`[Inference broker] Failed to release resident model ${model}:`, error);
+    }
+    return released;
+  }
+
+  releaseResidencyLease(leaseId, residentId) {
+    return this.residencyManager.releaseLease(leaseId, residentId);
+  }
+
+  getResidencyStatus() {
+    return this.residencyManager.getStatus();
+  }
+
+  async execute(request, { onEvent, onDispatch, onAdmissionState, admissionLease = null } = {}) {
+    if (this.closed) throw new Error('House inference broker is closed');
+    if (onEvent !== undefined && typeof onEvent !== 'function') {
+      throw new TypeError('Inference onEvent must be a function');
+    }
+    if (onDispatch !== undefined && typeof onDispatch !== 'function') {
+      throw new TypeError('Inference onDispatch must be a function');
+    }
+    if (onAdmissionState !== undefined && typeof onAdmissionState !== 'function') {
+      throw new TypeError('Inference onAdmissionState must be a function');
+    }
+
+    const initial = normalizeInferenceRequest(request);
+    const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
+    const normalized = normalizeInferenceRequest({
+      ...initial,
+      options: {
+        ...initial.options,
+        keep_alive: (() => {
+          const explicitlyRequested = initial.options.keep_alive;
+          const keepAlive = explicitlyRequested ?? this.residencyManager.getKeepAlive(modelKey);
+          // A manager result of "0" means there is no lifecycle hold or
+          // temporary lease. For an ordinary inference, retain the model for
+          // the conservative default window rather than unloading immediately.
+          const effective = explicitlyRequested === undefined && keepAlive === '0'
+            ? (this.residencyManager.defaultKeepAlive ?? '30s')
+            : keepAlive;
+          // Ollama expects indefinite/unload sentinels as JSON numbers, not
+          // duration strings ("-1" is rejected by Go's duration parser).
+          if (effective === '-1') return -1;
+          if (effective === '0') return 0;
+          return effective ?? this.residencyManager.defaultKeepAlive ?? '30s';
+        })(),
+      },
+    });
+    const adapter = this.adapters.get(normalized.model.provider_id);
+    if (!adapter) throw new Error(`No inference adapter registered for provider: ${normalized.model.provider_id}`);
+
+    const controller = new AbortController();
+    const externalSignal = normalized.signal;
+    const abortFromExternal = () => controller.abort(
+      externalSignal.reason ?? new Error('Inference cancelled by caller'),
+    );
+    if (externalSignal?.aborted) abortFromExternal();
+    else externalSignal?.addEventListener('abort', abortFromExternal, { once: true });
+
+    let deadlineTimer = null;
+    if (normalized.deadline_at) {
+      const remaining = Date.parse(normalized.deadline_at) - Date.now();
+      if (remaining <= 0) controller.abort(new Error('Inference deadline exceeded before admission'));
+      else deadlineTimer = setTimeout(
+        () => controller.abort(new Error('Inference deadline exceeded')),
+        remaining,
+      );
+    }
+
+    let release = null;
+    let handle = null;
+    let iterator = null;
+    let terminal = null;
+    let dispatched = false;
+    const emitted = [];
+    const validate = createInferenceEventValidator(normalized.request_id);
+
+    try {
+      if (controller.signal.aborted) {
+        throw this.#abortError(controller.signal, false);
+      }
+      let acquiredFromScheduler = false;
+      if (admissionLease) {
+        release = assertHouseInferenceAdmissionLease(admissionLease).claim();
+      } else {
+        await onAdmissionState?.('waiting');
+        release = await this.scheduler.acquire({ signal: controller.signal });
+        acquiredFromScheduler = true;
+      }
+      if (controller.signal.aborted) {
+        throw this.#abortError(controller.signal, false);
+      }
+      if (acquiredFromScheduler) await onAdmissionState?.('admitted');
+
+      const adapterRequest = normalizeInferenceRequest({
+        ...normalized,
+        signal: controller.signal,
+      });
+      // House marks the turn dispatched only after broker validation/admission,
+      // immediately before the provider adapter begins its request.
+      await onDispatch?.();
+      dispatched = true;
+      this.residencyManager.beginInference(modelKey, normalized.request_id);
+      handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
+      iterator = handle.events[Symbol.asyncIterator]();
+
+      while (true) {
+        const next = await nextOrAbort(iterator, controller.signal, this.idleTimeoutMs, () => {
+          if (!controller.signal.aborted) {
+            const timeout = new Error(`Inference stream produced no activity for ${this.idleTimeoutMs}ms`);
+            timeout.code = 'inference_idle_timeout';
+            controller.abort(timeout);
+          }
+        });
+        if (next.done) break;
+        const event = validate(next.value);
+        emitted.push(event);
+        if (onEvent) await onEvent(event);
+        if (['completed', 'failed', 'cancelled'].includes(event.type)) {
+          terminal = event;
+          break;
+        }
+      }
+
+      if (!terminal) {
+        throw new Error('Inference adapter stream ended without a terminal event');
+      }
+      if (terminal.type === 'failed') {
+        const error = new Error(terminal.data.message);
+        error.code = terminal.data.code;
+        error.retryable = terminal.data.retryable;
+        if (terminal.data.diagnostics) error.diagnostics = terminal.data.diagnostics;
+        error.inferenceResult = Object.freeze({ status: 'failed', terminal, events: Object.freeze(emitted) });
+        throw error;
+      }
+      if (terminal.type === 'cancelled' && !terminal.data.confirmed) {
+        const error = new Error('Inference adapter reported cancellation without backend confirmation');
+        error.cancellationConfirmed = false;
+        error.inferenceResult = Object.freeze({ status: 'cancellation_unconfirmed', terminal, events: Object.freeze(emitted) });
+        throw error;
+      }
+
+      return Object.freeze({
+        status: terminal.type === 'cancelled' ? 'cancelled' : 'completed',
+        request_id: normalized.request_id,
+        terminal,
+        events: Object.freeze(emitted),
+      });
+    } catch (error) {
+      if (controller.signal.aborted && !dispatched) {
+        throw this.#abortError(controller.signal, false);
+      }
+      if (controller.signal.aborted && dispatched && !handle) {
+        const uncertain = new Error('Inference dispatch began, but no execution handle was returned to confirm cancellation');
+        uncertain.code = 'inference_cancellation_unconfirmed';
+        uncertain.cancellationConfirmed = false;
+        uncertain.cause = error;
+        throw uncertain;
+      }
+      if (controller.signal.aborted && dispatched && handle) {
+        const confirmed = await cancelInferenceConfirmed(handle, {
+          reason: controller.signal.reason?.message ?? 'Inference cancelled',
+        });
+        if (!confirmed) {
+          const reason = controller.signal.reason?.message || 'inference was interrupted';
+          const uncertain = new Error(`Inference was interrupted (${reason}), but backend cancellation could not be confirmed`);
+          uncertain.code = 'inference_cancellation_unconfirmed';
+          uncertain.cancellationConfirmed = false;
+          uncertain.cause = error;
+          throw uncertain;
+        }
+        const cancelled = Object.freeze({
+          schema_version: 1,
+          request_id: normalized.request_id,
+          sequence: emitted.length + 1,
+          type: 'cancelled',
+          occurred_at: new Date().toISOString(),
+          data: Object.freeze({
+            confirmed: true,
+            reason: controller.signal.reason?.message ?? 'Inference cancelled',
+          }),
+        });
+        emitted.push(cancelled);
+        if (onEvent) await onEvent(cancelled);
+        return Object.freeze({
+          status: 'cancelled',
+          request_id: normalized.request_id,
+          terminal: cancelled,
+          events: Object.freeze(emitted),
+        });
+      }
+      throw error;
+    } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      externalSignal?.removeEventListener('abort', abortFromExternal);
+      if (iterator && typeof iterator.return === 'function' && !controller.signal.aborted) {
+        // On a normal terminal event, close the suspended generator and await
+        // its finally/cleanup path before releasing admission. When the request
+        // is aborted, iterator.return() may queue behind a pending iterator.next()
+        // that cannot settle until the transport is closed. In that case, close
+        // the handle below to abort the transport, but do not await generator
+        // return: backend cancellation is separately confirmed (or marked
+        // uncertain) by the cancellation path.
+        try { await iterator.return(); } catch { /* preserve the primary outcome */ }
+      }
+      if (handle) {
+        try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
+      }
+      this.residencyManager.endInference(normalized.request_id);
+      const awakeHolds = this.residencyManager.getResidentHolds?.().filter(hold => hold.model === modelKey) || [];
+      if (awakeHolds.length) {
+        // A resident may have become awake while this inference was already
+        // dispatched with a shorter keep-alive hint. Refresh the provider hold
+        // after the active request has fully closed.
+        try {
+          const retained = await adapter.retainModel?.(normalized.model.model_id, -1);
+          if (!retained?.retained && retained?.reason !== 'model_not_loaded') {
+            for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
+          }
+        } catch {
+          for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
+        }
+        this.pendingResidencyReleases.delete(modelKey);
+      } else if (this.pendingResidencyReleases.delete(modelKey)) {
+        try { await adapter.retainModel?.(normalized.model.model_id, 0); }
+        catch { /* the model may already have unloaded */ }
+      } else {
+        const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
+        if (deferredLeases.length) {
+          const lease = deferredLeases[0];
+          try {
+            const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
+            const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
+            if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
+          } catch {
+            this.residencyManager.releaseLease(lease.id, lease.resident_id);
+          }
+        }
+      }
+      release?.();
+    }
+  }
+
+  #abortError(signal, dispatched) {
+    const error = new Error(signal.reason?.message ?? 'Inference cancelled');
+    error.code = 'inference_cancelled_before_dispatch';
+    error.cancellationConfirmed = !dispatched;
+    error.cause = signal.reason;
+    return error;
+  }
+
+  close() {
+    this.closed = true;
+    this.adapters.clear();
+  }
+
+  getStats() {
+    return Object.freeze({
+      closed: this.closed,
+      registered_providers: this.adapters.size,
+      scheduler: this.scheduler.getStats?.() ?? null,
+      residency: this.residencyManager.getStatus(),
+    });
+  }
+}

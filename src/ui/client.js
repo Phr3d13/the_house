@@ -1,3 +1,5 @@
+import { mergeModelCatalogs } from "./model-catalog.js";
+
 /**
  * The House Client
  * Simple web UI for managing and chatting with AI residents
@@ -6,38 +8,75 @@
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
 let ownerLoginInProgress = null;
+let resolveOwnerLogin = null;
+
+const ownerLoginModal = document.getElementById("ownerLoginModal");
+const ownerLoginForm = document.getElementById("ownerLoginForm");
+const ownerApiKeyInput = document.getElementById("ownerApiKey");
+const ownerLoginError = document.getElementById("ownerLoginError");
+const ownerLoginSubmit = document.getElementById("ownerLoginSubmit");
+
+function requestOwnerLogin() {
+    if (!ownerLoginInProgress) {
+        ownerLoginInProgress = new Promise(resolve => { resolveOwnerLogin = resolve; });
+        ownerLoginError.textContent = "";
+        ownerLoginModal.classList.remove("hidden");
+        requestAnimationFrame(() => ownerApiKeyInput.focus());
+    }
+    return ownerLoginInProgress;
+}
+
+ownerLoginForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const apiKey = ownerApiKeyInput.value;
+    if (!apiKey) return;
+
+    ownerLoginSubmit.disabled = true;
+    ownerLoginError.textContent = "Signing in…";
+    try {
+        const login = await fetch("/api/auth/login", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ api_key: apiKey })
+        });
+        const result = await login.json().catch(() => ({}));
+        if (!login.ok || result.success !== true) {
+            throw new Error(result.error || "House owner authentication failed");
+        }
+
+        // The raw key exists only in this form and this one login request.
+        // The server replaces it with an HttpOnly session cookie.
+        ownerApiKeyInput.value = "";
+        ownerLoginError.textContent = "";
+        ownerLoginModal.classList.add("hidden");
+        const resolve = resolveOwnerLogin;
+        resolveOwnerLogin = null;
+        if (resolve) resolve(true);
+    } catch (error) {
+        ownerLoginError.textContent = error.message;
+        ownerApiKeyInput.focus();
+        ownerApiKeyInput.select();
+    } finally {
+        ownerLoginSubmit.disabled = false;
+    }
+});
 
 async function apiFetch(input, init = {}) {
     const options = { ...init, credentials: "same-origin" };
     let response = await fetch(input, options);
     if (response.status !== 401 || input === "/api/auth/login") return response;
 
-    if (!ownerLoginInProgress) {
-        ownerLoginInProgress = (async () => {
-            const key = window.prompt("Enter the House owner API key to unlock this browser session:");
-            if (!key) return false;
-            const login = await fetch("/api/auth/login", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ api_key: key })
-            });
-            if (!login.ok) {
-                const result = await login.json().catch(() => ({}));
-                throw new Error(result.error || "House owner authentication failed");
-            }
-            return true;
-        })().finally(() => { ownerLoginInProgress = null; });
-    }
+    const authenticated = await requestOwnerLogin();
+    if (!authenticated) return response;
 
-    try {
-        if (!await ownerLoginInProgress) return response;
-    } catch (error) {
-        window.alert(error.message);
-        return response;
-    }
+    ownerLoginInProgress = null;
     // The key is not persisted in browser storage or sent with ordinary API
     // requests. The server retains it only as an HttpOnly session cookie.
+    // The initial session probe may have run before this login completed. Start
+    // the owner-only approval watcher now that this browser has a valid session,
+    // so approvals requested during the current visit are surfaced immediately.
+    startToolApprovalWatch();
     return fetch(input, options);
 }
 
@@ -46,12 +85,115 @@ let residents = [];
 let selectedResidentId = null;
 let conversations = [];
 let activeConversationId = null;
+let residentSelectionRevision = 0;
+// Loading and sending are tracked per resident. A slow selection/history request
+// for one resident must not leave another resident's composer globally disabled.
+const loadingResidentCounts = new Map();
+const sendingResidentIds = new Set();
+
+function isResidentLoading(residentId) {
+    return (loadingResidentCounts.get(residentId) || 0) > 0;
+}
+
+function beginResidentLoad(residentId) {
+    loadingResidentCounts.set(residentId, (loadingResidentCounts.get(residentId) || 0) + 1);
+}
+
+function endResidentLoad(residentId) {
+    const remaining = (loadingResidentCounts.get(residentId) || 0) - 1;
+    if (remaining > 0) loadingResidentCounts.set(residentId, remaining);
+    else loadingResidentCounts.delete(residentId);
+}
+let conversationSyncInFlight = false;
+let conversationSyncRequested = false;
+let activeTurnId = null;
+let activeTurnOutcomeUncertain = false;
+let isCancellingTurn = false;
+let runtimeRecoveryStatus = 'none';
+const reportedUncertainTurnErrors = new Set();
+
+// Browser/client lifecycle: compare this page's embedded source fingerprint
+// with the server's current fingerprint and reload only when no resident turn
+// or meaningful UI interaction would be interrupted.
+const HOUSE_CLIENT_VERSION = document.querySelector('meta[name="house-client-version"]')?.content || null;
+let clientUpdatePending = false;
+let clientReloadScheduled = false;
+let clientUpdateBanner = null;
+
+function hasActiveUiWork() {
+    const modalOpen = Boolean(document.querySelector(".modal:not(.hidden)"));
+    return sendingResidentIds.size > 0 ||
+        Boolean(activeTurnId) ||
+        activeTurnOutcomeUncertain ||
+        isCancellingTurn ||
+        Boolean(messageInput.value.trim()) ||
+        modalOpen;
+}
+
+function showClientUpdateNotice() {
+    if (clientUpdateBanner) return;
+    const banner = document.createElement("div");
+    banner.id = "house-client-update-notice";
+    banner.setAttribute("role", "status");
+    banner.style.cssText = "position:fixed;z-index:2000;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(680px,calc(100vw - 32px));padding:12px 16px;background:#26384b;border:1px solid #5b83aa;border-radius:8px;box-shadow:0 4px 24px #0009;color:#fff;display:flex;align-items:center;gap:14px;font:14px/1.4 system-ui,sans-serif";
+    const message = document.createElement("span");
+    message.textContent = "A House interface update is available. The page will reload when current activity is safe.";
+    const reload = document.createElement("button");
+    reload.type = "button";
+    reload.textContent = "Reload now";
+    reload.style.cssText = "flex:none;padding:7px 11px;border:0;border-radius:5px;background:#4a90d9;color:white;cursor:pointer";
+    reload.addEventListener("click", () => window.location.reload());
+    banner.append(message, reload);
+    document.body.appendChild(banner);
+    clientUpdateBanner = banner;
+}
+
+function maybeReloadForClientUpdate() {
+    if (!clientUpdatePending || clientReloadScheduled || document.hidden || hasActiveUiWork()) return;
+    clientReloadScheduled = true;
+    window.setTimeout(() => {
+        if (!clientUpdatePending) {
+            clientReloadScheduled = false;
+            return;
+        }
+        if (document.hidden || hasActiveUiWork()) {
+            clientReloadScheduled = false;
+            return;
+        }
+        window.location.reload();
+    }, 1500);
+}
+
+async function checkClientVersion() {
+    try {
+        const response = await fetch("/client-version", {
+            cache: "no-store",
+            credentials: "same-origin",
+            headers: { "Cache-Control": "no-cache" },
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        // A page opened before fingerprint injection has no baseline. Once
+        // the endpoint exists, reload it once to acquire the embedded version.
+        if (typeof result.version !== "string" ||
+            (HOUSE_CLIENT_VERSION && result.version === HOUSE_CLIENT_VERSION)) return;
+        clientUpdatePending = true;
+        showClientUpdateNotice();
+        maybeReloadForClientUpdate();
+    } catch (error) {
+        // A transient version-check failure must never disrupt a working UI.
+        console.debug("House UI version check unavailable:", error.message);
+    }
+}
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
 const chatContainer = document.getElementById("chatContainer");
 const messageInput = document.getElementById("messageInput");
+const imageInput = document.getElementById("imageInput");
+const attachImageBtn = document.getElementById("attachImageBtn");
 const sendBtn = document.getElementById("sendBtn");
+const stopBtn = document.getElementById("stopBtn");
 const addResidentBtn = document.getElementById("addResidentBtn");
 
 // Administration controls
@@ -59,27 +201,78 @@ const settingsModal = document.getElementById("houseSettingsModal");
 const editModal = document.getElementById("editResidentModal");
 const houseSettingsBtn = document.getElementById("houseSettingsBtn");
 const editResidentBtn = document.getElementById("editResidentBtn");
+const toolProposalsBtn = document.getElementById("toolProposalsBtn");
+const toolProposalsModal = document.getElementById("toolProposalsModal");
+const toolProposalsList = document.getElementById("toolProposalsList");
+const toolProposalsStatus = document.getElementById("toolProposalsStatus");
 const defaultModelSelect = document.getElementById("defaultModel");
 const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
+const editAutonomyCheckbox = document.getElementById("editResidentAutonomy");
+const editAutonomyStatus = document.getElementById("editResidentAutonomyStatus");
 let availableModels = [];
+let modelOptionDetails = new Map();
 
 async function loadModels() {
+    let runtimeData = {};
+    let ollamaData = {};
+
+    // Runtime availability is the compatibility baseline. Provider metadata
+    // supplements it, but cannot prove that Letta can load a model or use
+    // House tools with it.
     try {
         const response = await apiFetch(`${API_BASE_URL}/models`);
         const result = await response.json();
-        if (!response.ok || !result.success) throw new Error(result.error || "Model discovery failed");
-        const data = result.data || {};
-        availableModels = data.availableHandles || data.entries?.map(entry => entry.handle || entry.name).filter(Boolean) || [];
-        if (!availableModels.length) throw new Error("No model handles returned");
+        if (!response.ok || !result.success) throw new Error(result.error || "Runtime model catalog unavailable");
+        runtimeData = result.data || {};
     } catch (error) {
-        console.warn("Model discovery unavailable:", error.message);
-        availableModels = ["ollama/qwen3:0.6b"];
+        console.warn("Runtime model catalog unavailable:", error.message);
     }
+
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/providers/ollama/models`);
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Ollama model discovery failed");
+        ollamaData = result.data || {};
+    } catch (error) {
+        console.warn("House Ollama model discovery unavailable:", error.message);
+    }
+
+    const catalog = mergeModelCatalogs(runtimeData, ollamaData);
+    modelOptionDetails = new Map(catalog.map(model => [model.handle, model]));
+    availableModels = catalog.map(model => model.handle);
+    if (!availableModels.length) availableModels = ["ollama/qwen3:0.6b"];
+
     for (const select of [defaultModelSelect, editModelSelect]) {
-        const selected = select.value; select.replaceChildren();
-        for (const model of availableModels) { const option = document.createElement("option"); option.value = model; option.textContent = model; select.appendChild(option); }
+        const selected = select.value;
+        select.replaceChildren();
+        for (const model of availableModels) {
+            const option = document.createElement("option");
+            option.value = model;
+            const detail = modelOptionDetails.get(model);
+            const providerCapabilities = detail?.ollama?.capabilities || [];
+            const statusLabel = detail?.runtimeAvailable
+                ? "runtime catalog"
+                : (detail?.ollama ? "Ollama installed · runtime compatibility unverified" : "fallback");
+            const capabilityLabel = providerCapabilities.length
+                ? ` · Ollama advertises: ${providerCapabilities.join(", ")}`
+                : "";
+            option.textContent = `${model} · ${statusLabel}${capabilityLabel}`;
+            if (detail?.ollama) {
+                const facts = [
+                    detail.runtimeAvailable ? "Listed by runtime catalog" : "Not listed by runtime catalog; compatibility unverified",
+                    detail.ollama.loaded ? "Currently loaded" : "Not currently loaded",
+                    detail.ollama.advertisedContext ? `Advertised context: ${detail.ollama.advertisedContext.toLocaleString()}` : null,
+                    detail.ollama.allocatedContext ? `Allocated context: ${detail.ollama.allocatedContext.toLocaleString()}` : null,
+                    detail.ollama.thinking ? `Ollama thinking metadata: ${(Array.isArray(detail.ollama.thinking.values) ? detail.ollama.thinking.values : []).join(", ")} (default: ${detail.ollama.thinking.default ?? "unspecified"})` : null,
+                    detail.ollama.capabilities.length ? `Ollama-advertised capabilities (not runtime-verified): ${detail.ollama.capabilities.join(", ")}` : null,
+                    detail.ollama.inspectionError ? `Metadata inspection: ${detail.ollama.inspectionError}` : null,
+                ].filter(Boolean);
+                option.title = facts.join(" · ");
+            }
+            select.appendChild(option);
+        }
         if (selected && availableModels.includes(selected)) select.value = selected;
     }
 }
@@ -92,13 +285,255 @@ async function openSettings() {
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
     defaultModelSelect.value = model; settingsModal.classList.remove("hidden");
 }
+const capabilityDescriptions = {
+    house_datetime: "Read the current House date and time.",
+    house_system_info: "Read basic House system information.",
+    house_system_resources: "Read CPU, memory, House data-directory disk space, and supported GPU metrics. Requires approval each time.",
+    house_model_inventory: "Read installed and loaded models from the local Ollama service. Requires approval each time.",
+    house_process_snapshot: "Read process names/resource use and listening ports without command lines. Requires approval each time.",
+    house_list_goals: "View goals belonging to this resident.",
+    house_create_goal: "Create goals for this resident.",
+    house_list_tasks: "View tasks belonging to this resident.",
+    house_create_task: "Create tasks for this resident.",
+    house_update_task: "Update this resident's tasks.",
+    house_list_checkpoints: "View this resident's saved work checkpoints.",
+    house_create_checkpoint: "Save a durable work checkpoint.",
+    house_update_checkpoint: "Update this resident's saved work checkpoint.",
+    house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
+    house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
+};
+
+const capabilityList = document.getElementById("residentCapabilityList");
+const capabilityStatus = document.getElementById("residentCapabilityStatus");
+
+async function loadResidentCapabilities(residentId) {
+    capabilityList.replaceChildren();
+    capabilityStatus.textContent = "Loading registered House capabilities…";
+    const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/capabilities`, { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not load House capabilities");
+    capabilityList.replaceChildren();
+    for (const capability of result.data || []) {
+        const row = document.createElement("div");
+        row.className = "capability-row";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.id = `resident-capability-${capability.capability}`;
+        checkbox.checked = capability.enabled === true;
+        checkbox.dataset.capability = capability.capability;
+        const label = document.createElement("label");
+        label.htmlFor = checkbox.id;
+        const name = document.createElement("span");
+        name.className = "capability-name";
+        name.textContent = capability.capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+        const description = document.createElement("span");
+        description.className = "capability-description";
+        description.textContent = capabilityDescriptions[capability.capability] || "House-provided resident capability.";
+        label.append(name, description);
+        row.append(checkbox, label);
+        capabilityList.appendChild(row);
+        checkbox.addEventListener("change", () => updateResidentCapability(residentId, checkbox));
+    }
+    capabilityStatus.textContent = result.data?.length ? "These capabilities are registered for resident sessions. Enabled permissions are checked again at execution time." : "No House resident capabilities are registered.";
+}
+
+async function updateResidentCapability(residentId, checkbox) {
+    const previous = !checkbox.checked;
+    checkbox.disabled = true;
+    capabilityStatus.textContent = `Saving ${checkbox.dataset.capability.replaceAll("_", " ")}…`;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/capabilities/${encodeURIComponent(checkbox.dataset.capability)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: checkbox.checked })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not update tool permission");
+        capabilityStatus.textContent = `${checkbox.dataset.capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
+    } catch (error) {
+        checkbox.checked = previous;
+        capabilityStatus.textContent = `Permission change failed: ${error.message}`;
+    } finally {
+        checkbox.disabled = false;
+    }
+}
+
+async function loadToolProposals() {
+    toolProposalsList.replaceChildren();
+    toolProposalsStatus.textContent = "Loading resident proposals…";
+    const response = await apiFetch("/api/tools/proposals", { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load tool proposals");
+    const proposals = Array.isArray(result.proposals) ? result.proposals : [];
+    if (!proposals.length) {
+        toolProposalsList.textContent = "No resident tool proposals have been submitted.";
+        toolProposalsStatus.textContent = "";
+        return;
+    }
+
+    // Newest first for review; the registry retains the complete durable history.
+    for (const proposal of [...proposals].reverse()) {
+        const card = document.createElement("section");
+        card.className = "capability-row";
+        card.style.display = "block";
+
+        const heading = document.createElement("div");
+        heading.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:center";
+        const title = document.createElement("strong");
+        title.textContent = proposal.name || "Unnamed proposal";
+        const status = document.createElement("span");
+        status.textContent = (proposal.status || "unknown").toUpperCase();
+        status.style.cssText = "font-size:0.75rem;color:" + (proposal.status === "pending" ? "#e6c36a" : "#9ab7d4");
+        heading.append(title, status);
+
+        const metadata = document.createElement("p");
+        metadata.className = "capability-description";
+        metadata.textContent = `Proposed by ${proposal.proposedByResidentId || "unknown resident"} · ${proposal.createdAt ? new Date(proposal.createdAt).toLocaleString() : "date unavailable"}`;
+
+        const description = document.createElement("p");
+        description.style.cssText = "margin-top:10px;line-height:1.45";
+        description.textContent = proposal.description || "No description supplied.";
+
+        const rationale = document.createElement("p");
+        rationale.className = "capability-description";
+        rationale.textContent = `Rationale: ${proposal.rationale || "Not supplied"}`;
+
+        const schema = document.createElement("pre");
+        schema.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;margin-top:10px;color:#aaa;font-size:0.75rem";
+        schema.textContent = JSON.stringify(proposal.parameters || { type: "object", properties: {} }, null, 2);
+
+        card.append(heading, metadata, description, rationale, schema);
+
+        if (proposal.reviewNote) {
+            const note = document.createElement("p");
+            note.className = "capability-description";
+            note.textContent = `Owner review note: ${proposal.reviewNote}`;
+            card.appendChild(note);
+        }
+        if (proposal.reviewedAt) {
+            const reviewed = document.createElement("p");
+            reviewed.className = "capability-description";
+            reviewed.textContent = `Reviewed ${new Date(proposal.reviewedAt).toLocaleString()} by ${proposal.reviewedByOwnerId || "unknown owner"}`;
+            card.appendChild(reviewed);
+        }
+
+        if (proposal.status === "pending") {
+            const noteInput = document.createElement("textarea");
+            noteInput.className = "form-input";
+            noteInput.rows = 2;
+            noteInput.maxLength = 4000;
+            noteInput.placeholder = "Optional review note";
+            noteInput.style.marginTop = "12px";
+
+            const actions = document.createElement("div");
+            actions.className = "form-actions";
+            actions.style.marginTop = "10px";
+            const reject = document.createElement("button");
+            reject.className = "btn btn-secondary";
+            reject.textContent = "Reject";
+            const approve = document.createElement("button");
+            approve.className = "btn btn-primary";
+            approve.textContent = "Approve for implementation review";
+            const decide = async (decision) => {
+                approve.disabled = true;
+                reject.disabled = true;
+                try {
+                    const reviewResponse = await apiFetch(`/api/tools/proposals/${encodeURIComponent(proposal.id)}/review`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ decision, reviewNote: noteInput.value.trim() || null })
+                    });
+                    const reviewResult = await reviewResponse.json();
+                    if (!reviewResponse.ok || !reviewResult.proposal) {
+                        throw new Error(reviewResult.error || "Could not record proposal decision");
+                    }
+                    toolProposalsStatus.textContent = `Proposal ${decision}. No code was installed or enabled.`;
+                    await loadToolProposals();
+                } catch (error) {
+                    approve.disabled = false;
+                    reject.disabled = false;
+                    toolProposalsStatus.textContent = error.message;
+                }
+            };
+            reject.addEventListener("click", () => decide("rejected"));
+            approve.addEventListener("click", () => decide("approved"));
+            actions.append(reject, approve);
+            card.append(noteInput, actions);
+        }
+        toolProposalsList.appendChild(card);
+    }
+    toolProposalsStatus.textContent = `${proposals.length} proposal(s). Decisions are recorded as metadata only.`;
+}
+
+async function openToolProposals() {
+    toolProposalsModal.classList.remove("hidden");
+    try {
+        await loadToolProposals();
+    } catch (error) {
+        toolProposalsList.textContent = "Could not load proposals.";
+        toolProposalsStatus.textContent = error.message;
+    }
+}
+
 async function openResidentEditor() {
     const resident = residents.find(item => item.id === selectedResidentId); if (!resident) return;
     await loadModels(); editNameInput.value = resident.name || ""; editPromptInput.value = resident.system_prompt || "";
     const model = resident.state?.configuration?.model || "ollama/qwen3:0.6b";
     if (![...editModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; editModelSelect.appendChild(o); }
-    editModelSelect.value = model; editModal.classList.remove("hidden");
+    editModelSelect.value = model;
+    editAutonomyCheckbox.disabled = true;
+    editAutonomyCheckbox.checked = false;
+    editAutonomyStatus.textContent = "Loading autonomy settings…";
+    editModal.classList.remove("hidden");
+    try {
+        const autonomyResponse = await apiFetch(API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy", { cache: "no-store" });
+        const autonomyResult = await autonomyResponse.json();
+        if (!autonomyResponse.ok || !autonomyResult.success) throw new Error(autonomyResult.error || "Could not load autonomy settings");
+        resident.autonomy = autonomyResult.data;
+        editAutonomyCheckbox.checked = autonomyResult.data?.enabled === true;
+        editAutonomyStatus.textContent = "Changes save immediately. Disabling pauses future scheduled autonomy cycles; it does not erase history or memories.";
+    } catch (error) {
+        editAutonomyStatus.textContent = "Autonomy settings unavailable: " + error.message;
+    } finally {
+        editAutonomyCheckbox.disabled = false;
+    }
+    try {
+        await loadResidentCapabilities(resident.id);
+    } catch (error) {
+        capabilityList.textContent = "House capability loading failed.";
+        capabilityStatus.textContent = error.message;
+    }
 }
+async function updateResidentAutonomy() {
+    const resident = residents.find(item => item.id === selectedResidentId);
+    if (!resident) return;
+    const requestedEnabled = editAutonomyCheckbox.checked;
+    editAutonomyCheckbox.disabled = true;
+    editAutonomyStatus.textContent = requestedEnabled ? "Enabling scheduled autonomy…" : "Disabling scheduled autonomy…";
+    try {
+        const response = await apiFetch(API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: requestedEnabled }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not update autonomy");
+        resident.autonomy = result.data;
+        editAutonomyCheckbox.checked = result.data.enabled === true;
+        editAutonomyStatus.textContent = result.data.enabled
+            ? "Autonomy enabled. Next scheduled cycle: " + (result.data.next_wake_at ? new Date(result.data.next_wake_at).toLocaleString() : "not scheduled") + "."
+            : "Autonomy disabled. Future scheduled cycles are paused; existing history, memories, goals, and tasks are preserved.";
+        renderResidentList();
+    } catch (error) {
+        editAutonomyCheckbox.checked = resident.autonomy?.enabled === true;
+        editAutonomyStatus.textContent = "Autonomy change failed: " + error.message;
+    } finally {
+        editAutonomyCheckbox.disabled = false;
+    }
+}
+
+editAutonomyCheckbox?.addEventListener("change", updateResidentAutonomy);
+
 async function saveSettings() {
     const response = await apiFetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
     const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
@@ -123,9 +558,13 @@ const residentPromptInput = document.getElementById("residentSystemPrompt");
 /**
  * Fetch residents from the API
  */
-async function fetchResidents() {
+let residentsRefreshInFlight = false;
+
+async function fetchResidents({ quiet = false } = {}) {
+    if (residentsRefreshInFlight) return;
+    residentsRefreshInFlight = true;
     try {
-        const response = await apiFetch(`${API_BASE_URL}/residents`);
+        const response = await apiFetch(`${API_BASE_URL}/residents`, { cache: "no-store" });
         if (!response.ok) throw new Error(`Failed to fetch residents: ${response.status}`);
         const result = await response.json();
         // API returns {success: true, data: {data: [...], pagination: {...}}}
@@ -133,13 +572,31 @@ async function fetchResidents() {
         renderResidentList();
     } catch (error) {
         console.error("Error fetching residents:", error);
-        showSystemMessage(`Error loading residents: ${error.message}`);
+        if (!quiet) showSystemMessage(`Error loading residents: ${error.message}`);
+    } finally {
+        residentsRefreshInFlight = false;
     }
 }
 
 /**
  * Render the resident list in the sidebar
  */
+function isResidentActive(residentId) {
+    const resident = residents.find(item => item.id === residentId);
+    // Older House records without a lifecycle field retain the backend's
+    // compatibility behavior and are treated as active.
+    return Boolean(resident) && (!resident.status || resident.status === "active");
+}
+
+function updateSendButton() {
+    const inactive = Boolean(selectedResidentId) && !isResidentActive(selectedResidentId);
+    sendBtn.disabled = !selectedResidentId || inactive ||
+        isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId);
+    sendBtn.title = inactive
+        ? "This resident is deactivated and cannot receive new messages."
+        : "Send a message to the selected resident.";
+}
+
 function renderResidentList() {
     residentList.innerHTML = "";
 
@@ -154,9 +611,15 @@ function renderResidentList() {
         if (resident.id === selectedResidentId) {
             residentItem.classList.add("active");
         }
+        const lifecycleLabel = resident.status === "active"
+            ? "Active"
+            : (resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown"));
+        const autonomyEnabled = resident.autonomy?.enabled === true;
+        const nextWake = resident.autonomy?.next_wake_at ? new Date(resident.autonomy.next_wake_at).toLocaleString() : null;
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
-            <div class="resident-status">${resident.status}</div>
+            <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Lifecycle: ${escapeHtml(lifecycleLabel)}</div>
+            <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
@@ -167,84 +630,685 @@ function renderResidentList() {
  * Select a resident and load their conversations
  */
 async function selectResident(residentId) {
+    const revision = ++residentSelectionRevision;
+    applyResidentPalette(null);
     selectedResidentId = residentId;
-    editResidentBtn.disabled = false;
+    activeConversationId = null;
+    activeTurnId = null;
+    activeTurnOutcomeUncertain = false;
+    isCancellingTurn = false;
+    runtimeRecoveryStatus = 'none';
+    updateTurnControls();
+    conversations = [];
+    beginResidentLoad(residentId);
+    updateSendButton();
+    editResidentBtn.disabled = !residentId;
+    memoryPalaceBtn.disabled = !residentId;
+    chatContainer.innerHTML = "";
     renderResidentList();
-    await loadConversations(residentId);
+    try {
+        await loadConversations(residentId, revision);
+        if (revision === residentSelectionRevision) await loadResidentPaletteProposals(residentId, revision);
+        if (revision === residentSelectionRevision) {
+            renderActiveStreamsForResident(residentId);
+            setResidentThinking(
+                Boolean(activeTurnId || liveResidentActivity.has(residentId)),
+                liveResidentActivity.get(residentId) || "thinking"
+            );
+            await syncRuntimeRecovery(residentId);
+        }
+    } finally {
+        endResidentLoad(residentId);
+        // Always refresh the composer state for the currently selected resident.
+        // Older overlapping selections must not clear or strand another resident's
+        // loading state.
+        updateSendButton();
+    }
 }
 
 /**
- * Load conversations for a resident
+ * Load House-owned resident palette proposals and surface pending decisions
+ * in the admin chat. The server remains the authority for approval.
  */
-async function loadConversations(residentId) {
+function applyResidentPalette(palette) {
+    const root = document.documentElement;
+    const fields = {
+        "--house-bg": "background", "--house-surface": "surface",
+        "--house-text": "text", "--house-muted": "muted",
+        "--house-primary": "primary", "--house-accent": "accent",
+        "--house-user-message": "user_message", "--house-assistant-message": "assistant_message",
+        "--house-border": "border", "--house-link": "link",
+    };
+    for (const [variable, field] of Object.entries(fields)) {
+        const value = palette && palette[field];
+        if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) root.style.setProperty(variable, value);
+        else root.style.removeProperty(variable);
+    }
+}
+
+async function loadResidentPaletteProposals(residentId = selectedResidentId, revision = residentSelectionRevision) {
+    if (!residentId) return;
     try {
-        const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
-        if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
-        const result = await response.json();
-        // API returns {success: true, data: [...]}
-        conversations = result.data || [];
-        if (conversations.length > 0) {
-            loadConversationHistory(conversations[0].id);
-        } else {
-            activeConversationId = null;
-            showSystemMessage("Select a resident to start chatting");
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.error || `Visual identity request failed: ${response.status}`);
+        if (residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
+        applyResidentPalette(result.data?.active_palette || null);
+
+        const pending = (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
+        const pendingIds = new Set(pending.map(proposal => proposal.id));
+        for (const card of chatContainer.querySelectorAll(".resident-palette-review")) {
+            if (!pendingIds.has(card.dataset.proposalId)) card.remove();
+        }
+        const renderedIds = new Set(Array.from(chatContainer.querySelectorAll(".resident-palette-review"))
+            .map(card => card.dataset.proposalId));
+        for (const proposal of pending) {
+            if (renderedIds.has(proposal.id)) continue;
+            renderResidentPaletteReview(proposal, residentId, revision);
         }
     } catch (error) {
+        console.warn("Could not load resident palette proposals:", error.message);
+    }
+}
+
+function renderResidentPaletteReview(proposal, residentId, revision) {
+    const card = document.createElement("section");
+    card.className = "message system resident-palette-review";
+    card.dataset.proposalId = proposal.id;
+
+    const title = document.createElement("strong");
+    title.textContent = `Palette proposal: ${proposal.palette?.name || "Unnamed palette"}`;
+    const rationale = document.createElement("p");
+    rationale.className = "palette-review-rationale";
+    rationale.textContent = proposal.palette?.rationale || "The resident did not provide a rationale.";
+    const swatches = document.createElement("div");
+    swatches.className = "palette-review-swatches";
+    for (const field of ["primary", "accent", "background", "surface", "text", "muted", "user_message", "assistant_message", "border", "link"]) {
+        const color = proposal.palette?.[field];
+        if (!/^#[0-9a-f]{6}$/i.test(color || "")) continue;
+        const swatch = document.createElement("span");
+        swatch.className = "palette-review-swatch";
+        swatch.style.backgroundColor = color;
+        swatch.title = `${field.replaceAll("_", " ")}: ${color}`;
+        swatches.appendChild(swatch);
+    }
+    const details = document.createElement("p");
+    details.className = "palette-review-details";
+    details.textContent = "This resident-authored palette will not become active unless you approve it.";
+    const actions = document.createElement("div");
+    actions.className = "palette-review-actions";
+    const approve = document.createElement("button");
+    approve.className = "btn btn-primary";
+    approve.textContent = "Approve palette";
+    const reject = document.createElement("button");
+    reject.className = "btn btn-secondary";
+    reject.textContent = "Decline";
+    const status = document.createElement("div");
+    status.className = "palette-review-status";
+    actions.append(approve, reject);
+    card.append(title, rationale, swatches, details, actions, status);
+
+    const decide = async decision => {
+        approve.disabled = true;
+        reject.disabled = true;
+        status.textContent = decision === "approved" ? "Approving…" : "Declining…";
+        try {
+            const response = await apiFetch(
+                `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity/proposals/${encodeURIComponent(proposal.id)}/decision`,
+                { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }
+            );
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
+            status.textContent = decision === "approved" ? "Palette approved." : "Palette declined.";
+            card.classList.add("is-reviewed");
+            await loadResidentPaletteProposals(residentId, revision);
+            window.setTimeout(() => card.remove(), 2500);
+        } catch (error) {
+            status.textContent = `Could not save decision: ${error.message}`;
+            approve.disabled = false;
+            reject.disabled = false;
+        }
+    };
+    approve.addEventListener("click", () => void decide("approved"));
+    reject.addEventListener("click", () => void decide("rejected"));
+    if (residentId === selectedResidentId && revision === residentSelectionRevision) {
+        chatContainer.querySelector(".chat-empty-state")?.remove();
+        chatContainer.appendChild(card);
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+}
+
+/**
+ * Load conversations for a resident. A selection revision prevents slower
+ * responses for a previously selected resident from replacing the current
+ * resident's conversation.
+ */
+async function loadConversations(residentId, revision = residentSelectionRevision) {
+    const selectionStartedAt = performance.now();
+    let discoveryFetchMs = null;
+    let discoveryParseMs = null;
+    try {
+        const discoveryFetchStartedAt = performance.now();
+        const response = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`, { cache: "no-store" });
+        discoveryFetchMs = performance.now() - discoveryFetchStartedAt;
+        if (!response.ok) throw new Error(`Failed to fetch conversations: ${response.status}`);
+        const discoveryParseStartedAt = performance.now();
+        const result = await response.json();
+        discoveryParseMs = performance.now() - discoveryParseStartedAt;
+        if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
+        conversations = result.data || [];
+        if (conversations.length > 0) {
+            await loadConversationHistory(conversations[0].id, revision);
+        } else {
+            activeConversationId = null;
+            showEmptyState("No conversation yet. Send a message to start one.");
+        }
+        console.info("[House UI timing] Resident selection", {
+            conversationCount: conversations.length,
+            discoveryFetchMs: Math.round(discoveryFetchMs),
+            discoveryParseMs: Math.round(discoveryParseMs),
+            selectionToHistoryReadyMs: Math.round(performance.now() - selectionStartedAt),
+        });
+    } catch (error) {
+        if (revision !== residentSelectionRevision) return;
         console.error("Error loading conversations:", error);
         showSystemMessage(`Error loading conversations: ${error.message}`);
     }
 }
 
 /**
- * Load message history for a conversation
+ * Load message history for a conversation, only applying it if the same
+ * resident selection is still current when the request completes.
  */
-async function loadConversationHistory(conversationId) {
+async function loadConversationHistory(conversationId, revision = residentSelectionRevision) {
+    if (revision !== residentSelectionRevision) return;
+    // Capture the resident associated with this selection. The history request
+    // is asynchronous, so do not rely on an undeclared/global residentId.
+    const residentId = selectedResidentId;
     activeConversationId = conversationId;
     chatContainer.innerHTML = "";
 
     if (!conversationId) {
-        showSystemMessage("Select a resident to start chatting");
+        showEmptyState("No conversation yet. Send a message to start one.");
         return;
     }
 
     try {
-        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/messages`);
-        if (!response.ok) throw new Error(`Failed to fetch messages: ${response.status}`);
+        const historyFetchStartedAt = performance.now();
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${conversationId}/state?limit=100`, { cache: "no-store" });
+        const historyFetchMs = performance.now() - historyFetchStartedAt;
+        if (!response.ok) throw new Error(`Failed to fetch conversation state: ${response.status}`);
+        const historyParseStartedAt = performance.now();
         const result = await response.json();
-        // API returns {success: true, data: [...]}
-        const messages = result.data || [];
-
-        messages.forEach(message => {
-            renderMessage(message);
-        });
-
+        const historyParseMs = performance.now() - historyParseStartedAt;
+        if (revision !== residentSelectionRevision) return;
+        const state = result.data || {};
+        const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
+        if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
+        reconcileResidentRuntimeStatus(residentId, activeTurn);
+        updateTurnControls();
+        const messages = state.messages || [];
+        const renderStartedAt = performance.now();
+        if (messages.length === 0) {
+            showEmptyState("This conversation is empty. Send a message to begin.");
+        } else {
+            renderConversationMessages(messages, state.tool_calls || []);
+        }
+        restoreConversationStreamCheckpoints(state, residentId);
+        const historyRenderMs = performance.now() - renderStartedAt;
+        setResidentThinking(
+            Boolean(activeTurn),
+            liveResidentActivity.get(selectedResidentId) || "thinking"
+        );
         scrollToBottom();
+        console.info("[House UI timing] Conversation history", {
+            messageCount: messages.length,
+            historyFetchMs: Math.round(historyFetchMs),
+            historyParseMs: Math.round(historyParseMs),
+            historyRenderMs: Math.round(historyRenderMs),
+            historyReadyMs: Math.round(performance.now() - historyFetchStartedAt),
+        });
     } catch (error) {
+        if (revision !== residentSelectionRevision) return;
         console.error("Error loading messages:", error);
         showSystemMessage(`Error loading messages: ${error.message}`);
     }
 }
 
 /**
+ * Reconcile this browser with the House-owned conversation snapshot. Polling
+ * is deliberately read-only: the server's durable turn records are the source
+ * of truth for both messages and shared resident activity.
+ */
+async function syncConversationState() {
+    // Keep polling while a local send is in flight. This lets this window observe
+    // turns initiated by another House client; canonical message IDs make the
+    // concurrent snapshot reconciliation safe for our own optimistic send too.
+    if (document.hidden || !selectedResidentId || isResidentLoading(selectedResidentId)) return;
+    if (conversationSyncInFlight) {
+        conversationSyncRequested = true;
+        return;
+    }
+    const residentId = selectedResidentId;
+    const revision = residentSelectionRevision;
+    conversationSyncInFlight = true;
+    try {
+        await syncRuntimeRecovery(residentId);
+        const conversationsResponse = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
+        if (!conversationsResponse.ok) throw new Error(`Conversation discovery failed: ${conversationsResponse.status}`);
+        const conversationsResult = await conversationsResponse.json();
+        if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
+        const latestConversation = (conversationsResult.data || [])[0];
+        if (!latestConversation) {
+            reconcileResidentRuntimeStatus(residentId, null);
+            updateTurnControls();
+            if (activeConversationId) {
+                activeConversationId = null;
+                chatContainer.innerHTML = "";
+                showEmptyState("No conversation yet. Send a message to start one.");
+            }
+            setResidentThinking(false);
+            return;
+        }
+        if (activeConversationId !== latestConversation.id) {
+            activeConversationId = latestConversation.id;
+            chatContainer.innerHTML = "";
+        }
+        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100`, { cache: "no-store" });
+        if (!stateResponse.ok) throw new Error(`Conversation state refresh failed: ${stateResponse.status}`);
+        const stateResult = await stateResponse.json();
+        if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
+            activeConversationId !== latestConversation.id) return;
+        const state = stateResult.data || {};
+        renderConversationMessages(state.messages || [], state.tool_calls || []);
+        await loadResidentPaletteProposals(residentId, revision);
+        const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
+        if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
+        reconcileResidentRuntimeStatus(residentId, activeTurn);
+        restoreConversationStreamCheckpoints(state, residentId);
+        updateTurnControls();
+        setResidentThinking(
+            Boolean(activeTurn),
+            liveResidentActivity.get(residentId) || "thinking"
+        );
+    } catch (error) {
+        console.warn("Conversation synchronization unavailable:", error.message);
+    } finally {
+        conversationSyncInFlight = false;
+        if (conversationSyncRequested && !document.hidden) {
+            conversationSyncRequested = false;
+            queueMicrotask(() => { void syncConversationState(); });
+        }
+    }
+}
+
+/**
+ * Render a deliberately small, safe Markdown subset into DOM nodes.
+ * Raw HTML is always treated as text; links are limited to http(s) and mailto.
+ */
+function appendInlineMarkdown(parent, source) {
+    const pattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|(\*\*|__)(.+?)\4|~~(.+?)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)/g;
+    let cursor = 0;
+    let match;
+    while ((match = pattern.exec(source))) {
+        if (match.index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, match.index)));
+        if (match[1] !== undefined) {
+            const code = document.createElement("code");
+            code.textContent = match[1];
+            parent.appendChild(code);
+        } else if (match[2] !== undefined) {
+            let safeUrl = null;
+            try {
+                const parsed = new URL(match[3]);
+                if (["http:", "https:", "mailto:"].includes(parsed.protocol)) safeUrl = parsed.href;
+            } catch {}
+            if (safeUrl) {
+                const link = document.createElement("a");
+                link.href = safeUrl;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                appendInlineMarkdown(link, match[2]);
+                parent.appendChild(link);
+            } else {
+                parent.appendChild(document.createTextNode(match[0]));
+            }
+        } else if (match[4] !== undefined) {
+            const strong = document.createElement("strong");
+            appendInlineMarkdown(strong, match[5]);
+            parent.appendChild(strong);
+        } else if (match[6] !== undefined) {
+            const del = document.createElement("del");
+            appendInlineMarkdown(del, match[6]);
+            parent.appendChild(del);
+        } else {
+            const emphasis = document.createElement("em");
+            appendInlineMarkdown(emphasis, match[7] ?? match[8]);
+            parent.appendChild(emphasis);
+        }
+        cursor = pattern.lastIndex;
+    }
+    if (cursor < source.length) parent.appendChild(document.createTextNode(source.slice(cursor)));
+}
+
+function renderMarkdown(container, source) {
+    const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+    const fragment = document.createDocumentFragment();
+    let index = 0;
+
+    const appendParagraph = paragraphLines => {
+        const paragraph = document.createElement("p");
+        paragraphLines.forEach((line, lineIndex) => {
+            if (lineIndex) paragraph.appendChild(document.createElement("br"));
+            appendInlineMarkdown(paragraph, line);
+        });
+        fragment.appendChild(paragraph);
+    };
+
+    while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) { index++; continue; }
+
+        const fence = line.match(/^\s{0,3}```([^\s`]*)\s*$/);
+        if (fence) {
+            index++;
+            const codeLines = [];
+            while (index < lines.length && !/^\s{0,3}```\s*$/.test(lines[index])) {
+                codeLines.push(lines[index++]);
+            }
+            if (index < lines.length) index++;
+            const pre = document.createElement("pre");
+            const code = document.createElement("code");
+            if (fence[1]) code.dataset.language = fence[1].slice(0, 32);
+            code.textContent = codeLines.join("\n");
+            pre.appendChild(code);
+            fragment.appendChild(pre);
+            continue;
+        }
+
+        const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+        if (heading) {
+            const element = document.createElement(`h${heading[1].length}`);
+            appendInlineMarkdown(element, heading[2]);
+            fragment.appendChild(element);
+            index++;
+            continue;
+        }
+
+        if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+            fragment.appendChild(document.createElement("hr"));
+            index++;
+            continue;
+        }
+
+        if (/^\s{0,3}>/.test(line)) {
+            const quote = document.createElement("blockquote");
+            const quoteLines = [];
+            while (index < lines.length && /^\s{0,3}>/.test(lines[index])) {
+                quoteLines.push(lines[index++].replace(/^\s{0,3}>\s?/, ""));
+            }
+            const paragraph = document.createElement("p");
+            quoteLines.forEach((text, lineIndex) => {
+                if (lineIndex) paragraph.appendChild(document.createElement("br"));
+                appendInlineMarkdown(paragraph, text);
+            });
+            quote.appendChild(paragraph);
+            fragment.appendChild(quote);
+            continue;
+        }
+
+        const listMatch = line.match(/^\s{0,3}([-+*]|\d+[.)])\s+(.+)$/);
+        if (listMatch) {
+            const ordered = /^\d/.test(listMatch[1]);
+            const list = document.createElement(ordered ? "ol" : "ul");
+            while (index < lines.length) {
+                const itemMatch = lines[index].match(/^\s{0,3}([-+*]|\d+[.)])\s+(.+)$/);
+                if (!itemMatch || /^\d/.test(itemMatch[1]) !== ordered) break;
+                const item = document.createElement("li");
+                appendInlineMarkdown(item, itemMatch[2]);
+                list.appendChild(item);
+                index++;
+            }
+            fragment.appendChild(list);
+            continue;
+        }
+
+        const paragraphLines = [];
+        while (index < lines.length && lines[index].trim() &&
+            !/^\s{0,3}(```|#{1,6}\s|>|[-+*]\s|\d+[.)]\s)/.test(lines[index]) &&
+            !/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(lines[index])) {
+            paragraphLines.push(lines[index++]);
+        }
+        if (paragraphLines.length) appendParagraph(paragraphLines);
+        else index++;
+    }
+
+    container.replaceChildren(fragment);
+}
+
+/**
  * Render a message in the chat container
  */
 function renderMessage(message) {
+    reconcileLiveStreamWithMessage(message);
+    if (message.id) {
+        const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
+            .find(element => element.dataset.messageId === message.id);
+        if (existing) return;
+    }
+    chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
     messageDiv.className = `message ${message.role}`;
+    if (message.id) messageDiv.dataset.messageId = message.id;
+
+    const metadata = typeof message.metadata === "string"
+        ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
+        : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
+    const messageSource = metadata.source;
+    const imageAttachments = Array.isArray(message.attachments)
+        ? message.attachments.filter(item => item?.mime_type?.startsWith("image/"))
+        : [];
+    if (imageAttachments.length) {
+        const attachmentLabel = document.createElement("div");
+        attachmentLabel.className = "message-origin-label";
+        attachmentLabel.textContent = `📷 ${imageAttachments.length} image${imageAttachments.length === 1 ? "" : "s"} attached`;
+        attachmentLabel.title = "Original image files are retained with this conversation.";
+        messageDiv.appendChild(attachmentLabel);
+        const gallery = document.createElement("div");
+        gallery.className = "message-attachments";
+        for (const attachment of imageAttachments) {
+            const image = document.createElement("img");
+            image.className = "message-attachment-image";
+            image.alt = "Image attached to this message";
+            image.loading = "lazy";
+            image.decoding = "async";
+            image.style.maxWidth = "100%";
+            image.style.maxHeight = "420px";
+            image.style.height = "auto";
+            image.style.objectFit = "contain";
+            image.style.display = "block";
+            image.style.marginTop = "8px";
+            image.src = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+            gallery.appendChild(image);
+        }
+        messageDiv.appendChild(gallery);
+    }
+
+    if (message.role === "user" && messageSource === "house-autonomy-cycle") {
+        const originLabel = document.createElement("div");
+        originLabel.className = "message-origin-label house-origin";
+        originLabel.textContent = "House · Scheduled autonomy";
+        originLabel.title = "This message was generated by the House autonomy scheduler, not sent by the owner.";
+        messageDiv.appendChild(originLabel);
+    } else if (message.role === "user" && messageSource === "house-agency-cycle") {
+        const originLabel = document.createElement("div");
+        originLabel.className = "message-origin-label house-origin";
+        originLabel.textContent = "House · Owner-requested planning cycle";
+        originLabel.title = "This planning prompt was generated by House after an owner request.";
+        messageDiv.appendChild(originLabel);
+    }
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
-    contentDiv.textContent = message.content;
+    if (message.role === "assistant" || message.role === "user") renderMarkdown(contentDiv, message.content);
+    else contentDiv.textContent = message.content;
 
     messageDiv.appendChild(contentDiv);
-    chatContainer.appendChild(messageDiv);
+    // A canonical user message can replace its optimistic bubble after the
+    // turn's live placeholder already exists. Insert it before that placeholder.
+    const followingStream = message.id
+        ? [...chatContainer.querySelectorAll(".live-stream-message[data-stream-user-message-id]")]
+            .find(element => element.dataset.streamUserMessageId === message.id)
+        : null;
+    chatContainer.insertBefore(messageDiv, followingStream || null);
+    if (message.id) {
+        for (const stream of liveTurnStreams.values()) {
+            if (stream.userMessageId === message.id) renderLiveStream(stream);
+        }
+    }
     scrollToBottom();
+}
+
+/**
+ * Render the canonical message sequence, then place persisted tool-use notices
+ * immediately after the user message that initiated each House turn.
+ */
+function renderConversationMessages(messages, toolCalls = []) {
+    for (const message of messages) renderMessage(message);
+    for (const call of toolCalls) renderToolCallNotice(call);
+}
+
+function renderToolCallNotice(call) {
+    if (!call || typeof call.call_id !== "string" || typeof call.turn_id !== "string") return;
+    const existing = [...chatContainer.querySelectorAll(".tool-use-notice")]
+        .find(element => element.dataset.toolCallId === call.call_id);
+    const notice = existing || document.createElement("div");
+    notice.className = "message system tool-use-notice";
+    notice.dataset.toolCallId = call.call_id;
+    notice.dataset.toolTurnId = call.turn_id;
+    const capability = String(call.capability || "unknown capability");
+    const labels = {
+        awaiting_approval: `Jarvis requested ${capability}; waiting for approval.`,
+        requested: `Jarvis requested ${capability}.`,
+        executing: `Jarvis is using ${capability}.`,
+        succeeded: `Jarvis used ${capability}.`,
+        failed: `Jarvis tried ${capability}, but it failed.`,
+        not_executed: `Jarvis did not execute ${capability}.`,
+        uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
+    };
+    notice.textContent = labels[call.status] || `Jarvis requested ${capability}; status: ${String(call.status || "unknown")}.`;
+    notice.title = call.error ? String(call.error) : `House tool record · ${call.status || "unknown"}`;
+    if (existing) return;
+
+    const userMessage = [...chatContainer.querySelectorAll(".message[data-message-id]")]
+        .find(element => element.dataset.messageId === call.user_message_id);
+    const priorNotices = [...chatContainer.querySelectorAll(".tool-use-notice")]
+        .filter(element => element.dataset.toolTurnId === call.turn_id);
+    if (priorNotices.length) priorNotices.at(-1).after(notice);
+    else if (userMessage) userMessage.after(notice);
+    else chatContainer.appendChild(notice);
+}
+
+function updateTurnControls() {
+    if (stopBtn) {
+        const recoveryPending = !activeTurnId && ['busy', 'unknown', 'cancelling'].includes(runtimeRecoveryStatus);
+        const recoveryCancelling = recoveryPending && runtimeRecoveryStatus === 'cancelling';
+        const unresolvedTurn = Boolean(activeTurnId && activeTurnOutcomeUncertain);
+        stopBtn.hidden = !activeTurnId && !recoveryPending;
+        stopBtn.disabled = isCancellingTurn || recoveryCancelling || unresolvedTurn || (!activeTurnId && !recoveryPending);
+        stopBtn.textContent = unresolvedTurn
+            ? "Stop requested"
+            : (recoveryCancelling
+                ? "Cancelling…"
+                : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop")));
+        stopBtn.title = unresolvedTurn
+            ? "House has stopped processing this turn. The provider has not confirmed that backend generation stopped, so this control is disabled. Do not resend the message until the previous backend operation is confirmed stopped."
+            : (recoveryCancelling
+                ? "A runtime recovery cancellation is already in progress."
+                : (recoveryPending
+                    ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
+                    : "Stop the active House conversation turn."));
+    }
+}
+
+async function syncRuntimeRecovery(residentId = selectedResidentId) {
+    if (!residentId) return;
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery`,
+            { cache: "no-store" }
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) return;
+        if (residentId !== selectedResidentId) return;
+        runtimeRecoveryStatus = result.data?.available
+            ? (result.data.status || 'unknown')
+            : 'none';
+        updateTurnControls();
+    } catch (error) {
+        console.warn("Runtime recovery status unavailable:", error.message);
+    }
+}
+
+function setResidentThinking(active, activity = "thinking") {
+    const labels = {
+        thinking: "The resident is thinking...",
+        responding: "The resident is forming a response...",
+        preparing_resident_runtime: "Preparing the resident runtime...",
+        preparing_context: "Preparing conversation context...",
+        waiting_for_resident_slot: "Waiting for this resident's turn...",
+        waiting_for_model_slot: "Waiting for the model slot...",
+        model_slot_acquired: "Model slot acquired; starting inference...",
+        model_processing: "The model is processing the request...",
+        model_thinking: "The model is thinking; private reasoning is hidden...",
+        requested: "The resident requested a House capability...",
+        awaiting_approval: "Waiting for your tool approval...",
+        executing: "The resident is using a House capability...",
+        succeeded: "Tool completed; the resident is continuing...",
+        failed: "Tool failed; the resident is continuing...",
+        not_executed: "The requested capability was not executed...",
+        uncertain: "The capability outcome is uncertain...",
+    };
+    const labelText = labels[activity] || labels.thinking;
+    let indicator = chatContainer.querySelector(".resident-thinking");
+    if (active && chatContainer.querySelector(".live-stream-message")) {
+        indicator?.remove();
+        return;
+    }
+    if (active && !indicator) {
+        indicator = document.createElement("div");
+        indicator.className = "resident-thinking";
+        indicator.setAttribute("role", "status");
+        indicator.setAttribute("aria-live", "polite");
+        indicator.innerHTML = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="resident-thinking-label"></span>';
+        indicator.querySelector(".resident-thinking-label").textContent = labelText;
+        chatContainer.appendChild(indicator);
+        scrollToBottom();
+    } else if (active && indicator) {
+        const label = indicator.querySelector(".resident-thinking-label");
+        if (label) label.textContent = labelText;
+    } else if (!active && indicator && !sendingResidentIds.has(selectedResidentId)) {
+        indicator.remove();
+    }
+}
+
+/**
+ * Show a non-conversational empty state in the chat pane. This is UI only
+ * and must never be represented as a conversation message.
+ */
+function showEmptyState(text) {
+    chatContainer.innerHTML = "";
+    const emptyState = document.createElement("div");
+    emptyState.className = "chat-empty-state";
+    emptyState.textContent = text;
+    emptyState.style.cssText = "padding: 32px 20px; text-align: center; color: #888;";
+    chatContainer.appendChild(emptyState);
 }
 
 /**
  * Show a system message in the chat
  */
 function showSystemMessage(text) {
+    chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
     messageDiv.className = "message system";
     messageDiv.textContent = text;
@@ -253,80 +1317,219 @@ function showSystemMessage(text) {
 }
 
 /**
+ * Surface unresolved runtime outcomes without claiming the resident stopped.
+ * The durable House turn remains running until backend completion/cancellation
+ * is confirmed, so the owner must not blindly resend the same request.
+ */
+function showUncertainTurnNotice(turn) {
+    if (!turn || turn.status !== "running" || !turn.error) return;
+    const key = `${turn.id || turn.user_message_id || "unknown"}:${turn.error}`;
+    if (reportedUncertainTurnErrors.has(key)) return;
+    reportedUncertainTurnErrors.add(key);
+    showSystemMessage(
+        `The resident's turn is unresolved. The runtime may still be working; do not resend this message until the turn is checked. Runtime detail: ${turn.error}`
+    );
+}
+
+/**
  * Send a message to the selected resident
  */
 async function sendMessage() {
     const text = messageInput.value.trim();
-    if (!text || !selectedResidentId) return;
+    const selectedFiles = Array.from(imageInput?.files || []);
+    if ((!text && selectedFiles.length === 0) || !selectedResidentId || !isResidentActive(selectedResidentId) ||
+        isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId)) return;
+
+    // Freeze the recipient and conversation for this turn. Changing residents
+    // while the request is in flight must never retarget or misrender the reply.
+    const targetResidentId = selectedResidentId;
+    let imageDataUrls = [];
+    try {
+        if (selectedFiles.length > 4) throw new Error("Attach no more than four images per message.");
+        for (const file of selectedFiles) {
+            if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 6 * 1024 * 1024) {
+                throw new Error("Images must be JPEG, PNG, or WebP files no larger than 6 MiB each.");
+            }
+        }
+        const totalBytes = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+        if (totalBytes > 8 * 1024 * 1024) throw new Error("Combined image size must not exceed 8 MiB.");
+        imageDataUrls = await Promise.all(selectedFiles.map(file => new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+            reader.readAsDataURL(file);
+        })));
+    } catch (error) {
+        showSystemMessage(error.message);
+        return;
+    }
+    const selectionRevision = residentSelectionRevision;
+    let targetConversationId = activeConversationId;
+    sendingResidentIds.add(targetResidentId);
+    updateSendButton();
 
     const optimisticMessage = {
         id: crypto.randomUUID(),
         role: "user",
-        content: text,
-        resident_id: selectedResidentId,
-        conversation_id: activeConversationId,
+        content: text || `📷 ${selectedFiles.length} image${selectedFiles.length === 1 ? '' : 's'} attached`,
+        resident_id: targetResidentId,
+        conversation_id: targetConversationId,
         created_at: new Date().toISOString()
     };
     renderMessage(optimisticMessage);
     const optimisticElement = chatContainer.lastElementChild;
-
     messageInput.value = "";
+    if (imageInput) imageInput.value = "";
+    if (attachImageBtn) attachImageBtn.textContent = "Attach image";
     messageInput.style.height = "auto";
-    sendBtn.disabled = true;
+
+    // The indicator is also driven by shared House turn state in other clients.
+    setResidentThinking(true);
 
     try {
-        if (!activeConversationId) {
+        if (!targetConversationId) {
             const convResponse = await apiFetch(`${API_BASE_URL}/conversations`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    resident_id: selectedResidentId,
-                    title: text.substring(0, 50)
+                    resident_id: targetResidentId,
+                    title: (text || "Image conversation").substring(0, 50)
                 })
             });
             const convResult = await convResponse.json();
             if (!convResponse.ok || !convResult.success) {
                 throw new Error(convResult.error || `Failed to create conversation: ${convResponse.status}`);
             }
-            activeConversationId = convResult.data.id;
+            targetConversationId = convResult.data.id;
+            if (selectionRevision === residentSelectionRevision) activeConversationId = targetConversationId;
         }
 
-        const response = await apiFetch(`${API_BASE_URL}/conversations/${activeConversationId}/messages`, {
+        const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ role: "user", content: text })
+            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
         });
         const result = await response.json();
-
         if (!response.ok || !result.success) {
             throw new Error(result.error || `House could not accept the message: ${response.status}`);
         }
 
+        // The backend routes by the canonical conversation owner. Only update
+        // this visible pane if the user is still viewing the originating resident.
+        if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
-        // Replace the optimistic row with the House's canonical persisted row.
+        const canonicalTurn = turn.turn || null;
+        const turnStatus = turn.status || canonicalTurn?.status || "unknown";
+        activeTurnId = turnStatus === "running"
+            ? (canonicalTurn?.id || turn.id || optimisticMessage.id)
+            : null;
+        activeTurnOutcomeUncertain = Boolean(activeTurnId && (turn.outcome_uncertain || turn.error || canonicalTurn?.error));
+        updateTurnControls();
+        setResidentThinking(
+            turnStatus === "running",
+            liveResidentActivity.get(targetResidentId) || "thinking"
+        );
         optimisticElement?.remove();
         if (turn.user_message) renderMessage(turn.user_message);
         if (turn.assistant_message) renderMessage(turn.assistant_message);
-
-        if (turn.status === "failed") {
-            showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || "Unknown runtime error"}`);
-        } else if (turn.status === "stored") {
+        if (turnStatus === "running" && (turn.outcome_uncertain || turn.error || canonicalTurn?.error)) {
+            showUncertainTurnNotice({
+                ...(canonicalTurn || {}),
+                ...turn,
+                id: canonicalTurn?.id || turn.id || optimisticMessage.id,
+                status: turnStatus,
+                error: turn.error || canonicalTurn?.error,
+            });
+        } else if (turnStatus === "cancelled") {
+            showSystemMessage("The resident's response was stopped.");
+        } else if (turnStatus === "failed") {
+            showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || canonicalTurn?.error || "Unknown runtime error"}`);
+        } else if (turnStatus === "stored") {
             showSystemMessage(turn.error || "Your message is saved in The House. The resident runtime is not currently available.");
-        } else if (!turn.assistant_message) {
+        } else if (!turn.assistant_message && turnStatus !== "running") {
             showSystemMessage("Your message is saved. The resident has not returned a reply yet.");
         }
-
-        if (conversations.length === 0) {
-            await loadConversations(selectedResidentId);
-        }
+        if (conversations.length === 0) await loadConversations(targetResidentId, selectionRevision);
     } catch (error) {
+        if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
+        if (selectionRevision !== residentSelectionRevision) return;
         console.error("Error sending message:", error);
-        // Keep the optimistic row visible: a network failure can happen after
-        // the server has persisted or executed the turn. Reload before retrying.
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
-        sendBtn.disabled = false;
+        sendingResidentIds.delete(targetResidentId);
+        maybeReloadForClientUpdate();
+        if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
+        updateSendButton();
+        await syncRuntimeRecovery(targetResidentId);
+        updateTurnControls();
         messageInput.focus();
+    }
+}
+
+async function cancelActiveTurn() {
+    if (isCancellingTurn) return;
+    const recovering = !activeTurnId && ['busy', 'unknown'].includes(runtimeRecoveryStatus);
+    if (recovering) {
+        const residentId = selectedResidentId;
+        if (!residentId) return;
+        const confirmed = window.confirm("The previous runtime operation may still be working and could finish on its own. House will check its current state and, if it is still active, request cancellation. Continue?");
+        if (!confirmed) return;
+        isCancellingTurn = true;
+        updateTurnControls();
+        try {
+            const response = await apiFetch(
+                `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery/cancel`,
+                { method: "POST" }
+            );
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || `Recovery was not confirmed: ${response.status}`);
+            runtimeRecoveryStatus = 'none';
+            showSystemMessage(result.data?.recovered
+                ? "The runtime operation had already finished. You can try messaging the resident again."
+                : "The previous runtime operation was cancelled and the runtime is idle. You can try messaging the resident again.");
+            await syncConversationState();
+        } catch (error) {
+            console.error("Could not recover resident runtime:", error);
+            showSystemMessage(`Could not recover the resident runtime: ${error.message}`);
+            await syncRuntimeRecovery(residentId);
+        } finally {
+            isCancellingTurn = false;
+            updateTurnControls();
+        }
+        return;
+    }
+    if (!activeConversationId || !activeTurnId) return;
+    const conversationId = activeConversationId;
+    const turnId = activeTurnId;
+    isCancellingTurn = true;
+    updateTurnControls();
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/cancel`,
+            { method: "POST" }
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || `House could not stop the turn: ${response.status}`);
+        }
+        activeTurnId = null;
+        if (result.data?.outcome_uncertain) {
+            activeTurnOutcomeUncertain = true;
+            showSystemMessage(result.data.message ||
+                "House stopped processing this turn, but the inference provider did not confirm backend cancellation. Its resource usage may continue; the turn remains marked uncertain.");
+        } else {
+            activeTurnOutcomeUncertain = false;
+            showSystemMessage("The resident's response was stopped.");
+        }
+        updateTurnControls();
+        maybeReloadForClientUpdate();
+        await syncConversationState();
+    } catch (error) {
+        console.error("Could not cancel resident turn:", error);
+        showSystemMessage(`Could not stop the resident's response: ${error.message}`);
+    } finally {
+        isCancellingTurn = false;
+        updateTurnControls();
     }
 }
 
@@ -406,18 +1609,733 @@ function closeModal() {
 }
 
 /**
+ * Live assistant text is rendered from normalized House content events and
+ * recoverable server checkpoints. Canonical messages replace it on completion.
+ */
+const liveTurnStreams = new Map();
+
+function getOrCreateLiveStream(payload) {
+    if (!payload || typeof payload.turn_id !== "string" ||
+        typeof payload.resident_id !== "string" ||
+        typeof payload.conversation_id !== "string") return null;
+    let stream = liveTurnStreams.get(payload.turn_id);
+    if (!stream) {
+        stream = {
+            turnId: payload.turn_id,
+            residentId: payload.resident_id,
+            conversationId: payload.conversation_id,
+            userMessageId: payload.data?.user_message?.id || payload.user_message_id || null,
+            text: "",
+            statusLabel: "Thinking…",
+            active: true,
+            terminalStatus: null,
+            lastSequence: 0,
+            segments: [""],
+            elements: [],
+            toolNotices: [],
+            pendingSegmentBreak: false,
+            cleanupTimer: null,
+        };
+        liveTurnStreams.set(payload.turn_id, stream);
+    }
+    if (stream.residentId !== payload.resident_id ||
+        stream.conversationId !== payload.conversation_id) return null;
+    const userMessageId = payload.data?.user_message?.id || payload.user_message_id;
+    if (typeof userMessageId === "string" && userMessageId) stream.userMessageId = userMessageId;
+    return stream;
+}
+
+function renderLiveStream(stream) {
+    if (!stream || stream.residentId !== selectedResidentId ||
+        stream.conversationId !== activeConversationId) return;
+    // A single House turn can contain several assistant text segments separated
+    // by tool calls. Keep those segments in distinct bubbles instead of
+    // concatenating text from before and after a tool invocation.
+    chatContainer.querySelector(".resident-thinking")?.remove();
+    chatContainer.querySelector(".chat-empty-state")?.remove();
+
+    if (!Array.isArray(stream.segments) || !stream.segments.length) {
+        stream.segments = [stream.text || ""];
+    }
+    if (!Array.isArray(stream.elements)) stream.elements = [];
+    if (!Array.isArray(stream.toolNotices)) stream.toolNotices = [];
+
+    // Rebuild this turn's transient items in their conversational order:
+    // assistant text, completed tool notices, then the next assistant text.
+    const items = [];
+    stream.segments.forEach((segment, index) => {
+        items.push({ kind: "assistant", index, text: segment });
+        for (const notice of stream.toolNotices) {
+            if (notice.afterSegmentIndex === index) items.push({ kind: "tool", notice });
+        }
+    });
+
+    while (stream.elements.length > items.length) stream.elements.pop()?.remove();
+    while (stream.elements.length < items.length) {
+        const message = document.createElement("div");
+        message.className = "message assistant live-stream-message";
+        message.dataset.streamTurnId = stream.turnId;
+        if (stream.userMessageId) message.dataset.streamUserMessageId = stream.userMessageId;
+        message.setAttribute("aria-live", "polite");
+        message.setAttribute("aria-atomic", "false");
+        const content = document.createElement("div");
+        content.className = "message-content";
+        const status = document.createElement("div");
+        status.className = "live-message-status";
+        message.append(content, status);
+        stream.elements.push(message);
+    }
+
+    items.forEach((item, itemIndex) => {
+        const message = stream.elements[itemIndex];
+        if (stream.userMessageId) message.dataset.streamUserMessageId = stream.userMessageId;
+        message.title = stream.error || "";
+        message.className = item.kind === "tool"
+            ? "message system live-tool-notice"
+            : "message assistant live-stream-message";
+        message.dataset.streamTurnId = stream.turnId;
+        const content = message.querySelector(".message-content");
+        const status = message.querySelector(".live-message-status");
+        if (item.kind === "tool") {
+            const capability = String(item.notice.capability || "unknown capability");
+            const labels = {
+                requested: `Jarvis requested ${capability}.`,
+                awaiting_approval: `Jarvis is waiting for approval to use ${capability}.`,
+                executing: `Jarvis is using ${capability}.`,
+                succeeded: `Jarvis used ${capability}.`,
+                failed: `Jarvis tried ${capability}, but it failed.`,
+                not_executed: `Jarvis did not execute ${capability}.`,
+                uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
+            };
+            const label = labels[item.notice.status] || `Jarvis requested ${capability}.`;
+            if (content) content.textContent = label;
+            if (status) status.hidden = true;
+        } else {
+            if (content) renderMarkdown(content, item.text);
+            if (status) {
+                const isLatest = item.index === stream.segments.length - 1;
+                status.textContent = isLatest ? stream.statusLabel : "";
+                status.hidden = !isLatest;
+            }
+        }
+    });
+
+    // Keep each transient assistant/tool segment attached to the user message
+    // that caused its turn. This also repairs ordering when a canonical message
+    // arrives after a placeholder (for example, after reconnect or POST settle).
+    const anchor = stream.userMessageId
+        ? [...chatContainer.querySelectorAll(".message.user[data-message-id]")]
+            .find(element => element.dataset.messageId === stream.userMessageId)
+        : null;
+    if (anchor) {
+        let nextUserMessage = anchor.nextElementSibling;
+        while (nextUserMessage &&
+            !(nextUserMessage.classList.contains("user") && nextUserMessage.dataset.messageId)) {
+            nextUserMessage = nextUserMessage.nextElementSibling;
+        }
+        for (const element of stream.elements) chatContainer.insertBefore(element, nextUserMessage);
+    } else {
+        for (const element of stream.elements) {
+            if (!element.isConnected || element.parentElement !== chatContainer) chatContainer.appendChild(element);
+        }
+    }
+    scrollToBottom();
+}
+
+function renderActiveStreamsForResident(residentId) {
+    for (const stream of liveTurnStreams.values()) {
+        if (stream.residentId === residentId &&
+            stream.conversationId === activeConversationId &&
+            (stream.active || stream.text)) renderLiveStream(stream);
+    }
+}
+
+/**
+ * Restore the server-persisted stream checkpoint into the transient live bubble.
+ * Sequence comparison prevents a slower snapshot response from overwriting
+ * newer deltas that arrived over SSE while the request was in flight.
+ */
+function restoreDurableTurnStream(turn, residentId, conversationId = activeConversationId) {
+    if (!turn || typeof turn.id !== "string") return null;
+    const stream = getOrCreateLiveStream({
+        turn_id: turn.id,
+        resident_id: residentId,
+        conversation_id: turn.conversation_id || conversationId,
+        user_message_id: turn.user_message_id,
+    });
+    if (!stream) return null;
+
+    const sequence = Number(turn.stream_sequence) || 0;
+    const checkpointText = typeof turn.stream_content === "string" ? turn.stream_content : "";
+    if (sequence > stream.lastSequence || (!stream.text && checkpointText)) {
+        if (checkpointText.startsWith(stream.text) && Array.isArray(stream.segments) && stream.segments.length) {
+            // Preserve already observed tool boundaries when a newer durable
+            // checkpoint merely extends the text received over SSE.
+            stream.segments[stream.segments.length - 1] += checkpointText.slice(stream.text.length);
+        } else {
+            // If the checkpoint cannot be reconciled with the visible prefix,
+            // prefer the canonical text over potentially incomplete segments.
+            stream.segments = [checkpointText];
+        }
+        stream.text = checkpointText;
+        stream.pendingSegmentBreak = false;
+        stream.lastSequence = sequence;
+    }
+
+    const active = ["pending", "running"].includes(turn.status);
+    const terminalAlreadyObserved = ["completed", "failed", "cancelled", "interrupted"]
+        .includes(stream.terminalStatus);
+    if (active && !terminalAlreadyObserved) {
+        stream.active = true;
+        if (turn.error) {
+            stream.terminalStatus = "uncertain";
+            stream.statusLabel = "Turn outcome uncertain · partial output preserved";
+        } else if (!stream.text) {
+            stream.statusLabel = "Thinking…";
+        } else if (["Thinking…", "Restoring saved live output…"].includes(stream.statusLabel)) {
+            stream.statusLabel = "Resuming live response…";
+        }
+    } else if (active) {
+        // A slower snapshot must not resurrect a turn that this browser has
+        // already observed reaching a terminal state.
+        stream.active = false;
+    } else {
+        stream.active = false;
+        stream.terminalStatus = turn.status;
+        stream.statusLabel = ({
+            interrupted: "Response interrupted · partial output preserved",
+            failed: "Response failed · partial output preserved",
+            cancelled: "Response stopped · partial output preserved",
+        })[turn.status] || "Partial response preserved";
+    }
+    if (turn.error) stream.error = turn.error;
+    return stream;
+}
+
+function restoreConversationStreamCheckpoints(state, residentId) {
+    for (const turn of state?.active_turns || []) {
+        restoreDurableTurnStream(turn, residentId);
+    }
+    for (const turn of state?.partial_turns || []) {
+        restoreDurableTurnStream(turn, residentId);
+    }
+    renderActiveStreamsForResident(residentId);
+}
+
+function removeLiveStream(turnId) {
+    const stream = liveTurnStreams.get(turnId);
+    if (!stream) return;
+    if (stream.cleanupTimer) clearTimeout(stream.cleanupTimer);
+    for (const element of stream.elements || []) element.remove();
+    liveTurnStreams.delete(turnId);
+}
+
+function reconcileLiveStreamWithMessage(message) {
+    if (message?.role !== "assistant" || typeof message.content !== "string") return;
+    for (const [turnId, stream] of liveTurnStreams) {
+        if (stream.residentId === selectedResidentId &&
+            stream.conversationId === activeConversationId &&
+            stream.text && stream.text === message.content) {
+            removeLiveStream(turnId);
+        }
+    }
+}
+
+/**
+ * Canonical House snapshots repair missed/lost SSE terminal events. A running
+ * turn keeps its current activity label; absence of a running turn clears stale
+ * activity and any transient partial stream for that resident.
+ */
+function reconcileResidentRuntimeStatus(residentId, activeTurn) {
+    if (residentId !== selectedResidentId) return;
+    if (activeTurn && ["pending", "running"].includes(activeTurn.status)) {
+        activeTurnId = activeTurn.id;
+        activeTurnOutcomeUncertain = Boolean(activeTurn.error || activeTurn.outcome_uncertain);
+        if (!liveResidentActivity.has(residentId)) liveResidentActivity.set(residentId, "thinking");
+        // Rebuild a visible placeholder from canonical active-turn state after
+        // a page load or SSE reconnect that missed the original turn.started.
+        const stream = restoreDurableTurnStream(activeTurn, residentId, activeConversationId);
+        if (stream && !stream.text) stream.statusLabel = "Thinking…";
+        return;
+    }
+    activeTurnId = null;
+    activeTurnOutcomeUncertain = false;
+    liveResidentActivity.delete(residentId);
+    for (const [turnId, stream] of liveTurnStreams) {
+        // A completed stream may still be waiting for its canonical message to
+        // become visible. Only discard active streams when the snapshot proves
+        // the turn is no longer running.
+        if (stream.residentId === residentId &&
+            stream.conversationId === activeConversationId &&
+            stream.active) removeLiveStream(turnId);
+    }
+}
+
+/**
+ * Subscribe to House normalized events. Durable conversation snapshots remain
+ * canonical; terminal events trigger immediate reconciliation, with a slower
+ * periodic refresh as a recovery safety net.
+ */
+let houseEventSource = null;
+const liveResidentActivity = new Map();
+let eventStreamHasOpened = false;
+let eventAuthProbeInFlight = false;
+let lastEventAuthProbeAt = 0;
+let terminalSyncTimer = null;
+let houseEventCount = 0;
+let houseEventLastAt = null;
+let houseEventLastType = null;
+
+function setHouseEventStreamStatus(state, detail = "") {
+    const indicator = document.getElementById("houseEventStreamStatus");
+    if (!indicator) return;
+    indicator.dataset.state = state;
+    if (state === "connected") {
+        indicator.textContent = houseEventCount
+            ? `Live updates: connected · ${houseEventCount} events`
+            : "Live updates: connected";
+    } else if (state === "reconnecting") {
+        indicator.textContent = "Live updates: reconnecting…";
+    } else if (state === "error") {
+        indicator.textContent = "Live updates: unavailable";
+    } else {
+        indicator.textContent = "Live updates: connecting…";
+    }
+    const lastEvent = houseEventLastAt
+        ? `Last event: ${houseEventLastAt.toLocaleTimeString()} (${houseEventLastType || "unknown"})`
+        : "No House events received in this browser session yet.";
+    indicator.title = [detail || `Event stream ${state}.`, lastEvent].join("\n");
+}
+
+function noteHouseEventReceived(type) {
+    houseEventCount += 1;
+    houseEventLastAt = new Date();
+    houseEventLastType = type;
+    if (houseEventSource?.readyState === EventSource.OPEN) {
+        setHouseEventStreamStatus("connected");
+    }
+}
+
+function connectHouseEventStream() {
+    if (houseEventSource) return;
+    if (typeof EventSource !== "function") {
+        setHouseEventStreamStatus("error", "This browser does not support EventSource.");
+        return;
+    }
+    setHouseEventStreamStatus("connecting");
+    const source = new EventSource("/api/v1/events", { withCredentials: true });
+    houseEventSource = source;
+    source.addEventListener("client.update_available", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (typeof payload?.data?.version !== "string" ||
+            (HOUSE_CLIENT_VERSION && payload.data.version === HOUSE_CLIENT_VERSION)) return;
+        clientUpdatePending = true;
+        showClientUpdateNotice();
+        maybeReloadForClientUpdate();
+    });
+
+    source.addEventListener("turn.started", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.resident_id || !payload?.turn_id) return;
+        if (payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
+        // The durable user message travels in the same ordered event as
+        // turn.started, so every connected client can place it before activity
+        // even when its independent history refresh has not completed yet.
+        if (payload.data?.user_message) renderMessage(payload.data.user_message);
+        liveResidentActivity.set(payload.resident_id, "thinking");
+        activeTurnOutcomeUncertain = false;
+        // Resolve the turn ID and conversation from canonical House state.
+        // Event IDs identify turns, but the selected chat may not be that turn's
+        // conversation (for example, a scheduled autonomy turn).
+        runtimeRecoveryStatus = "none";
+        setResidentThinking(true, "thinking");
+        const stream = getOrCreateLiveStream(payload);
+        if (stream) {
+            stream.statusLabel = "Thinking…";
+            renderLiveStream(stream);
+        }
+        void syncConversationState();
+    });
+
+    source.addEventListener("turn.progress", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.resident_id || payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
+        const status = payload.data?.status;
+        const labels = {
+            preparing_resident_runtime: "Preparing resident runtime…",
+            preparing_context: "Preparing conversation context…",
+            waiting_for_resident_slot: "Waiting for this resident's turn…",
+            waiting_for_model_slot: "Waiting for the model slot…",
+            model_slot_acquired: "Model slot acquired · starting inference…",
+            model_processing: "Model is processing…",
+            model_thinking: "Model is thinking · private reasoning hidden…",
+        };
+        const label = labels[status];
+        if (!label) return;
+        liveResidentActivity.set(payload.resident_id, status);
+        setResidentThinking(true, status);
+        const stream = getOrCreateLiveStream(payload);
+        if (stream) {
+            stream.statusLabel = label;
+            renderLiveStream(stream);
+        }
+    });
+
+    source.addEventListener("tool.call.status", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (!payload?.resident_id || payload.resident_id !== selectedResidentId) return;
+        const status = payload.data?.status;
+        if (!["requested", "awaiting_approval", "executing", "succeeded", "failed", "not_executed", "uncertain"].includes(status)) return;
+        const stream = getOrCreateLiveStream(payload);
+        if (payload.conversation_id === activeConversationId) {
+            liveResidentActivity.set(payload.resident_id, status);
+            setResidentThinking(true, status);
+        }
+        if (stream) {
+            stream.statusLabel = ({
+                requested: "Tool request received…",
+                awaiting_approval: "Waiting for your approval…",
+                executing: "Using a House capability…",
+                succeeded: "Tool finished · Continuing…",
+                failed: "Tool failed · Continuing…",
+                not_executed: "Tool was not executed…",
+                uncertain: "Tool outcome uncertain…",
+            })[status] || "Working…";
+            // Create a visible notice at the first lifecycle event, then update
+            // that same notice through approval, execution, and its final outcome.
+            // This keeps pending calls visible and avoids duplicate bubbles.
+            const capability = payload.data?.capability || "unknown capability";
+            const callId = String(payload.data?.call_id || payload.data?.tool_call_id || `missing-call-id:${capability}`);
+            const notices = stream.toolNotices || (stream.toolNotices = []);
+            let notice = notices.find(item => item.callId === callId);
+            if (!notice) {
+                notice = {
+                    callId,
+                    capability,
+                    afterSegmentIndex: Math.max(0, (stream.segments?.length || 1) - 1),
+                    status,
+                };
+                notices.push(notice);
+            } else {
+                notice.status = status;
+                notice.capability = capability || notice.capability;
+            }
+            // Defer the split until assistant text resumes, but never hide the
+            // individual call while it is waiting for approval or execution.
+            if (stream.segments?.at(-1)) stream.pendingSegmentBreak = true;
+            renderLiveStream(stream);
+        }
+        if (status === "awaiting_approval") void pollToolApprovalQueue();
+    });
+
+    source.addEventListener("assistant.content.delta", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        const delta = payload?.data?.text;
+        if (typeof delta !== "string" || delta.length === 0) return;
+        const stream = getOrCreateLiveStream(payload);
+        if (!stream) return;
+        if (Number.isInteger(payload.sequence) && payload.sequence <= stream.lastSequence) return;
+        if (Number.isInteger(payload.sequence)) stream.lastSequence = payload.sequence;
+        stream.text += delta;
+        if (!Array.isArray(stream.segments) || !stream.segments.length) stream.segments = [""];
+        if (stream.pendingSegmentBreak && stream.segments.at(-1)) stream.segments.push("");
+        stream.pendingSegmentBreak = false;
+        stream.segments[stream.segments.length - 1] += delta;
+        stream.statusLabel = "Writing…";
+        if (payload.resident_id === selectedResidentId &&
+            payload.conversation_id === activeConversationId) {
+            liveResidentActivity.set(payload.resident_id, "responding");
+            setResidentThinking(true, "responding");
+            renderLiveStream(stream);
+        }
+    });
+
+    source.addEventListener("turn.uncertain", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        const stream = liveTurnStreams.get(payload.turn_id);
+        if (stream?.text) {
+            stream.active = false;
+            stream.terminalStatus = "uncertain";
+            stream.statusLabel = "Turn outcome uncertain · partial output preserved";
+            stream.error = payload.data?.error || null;
+            renderLiveStream(stream);
+        } else {
+            removeLiveStream(payload.turn_id);
+        }
+        if (payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
+        liveResidentActivity.delete(payload.resident_id);
+        activeTurnOutcomeUncertain = true;
+        setResidentThinking(false);
+        showSystemMessage(payload.data?.error ||
+            "House stopped processing this turn, but the inference provider did not confirm backend cancellation. The turn remains marked uncertain.");
+        updateTurnControls();
+        void syncConversationState();
+    });
+
+    for (const type of ["turn.completed", "turn.failed", "turn.cancelled"]) {
+        source.addEventListener(type, event => {
+            let payload;
+            try { payload = JSON.parse(event.data); } catch { return; }
+            liveResidentActivity.delete(payload.resident_id);
+            if (payload.resident_id === selectedResidentId &&
+                payload.conversation_id === activeConversationId &&
+                activeTurnId === payload.turn_id) {
+                activeTurnId = null;
+                activeTurnOutcomeUncertain = false;
+                updateTurnControls();
+                setResidentThinking(false);
+            }
+            const stream = liveTurnStreams.get(payload.turn_id);
+            if (type !== "turn.completed" && stream?.text) {
+                stream.active = false;
+                stream.terminalStatus = type === "turn.cancelled" ? "cancelled" : "failed";
+                stream.statusLabel = type === "turn.cancelled"
+                    ? "Response stopped · partial output preserved"
+                    : "Response failed · partial output preserved";
+                renderLiveStream(stream);
+            } else if (type !== "turn.completed") {
+                removeLiveStream(payload.turn_id);
+            } else if (stream) {
+                stream.active = false;
+                stream.terminalStatus = "completed";
+                stream.statusLabel = stream.text ? "Finishing response…" : "Finishing…";
+                if (payload.resident_id === selectedResidentId &&
+                    payload.conversation_id === activeConversationId) renderLiveStream(stream);
+                // The adapter emits completion just before House persists the
+                // returned assistant message. Give canonical storage time to
+                // catch up, then reconcile; never make the transient bubble
+                // itself authoritative.
+                if (stream.cleanupTimer) clearTimeout(stream.cleanupTimer);
+                stream.cleanupTimer = setTimeout(() => removeLiveStream(payload.turn_id), 10_000);
+            }
+            if (payload.resident_id !== selectedResidentId ||
+                payload.conversation_id !== activeConversationId) return;
+            // The originating browser receives the final POST result and owns
+            // its detailed notice. Other open clients still need a truthful
+            // terminal-status signal without treating provider failure as proof
+            // that the House turn itself is terminal.
+            if (!sendingResidentIds.has(payload.resident_id)) {
+                if (type === "turn.failed") {
+                    const detail = payload.data?.error;
+                    showSystemMessage(detail
+                        ? `The resident runtime reported an issue: ${detail}. House is checking the turn outcome.`
+                        : "The resident runtime reported an issue. House is checking the turn outcome.");
+                } else if (type === "turn.cancelled") {
+                    showSystemMessage("The resident's response was stopped in another House window.");
+                }
+            }
+            if (terminalSyncTimer) clearTimeout(terminalSyncTimer);
+            terminalSyncTimer = setTimeout(() => {
+                terminalSyncTimer = null;
+                void syncConversationState();
+            }, 300);
+            if (type === "turn.completed" && stream) {
+                setTimeout(() => {
+                    if (liveTurnStreams.has(payload.turn_id) && payload.resident_id === selectedResidentId) {
+                        void syncConversationState();
+                    }
+                }, 1_500);
+            }
+        });
+    }
+
+    for (const type of [
+        "turn.started", "turn.progress", "tool.call.status", "assistant.content.delta",
+        "turn.completed", "turn.failed", "turn.cancelled", "turn.uncertain",
+    ]) {
+        source.addEventListener(type, () => noteHouseEventReceived(type));
+    }
+
+    source.onopen = () => {
+        setHouseEventStreamStatus("connected");
+        // The server checkpoints each assistant delta. Keep the visible prefix
+        // while the canonical snapshot refreshes it to the latest durable
+        // sequence; never throw away text merely because SSE reconnected.
+        if (eventStreamHasOpened) {
+            for (const stream of liveTurnStreams.values()) {
+                if (stream.active) stream.statusLabel = "Restoring saved live output…";
+                renderLiveStream(stream);
+            }
+        }
+        eventStreamHasOpened = true;
+        // Reconcile canonical state after initial connect and every reconnect.
+        void checkClientVersion(); // Reconcile updates missed while disconnected.
+        void syncConversationState();
+        if (selectedResidentId) void syncRuntimeRecovery(selectedResidentId);
+    };
+
+    source.onerror = () => {
+        setHouseEventStreamStatus("reconnecting",
+            "The browser lost the House event connection and is retrying automatically. Owner-session authentication is checked separately.");
+        const now = Date.now();
+        if (eventAuthProbeInFlight || now - lastEventAuthProbeAt < 30_000) return;
+        lastEventAuthProbeAt = now;
+        eventAuthProbeInFlight = true;
+        apiFetch(`${API_BASE_URL}/residents`, { cache: "no-store" })
+            .catch(error => console.warn("House event stream authentication check failed:", error.message))
+            .finally(() => { eventAuthProbeInFlight = false; });
+    };
+
+    window.addEventListener("beforeunload", () => {
+        source.close();
+        if (houseEventSource === source) houseEventSource = null;
+    }, { once: true });
+}
+
+const memoryPalaceBtn = document.getElementById("memoryPalaceBtn");
+const memoryPalaceModal = document.getElementById("memoryPalaceModal");
+const closeMemoryPalaceBtn = document.getElementById("closeMemoryPalaceBtn");
+const memoryPalaceSearch = document.getElementById("memoryPalaceSearch");
+const memoryPalaceSearchBtn = document.getElementById("memoryPalaceSearchBtn");
+const memoryPalaceClearBtn = document.getElementById("memoryPalaceClearBtn");
+const memoryPalaceStatus = document.getElementById("memoryPalaceStatus");
+const memoryPalaceShelves = document.getElementById("memoryPalaceShelves");
+const memoryPalaceDetail = document.getElementById("memoryPalaceDetail");
+const memoryShelfNames = {
+    fact: "Knowledge", preference: "Preferences", goal: "Intentions",
+    task: "Tasks", working_note: "Working Notes & Reflections",
+    conversation_entry: "Conversation Memories"
+};
+
+function showPalaceMemory(memory) {
+    memoryPalaceDetail.replaceChildren();
+    const heading = document.createElement("h3");
+    heading.textContent = memory.metadata?.dreaming_type
+        ? `Reflection · ${memory.metadata.dreaming_type}`
+        : (memoryShelfNames[memory.type] || memory.type);
+    const content = document.createElement("p");
+    content.className = "palace-detail-content";
+    content.textContent = memory.content;
+    const meta = document.createElement("div");
+    meta.className = "palace-detail-meta";
+    const details = [
+        `Saved: ${memory.created_at || "unknown"}`,
+        memory.metadata?.source ? `Source: ${memory.metadata.source}` : null,
+        Array.isArray(memory.metadata?.source_ids) ? `Experience references: ${memory.metadata.source_ids.join(", ")}` : null
+    ].filter(Boolean);
+    meta.textContent = details.join("\\n");
+    memoryPalaceDetail.append(heading, content, meta);
+}
+
+function renderMemoryPalace(memories) {
+    memoryPalaceShelves.replaceChildren();
+    memoryPalaceDetail.innerHTML = '<h3>Memory details</h3><p class="palace-detail-content">Choose a memory from a shelf to inspect it.</p>';
+    if (!memories.length) {
+        const empty = document.createElement("div");
+        empty.className = "palace-empty";
+        empty.textContent = "No memories match this view yet. Saved resident memories will appear here.";
+        memoryPalaceShelves.appendChild(empty);
+        return;
+    }
+    const groups = new Map();
+    for (const memory of memories) {
+        const key = memory.type || "other";
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(memory);
+    }
+    for (const [type, items] of groups) {
+        const shelf = document.createElement("section");
+        shelf.className = "palace-shelf";
+        const title = document.createElement("h3");
+        title.textContent = memoryShelfNames[type] || type;
+        shelf.appendChild(title);
+        for (const memory of items) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "palace-memory";
+            const text = document.createElement("span");
+            text.textContent = memory.content.length > 180 ? `${memory.content.slice(0, 177)}…` : memory.content;
+            const date = document.createElement("small");
+            date.textContent = memory.created_at || "Date unavailable";
+            button.append(text, date);
+            button.addEventListener("click", () => showPalaceMemory(memory));
+            shelf.appendChild(button);
+        }
+        memoryPalaceShelves.appendChild(shelf);
+    }
+}
+
+async function loadMemoryPalace() {
+    if (!selectedResidentId) { memoryPalaceStatus.textContent = "Select a resident first."; return; }
+    const resident = residents.find(item => item.id === selectedResidentId);
+    memoryPalaceStatus.textContent = `Exploring ${resident?.name || "resident"}'s memory shelves…`;
+    memoryPalaceShelves.replaceChildren();
+    try {
+        const params = new URLSearchParams({ limit: "200" });
+        const search = memoryPalaceSearch.value.trim();
+        if (search) params.set("search", search);
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(selectedResidentId)}/memories?${params}`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load resident memories");
+        const memories = Array.isArray(result.data) ? result.data : [];
+        renderMemoryPalace(memories);
+        memoryPalaceStatus.textContent = `${memories.length} memory record(s) · ${resident?.name || "Resident"}'s private palace`;
+    } catch (error) {
+        memoryPalaceStatus.textContent = `Memory Palace unavailable: ${error.message}`;
+    }
+}
+function openMemoryPalace() {
+    if (!selectedResidentId) return;
+    memoryPalaceModal.classList.remove("hidden");
+    memoryPalaceSearch.value = "";
+    void loadMemoryPalace();
+}
+function closeMemoryPalace() { memoryPalaceModal.classList.add("hidden"); }
+
+/**
  * Initialize the UI
  */
 async function init() {
     await fetchResidents();
     houseSettingsBtn.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    toolProposalsBtn.addEventListener("click", openToolProposals);
+    document.getElementById("closeToolProposalsBtn").addEventListener("click", () => toolProposalsModal.classList.add("hidden"));
+    toolProposalsModal.addEventListener("click", (event) => {
+        if (event.target === toolProposalsModal) toolProposalsModal.classList.add("hidden");
+    });
     editResidentBtn.addEventListener('click', () => openResidentEditor().catch(e => alert(e.message)));
+    memoryPalaceBtn.addEventListener("click", openMemoryPalace);
+    closeMemoryPalaceBtn.addEventListener("click", closeMemoryPalace);
+    memoryPalaceModal.addEventListener("click", event => { if (event.target === memoryPalaceModal) closeMemoryPalace(); });
+    memoryPalaceSearchBtn.addEventListener("click", () => void loadMemoryPalace());
+    memoryPalaceClearBtn.addEventListener("click", () => { memoryPalaceSearch.value = ""; void loadMemoryPalace(); });
+    memoryPalaceSearch.addEventListener("keydown", event => { if (event.key === "Enter") void loadMemoryPalace(); });
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('saveSettingsBtn').addEventListener('click', () => saveSettings().catch(e => alert(e.message)));
     document.getElementById('closeEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
     document.getElementById('cancelEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
     document.getElementById('saveEditResidentBtn').addEventListener('click', () => saveResidentConfiguration().catch(e => alert(e.message)));
+
+    // Live House events drive activity transitions; slower canonical-state
+    // reconciliation remains as a recovery safety net.
+    connectHouseEventStream();
+    window.setInterval(syncConversationState, 15_000);
+    void checkClientVersion();
+    // Lifecycle state is separate from conversation activity and is not yet
+    // published as a resident-specific event, so refresh the sidebar quietly.
+    window.setInterval(() => {
+        if (!document.hidden) void fetchResidents({ quiet: true });
+    }, 30_000);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            syncConversationState();
+            maybeReloadForClientUpdate();
+        }
+    });
+    window.addEventListener("focus", () => {
+        void checkClientVersion();
+        maybeReloadForClientUpdate();
+    });
 
     // Load conversation history for the first resident if available
     if (residents.length > 0) {
@@ -428,10 +2346,17 @@ async function init() {
     messageInput.addEventListener("input", function() {
         this.style.height = "auto";
         this.style.height = Math.min(this.scrollHeight, 200) + "px";
+        updateSendButton();
     });
 
     // Event listeners
     sendBtn.addEventListener("click", sendMessage);
+    attachImageBtn?.addEventListener("click", () => imageInput?.click());
+    imageInput?.addEventListener("change", () => {
+        const count = imageInput.files?.length || 0;
+        if (attachImageBtn) attachImageBtn.textContent = count ? `Images (${count})` : "Attach image";
+    });
+    stopBtn?.addEventListener("click", cancelActiveTurn);
     messageInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -458,3 +2383,148 @@ if (document.readyState === "loading") {
 } else {
     init();
 }
+
+
+// Per-invocation diagnostic tool approvals. This is owner-only UI; the server
+// independently authenticates every read and decision endpoint.
+const toolApprovalsBtn = document.getElementById("toolApprovalsBtn");
+const toolApprovalsModal = document.getElementById("toolApprovalsModal");
+const closeToolApprovalsBtn = document.getElementById("closeToolApprovalsBtn");
+const toolApprovalsList = document.getElementById("toolApprovalsList");
+const toolApprovalsStatus = document.getElementById("toolApprovalsStatus");
+let toolApprovalRefreshTimer = null;
+
+async function loadToolApprovals() {
+    if (!toolApprovalsList) return;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/tool-approvals`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load pending tool requests");
+        toolApprovalsList.replaceChildren();
+        const pending = Array.isArray(result.data) ? result.data : [];
+        if (!pending.length) {
+            toolApprovalsList.textContent = "There are no pending resident tool requests.";
+            toolApprovalsStatus.textContent = "";
+            return;
+        }
+        for (const request of pending) {
+            const card = document.createElement("section");
+            card.className = "capability-row";
+            card.style.display = "block";
+            card.style.padding = "14px";
+            const heading = document.createElement("strong");
+            heading.textContent = `${request.resident_name} requests ${request.tool_name}`;
+            const description = document.createElement("p");
+            description.style.cssText = "color:#bbb;margin:8px 0;line-height:1.45";
+            description.textContent = request.description;
+            const argsLabel = document.createElement("div");
+            argsLabel.style.cssText = "font-size:.8rem;color:#999;margin:8px 0 4px";
+            argsLabel.textContent = "Exact arguments for this invocation";
+            const args = document.createElement("pre");
+            args.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;font-size:.8rem;max-height:180px;overflow:auto";
+            args.textContent = JSON.stringify(request.arguments, null, 2);
+            const expiry = document.createElement("small");
+            expiry.style.color = "#999";
+            expiry.textContent = `Expires ${new Date(request.expires_at).toLocaleTimeString()}`;
+            const actions = document.createElement("div");
+            actions.style.cssText = "display:flex;gap:8px;margin-top:12px";
+            const approve = document.createElement("button");
+            approve.className = "btn btn-primary";
+            approve.textContent = "Approve once";
+            const deny = document.createElement("button");
+            deny.className = "btn btn-secondary";
+            deny.textContent = "Deny";
+            const decide = async (decision) => {
+                approve.disabled = true;
+                deny.disabled = true;
+                let reason = "";
+                if (decision === "deny") reason = window.prompt("Optional reason to send to the resident:", "") || "";
+                try {
+                    const resultResponse = await apiFetch(`${API_BASE_URL}/tool-approvals/${encodeURIComponent(request.id)}/decision`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ decision, reason })
+                    });
+                    const outcome = await resultResponse.json();
+                    if (!resultResponse.ok || !outcome.success) throw new Error(outcome.error || "Decision was not accepted");
+                    toolApprovalsStatus.textContent = `Request ${decision === "approve" ? "approved once" : "denied"}.`;
+                    await loadToolApprovals();
+                } catch (error) {
+                    toolApprovalsStatus.textContent = error.message;
+                    approve.disabled = false;
+                    deny.disabled = false;
+                }
+            };
+            approve.addEventListener("click", () => decide("approve"));
+            deny.addEventListener("click", () => decide("deny"));
+            actions.append(approve, deny);
+            card.append(heading, description, argsLabel, args, expiry, actions);
+            toolApprovalsList.appendChild(card);
+        }
+        toolApprovalsStatus.textContent = `${pending.length} request(s) awaiting a decision. Requests expire automatically.`;
+    } catch (error) {
+        toolApprovalsList.textContent = error.message;
+        toolApprovalsStatus.textContent = "Approval queue unavailable. Pending calls will fail closed on timeout.";
+    }
+}
+
+toolApprovalsBtn?.addEventListener("click", async () => {
+    toolApprovalsModal.classList.remove("hidden");
+    await loadToolApprovals();
+    startToolApprovalWatch();
+});
+function closeToolApprovals() {
+    toolApprovalsModal?.classList.add("hidden");
+}
+closeToolApprovalsBtn?.addEventListener("click", closeToolApprovals);
+toolApprovalsModal?.addEventListener("click", event => {
+    if (event.target === toolApprovalsModal) closeToolApprovals();
+});
+
+
+// Keep pending approvals visible while this browser has an owner session.
+// Route polling through apiFetch so an expired eight-hour session invokes the
+// same in-page owner login flow as every other protected UI operation.
+let toolApprovalPollInFlight = false;
+
+async function pollToolApprovalQueue() {
+    if (toolApprovalPollInFlight) return;
+    toolApprovalPollInFlight = true;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/tool-approvals`, { cache: "no-store" });
+        if (!response.ok) {
+            if (!toolApprovalsModal?.classList.contains("hidden") && toolApprovalsStatus) {
+                toolApprovalsStatus.textContent = `Could not check pending approvals (HTTP ${response.status}).`;
+            }
+            return;
+        }
+        const result = await response.json();
+        if (!result.success) throw new Error(result.error || "Could not check pending approvals");
+        const pending = Array.isArray(result.data) ? result.data : [];
+        if (toolApprovalsBtn) toolApprovalsBtn.textContent = pending.length
+            ? `Tool Approvals (${pending.length})` : "Tool Approvals";
+        if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
+            toolApprovalsModal.classList.remove("hidden");
+        }
+        if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
+    } catch (error) {
+        // Transient browser/network failures never change the server-side
+        // fail-closed decision. Keep polling; surface the issue if the panel is open.
+        if (!toolApprovalsModal?.classList.contains("hidden") && toolApprovalsStatus) {
+            toolApprovalsStatus.textContent = `Approval check temporarily unavailable: ${error.message}`;
+        }
+    } finally {
+        toolApprovalPollInFlight = false;
+    }
+}
+
+function startToolApprovalWatch() {
+    if (toolApprovalRefreshTimer) return;
+    void pollToolApprovalQueue();
+    toolApprovalRefreshTimer = setInterval(pollToolApprovalQueue, 2000);
+}
+
+fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
+    .then(response => response.ok ? response.json() : null)
+    .then(result => { if (result?.data?.authenticated) startToolApprovalWatch(); })
+    .catch(() => {});

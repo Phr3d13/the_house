@@ -1,0 +1,207 @@
+/**
+ * House-owned turn admission and serialization.
+ *
+ * This coordinator is the sole owner of per-resident FIFO admission and
+ * global inference permits for House API turns. Runtime adapters receive an
+ * already-admitted execution context and must not enqueue or acquire again.
+ */
+import { HouseTurnExecutionLease } from './execution-lease.js';
+import { HouseInferenceAdmissionLease } from '../inference/admission-lease.js';
+
+export class HouseTurnCoordinator {
+  constructor({ inferenceScheduler } = {}) {
+    if (!inferenceScheduler || typeof inferenceScheduler.acquire !== 'function') {
+      throw new TypeError('HouseTurnCoordinator requires the House inference scheduler');
+    }
+    this.inferenceScheduler = inferenceScheduler;
+    this.residentTails = new Map();
+    this.requests = new Map();
+    this.activeByResident = new Map();
+    this.idleWaiters = new Map();
+    this.closed = false;
+    this.closeReason = null;
+  }
+
+  async runTurn({ turnId, residentId, onPhase }, operation) {
+    if (this.closed) {
+      const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
+      const error = new Error('House turn coordinator is closed');
+      error.houseRuntimeCancelled = true;
+      error.houseRuntimeCancellationReason = reason;
+      throw error;
+    }
+    if (typeof turnId !== 'string' || !turnId ||
+        typeof residentId !== 'string' || !residentId ||
+        typeof operation !== 'function' ||
+        (onPhase !== undefined && typeof onPhase !== 'function')) {
+      throw new TypeError('runTurn requires turnId, residentId, and an operation');
+    }
+    if (this.requests.has(turnId)) throw new Error(`Duplicate House turn request ID: ${turnId}`);
+
+    const lease = new HouseTurnExecutionLease({ turnId, residentId });
+    const request = {
+      turnId,
+      residentId,
+      lease,
+      signal: lease.signal,
+      phase: 'resident_queue',
+      admitted: false,
+    };
+    this.requests.set(turnId, request);
+
+    const previous = this.residentTails.get(residentId) || Promise.resolve();
+    let releaseResident;
+    const residentGate = new Promise(resolve => { releaseResident = resolve; });
+    const tail = previous.then(() => residentGate);
+    this.residentTails.set(residentId, tail);
+
+    let inferenceAdmission = null;
+    const reportPhase = async phase => {
+      request.phase = phase;
+      await onPhase?.(phase, lease.getSnapshot());
+    };
+    try {
+      await reportPhase('resident_queue');
+      await this.#waitForPrevious(previous, lease.signal);
+      if (this.closed) throw new Error('House turn coordinator is shutting down');
+      await reportPhase('inference_queue');
+      const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal });
+      inferenceAdmission = new HouseInferenceAdmissionLease(releaseInference);
+      if (this.closed) throw new Error('House turn coordinator is shutting down');
+
+      request.admitted = true;
+      lease.markAdmitted();
+      this.activeByResident.set(residentId, turnId);
+      await reportPhase('active');
+      const executionContext = Object.freeze({
+        ...lease.context,
+        inferenceAdmission,
+      });
+      return await operation(executionContext);
+    } catch (error) {
+      if (lease.signal.aborted) {
+        const reason = lease.signal.reason?.message || 'Cancelled by House owner';
+        const cancelled = new Error('Turn cancelled before runtime dispatch');
+        cancelled.houseRuntimeCancelled = true;
+        cancelled.houseRuntimeCancellationReason = reason;
+        cancelled.cause = error;
+        throw cancelled;
+      }
+      throw error;
+    } finally {
+      lease.markSettled();
+      inferenceAdmission?.release();
+      releaseResident();
+      if (tail) {
+        // A cancelled queued entry must remain in the resident's FIFO chain
+        // until its predecessor settles; deleting it immediately would let a
+        // later request overtake the still-running predecessor.
+        void tail.then(() => {
+          if (this.residentTails.get(residentId) === tail) this.residentTails.delete(residentId);
+        });
+      }
+      if (this.requests.get(turnId) === request) this.requests.delete(turnId);
+      if (this.activeByResident.get(residentId) === turnId) {
+        this.activeByResident.delete(residentId);
+      }
+      this.#notifyIdle(residentId);
+    }
+  }
+
+  #waitForPrevious(previous, signal) {
+    if (signal.aborted) return Promise.reject(signal.reason || new Error('Turn cancelled'));
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort);
+        reject(signal.reason || new Error('Turn cancelled'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      previous.then(
+        value => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        error => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  cancelQueuedTurn(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
+    return this.cancelBeforeDispatch(turnId, reason);
+  }
+
+  cancelBeforeDispatch(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
+    const request = this.requests.get(turnId);
+    if (!request) return false;
+    return request.lease.cancelBeforeDispatch(reason);
+  }
+
+  cancelQueuedForResident(residentId, reason = 'Resident deactivated before runtime dispatch') {
+    let cancelled = 0;
+    for (const request of this.requests.values()) {
+      if (request.residentId !== residentId) continue;
+      if (request.lease.cancelBeforeDispatch(reason)) cancelled += 1;
+    }
+    return cancelled;
+  }
+
+  isTurnActive(turnId) {
+    const request = this.requests.get(turnId);
+    return Boolean(request && request.admitted && request.phase === 'active');
+  }
+
+  getTurnExecutionPhase(turnId) {
+    const request = this.requests.get(turnId);
+    return request?.lease.getSnapshot().phase || null;
+  }
+
+  getResidentStats(residentId) {
+    const requests = [...this.requests.values()].filter(request => request.residentId === residentId);
+    return {
+      active: requests.filter(request => request.admitted).length,
+      queued: requests.filter(request => !request.admitted).length,
+      turn_ids: requests.map(request => request.turnId),
+    };
+  }
+
+  waitForResidentIdle(residentId) {
+    if (!this.getResidentStats(residentId).active && !this.getResidentStats(residentId).queued) {
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      const waiters = this.idleWaiters.get(residentId) || new Set();
+      waiters.add(resolve);
+      this.idleWaiters.set(residentId, waiters);
+    });
+  }
+
+  #notifyIdle(residentId) {
+    const stats = this.getResidentStats(residentId);
+    if (stats.active || stats.queued) return;
+    const waiters = this.idleWaiters.get(residentId);
+    if (!waiters) return;
+    this.idleWaiters.delete(residentId);
+    for (const resolve of waiters) resolve();
+  }
+
+  close(reason = new Error('House turn coordinator is shutting down')) {
+    if (this.closed) return;
+    this.closed = true;
+    this.closeReason = reason instanceof Error ? reason : new Error(String(reason));
+    for (const request of this.requests.values()) {
+      request.lease.cancelBeforeDispatch(reason);
+    }
+  }
+
+  getStats() {
+    return {
+      closed: this.closed,
+      active: this.activeByResident.size,
+      queued: [...this.requests.values()].filter(request => !request.admitted).length,
+      residents: new Set([...this.requests.values()].map(request => request.residentId)).size,
+    };
+  }
+}

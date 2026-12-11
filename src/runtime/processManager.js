@@ -3,98 +3,76 @@
  * 
  * Features:
  * - Process ownership verification via UUID-based handshake
- * - Orphan detection on startup (only terminates if owned by House)
- * - Safe termination with SIGTERM → 5s → SIGKILL
- * - No PID reuse risk (verified by ownership handshake)
+ * - Orphan discovery for diagnostics only (never terminates discovered PIDs)
+ * - Stops only the ChildProcess handle created and retained by this runtime
+ * - Re-verifies House identity and process start time before signal escalation
  * - Process groups disabled (unreliable on all platforms)
  */
 
-import { spawn } from 'child_process';
+import { spawn, execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { randomUUID } from 'crypto';
+import { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
+export { getHouseIdentity, getHouseRuntimeId } from './house-runtime-identity.js';
+
+async function findLettaProcessPids() {
+  const run = (pattern) => new Promise((resolve, reject) => {
+    execFile('pgrep', ['-f', pattern], {
+      encoding: 'utf8',
+      timeout: 5000,
+    }, (error, stdout) => {
+      if (error && error.code !== 1) reject(error);
+      else resolve((stdout || '').trim());
+    });
+  });
+
+  // House has historically launched Letta through both the repository
+  // entry point ("letta.js server") and the installed CLI shim ("letta server").
+  // Scan both forms every time: returning after the first match can hide a
+  // second House-owned server and allow a duplicate backend to be spawned.
+  const matches = await Promise.all([
+    run('letta\\.js server'),
+    run('letta server'),
+  ]);
+  const pids = new Set();
+  for (const output of matches) {
+    for (const line of output.split('\n').filter(Boolean)) {
+      const pid = Number(line);
+      if (Number.isSafeInteger(pid) && pid > 0) pids.add(pid);
+    }
+  }
+  return [...pids].join('\n');
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /**
- * House Data Directory (set by caller via setHouseDataDir)
+ * Resolve the writable data directory used by this backend's process records.
+ * House installation identity itself lives in house-runtime-identity.js.
  */
-let HOUSE_DATA_DIR = null;
-
-/**
- * Set the House data directory for persistent identity
- * @param {string} dataDir - Path to House data directory
- */
-export function setHouseDataDir(dataDir) {
-  HOUSE_DATA_DIR = dataDir;
-}
-
-/**
- * Get the stable House identity file path
- * @returns {string} Path to identity file
- */
-function getIdentityFilePath() {
-  if (!HOUSE_DATA_DIR) {
-    throw new Error('House data directory not set');
+function resolveHouseDataDir(dataDir = './data') {
+  if (typeof dataDir !== 'string' || !dataDir.trim()) {
+    throw new TypeError('A House data directory is required');
   }
-  return path.join(HOUSE_DATA_DIR, '.house-identity');
-}
-
-/**
- * Get or generate the stable House identity
- * This UUID persists across restarts to enable orphan recovery
- * @returns {Promise<string>} UUID string
- */
-export async function getHouseIdentity() {
-  const identityFile = getIdentityFilePath();
-  
-  try {
-    // Try to read existing identity
-    const content = await fs.readFile(identityFile, 'utf8');
-    const existingId = content.trim();
-    if (existingId && existingId.length > 0) {
-      return existingId;
-    }
-  } catch (err) {
-    // File doesn't exist or is empty, we'll create it
-  }
-  
-  // Generate new identity
-  const newId = `house-${randomUUID()}`;
-  await fs.writeFile(identityFile, newId, { mode: 0o600 });
-  return newId;
-}
-
-/**
- * Get or generate the House runtime ID (per-session)
- * This changes on each startup to distinguish between sessions
- * @param {string} houseIdentity - The stable House identity
- * @returns {string} Session runtime ID
- */
-export function getHouseRuntimeId(houseIdentity = null) {
-  const identity = houseIdentity || 'unknown';
-  return `house-runtime-${Date.now()}-${identity.substring(0, 8)}`;
+  return path.resolve(dataDir);
 }
 
 /**
  * Get the runtime data directory path for this House installation
  * @returns {string} Path to runtime directory
  */
-function getRuntimeDataDir() {
-  if (!HOUSE_DATA_DIR) {
-    throw new Error('House data directory not set');
-  }
-  return path.join(HOUSE_DATA_DIR, 'runtime');
+function getRuntimeDataDir(dataDir = './data') {
+  return path.join(resolveHouseDataDir(dataDir), 'runtime');
 }
 
 /**
  * Ensure the runtime data directory exists with proper permissions
  * @returns {Promise<string>} Path to runtime directory
  */
-export async function ensureRuntimeDataDir() {
-  const runtimeDir = getRuntimeDataDir();
+export async function ensureRuntimeDataDir(dataDir = './data') {
+  const runtimeDir = getRuntimeDataDir(dataDir);
   await fs.mkdir(runtimeDir, { recursive: true, mode: 0o700 });
   return runtimeDir;
 }
@@ -104,8 +82,16 @@ export async function ensureRuntimeDataDir() {
  * @param {number} pid - Process ID
  * @returns {string} Path to identity file
  */
-function getProcessIdentityFilePath(pid) {
-  return path.join(getRuntimeDataDir(), `letta-pid-${pid}`);
+function normalizePid(pid) {
+  const numericPid = Number(pid);
+  if (!Number.isSafeInteger(numericPid) || numericPid <= 0) {
+    throw new TypeError('Process ID must be a positive safe integer');
+  }
+  return numericPid;
+}
+
+function getProcessIdentityFilePath(pid, dataDir = './data') {
+  return path.join(getRuntimeDataDir(dataDir), `letta-pid-${normalizePid(pid)}`);
 }
 
 /**
@@ -117,8 +103,9 @@ function getProcessIdentityFilePath(pid) {
  * @param {number} startTime - Process start time (ms since epoch)
  * @returns {Promise<void>}
  */
-export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, startTime) {
-  const identityFile = getProcessIdentityFilePath(pid);
+export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, startTime, dataDir = './data') {
+  await ensureRuntimeDataDir(dataDir);
+  const identityFile = getProcessIdentityFilePath(pid, dataDir);
   const identityData = {
     runtimeId,
     houseIdentity,
@@ -139,8 +126,8 @@ export async function createProcessIdentityFile(pid, runtimeId, houseIdentity, s
  * @param {number} pid - Process ID
  * @returns {Promise<Object|null>} Process identity data or null if not found/invalid
  */
-export async function readProcessIdentityFile(pid) {
-  const identityFile = getProcessIdentityFilePath(pid);
+export async function readProcessIdentityFile(pid, dataDir = './data') {
+  const identityFile = getProcessIdentityFilePath(pid, dataDir);
   
   try {
     const content = await fs.readFile(identityFile, 'utf8');
@@ -159,15 +146,16 @@ export async function readProcessIdentityFile(pid) {
  */
 export async function getProcessStartTime(pid) {
   try {
-    // Read process start time from /proc
-    const { exec } = await import('child_process');
-    
-    // Get process start time using ps command (more reliable)
-    const cmd = `ps -o lstart= -p ${pid} 2>/dev/null`;
+    const numericPid = Number(pid);
+    if (!Number.isSafeInteger(numericPid) || numericPid <= 0) return null;
+    // Use an argument vector, never a shell-interpolated PID.
     const { stdout } = await new Promise((resolve) => {
-      exec(cmd, { encoding: 'utf8' }, (err, out) => resolve({ err, stdout: out || '' }));
+      execFile('ps', ['-o', 'lstart=', '-p', String(numericPid)], {
+        encoding: 'utf8',
+        timeout: 2000,
+      }, (err, out) => resolve({ err, stdout: out || '' }));
     });
-    
+
     const lstartStr = stdout.trim();
     if (!lstartStr) return null;
     
@@ -189,7 +177,8 @@ export async function getProcessStartTime(pid) {
  * @param {string|null} expectedHouseIdentity - Expected House identity (null for any)
  * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
  */
-export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expectedHouseIdentity = null) {
+export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expectedHouseIdentity = null, dataDir = './data') {
+  try { pid = normalizePid(pid); } catch { return { owned: false, reason: 'Invalid process ID' }; }
   // First check process exists
   try {
     process.kill(pid, 0);
@@ -204,7 +193,7 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
   }
   
   // Read the identity file
-  const identityData = await readProcessIdentityFile(pid);
+  const identityData = await readProcessIdentityFile(pid, dataDir);
   if (!identityData) {
     return { owned: false, reason: 'No House identity file found' };
   }
@@ -234,15 +223,15 @@ export async function verifyProcessOwnership(pid, expectedRuntimeId = null, expe
 }
 
 /**
- * Verify a process is House-owned for cleanup purposes
- * More permissive than verifyProcessOwnership: accepts any process from the same House identity
- * but NOT if it matches the current runtime ID (which means it's from another parallel House instance)
+ * Verify a process identity for orphan-cleanup diagnostics.
+ * This function does not authorize termination; ambiguous candidates are report-only.
  * @param {number} pid - Process ID
  * @param {string} houseIdentity - Expected House identity
  * @param {string|null} currentRuntimeId - Current House session runtime ID (null for any)
  * @returns {Promise<{owned: boolean, reason: string, data?: Object}>} Verification result
  */
-export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId = null) {
+export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId = null, dataDir = './data') {
+  try { pid = normalizePid(pid); } catch { return { owned: false, reason: 'Invalid process ID' }; }
   // First check process exists
   try {
     process.kill(pid, 0);
@@ -257,7 +246,7 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
   }
   
   // Read the identity file
-  const identityData = await readProcessIdentityFile(pid);
+  const identityData = await readProcessIdentityFile(pid, dataDir);
   if (!identityData) {
     return { owned: false, reason: 'No House identity file found' };
   }
@@ -266,28 +255,25 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
   if (identityData.houseIdentity !== houseIdentity) {
     return { owned: false, reason: `House identity mismatch (expected ${houseIdentity}, got ${identityData.houseIdentity})` };
   }
-  
-  // CRITICAL: If runtime ID differs from current runtime ID, this is from another House session
-  // Do NOT terminate processes from other House sessions (same House identity, different runtime ID)
-  // 
-  // When currentRuntimeId is null: 
-  //   - We cannot determine if this is an orphan from our session or a different session
-  //   - Safe default: do NOT terminate (return owned: false)
-  //   - Callers MUST provide currentRuntimeId to terminate orphans
-  // 
-  // When currentRuntimeId is provided:
-  //   - Terminate only if runtime ID matches (orphan from our session)
-  //   - Skip if runtime ID differs (different House session)
-  if (currentRuntimeId === null) {
-    return { owned: false, reason: 'Cannot verify orphan status without current runtime ID (call with currentRuntimeId to enable cleanup)' };
+
+  const actualStartTime = await getProcessStartTime(pid);
+  if (actualStartTime && identityData.startTime && Math.abs(actualStartTime - identityData.startTime) > 1000) {
+    return { owned: false, reason: 'PID reuse detected - process start time mismatch' };
   }
-  
-  if (identityData.runtimeId !== currentRuntimeId) {
-    return { owned: false, reason: `Runtime ID differs from current session (PID ${pid} is from another House session)` };
-  }
-  
-  // Only terminate if runtime ID matches (this is an orphan from our session)
-  return { owned: true, reason: 'Verified (cleanup mode)', data: identityData };
+
+  // Runtime ID is diagnostic only. Neither a match nor a mismatch proves
+  // that the process is orphaned, so this helper reports House ownership but
+  // never grants permission to terminate the process.
+  const runtimeRelation = currentRuntimeId === null
+    ? 'runtime session not compared'
+    : identityData.runtimeId === currentRuntimeId
+      ? 'runtime session matches'
+      : 'runtime session differs';
+  return {
+    owned: true,
+    reason: `Verified House identity; ${runtimeRelation}; report-only`,
+    data: identityData,
+  };
 }
 
 /**
@@ -298,6 +284,7 @@ export async function verifyProcessOwnershipForCleanup(pid, houseIdentity, curre
  */
 export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
   try {
+    pid = normalizePid(pid);
     // Verify process exists
     process.kill(pid, 0);
   } catch {
@@ -306,26 +293,16 @@ export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
   }
 
   try {
-    // Get process command line
-    const { exec } = await import('child_process');
-    
-    // Try ps first (most reliable on Linux)
-    const psOutput = await new Promise((resolve, reject) => {
-      const cmd = `ps -p ${pid} -o args= --no-headers 2>/dev/null`;
-      const child = exec(cmd, { encoding: 'utf8' }, (err, stdout) => {
-        if (err) {
-          resolve('');
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-      
-      setTimeout(() => {
-        if (child && child.killed === false) {
-          child.kill('SIGTERM');
-          resolve('');
-        }
-      }, 2000);
+    const numericPid = Number(pid);
+    if (!Number.isSafeInteger(numericPid) || numericPid <= 0) return false;
+
+    // Use execFile with a fixed executable and argument vector; PID input
+    // must never become shell syntax.
+    const psOutput = await new Promise((resolve) => {
+      execFile('ps', ['-p', String(numericPid), '-o', 'args=', '--no-headers'], {
+        encoding: 'utf8',
+        timeout: 2000,
+      }, (err, stdout) => resolve(err ? '' : (stdout || '').trim()));
     });
 
     if (!psOutput) {
@@ -394,11 +371,12 @@ export async function verifyLettaProcess(pid, expectedRuntimeId = null) {
  * @param {number} pid - Process ID
  * @returns {Promise<string|null>} Runtime ID or null
  */
-export async function getProcessRuntimeId(pid) {
+export async function getProcessRuntimeId(pid, dataDir = './data') {
   try {
+    pid = normalizePid(pid);
     // Read from House-controlled directory first (most reliable)
     try {
-      const identityData = await readProcessIdentityFile(pid);
+      const identityData = await readProcessIdentityFile(pid, dataDir);
       if (identityData && identityData.runtimeId) {
         return identityData.runtimeId;
       }
@@ -418,15 +396,6 @@ export async function getProcessRuntimeId(pid) {
       console.warn(`Could not read /proc/${pid}/environ: ${err.message}`);
     }
     
-    // Last resort: try temp file (legacy)
-    try {
-      const envFile = `/tmp/letta-runtime-id-${pid}`;
-      const content = await fs.readFile(envFile, 'utf8');
-      return content.trim();
-    } catch (err) {
-      console.warn(`Could not read temp runtime ID file for PID ${pid}: ${err.message}`);
-    }
-    
     return null;
   } catch (error) {
     console.error(`Error getting runtime ID for PID ${pid}: ${error.message}`);
@@ -443,9 +412,27 @@ export async function getProcessRuntimeId(pid) {
  * @returns {Promise<Object>} - Process and connection info
  */
 export async function startLettaAppServer(options = {}) {
-  const runtimeId = options.runtimeId || getHouseRuntimeId();
-  const houseIdentity = options.houseIdentity || await getHouseIdentity();
-  
+  const dataDir = resolveHouseDataDir(options.dataDir || './data');
+  const houseIdentity = options.houseIdentity || await getHouseIdentity(dataDir);
+  const runtimeId = options.runtimeId || getHouseRuntimeId(houseIdentity);
+
+  // A House database lease prevents two live House servers from owning the
+  // same installation, but a crashed House process can leave its Letta child
+  // alive. Starting another local backend against the same House identity
+  // risks overlapping runtime state. Discover verified same-House servers
+  // and fail closed; only the runtime that retained a ChildProcess handle may
+  // terminate its child automatically.
+  const existingPids = await getLettaAppServerPIDs(dataDir);
+  if (existingPids.length > 0) {
+    const existing = await Promise.all(existingPids.map(async pid => {
+      const identity = await readProcessIdentityFile(pid, dataDir);
+      return `PID ${pid}${identity?.runtimeId ? ` (runtime ${identity.runtimeId})` : ''}`;
+    }));
+    throw new Error(
+      `Refusing to start another Letta app-server for this House installation. Existing verified House-owned process(es): ${existing.join(', ')}. Stop the prior House-owned app-server cleanly before retrying; no process was terminated automatically.`
+    );
+  }
+
   // Find the letta.js script path
   const lettaPath = path.resolve(__dirname, '../../../letta-code/letta.js');
   
@@ -475,74 +462,96 @@ export async function startLettaAppServer(options = {}) {
     stdio: ['pipe', 'pipe', 'pipe'],
     env
   });
+  let spawnError = null;
+  serverProcess.once('error', (error) => { spawnError = error; });
 
-  // CRITICAL: Use House-controlled directory instead of /tmp for security
-  // Create identity file with strong ownership evidence:
-  // - Runtime ID (session-specific)
-  // - House identity (installation-specific)
-  // - Process start time (PID reuse protection)
-  // - House identity prefix (quick lookup filter)
-  const startTime = Date.now();
-  await ensureRuntimeDataDir();
-  await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime);
+  // CRITICAL: Use this House instance's data directory, never a module-global
+  // path or /tmp. Attach the spawn error listener before awaiting filesystem IO.
+  const startTime = await getProcessStartTime(serverProcess.pid) || Date.now();
+  try {
+    await ensureRuntimeDataDir(dataDir);
+    await createProcessIdentityFile(serverProcess.pid, runtimeId, houseIdentity, startTime, dataDir);
+    if (spawnError) throw spawnError;
+  } catch (error) {
+    try { serverProcess.kill('SIGTERM'); } catch {}
+    try { await fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)); } catch {}
+    throw new Error(`Unable to establish House process identity: ${error.message}`, { cause: error });
+  }
 
   let serverUrl = null;
   let serverOutput = '';
 
   return new Promise((resolve, reject) => {
     const stderrOutput = [];
-    
-    serverProcess.stdout.on('data', (data) => {
-      const output = data.toString();
-      serverOutput += output;
-      
-      // Look for the WebSocket URL
-      const urlMatch = serverOutput.match(/Listening on (ws:\/\/[^\s]+)/);
-      if (urlMatch) {
-        serverUrl = urlMatch[1];
+    let settled = false;
+    let timeout = null;
+
+    const removeIdentityFile = () => {
+      void fs.unlink(getProcessIdentityFilePath(serverProcess.pid, dataDir)).catch(() => {});
+    };
+    const rejectStartup = (error, { kill = false, keepIdentity = false } = {}) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      if (kill) {
+        try { serverProcess.kill('SIGTERM'); } catch {}
       }
+      if (!keepIdentity) removeIdentityFile();
+      reject(error);
+    };
+
+    serverProcess.stdout.on('data', (data) => {
+      serverOutput = (serverOutput + data.toString()).slice(-65536);
+      const urlMatch = serverOutput.match(/Listening on (ws:\/\/[^\s]+)/);
+      if (urlMatch) serverUrl = urlMatch[1];
     });
 
     serverProcess.stderr.on('data', (data) => {
       stderrOutput.push(data.toString());
+      while (stderrOutput.join('').length > 65536) stderrOutput.shift();
     });
 
     serverProcess.on('error', (error) => {
       console.log(`[House runtime] Letta app-server error: ${error.message}`);
-      reject(new Error(`Failed to start app-server: ${error.message}`));
-    });
-
-    // DEBUG: Log all signals received by app-server
-    serverProcess.on('SIGTERM', (signal) => {
-      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) received SIGTERM at ${new Date().toISOString()}`);
-    });
-    serverProcess.on('SIGINT', (signal) => {
-      console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) received SIGINT at ${new Date().toISOString()}`);
+      rejectStartup(new Error(`Failed to start app-server: ${error.message}`), { kill: true });
     });
 
     serverProcess.on('exit', (code, signal) => {
       console.log(`[House runtime] Letta app-server (PID ${serverProcess.pid}) exited: code=${code}, signal=${signal}`);
-      if (code !== 0 || signal) {
-        reject(new Error(`App-server exited unexpectedly: code ${code}, signal ${signal}. Stderr: ${stderrOutput.join('')}`));
+      removeIdentityFile();
+      if (!settled) {
+        rejectStartup(new Error(
+          `App-server exited before startup completed: code ${code}, signal ${signal}. Stderr: ${stderrOutput.join('')}`
+        ));
       }
     });
 
-    // Wait for startup completion with timeout
-    const timeout = setTimeout(() => {
-      reject(new Error('App-server startup timed out'));
+    timeout = setTimeout(() => {
+      rejectStartup(
+        new Error('App-server startup timed out; spawned process was asked to stop'),
+        { kill: true, keepIdentity: true },
+      );
+      const escalation = setTimeout(() => {
+        if (serverProcess.exitCode === null && serverProcess.signalCode === null) {
+          try { serverProcess.kill('SIGKILL'); } catch {}
+        }
+      }, 10000);
+      escalation.unref?.();
     }, 30000);
 
     const checkStartup = () => {
+      if (settled) return;
       if (serverUrl) {
+        settled = true;
         clearTimeout(timeout);
-        
-        // Verify we spawned the process we're connecting to
         resolve({
           process: serverProcess,
           url: serverUrl,
           pid: serverProcess.pid,
-          runtimeId: runtimeId,
-          startTime: Date.now()
+          runtimeId,
+          startTime: Date.now(),
+          dataDir,
+          houseIdentity,
         });
       } else {
         setTimeout(checkStartup, 100);
@@ -568,11 +577,30 @@ export async function stopLettaAppServer(processInfo) {
 
   const pid = processInfo.pid;
   const processToStop = processInfo.process;
+  if (typeof processInfo.dataDir !== 'string' || !processInfo.dataDir.trim()) {
+    throw new Error('Refusing to stop a runtime process without its explicit House data directory');
+  }
+  if (!Number.isSafeInteger(pid) || pid <= 0 || processToStop.pid !== pid) {
+    throw new Error('Refusing to stop a process without a matching retained ChildProcess handle');
+  }
+  if (typeof processInfo.runtimeId !== 'string' || !processInfo.runtimeId ||
+      typeof processInfo.houseIdentity !== 'string' || !processInfo.houseIdentity) {
+    throw new Error('Refusing to stop a process without complete House and runtime identity');
+  }
+  const dataDir = resolveHouseDataDir(processInfo.dataDir);
 
-  console.log(`Stopping Letta app-server process (PID: ${pid})...`);
+  if (processToStop.exitCode !== null || processToStop.signalCode !== null) return;
+
+  console.log(`Stopping retained House-owned Letta app-server process (PID: ${pid})...`);
 
   // Verify process ownership before termination
-  const isOwned = await verifyLettaProcess(pid, processInfo.runtimeId);
+  const ownership = await verifyProcessOwnership(
+    pid,
+    processInfo.runtimeId,
+    processInfo.houseIdentity || null,
+    dataDir,
+  );
+  const isOwned = ownership.owned;
   
   if (!isOwned) {
     console.warn(`Process ${pid} is not a verified Letta app-server, skipping termination`);
@@ -584,10 +612,20 @@ export async function stopLettaAppServer(processInfo) {
 
   // Wait for graceful exit with longer timeout (Letta app-server can take time to shutdown cleanly)
   await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      // Force kill if process doesn't exit gracefully
-      console.log(`Process ${pid} did not exit gracefully within 10s, sending SIGKILL...`);
-      processToStop.kill('SIGKILL');
+    const timeout = setTimeout(async () => {
+      // Re-verify both process identity and PID start time before escalation.
+      const stillOwned = await verifyProcessOwnership(
+        pid,
+        processInfo.runtimeId,
+        processInfo.houseIdentity || null,
+        dataDir,
+      );
+      if (stillOwned.owned && processToStop.exitCode === null && processToStop.signalCode === null) {
+        console.log(`Process ${pid} did not exit gracefully within 10s, sending SIGKILL...`);
+        processToStop.kill('SIGKILL');
+      } else {
+        console.warn(`Refusing SIGKILL for PID ${pid}: process ownership is no longer verified`);
+      }
       reject(new Error(`Letta app-server process ${pid} did not exit within 10 seconds`));
     }, 10000);
 
@@ -596,27 +634,22 @@ export async function stopLettaAppServer(processInfo) {
       console.log(`Letta app-server process ${pid} exited with code ${code}, signal ${signal}`);
       resolve();
     });
-  }).catch((error) => {
-    console.error(`Error stopping Letta app-server: ${error.message}`);
-    // Continue cleanup even if process didn't exit cleanly
   });
 }
 
 /**
- * Detect and clean up orphaned House-owned Letta app-servers
- * 
- * Strategy:
- * 1. Get the stable House identity
- * 2. Find all Letta processes that have a House runtime ID file
- * 3. For each such process:
- *    - If runtime ID differs from current runtime ID: skip (another parallel House instance)
- *    - If runtime ID matches current runtime ID: terminate (our orphan from previous session)
- *    - If we can't verify: skip (safety constraint)
- * 
- * @param {string} currentRuntimeId - Current House session runtime ID (optional)
- * @returns {Promise<Object>} - Results of cleanup operation
+ * Discover House-owned Letta processes for diagnostics only.
+ *
+ * A process identity file cannot prove that its owning runtime is dead. This
+ * function therefore never sends signals; each runtime must stop only the
+ * ChildProcess handle it created and still owns.
+ *
+ * @param {string|null} currentRuntimeId - Optional runtime ID for diagnostics
+ * @param {string} caller - Diagnostic caller label
+ * @param {string} dataDir - Explicit House data directory to inspect
+ * @returns {Promise<Object>} Report of detected, skipped, and unverifiable PIDs
  */
-export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown') {
+export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller = 'unknown', dataDir) {
   // Create a unique ID for this call to distinguish in logs
   const callId = `cleanup-${caller}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   console.log(`[${callId}] cleanupOrphanedProcesses called with currentRuntimeId: ${currentRuntimeId}`);
@@ -627,36 +660,24 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
     errors: []
   };
 
+  if (typeof dataDir !== 'string' || !dataDir.trim()) {
+    results.errors.push({ pid: null, error: 'An explicit House data directory is required for orphan cleanup' });
+    return results;
+  }
+
   // First get the stable House identity to confirm we're the House instance
   let houseIdentity = null;
   try {
-    houseIdentity = await getHouseIdentity();
+    houseIdentity = await getHouseIdentity(dataDir);
   } catch (error) {
     console.warn('Could not load House identity:', error.message);
     return results; // Can't safely operate without identity
   }
 
   try {
-    // Find all Letta app-server processes
-    const { exec } = await import('child_process');
-    
-    const pgrepOutput = await new Promise((resolve, reject) => {
-      const cmd = 'pgrep -f "letta.js server" || pgrep -f "letta server"';
-      const child = exec(cmd, { encoding: 'utf8' }, (err, stdout) => {
-        if (err && err.code !== 1) {
-          reject(err);
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-      
-      setTimeout(() => {
-        if (child && child.killed === false) {
-          child.kill('SIGTERM');
-          resolve('');
-        }
-      }, 5000);
-    });
+    // Find candidates without invoking a shell; every PID is still checked
+    // against House-owned process identity before any cleanup action.
+    const pgrepOutput = await findLettaProcessPids();
 
     if (!pgrepOutput) {
       return results; // No Letta processes found
@@ -669,10 +690,9 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
 
       results.detected++;
 
-      // Use a more permissive verification for cleanupOrphanedProcesses
-      // House owns ALL Letta processes it has ever spawned, not just current session
-      // But DO NOT terminate processes with different runtime IDs (they're from another parallel House instance)
-      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId);
+      // Verify House ownership for diagnostics only. Runtime ID differences
+      // are not evidence that another runtime is dead.
+      const verification = await verifyProcessOwnershipForCleanup(pid, houseIdentity, currentRuntimeId, dataDir);
       
       console.log(`[${callId}] Verification for PID ${pid}: owned=${verification.owned}, reason=${verification.reason}`);
       if (verification.data) {
@@ -687,44 +707,14 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
         continue;
       }
 
-      // We own this process - terminate it
-      console.log(`Orphaned House-owned process detected (PID: ${pid}), terminating...`);
-      
-      try {
-        // Final verification before termination - process must still be a Letta app-server
-        const finalVerify = await verifyLettaProcess(pid);
-        if (!finalVerify) {
-          console.log(`Process ${pid} is no longer a Letta app-server, skipping`);
-          results.skipped++;
-          continue;
-        }
+      // A different runtime ID does not prove a process is orphaned: another
+      // HouseServer/runtime may be live under the same House data directory.
+      // Only the runtime instance holding the ChildProcess handle may stop it.
+      console.warn(
+        `Verified House-owned Letta process ${pid}; reporting only, not terminating it`
+      );
+      results.skipped++;
 
-        process.kill(pid, 'SIGTERM');
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        
-        // Check if still running
-        try {
-          process.kill(pid, 0);
-          console.log(`Process ${pid} still running, sending SIGKILL...`);
-          process.kill(pid, 'SIGKILL');
-          await new Promise(resolve => setTimeout(resolve, 500));
-        } catch {
-          // Process terminated
-        }
-        
-        results.terminated++;
-        
-        // Remove identity file after successful termination
-        try {
-          const identityFile = getProcessIdentityFilePath(pid);
-          await fs.unlink(identityFile);
-          console.log(`[${callId}] Removed identity file for terminated process ${pid}`);
-        } catch {
-          // Ignore cleanup errors (file may already be gone)
-        }
-      } catch (error) {
-        results.errors.push({ pid, error: error.message });
-      }
     }
   } catch (error) {
     results.errors.push({ pid: null, error: error.message });
@@ -737,30 +727,23 @@ export async function cleanupOrphanedProcesses(currentRuntimeId = null, caller =
  * Get all Letta app-server PIDs
  * @returns {Promise<number[]>} - Array of PIDs
  */
-export async function getLettaAppServerPIDs() {
+export async function getLettaAppServerPIDs(dataDir) {
+  if (typeof dataDir !== 'string' || !dataDir.trim()) return [];
   try {
-    const { exec } = await import('child_process');
-    
-    const output = await new Promise((resolve, reject) => {
-      const cmd = 'pgrep -f "letta.js server" || pgrep -f "letta server"';
-      const child = exec(cmd, { encoding: 'utf8' }, (err, stdout) => {
-        if (err && err.code !== 1) {
-          reject(err);
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-      
-      setTimeout(() => {
-        if (child && child.killed === false) {
-          child.kill('SIGTERM');
-          resolve('');
-        }
-      }, 5000);
-    });
-
-    return output.trim().split('\n').filter(Boolean).map(Number).filter(p => !isNaN(p));
-  } catch {
-    return [];
+    const output = await findLettaProcessPids();
+    const candidates = output.trim().split('\n').filter(Boolean).map(Number)
+      .filter(pid => Number.isSafeInteger(pid) && pid > 0);
+    const houseIdentity = await getHouseIdentity(dataDir);
+    const owned = [];
+    for (const pid of candidates) {
+      const verification = await verifyProcessOwnership(pid, null, houseIdentity, dataDir);
+      if (verification.owned) owned.push(pid);
+    }
+    return owned;
+  } catch (error) {
+    // Startup must fail closed when process discovery is unavailable. Treating
+    // a failed scan as "no existing server" could launch a second backend
+    // against the same House/Letta state.
+    throw new Error(`Unable to verify existing Letta app-server processes: ${error.message}`, { cause: error });
   }
 }

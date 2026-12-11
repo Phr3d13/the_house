@@ -7,11 +7,15 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test --test-concurrency=1 test/agency-domain.test.js test/tool-bridge.test.js test/runtime-streaming.test.js test/server-instance-isolation.test.js test/conversation-turns.test.js test/resident-relationships.test.js test/authorization-policy.test.js test/environment-config.test.js test/owner-api-key.test.js test/owner-session-store.test.js test/request-origin.test.js test/request-url.test.js test/server-auth-boundary.test.js",
-    "test:watch": "node --test --test-concurrency=1 --watch test/agency-domain.test.js test/tool-bridge.test.js test/runtime-streaming.test.js test/server-instance-isolation.test.js test/conversation-turns.test.js test/resident-relationships.test.js test/authorization-policy.test.js test/environment-config.test.js test/owner-api-key.test.js test/owner-session-store.test.js test/request-origin.test.js test/request-url.test.js test/server-auth-boundary.test.js"
+    "smoke:ollama-native": "node scripts/ollama-native-smoke.js",
+    "smoke:ollama-native-conversation": "node scripts/ollama-native-conversation-smoke.js",
+    "test": "node scripts/run-tests.js",
+    "test:watch": "node scripts/run-tests.js --watch",
+    "smoke:ollama-native-capability": "node scripts/ollama-native-capability-smoke.js"
   },
   "dependencies": {
     "@letta-ai/letta-agent-sdk": "^0.8.90",
+    "@letta-ai/letta-code": "0.34.89",
     "uuid": "^11.0.0",
     "zod": "^3.23.0"
   },

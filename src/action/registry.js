@@ -4,9 +4,11 @@
  */
 
 import fs from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { validateSchedule, createSchedule } from './schemas.js';
+import { validateSchedule, createSchedule, UpdateScheduleInputSchema } from './schemas.js';
+import { cronMatchesDate } from './cron.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,8 +70,23 @@ export class ScheduleRegistry {
         try {
           const filePath = path.join(schedulesDir, file);
           const content = await fs.readFile(filePath, 'utf8');
-          const schedule = JSON.parse(content);
-          validateSchedule(schedule); // Validate before adding
+          const rawSchedule = JSON.parse(content);
+          let schedule = validateSchedule(rawSchedule);
+          if (schedule.lastTriggerStatus === 'running') {
+            // A previous process exited after recording the trigger but before
+            // persisting its outcome. Never replay a possibly mutating action.
+            schedule = validateSchedule({
+              ...schedule,
+              lastTriggerStatus: 'uncertain',
+              lastTriggerError: 'House restarted before the action outcome could be confirmed',
+              updatedAt: new Date().toISOString(),
+            });
+            try {
+              await this.#saveSchedule(schedule);
+            } catch (error) {
+              console.warn(`Failed to persist uncertain schedule state ${schedule.id}: ${error.message}`);
+            }
+          }
           this.schedules.set(schedule.id, schedule);
         } catch (error) {
           console.warn(`Failed to load schedule ${file}: ${error.message}`);
@@ -120,8 +137,8 @@ export class ScheduleRegistry {
 
     const schedule = createSchedule(scheduleData);
 
-    this.schedules.set(schedule.id, schedule);
     await this.#saveSchedule(schedule);
+    this.schedules.set(schedule.id, schedule);
 
     return schedule;
   }
@@ -142,14 +159,17 @@ export class ScheduleRegistry {
       return null;
     }
 
+    const safeUpdates = UpdateScheduleInputSchema.parse(updates);
     const updated = validateSchedule({
       ...existing,
-      ...updates,
-      updatedAt: new Date().toISOString()
+      ...safeUpdates,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
     });
 
-    this.schedules.set(scheduleId, updated);
     await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
 
     return updated;
   }
@@ -168,8 +188,8 @@ export class ScheduleRegistry {
       return false;
     }
 
-    this.schedules.delete(scheduleId);
     await this.#deleteScheduleFile(scheduleId);
+    this.schedules.delete(scheduleId);
 
     return true;
   }
@@ -182,6 +202,80 @@ export class ScheduleRegistry {
    */
   async setScheduleEnabled(scheduleId, enabled) {
     return this.updateSchedule(scheduleId, { enabled });
+  }
+
+  /**
+   * Persist a trigger lease before executing the action. This makes a crash
+   * distinguishable from a trigger that was never started.
+   */
+  async beginTrigger(scheduleId, triggerId, { requireEnabled = false } = {}) {
+    if (!this.isInitialized) throw new Error('Schedule registry not initialized');
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule) return { accepted: false, reason: 'schedule_not_found' };
+    if (requireEnabled && !schedule.enabled) {
+      return { accepted: false, reason: 'schedule_disabled' };
+    }
+    if (['running', 'uncertain'].includes(schedule.lastTriggerStatus)) {
+      return { accepted: false, reason: 'schedule_outcome_uncertain' };
+    }
+    const now = new Date().toISOString();
+    const updated = validateSchedule({
+      ...schedule,
+      triggerCount: schedule.triggerCount + 1,
+      lastTriggeredAt: now,
+      lastTriggerId: triggerId,
+      lastTriggerStatus: 'running',
+      lastTriggerStartedAt: now,
+      lastTriggerError: null,
+      updatedAt: now,
+    });
+    await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
+    return { accepted: true, schedule: updated };
+  }
+
+  /**
+   * Persist the known outcome of the matching trigger lease.
+   */
+  async completeTrigger(scheduleId, triggerId, result) {
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule || schedule.lastTriggerId !== triggerId ||
+        schedule.lastTriggerStatus !== 'running') return null;
+    const now = new Date().toISOString();
+    const failed = result?.success === false;
+    const updated = validateSchedule({
+      ...schedule,
+      lastTriggeredAt: now,
+      lastTriggerStatus: failed ? 'failed' : 'completed',
+      lastTriggerError: failed
+        ? String(result?.error || 'Scheduled action reported failure').slice(0, 2000)
+        : null,
+      updatedAt: now,
+    });
+    await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
+    return updated;
+  }
+
+  /**
+   * Persist an action exception. If this write also fails, the durable
+   * 'running' state is converted to 'uncertain' on the next process start.
+   */
+  async failTrigger(scheduleId, triggerId, error) {
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule || schedule.lastTriggerId !== triggerId ||
+        schedule.lastTriggerStatus !== 'running') return null;
+    const now = new Date().toISOString();
+    const updated = validateSchedule({
+      ...schedule,
+      lastTriggeredAt: now,
+      lastTriggerStatus: 'failed',
+      lastTriggerError: String(error?.message || error || 'Scheduled action failed').slice(0, 2000),
+      updatedAt: now,
+    });
+    await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
+    return updated;
   }
 
   /**
@@ -201,8 +295,8 @@ export class ScheduleRegistry {
       updatedAt: new Date().toISOString()
     });
 
-    this.schedules.set(scheduleId, updated);
     await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
   }
 
   /**
@@ -212,7 +306,8 @@ export class ScheduleRegistry {
    * @returns {boolean} True if schedule should trigger
    */
   isScheduleDue(schedule, now = new Date()) {
-    if (!schedule.enabled) {
+    if (!schedule.enabled ||
+        ['running', 'failed', 'uncertain'].includes(schedule.lastTriggerStatus)) {
       return false;
     }
 
@@ -226,11 +321,13 @@ export class ScheduleRegistry {
     }
 
     if (schedule.triggerType === 'recurring') {
-      // For cron-based recurring schedules
-      const lastTrigger = schedule.lastTriggeredAt ? new Date(schedule.lastTriggeredAt) : null;
-      // This is a simplified check - a full implementation would use a cron library
-      // For now, we assume the scheduler engine handles the actual timing
-      return true;
+      // Evaluate the documented five-field UTC cron expression. A schedule
+      // may fire at most once in a matching UTC minute, including after a
+      // restart or a delayed scheduler tick.
+      const minuteStart = Math.floor(now.getTime() / 60000) * 60000;
+      const lastTrigger = schedule.lastTriggeredAt ? Date.parse(schedule.lastTriggeredAt) : NaN;
+      if (Number.isFinite(lastTrigger) && lastTrigger >= minuteStart) return false;
+      return cronMatchesDate(schedule.trigger, now);
     }
 
     return false;
@@ -256,8 +353,14 @@ export class ScheduleRegistry {
 
     const schedulesDir = path.join(this.dataDir, 'schedules');
     const filePath = path.join(schedulesDir, `${schedule.id}.json`);
-
-    await fs.writeFile(filePath, JSON.stringify(schedule, null, 2), { mode: 0o600 });
+    const temporary = `${filePath}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(schedule, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, filePath);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   /**
@@ -274,9 +377,7 @@ export class ScheduleRegistry {
     try {
       await fs.unlink(filePath);
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.warn(`Failed to delete schedule file ${scheduleId}: ${error.message}`);
-      }
+      if (error.code !== 'ENOENT') throw error;
     }
   }
 

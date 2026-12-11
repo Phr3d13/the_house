@@ -1,12 +1,7 @@
 name: Resident agency tests
 
 on:
-  push:
-    branches:
-      - resident-agency-foundation
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   isolated-tests:

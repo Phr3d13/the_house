@@ -4,6 +4,7 @@ import { HouseAPI } from '../src/api/v1.js';
 
 function createApi(runtime) {
   const messages = [];
+  const turns = new Map();
   const storage = {
     getConversation(id) {
       return id === 'house-conversation-1'
@@ -12,8 +13,52 @@ function createApi(runtime) {
     },
     getResident(id) {
       return id === 'house-resident-1'
-        ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
+        ? { id, name: 'Jarvis', system_prompt: 'You are Jarvis.', runtime_info: { agentId: 'agent-local-test' } }
         : null;
+    },
+    getConversationMessage(id) { return messages.find(message => message.id === id) || null; },
+    getConversationTurn(id) { return turns.get(id) || null; },
+    countConversationMessages(conversationId) { return messages.filter(message => message.conversation_id === conversationId).length; },
+    listActiveConversationTurns(conversationId) { return [...turns.values()].filter(turn => turn.conversation_id === conversationId && ['pending', 'running'].includes(turn.status)); },
+    listConversationMessages(conversationId, options = {}) {
+      const all = messages.filter(message => message.conversation_id === conversationId);
+      return all.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+    getConversationTurnByIdempotencyKey(residentId, key) { return [...turns.values()].find(turn => turn.resident_id === residentId && turn.idempotency_key === key) || null; },
+    createConversationTurn(input) {
+      const existing = [...turns.values()].find(turn => turn.resident_id === input.resident_id && turn.idempotency_key === input.idempotency_key);
+      if (existing) {
+        const original = this.getConversationMessage(existing.user_message_id);
+        if (existing.conversation_id !== input.conversation_id || original.content !== input.user_message.content) throw new Error('Idempotency key was already used for a different conversation turn');
+        return { created: false, turn: existing, user_message: original };
+      }
+      const user_message = this.createConversationMessage({ ...input.user_message, conversation_id: input.conversation_id, role: 'user' });
+      const turn = { id: user_message.id, resident_id: input.resident_id, conversation_id: input.conversation_id, user_message_id: user_message.id, idempotency_key: input.idempotency_key, status: 'pending', assistant_message_id: null, error: null };
+      turns.set(turn.id, turn);
+      return { created: true, turn, user_message };
+    },
+    startConversationTurn(id) {
+      const turn = turns.get(id);
+      if (!turn || turn.status !== 'pending') return { started: false, turn };
+      turn.status = 'running';
+      return { started: true, turn };
+    },
+    completeConversationTurn(id, input) {
+      const turn = turns.get(id);
+      if (!turn || turn.status !== 'running') throw new Error('Only a running conversation turn can be completed');
+      const assistant_message = this.createConversationMessage({ ...input, conversation_id: turn.conversation_id, role: 'assistant' });
+      turn.status = 'completed'; turn.assistant_message_id = assistant_message.id;
+      return { turn, assistant_message };
+    },
+    markConversationTurnUncertain(id, error) {
+      const turn = turns.get(id);
+      if (turn && turn.status === 'running') turn.error = String(error);
+      return turn;
+    },
+    failConversationTurn(id, error) {
+      const turn = turns.get(id);
+      if (turn && ['pending','running'].includes(turn.status)) { turn.status = 'failed'; turn.error = String(error); }
+      return turn;
     },
     createConversationMessage(message) {
       const saved = {
@@ -27,11 +72,105 @@ function createApi(runtime) {
       return saved;
     },
   };
-  return { api: new HouseAPI(storage, { runtime }), messages };
+  return { api: new HouseAPI(storage, { runtime }), messages, storage };
 }
+
+test('conversation state exposes active House turns to other connected clients', () => {
+  const { api, storage } = createApi(null);
+  const persisted = storage.createConversationTurn({
+    resident_id: 'house-resident-1',
+    conversation_id: 'house-conversation-1',
+    idempotency_key: 'cross-client-turn',
+    user_message: { id: 'cross-client-user-message', content: 'Is Jarvis working?' },
+  });
+  storage.startConversationTurn(persisted.turn.id);
+
+  const state = api.getConversationState('house-conversation-1');
+  assert.equal(state.success, true);
+  assert.equal(state.data.messages.length, 1);
+  assert.equal(state.data.active_turns.length, 1);
+  assert.equal(state.data.active_turns[0].status, 'running');
+  assert.equal(state.data.active_turns[0].user_message_id, 'cross-client-user-message');
+
+  storage.failConversationTurn(persisted.turn.id, 'test complete');
+  const completedState = api.getConversationState('house-conversation-1');
+  assert.equal(completedState.data.active_turns.length, 0);
+
+  for (let index = 0; index < 105; index++) {
+    storage.createConversationMessage({
+      id: `history-${index}`,
+      conversation_id: 'house-conversation-1',
+      role: 'assistant',
+      content: `Historical response ${index}`,
+    });
+  }
+  const latestState = api.getConversationState('house-conversation-1');
+  assert.equal(latestState.data.messages.length, 100);
+  assert.equal(latestState.data.messages[0].id, 'history-5');
+  assert.equal(latestState.data.messages.at(-1).id, 'history-104');
+});
+
+test('House API prefers adapter-neutral turn execution and persists opaque adapter metadata', async () => {
+  let received;
+  const runtime = {
+    adapterId: 'native-test-adapter',
+    activeSessions: new Map([['house-resident-1', { conversationId: 'runtime-conversation-private' }]]),
+    async executeTurn(request) {
+      received = request;
+      return {
+        content: 'A provider-neutral response.',
+        adapter_metadata: { internal_handle: 'opaque-runtime-handle' },
+      };
+    },
+    async generateResponse() {
+      throw new Error('House should prefer executeTurn when available');
+    },
+  };
+  const { api, messages } = createApi(runtime);
+  const result = await api.addConversationMessage('house-conversation-1', {
+    id: 'house-neutral-turn-1',
+    role: 'user',
+    content: 'Use the neutral turn contract.',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  const {
+    onRuntimeDispatchAccepted,
+    onRuntimeDispatchStarted,
+    ...runtimeOptions
+  } = received.options;
+  assert.equal(typeof onRuntimeDispatchStarted, 'function',
+    'House supplies a dispatch-start callback to the adapter');
+  assert.equal(typeof onRuntimeDispatchAccepted, 'function',
+    'House supplies a dispatch-accepted callback to the adapter');
+  assert.deepEqual({
+    turn_id: received.turn_id,
+    resident_id: received.resident_id,
+    conversation_id: received.conversation_id,
+    input: received.input,
+    options: runtimeOptions,
+  }, {
+    turn_id: result.data.turn.id,
+    resident_id: 'house-resident-1',
+    conversation_id: 'house-conversation-1',
+    input: { role: 'user', content: 'Use the neutral turn contract.' },
+    options: { houseConversationId: 'house-conversation-1' },
+  });
+  assert.equal(typeof received.event_reporter, 'function',
+    'House supplies the adapter with a normalized progress reporter');
+  const runtimeMetadata = messages[1].metadata.runtime;
+  assert.equal(runtimeMetadata.adapter, 'native-test-adapter');
+  assert.deepEqual(runtimeMetadata.adapter_metadata, { internal_handle: 'opaque-runtime-handle' });
+  assert.equal(Object.hasOwn(runtimeMetadata, 'agent_id'), false);
+  assert.equal(Object.hasOwn(runtimeMetadata, 'conversation_id'), false);
+  assert.equal(Object.hasOwn(runtimeMetadata, 'message_ids'), false);
+  assert.equal(Object.hasOwn(runtimeMetadata, 'run_ids'), false);
+});
 
 test('House API persists the user message and generated reply as canonical conversation rows', async () => {
   const runtime = {
+    adapterId: 'test-native-adapter',
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
     async generateResponse(residentId, content, role, options) {
       assert.equal(residentId, 'house-resident-1');
@@ -62,7 +201,7 @@ test('House API persists the user message and generated reply as canonical conve
   assert.equal(messages.length, 2);
   assert.equal(messages[0].role, 'user');
   assert.equal(messages[1].metadata.reply_to_message_id, 'house-user-message-1');
-  assert.equal(messages[1].metadata.runtime.adapter, 'letta');
+  assert.equal(messages[1].metadata.runtime.adapter, 'test-native-adapter');
 });
 
 test('House API keeps the canonical user message when runtime generation fails', async () => {
@@ -87,35 +226,30 @@ test('House API keeps the canonical user message when runtime generation fails',
   assert.equal(messages[0].role, 'user');
 });
 
-test('legacy generate endpoint persists the normalized runtime assistant response', async () => {
-  const messages = [];
-  const runtime = {
+test('repeated idempotency key returns the original turn without calling runtime twice', async () => {
+  let runtimeCalls = 0;
+  const { api, messages } = createApi({
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() {
-      return {
-        content: 'The normalized response is persisted.',
-        agentId: 'agent-local-test',
-        conversationId: 'conv-runtime-1',
-        runtimeMessageIds: ['runtime-message-legacy'],
-      };
-    },
-  };
-  const storage = {
-    getResident: (id) => id === 'house-resident-1'
-      ? { id, name: 'Jarvis', runtime_info: { agentId: 'agent-local-test' } }
-      : null,
-    getServerInstance: () => ({ runtime }),
-    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
-    createConversationMessage(message) {
-      const saved = { ...message, id: `message-${messages.length + 1}` };
-      messages.push(saved);
-      return saved;
-    },
-  };
-  const api = new HouseAPI(storage);
-
+    async generateResponse() { runtimeCalls++; return { content: 'One response only', agentId: 'agent-local-test', conversationId: 'conv-runtime-1' }; },
+  });
+  const request = { idempotency_key: 'client-request-42', role: 'user', content: 'Please do this once.' };
+  const first = await api.addConversationMessage('house-conversation-1', request);
+  const retry = await api.addConversationMessage('house-conversation-1', request);
+  assert.equal(first.data.status, 'completed');
+  assert.equal(retry.data.status, 'completed');
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.user_message.id, first.data.user_message.id);
+  assert.equal(retry.data.assistant_message.id, first.data.assistant_message.id);
+  assert.equal(runtimeCalls, 1);
+  assert.equal(messages.length, 2);
+});
+test('legacy generate endpoint persists the normalized runtime assistant response', async () => {
+  const { api, messages } = createApi({
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() { return { content: 'The normalized response is persisted.', agentId: 'agent-local-test', conversationId: 'conv-runtime-1', runtimeMessageIds: ['runtime-message-legacy'] }; },
+  });
+  api.storage.listConversations = () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }];
   const result = await api.generateMessage('house-resident-1', { message: 'Please respond.' });
-
   assert.equal(result.success, true);
   assert.equal(result.data.assistant_message.content, 'The normalized response is persisted.');
   assert.equal(result.data.assistant_message.role, 'assistant');
@@ -128,6 +262,7 @@ test('legacy generate endpoint rejects another resident conversation before writ
   const writes = [];
   const storage = {
     getResident: (id) => id === 'house-resident-1' ? { id, name: 'Jarvis' } : null,
+    getConversationTurnByIdempotencyKey: () => null,
     getConversation: (id) => id === 'private-conversation-b'
       ? { id, resident_id: 'house-resident-2' }
       : null,
@@ -145,4 +280,166 @@ test('legacy generate endpoint rejects another resident conversation before writ
   assert.equal(result.success, false);
   assert.match(result.error, /Conversation not found for this resident/);
   assert.equal(writes.length, 0);
+});
+
+
+test('legacy sendMessage alias uses canonical turn persistence and never queues in ResidentManager', async () => {
+  const { api, messages } = createApi({
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() {
+      return { content: 'Canonical reply', agentId: 'agent-local-test', conversationId: 'conv-runtime-1' };
+    },
+  });
+  const result = await api.sendMessage('house-resident-1', {
+    message: 'Use the canonical path',
+    conversation_id: 'house-conversation-1',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'user');
+  assert.equal(messages[1].role, 'assistant');
+});
+
+test('legacy clearResponses endpoint refuses destructive clearing and preserves every message', () => {
+  const messages = [
+    { id: 'user-1', role: 'user', content: 'Keep this' },
+    { id: 'assistant-1', role: 'assistant', content: 'Keep this too' },
+  ];
+  const storage = {
+    getResident: () => ({ id: 'house-resident-1' }),
+    getServerInstance: () => ({
+      residentManager: {
+        clearResponses() { throw new Error('Legacy response queue must not be touched'); },
+      },
+    }),
+    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
+    listConversationMessages: () => messages,
+    deleteConversationMessage() { throw new Error('Durable history must not be deleted'); },
+  };
+  const api = new HouseAPI(storage);
+  const result = api.clearResponses('house-resident-1');
+  assert.equal(result.success, false);
+  assert.match(result.error, /durable conversation history/i);
+  assert.equal(messages.length, 2);
+});
+
+test('getResponses reads only House canonical history and validates requested conversation ownership', () => {
+  const storage = {
+    getResident: (id) => id === 'house-resident-1' ? { id } : null,
+    getServerInstance: () => ({
+      residentManager: {
+        getResponses() { throw new Error('Legacy in-memory responses must not be read'); },
+      },
+    }),
+    listConversations: () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }],
+    listConversationMessages: () => [
+      { id: 'u1', role: 'user', content: 'Question' },
+      { id: 'a1', role: 'assistant', content: 'Answer' },
+    ],
+  };
+  const api = new HouseAPI(storage);
+  const result = api.getResponses('house-resident-1', { conversation_id: 'house-conversation-1' });
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.responses.map(message => message.id), ['a1']);
+
+  const denied = api.getResponses('house-resident-1', { conversation_id: 'another-resident-thread' });
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /Conversation not found for this resident/);
+});
+
+
+test('House keeps a turn running when the runtime outcome cannot be confirmed', async () => {
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async generateResponse() {
+      const error = new Error('stream connection lost; cancellation not confirmed');
+      error.houseRuntimeOutcomeUncertain = true;
+      error.runtimeCancellationConfirmed = false;
+      throw error;
+    },
+  };
+  const { api, messages, storage } = createApi(runtime);
+  const result = await api.addConversationMessage('house-conversation-1', {
+    idempotency_key: 'uncertain-turn-key',
+    role: 'user',
+    content: 'Do not duplicate this while the runtime may still be working.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'running');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.match(result.data.error, /cancellation not confirmed/);
+  assert.equal(messages.length, 1);
+  assert.equal(storage.listActiveConversationTurns('house-conversation-1').length, 1);
+  const sharedState = api.getConversationState('house-conversation-1');
+  assert.equal(sharedState.data.active_turns[0].outcome_uncertain, true);
+  assert.match(sharedState.data.active_turns[0].error, /cancellation not confirmed/);
+  const retry = await api.addConversationMessage('house-conversation-1', {
+    idempotency_key: 'uncertain-turn-key', role: 'user',
+    content: 'Do not duplicate this while the runtime may still be working.',
+  });
+  assert.equal(retry.data.status, 'running');
+  assert.equal(retry.data.outcome_uncertain, true);
+  assert.equal(retry.data.duplicate, true);
+});
+
+
+test('House refuses resident deletion while durable turns remain unresolved', async () => {
+  let deleteCalls = 0;
+  const storage = {
+    getResident: id => id === 'resident-with-uncertain-turn' ? { id, status: 'active' } : null,
+    deactivateResident: id => ({ id, status: 'deactivated' }),
+    listActiveConversationTurnsForResident: id => id === 'resident-with-uncertain-turn'
+      ? [{ id: 'unresolved-turn-1', status: 'running', error: 'backend cancellation unconfirmed' }]
+      : [],
+    deleteResident() { deleteCalls += 1; return true; },
+  };
+  const api = new HouseAPI(storage);
+  const result = await api.deleteResident('resident-with-uncertain-turn');
+  assert.equal(result.success, false);
+  assert.match(result.error, /unresolved House conversation turn.*unresolved-turn-1/);
+  assert.equal(deleteCalls, 0, 'resident deletion must not cascade away unresolved turn history');
+});
+
+
+test('House API assembles resident-scoped context before invoking a context-aware runtime', async () => {
+  let received;
+  const runtime = {
+    adapterId: 'house-text',
+    requiresHouseContext: true,
+    activeSessions: new Map([['house-resident-1', { resident_id: 'house-resident-1' }]]),
+    async executeTurn(request) {
+      received = request;
+      return { content: 'Context-aware response.', adapter_metadata: { runtime: 'house-text' } };
+    },
+  };
+  const { api, storage } = createApi(runtime);
+  storage.createConversationMessage({
+    id: 'prior-user',
+    conversation_id: 'house-conversation-1',
+    role: 'user',
+    content: 'Remember this earlier question.',
+  });
+  storage.createConversationMessage({
+    id: 'prior-assistant',
+    conversation_id: 'house-conversation-1',
+    role: 'assistant',
+    content: 'I remember the earlier question.',
+  });
+  const result = await api.addConversationMessage('house-conversation-1', {
+    id: 'current-user',
+    role: 'user',
+    content: 'What did I ask before?',
+  });
+  assert.equal(result.success, true);
+  assert.ok(received, result.data?.error || JSON.stringify(result));
+  assert.equal(received.house_context.version, 1);
+  assert.equal(received.house_context.resident.id, 'house-resident-1');
+  assert.equal(received.house_context.conversation.id, 'house-conversation-1');
+  assert.deepEqual(received.house_context.conversation_history.map(message => message.content), [
+    'Remember this earlier question.',
+    'I remember the earlier question.',
+  ]);
+  assert.equal(received.house_context.conversation_history.some(message => message.content === 'What did I ask before?'), false);
+  assert.equal(result.data.assistant_message.content, 'Context-aware response.');
 });

@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -15,17 +15,34 @@ export function loadHouseEnvironment(options = {}) {
     options.configPath ?? env.HOUSE_CONFIG_FILE ?? join(homedir(), '.config', 'the-house', 'server.env'),
   );
 
+  let fileStat;
+  try {
+    fileStat = statSync(configPath);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { loaded: false, configPath, reason: 'not-found' };
+    throw new Error(`Unable to inspect House environment file at ${configPath}: ${error.message}`, { cause: error });
+  }
+  if (!fileStat.isFile()) throw new Error(`House environment config must be a regular file: ${configPath}`);
+  if (process.platform !== 'win32' && (fileStat.mode & 0o077) !== 0) {
+    // This file may contain the owner API key and provider credentials.
+    // Repair permissive POSIX mode bits before loading any secrets.
+    try {
+      chmodSync(configPath, 0o600);
+    } catch (error) {
+      throw new Error(`House environment file permissions could not be secured at ${configPath}: ${error.message}`, { cause: error });
+    }
+    const securedStat = statSync(configPath);
+    if ((securedStat.mode & 0o077) !== 0) {
+      throw new Error(`House environment file remains accessible by group or others: ${configPath}`);
+    }
+  }
+
   let contents;
   try {
     contents = readFileSync(configPath, 'utf8');
   } catch (error) {
     if (error.code === 'ENOENT') return { loaded: false, configPath, reason: 'not-found' };
     throw new Error(`Unable to read House environment file at ${configPath}: ${error.message}`, { cause: error });
-  }
-
-  const fileStat = statSync(configPath);
-  if ((fileStat.mode & 0o077) !== 0) {
-    console.warn(`[House config] Warning: ${configPath} is accessible by group or others; use chmod 600 to protect secrets.`);
   }
 
   let loaded = 0;

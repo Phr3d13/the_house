@@ -6,12 +6,43 @@
 import sqlite from 'node:sqlite';
 import path from 'path';
 import fs from 'fs/promises';
+import { hostname } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
+import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
 
 // Helper function to create UUIDs
 function createId() {
   return uuidv7();
+}
+
+function serializeToolJournalResult(result, maxLength = 16384) {
+  const serialized = JSON.stringify(result);
+  if (serialized.length <= maxLength) return serialized;
+
+  const summary = {
+    _house_journal_truncated: true,
+    original_length: serialized.length,
+    ...(result && typeof result === 'object' && typeof result.success === 'boolean'
+      ? { success: result.success } : {}),
+    ...(result && typeof result === 'object' && typeof result.error === 'string'
+      ? { error: result.error.slice(0, 500) } : {}),
+  };
+  let low = 0;
+  let high = serialized.length;
+  let best = JSON.stringify({ ...summary, preview: '' });
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = JSON.stringify({ ...summary, preview: serialized.slice(0, middle) });
+    if (candidate.length <= maxLength) {
+      best = candidate;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return best;
 }
 
 export class DatabaseStorage {
@@ -23,6 +54,124 @@ export class DatabaseStorage {
     this.db = null;
     this.initialized = false;
     this.serverInstance = null;
+    this.instanceLeaseOwnerId = null;
+    this.processIdentity = null;
+  }
+
+  async #readProcessIdentity(pid) {
+    try {
+      const [stat, bootId] = await Promise.all([
+        fs.readFile(`/proc/${pid}/stat`, 'utf8'),
+        fs.readFile('/proc/sys/kernel/random/boot_id', 'utf8'),
+      ]);
+      let machineId;
+      try {
+        machineId = (await fs.readFile('/etc/machine-id', 'utf8')).trim();
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        machineId = (await fs.readFile('/var/lib/dbus/machine-id', 'utf8')).trim();
+      }
+      if (!machineId) throw new Error('Linux machine identity is unavailable');
+      const closeParen = stat.lastIndexOf(')');
+      if (closeParen < 0) throw new Error('Unable to parse Linux process identity');
+      const fields = stat.slice(closeParen + 1).trim().split(/\s+/);
+      const startTicks = fields[19];
+      if (!startTicks) throw new Error('Linux process start time is unavailable');
+      return { hostname: hostname(), machineId, bootId: bootId.trim(), pid, processStartTicks: startTicks };
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
+      throw error;
+    }
+  }
+
+  async #acquireInstanceLease() {
+    this.processIdentity = await this.#readProcessIdentity(process.pid);
+    if (!this.processIdentity) {
+      throw new Error('Cannot establish this House process identity; database ownership was not acquired');
+    }
+    const ownerId = randomUUID();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // Bootstrap before migrations so concurrent first-start processes also
+      // serialize migration and initial-data writes through this same lease.
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS house_instance_lease (
+          id TEXT PRIMARY KEY NOT NULL DEFAULT 'primary' CHECK(id = 'primary'),
+          owner_id TEXT NOT NULL,
+          hostname TEXT NOT NULL,
+          machine_id TEXT NOT NULL,
+          boot_id TEXT NOT NULL,
+          pid INTEGER NOT NULL,
+          process_start_ticks TEXT NOT NULL,
+          acquired_at TEXT NOT NULL
+        )
+      `);
+      const current = this.db.prepare(
+        "SELECT * FROM house_instance_lease WHERE id = 'primary'"
+      ).get();
+
+      if (current) {
+        if (current.machine_id !== this.processIdentity.machineId) {
+          throw new Error(
+            `House database is owned by a different machine (host "${current.hostname}", PID ${current.pid}); refusing takeover because remote process death cannot be verified. SQLite databases must be owned from one machine.`
+          );
+        }
+
+        let priorProcessIsAlive = false;
+        if (current.boot_id === this.processIdentity.bootId) {
+          const priorIdentity = await this.#readProcessIdentity(current.pid);
+          priorProcessIsAlive = Boolean(
+            priorIdentity && priorIdentity.processStartTicks === String(current.process_start_ticks)
+          );
+        }
+
+        if (priorProcessIsAlive) {
+          throw new Error(
+            `House database is already owned by live process ${current.pid} on ${current.hostname} (owner ${current.owner_id}). Stop that server before starting another instance.`
+          );
+        }
+
+        // Same host, but the recorded process no longer exists (or the host
+        // rebooted). A PID match alone is never sufficient: start ticks and
+        // boot identity protect against PID reuse.
+        this.db.prepare("DELETE FROM house_instance_lease WHERE id = 'primary'").run();
+      }
+
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        INSERT INTO house_instance_lease
+          (id, owner_id, hostname, machine_id, boot_id, pid, process_start_ticks, acquired_at)
+        VALUES ('primary', :owner_id, :hostname, :machine_id, :boot_id, :pid, :start_ticks, :now)
+      `).run({
+        ':owner_id': ownerId,
+        ':hostname': this.processIdentity.hostname,
+        ':machine_id': this.processIdentity.machineId,
+        ':boot_id': this.processIdentity.bootId,
+        ':pid': process.pid,
+        ':start_ticks': this.processIdentity.processStartTicks,
+        ':now': now,
+      });
+      this.db.exec('COMMIT');
+      this.instanceLeaseOwnerId = ownerId;
+      return this.getInstanceLease();
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  getInstanceLease() {
+    if (!this.db) return null;
+    return this.db.prepare("SELECT * FROM house_instance_lease WHERE id = 'primary'").get() || null;
+  }
+
+  async releaseInstanceLease() {
+    if (!this.db || !this.instanceLeaseOwnerId) return false;
+    const result = this.db.prepare(
+      "DELETE FROM house_instance_lease WHERE id = 'primary' AND owner_id = :owner_id"
+    ).run({ ':owner_id': this.instanceLeaseOwnerId });
+    this.instanceLeaseOwnerId = null;
+    return result.changes === 1;
   }
 
   /**
@@ -52,49 +201,70 @@ export class DatabaseStorage {
    * Initialize the database connection and run migrations
    */
   async initialize() {
+    if (this.initialized) return;
+
     // Ensure data directory exists
     const dataDir = path.dirname(this.databasePath);
+    await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
 
-    try {
-      await fs.access(dataDir);
-    } catch {
-      await fs.mkdir(dataDir, { recursive: true });
-    }
-
-    // Connect to database
-    this.db = new sqlite.Database(this.databasePath);
-
-    // Enable foreign key enforcement
-    this.db.exec('PRAGMA foreign_keys = ON');
-
-    // Ensure schema_version table exists (for initial setup or empty DB)
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS schema_version (
-        version TEXT PRIMARY KEY,
-        applied_at TEXT DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
-    // Run migrations
-    await this.#runMigrations();
-
-    // Insert initial data if schema is new
-    const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
-    if (!existingVersion || !existingVersion.version) {
-      this.#insertInitialData();
-    }
-
-    // Crash recovery check: mark any residents with stale heartbeats as needing recovery
-    const staleResidents = this.getStaleResidents(300); // 5 minutes
-    if (staleResidents.length > 0) {
-      console.warn(`Found ${staleResidents.length} resident(s) with stale heartbeats - marking for crash recovery`);
-      for (const resident of staleResidents) {
-        this.setCrashRecovery(resident.id, true);
+    // Connect to database. Apply private file permissions as soon as SQLite
+    // confirms the file is open, before any House records are written.
+    // Windows ACLs are inherited from the containing directory and are not
+    // controlled by POSIX chmod bits.
+    await new Promise((resolve, reject) => {
+      this.db = new sqlite.Database(this.databasePath, error => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+    if (process.platform !== 'win32' && this.databasePath !== ':memory:') {
+      await fs.chmod(this.databasePath, 0o600);
+      // Existing WAL/journal sidecars can survive an unclean prior shutdown.
+      // Secure them before migrations or recovery code reads their contents.
+      for (const suffix of ['-wal', '-shm', '-journal']) {
+        try {
+          await fs.chmod(`${this.databasePath}${suffix}`, 0o600);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
       }
     }
+    try {
+      this.db.exec('PRAGMA foreign_keys = ON');
+      this.db.exec('PRAGMA busy_timeout = 5000');
+      // The installation lease must be the first schema mutation. If
+      // schema_version were created before the lease, two simultaneous first
+      // starts could both mutate the database before exclusive ownership.
+      await this.#acquireInstanceLease();
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS schema_version (
+          version TEXT PRIMARY KEY,
+          applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+      await this.#runMigrations();
 
-    this.initialized = true;
+      const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
+      if (!existingVersion || !existingVersion.version) this.#insertInitialData();
+
+      // Safe only after exclusive process ownership has been established.
+      const staleResidents = this.getStaleResidents(300);
+      if (staleResidents.length > 0) {
+        console.warn(`Found ${staleResidents.length} resident(s) with stale heartbeats - marking for crash recovery`);
+        for (const resident of staleResidents) this.setCrashRecovery(resident.id, true);
+      }
+
+      // Conversation-turn recovery is coordinated by HouseServer only after
+      // the runtime adapter has initialized successfully. Acquiring a DB lease
+      // alone does not prove that a prior backend run is no longer executing.
+      this.initialized = true;
+    } catch (error) {
+      try { await this.releaseInstanceLease(); } catch {}
+      try { this.db.close(); } catch {}
+      this.db = null;
+      throw error;
+    }
   }
 
   /**
@@ -102,14 +272,23 @@ export class DatabaseStorage {
    */
   async close() {
     if (this.db) {
-      // Force WAL checkpoint before closing (ensures data is written to disk)
+      // Flush while still holding ownership. Release is the final DB mutation,
+      // so a new server cannot enter while this instance is still checkpointing.
       try {
         this.db.exec('PRAGMA wal_checkpoint(FULL)');
       } catch (e) {
         console.error('WAL checkpoint error:', e.message);
       }
+      try {
+        await this.releaseInstanceLease();
+      } catch (error) {
+        // Closing the connection still allows a later owner to prove that
+        // this process is gone and reclaim the stale lease safely.
+        console.error('Database lease release error:', error.message);
+      }
       this.db.close();
       this.db = null;
+      this.initialized = false;
     }
   }
 
@@ -118,13 +297,20 @@ export class DatabaseStorage {
    */
   async #runMigrations() {
     // Check current version
-    const currentVersionRow = this.db.prepare(
-      'SELECT version FROM schema_version ORDER BY applied_at DESC LIMIT 1'
-    ).get();
+    // schema_version retains one row per applied migration. Several
+    // migrations can share the same SQLite-second applied_at timestamp, so
+    // ordering by applied_at alone can select an older version and rerun DDL.
+    // Compare all recorded versions semantically instead of relying on row order.
+    const recordedVersions = this.db.prepare(
+      'SELECT version FROM schema_version'
+    ).all().map(row => row.version).filter(version => typeof version === 'string');
 
-    const currentVersion = currentVersionRow && currentVersionRow.version
-      ? currentVersionRow.version
-      : null;
+    const currentVersion = recordedVersions.reduce(
+      (latest, version) => !latest || this.#compareVersions(version, latest) > 0
+        ? version
+        : latest,
+      null
+    );
 
     const migrations = DATABASE_MIGRATIONS.filter(
       (m) => !currentVersion || this.#compareVersions(m.version, currentVersion) > 0
@@ -220,6 +406,49 @@ export class DatabaseStorage {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`)
       .run({ ':key': key, ':value': JSON.stringify(updates[key]) });
     return this.getHouseSettings();
+  }
+
+  // Resident autonomy configuration is House-owned and defaults OFF. Keeping
+  // it in the existing key/value settings table avoids coupling it to Letta.
+  getResidentAutonomySettings(residentId) {
+    const row = this.db.prepare(
+      'SELECT value FROM house_settings WHERE key = :key'
+    ).get({ ':key': `resident_autonomy:${residentId}` });
+    let stored = {};
+    try { stored = row ? JSON.parse(row.value) : {}; } catch {}
+    return {
+      enabled: false,
+      interval_minutes: 360,
+      timeout_ms: 60000,
+      last_wake_at: null,
+      next_wake_at: null,
+      last_status: null,
+      last_error: null,
+      last_dreamed_at: null,
+      last_dream_attempted_at: null,
+      last_dream_status: null,
+      last_dream_trigger: null,
+      last_dream_error: null,
+      last_dream_experience_count: 0,
+      last_dream_memory_count: 0,
+      last_dream_desire_count: 0,
+      last_dream_desire_error: null,
+      ...stored,
+    };
+  }
+
+  updateResidentAutonomySettings(residentId, settings) {
+    if (typeof residentId !== 'string' || !residentId) {
+      throw new TypeError('Resident ID is required for autonomy settings');
+    }
+    this.db.prepare(`INSERT INTO house_settings (key, value, updated_at)
+      VALUES (:key, :value, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`)
+      .run({
+        ':key': `resident_autonomy:${residentId}`,
+        ':value': JSON.stringify(settings),
+      });
+    return this.getResidentAutonomySettings(residentId);
   }
 
   // ==================== Resident CRUD Operations ====================
@@ -326,7 +555,7 @@ export class DatabaseStorage {
       `SELECT id, name, system_prompt, state, status, status_reason, status_updated_at,
                runtime_info, datetime(created_at) as created_at, datetime(updated_at) as updated_at
        FROM residents ${status ? 'WHERE status = :status' : ''}
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, rowid DESC
        LIMIT :limit OFFSET :offset`
     ).all(params);
 
@@ -580,6 +809,19 @@ export class DatabaseStorage {
   }
 
   /**
+   * Retrieve a memory only when it belongs to the supplied resident.
+   * This is the required storage primitive for resident-scoped callers.
+   */
+  getMemoryForResident(id, residentId) {
+    const row = this.db.prepare(
+      `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
+       FROM memories WHERE id = :id AND resident_id = :resident_id`
+    ).get({ ':id': id, ':resident_id': residentId });
+    if (!row) return null;
+    return { ...row, metadata: JSON.parse(row.metadata) };
+  }
+
+  /**
    * List memories for a resident
    * @param {string} resident_id - Resident ID
    * @param {Object} options - Query options
@@ -589,19 +831,16 @@ export class DatabaseStorage {
    * @returns {Object[]} Memories
    */
   listMemories(resident_id, options = {}) {
-    const { type, limit = 50, offset = 0 } = options;
-
-    const params = {
-      ':resident_id': resident_id,
-      ':limit': limit,
-      ':offset': offset,
-    };
-    if (type) {
-      params[':type'] = type;
+    const { type, search, limit = 50, offset = 0 } = options;
+    const conditions = ['resident_id = :resident_id'];
+    const params = { ':resident_id': resident_id, ':limit': limit, ':offset': offset };
+    if (type) { conditions.push('type = :type'); params[':type'] = type; }
+    if (typeof search === 'string' && search.trim()) {
+      // Literal matching: '%' and '_' in user queries are not wildcards.
+      conditions.push('(instr(lower(content), lower(:search)) > 0 OR instr(lower(metadata), lower(:search)) > 0)');
+      params[':search'] = search.trim();
     }
-
-    const whereClause = type ? 'WHERE resident_id = :resident_id AND type = :type' : 'WHERE resident_id = :resident_id';
-
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
     const rows = this.db.prepare(
       `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
        FROM memories
@@ -629,6 +868,17 @@ export class DatabaseStorage {
     return true;
   }
 
+  /**
+   * Delete a memory only when it belongs to the supplied resident.
+   * The single conditional DELETE avoids a read/delete ownership race.
+   */
+  deleteMemoryForResident(id, residentId) {
+    const result = this.db.prepare(
+      'DELETE FROM memories WHERE id = :id AND resident_id = :resident_id'
+    ).run({ ':id': id, ':resident_id': residentId });
+    return Number(result.changes) === 1;
+  }
+
   // ==================== Conversation Operations ====================
 
   /**
@@ -640,19 +890,23 @@ export class DatabaseStorage {
    * @returns {Object} Created conversation
    */
   createConversation(conversation) {
-    const { id, resident_id, room_id, summary } = conversation;
+    const { id, resident_id, room_id, summary, kind = 'chat' } = conversation;
+    if (!['chat', 'autonomy'].includes(kind)) {
+      throw new TypeError('Conversation kind must be chat or autonomy');
+    }
 
     // Generate ID if not provided
     const conversationId = id || createId();
 
     this.db.prepare(
-      `INSERT INTO conversations (id, resident_id, room_id, summary, created_at)
-       VALUES (:id, :resident_id, :room_id, :summary, CURRENT_TIMESTAMP)`
+      `INSERT INTO conversations (id, resident_id, room_id, summary, kind, created_at)
+       VALUES (:id, :resident_id, :room_id, :summary, :kind, CURRENT_TIMESTAMP)`
     ).run({
       ':id': conversationId,
       ':resident_id': resident_id,
       ':room_id': room_id || null,
       ':summary': summary || null,
+      ':kind': kind,
     });
 
     return this.getConversation(conversationId);
@@ -665,11 +919,17 @@ export class DatabaseStorage {
    */
   getConversation(id) {
     const row = this.db.prepare(
-      `SELECT id, resident_id, room_id, summary, datetime(created_at) as created_at
+      `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations WHERE id = :id`
     ).get({ ':id': id });
 
-    return row || null;
+    if (!row) return null;
+    // Preserve the historical chat object shape for existing callers.
+    if (row.kind === 'chat') {
+      const { kind, ...conversation } = row;
+      return conversation;
+    }
+    return row;
   }
 
   /**
@@ -677,12 +937,34 @@ export class DatabaseStorage {
    * @param {string} resident_id - Resident ID
    * @returns {Object[]} Conversations
    */
-  listConversations(resident_id) {
-    return this.db.prepare(
-      `SELECT id, resident_id, room_id, summary, datetime(created_at) as created_at
-       FROM conversations WHERE resident_id = :resident_id
-       ORDER BY created_at DESC`
-    ).all({ ':resident_id': resident_id });
+  listConversations(resident_id, options = {}) {
+    const includeAutonomy = options?.includeAutonomy === true;
+    const params = {
+      ':resident_id': resident_id,
+      ':include_autonomy': includeAutonomy ? 1 : 0,
+    };
+    let pagination = '';
+    if (options?.limit !== undefined) {
+      params[':limit'] = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
+      params[':offset'] = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+      pagination = ' LIMIT :limit OFFSET :offset';
+    }
+    const rows = this.db.prepare(
+      `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
+       FROM conversations
+       WHERE resident_id = :resident_id
+         AND (:include_autonomy = 1 OR kind = 'chat')
+       ORDER BY created_at DESC` + pagination
+    ).all(params);
+    // Keep normal chat records backward-compatible while allowing internal
+    // autonomy conversations to be identified by House-owned callers.
+    return rows.map(row => {
+      if (row.kind === 'chat') {
+        const { kind, ...conversation } = row;
+        return conversation;
+      }
+      return row;
+    });
   }
 
   // ==================== Room Member Operations ====================
@@ -786,6 +1068,30 @@ export class DatabaseStorage {
    * @param {string} id - Message ID
    * @returns {Object|null} Message or null if not found
    */
+  listConversationMessageAttachments(messageId) {
+    return this.db.prepare(`
+      SELECT id, message_id, mime_type, byte_size, datetime(created_at) as created_at
+      FROM conversation_message_attachments
+      WHERE message_id = :message_id
+      ORDER BY created_at ASC, rowid ASC
+    `).all({ ':message_id': messageId });
+  }
+
+  getConversationAttachment(conversationId, messageId, attachmentId) {
+    return this.db.prepare(`
+      SELECT a.id, a.message_id, a.mime_type, a.byte_size, a.data
+      FROM conversation_message_attachments a
+      JOIN conversation_messages m ON m.id = a.message_id
+      WHERE a.id = :attachment_id
+        AND a.message_id = :message_id
+        AND m.conversation_id = :conversation_id
+    `).get({
+      ':attachment_id': attachmentId,
+      ':message_id': messageId,
+      ':conversation_id': conversationId,
+    }) || null;
+  }
+
   getConversationMessage(id) {
     const row = this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
@@ -797,6 +1103,7 @@ export class DatabaseStorage {
     return {
       ...row,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
+      attachments: this.listConversationMessageAttachments(id),
     };
   }
 
@@ -814,7 +1121,7 @@ export class DatabaseStorage {
     return this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
        FROM conversation_messages WHERE conversation_id = :conversation_id
-       ORDER BY created_at ASC LIMIT :limit OFFSET :offset`
+       ORDER BY created_at ASC, rowid ASC LIMIT :limit OFFSET :offset`
     ).all({
       ':conversation_id': conversation_id,
       ':limit': limit,
@@ -822,7 +1129,15 @@ export class DatabaseStorage {
     }).map(row => ({
       ...row,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
+      attachments: this.listConversationMessageAttachments(row.id),
     }));
+  }
+
+  countConversationMessages(conversation_id) {
+    const row = this.db.prepare(
+      'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id'
+    ).get({ ':conversation_id': conversation_id });
+    return Number(row?.count || 0);
   }
 
   /**
@@ -838,7 +1153,476 @@ export class DatabaseStorage {
     return true;
   }
 
+  // ==================== Durable Conversation Turns ====================
+
+  getConversationTurn(id) {
+    return this.db.prepare(
+      'SELECT * FROM conversation_turns WHERE id = :id'
+    ).get({ ':id': id }) || null;
+  }
+
+  listActiveConversationTurns(conversation_id) {
+    return this.db.prepare(
+      `SELECT id, resident_id, conversation_id, user_message_id, status, error,
+              stream_content, stream_sequence
+       FROM conversation_turns
+       WHERE conversation_id = :conversation_id AND status IN ('pending', 'running')
+       ORDER BY created_at ASC, rowid ASC`
+    ).all({ ':conversation_id': conversation_id });
+  }
+
+  listActiveConversationTurnsForResident(residentId) {
+    return this.db.prepare(`
+      SELECT id, resident_id, conversation_id, user_message_id, status, error
+      FROM conversation_turns
+      WHERE resident_id = :resident_id AND status IN ('pending', 'running')
+      ORDER BY created_at ASC, rowid ASC
+    `).all({ ':resident_id': residentId });
+  }
+
+  listAllActiveConversationTurns() {
+    return this.db.prepare(`
+      SELECT id, resident_id, conversation_id, user_message_id, status, error
+      FROM conversation_turns
+      WHERE status IN ('pending', 'running')
+      ORDER BY created_at ASC, rowid ASC
+    `).all();
+  }
+
+  getConversationTurnByIdempotencyKey(residentId, key) {
+    return this.db.prepare(
+      'SELECT * FROM conversation_turns WHERE resident_id = :resident_id AND idempotency_key = :key'
+    ).get({ ':resident_id': residentId, ':key': key }) || null;
+  }
+
+  /**
+   * Persist the user message and its turn record in one SQLite transaction.
+   * Repeated idempotency keys return the original turn and never create a
+   * second user message. Reusing a key for different content is rejected.
+   */
+  createConversationTurn({ resident_id, conversation_id, idempotency_key, user_message, attachments = [] }) {
+    if (!resident_id || !conversation_id || !idempotency_key || !user_message?.id) {
+      throw new TypeError('A resident, conversation, idempotency key, and user message ID are required');
+    }
+    const conversation = this.getConversation(conversation_id);
+    if (!conversation || conversation.resident_id !== resident_id) {
+      throw new Error('Conversation does not belong to the specified resident');
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getConversationTurnByIdempotencyKey(resident_id, idempotency_key);
+      if (existing) {
+        const originalMessage = this.getConversationMessage(existing.user_message_id);
+        const existingAttachments = this.db.prepare(`
+          SELECT mime_type, byte_size, data
+          FROM conversation_message_attachments
+          WHERE message_id = :message_id
+          ORDER BY created_at ASC, rowid ASC
+        `).all({ ':message_id': existing.user_message_id });
+        const incomingAttachments = Array.isArray(attachments) ? attachments : [];
+        const sameAttachments = existingAttachments.length === incomingAttachments.length &&
+          existingAttachments.every((stored, index) => {
+            const incoming = incomingAttachments[index];
+            if (!incoming || stored.mime_type !== incoming.mime_type ||
+                stored.byte_size !== incoming.data?.length) return false;
+            return Buffer.compare(Buffer.from(stored.data), Buffer.from(incoming.data)) === 0;
+          });
+        if (
+          existing.conversation_id !== conversation_id ||
+          !originalMessage ||
+          originalMessage.content !== user_message.content ||
+          !sameAttachments
+        ) {
+          throw new Error('Idempotency key was already used for a different conversation turn or attachment set');
+        }
+        this.db.exec('COMMIT');
+        return { created: false, turn: existing, user_message: originalMessage };
+      }
+
+      this.db.prepare(`
+        INSERT INTO conversation_messages
+          (id, conversation_id, role, content, metadata, created_at)
+        VALUES (:id, :conversation_id, 'user', :content, :metadata, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': user_message.id,
+        ':conversation_id': conversation_id,
+        ':content': user_message.content,
+        ':metadata': user_message.metadata
+          ? (typeof user_message.metadata === 'string' ? user_message.metadata : JSON.stringify(user_message.metadata))
+          : null,
+      });
+
+      if (attachments.length) {
+        const insertAttachment = this.db.prepare(`
+          INSERT INTO conversation_message_attachments
+            (id, message_id, mime_type, byte_size, data)
+          VALUES (:id, :message_id, :mime_type, :byte_size, :data)
+        `);
+        for (const attachment of attachments) {
+          insertAttachment.run({
+            ':id': attachment.id || createId(),
+            ':message_id': user_message.id,
+            ':mime_type': attachment.mime_type,
+            ':byte_size': attachment.data.length,
+            ':data': attachment.data,
+          });
+        }
+      }
+
+      this.db.prepare(`
+        INSERT INTO conversation_turns
+          (id, resident_id, conversation_id, user_message_id, idempotency_key, status)
+        VALUES (:id, :resident_id, :conversation_id, :user_message_id, :idempotency_key, 'pending')
+      `).run({
+        ':id': user_message.id,
+        ':resident_id': resident_id,
+        ':conversation_id': conversation_id,
+        ':user_message_id': user_message.id,
+        ':idempotency_key': idempotency_key,
+      });
+
+      this.db.exec('COMMIT');
+      return {
+        created: true,
+        turn: this.getConversationTurn(user_message.id),
+        user_message: this.getConversationMessage(user_message.id),
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  startConversationTurn(id) {
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'running', started_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP, error = NULL
+      WHERE id = :id AND status = 'pending'
+    `).run({ ':id': id });
+    return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };
+  }
+
+  /**
+   * Append one normalized assistant delta to the durable turn checkpoint.
+   * Event sequence numbers make retries idempotent; writes are accepted only
+   * while the House turn is still running.
+   */
+  appendConversationTurnStreamDelta(id, sequence, content) {
+    if (typeof id !== 'string' || !id.trim()) {
+      throw new TypeError('A House turn ID is required for stream persistence');
+    }
+    if (!Number.isInteger(sequence) || sequence < 1) {
+      throw new TypeError('A positive runtime event sequence is required');
+    }
+    if (typeof content !== 'string' || content.length === 0) return false;
+
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET stream_content = stream_content || :content,
+          stream_sequence = :sequence,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id
+        AND status = 'running'
+        AND stream_sequence < :sequence
+    `).run({ ':id': id, ':sequence': sequence, ':content': content });
+    return Number(result.changes) === 1;
+  }
+
+  /**
+   * Return terminal turns with preserved partial output and no canonical
+   * assistant message. These remain visible after a failure or server restart.
+   */
+  listConversationPartialTurns(conversation_id, limit = 10) {
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 10;
+    return this.db.prepare(`
+      SELECT id, resident_id, conversation_id, user_message_id, status, error,
+             stream_content, stream_sequence, created_at, updated_at
+      FROM conversation_turns
+      WHERE conversation_id = :conversation_id
+        AND status NOT IN ('pending', 'running', 'completed')
+        AND assistant_message_id IS NULL
+        AND length(stream_content) > 0
+      ORDER BY updated_at DESC, created_at DESC, rowid DESC
+      LIMIT :limit
+    `).all({ ':conversation_id': conversation_id, ':limit': boundedLimit });
+  }
+
+  completeConversationTurn(id, assistant_message) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turn = this.getConversationTurn(id);
+      if (!turn || turn.status !== 'running') {
+        throw new Error('Only a running conversation turn can be completed');
+      }
+      this.db.prepare(`
+        INSERT INTO conversation_messages
+          (id, conversation_id, role, content, metadata, created_at)
+        VALUES (:id, :conversation_id, 'assistant', :content, :metadata, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': assistant_message.id,
+        ':conversation_id': turn.conversation_id,
+        ':content': assistant_message.content,
+        ':metadata': assistant_message.metadata
+          ? (typeof assistant_message.metadata === 'string' ? assistant_message.metadata : JSON.stringify(assistant_message.metadata))
+          : null,
+      });
+      this.db.prepare(`
+        UPDATE conversation_turns
+        SET status = 'completed', assistant_message_id = :assistant_message_id,
+            stream_content = '', stream_sequence = 0,
+            error = NULL, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND status = 'running'
+      `).run({ ':assistant_message_id': assistant_message.id, ':id': id });
+      this.db.exec('COMMIT');
+      return {
+        turn: this.getConversationTurn(id),
+        assistant_message: this.getConversationMessage(assistant_message.id),
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  markConversationTurnUncertain(id, error) {
+    this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'running', error = :error, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status = 'running'
+    `).run({ ':id': id, ':error': String(error || 'Runtime outcome is uncertain; backend cancellation was not confirmed') });
+    return this.getConversationTurn(id);
+  }
+
+  failConversationTurn(id, error) {
+    this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'failed', error = :error,
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status IN ('pending','running')
+    `).run({ ':id': id, ':error': String(error || 'Resident runtime failed') });
+    return this.getConversationTurn(id);
+  }
+
+  cancelConversationTurn(id, reason = 'Cancelled by House owner') {
+    this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'cancelled', error = :error,
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status IN ('pending', 'running')
+    `).run({ ':id': id, ':error': String(reason || 'Cancelled by House owner') });
+    return this.getConversationTurn(id);
+  }
+
+  recoverInterruptedConversationTurns() {
+    // Requests that never crossed the durable execution boundary are known
+    // not to have run. An executing call may have produced an external effect;
+    // preserve that uncertainty and never automatically replay it.
+    this.db.prepare(`
+      UPDATE conversation_turn_tool_calls
+      SET status = 'not_executed', awaiting_approval = 0,
+          error = COALESCE(error, 'Server restarted before capability execution began'),
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'requested'
+        AND turn_id IN (SELECT id FROM conversation_turns WHERE status IN ('pending','running'))
+    `).run();
+    this.db.prepare(`
+      UPDATE conversation_turn_tool_calls
+      SET status = 'uncertain',
+          error = COALESCE(error, 'Server restarted while capability execution outcome was unknown'),
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'executing'
+        AND turn_id IN (SELECT id FROM conversation_turns WHERE status IN ('pending','running'))
+    `).run();
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET status = 'interrupted',
+          error = CASE
+            WHEN error IS NULL OR error = '' THEN 'Server restarted before the turn reached a terminal state'
+            ELSE error || ' (server restarted before runtime outcome was reconciled)'
+          END,
+          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE status IN ('pending','running')
+    `).run();
+    return Number(result.changes);
+  }
+
+  // ==================== Native Conversation Tool Journal ====================
+
+  getConversationTurnToolCall(turnId, callId) {
+    const row = this.db.prepare(
+      'SELECT * FROM conversation_turn_tool_calls WHERE turn_id = :turn_id AND call_id = :call_id'
+    ).get({ ':turn_id': turnId, ':call_id': callId });
+    if (!row) return null;
+    return { ...row, arguments: JSON.parse(row.arguments), result: row.result ? JSON.parse(row.result) : null };
+  }
+
+  listConversationTurnToolCalls(turnId) {
+    return this.db.prepare(
+      'SELECT * FROM conversation_turn_tool_calls WHERE turn_id = :turn_id ORDER BY created_at ASC, rowid ASC'
+    ).all({ ':turn_id': turnId }).map(row => ({
+      ...row, arguments: JSON.parse(row.arguments), result: row.result ? JSON.parse(row.result) : null,
+    }));
+  }
+
+  listConversationTurnToolCallReviews(turnId, callId) {
+    return this.db.prepare(`
+      SELECT id, turn_id, call_id, decision, evidence_note, external_reference,
+             reviewed_by, created_at
+      FROM conversation_turn_tool_call_reviews
+      WHERE turn_id = :turn_id AND call_id = :call_id
+      ORDER BY created_at ASC, rowid ASC
+    `).all({ ':turn_id': turnId, ':call_id': callId });
+  }
+
+  recordConversationTurnToolCallReview({
+    turn_id, call_id, decision, evidence_note, external_reference = null,
+  }) {
+    const allowedDecisions = new Set([
+      'confirmed_applied', 'confirmed_not_applied',
+      'unable_to_determine', 'deferred',
+    ]);
+    if (!turn_id || !call_id || !allowedDecisions.has(decision)) {
+      throw new TypeError('A turn, call ID, and supported owner reconciliation decision are required');
+    }
+    if (typeof evidence_note !== 'string' || !evidence_note.trim() || evidence_note.length > 4000) {
+      throw new TypeError('Owner reconciliation requires a non-empty evidence note of at most 4000 characters');
+    }
+    if (external_reference !== null &&
+        (typeof external_reference !== 'string' || external_reference.length > 1000)) {
+      throw new TypeError('External reference must be a string of at most 1000 characters');
+    }
+    const call = this.getConversationTurnToolCall(turn_id, call_id);
+    if (!call) throw new Error('Native tool journal call not found');
+    this.db.prepare(`
+      INSERT INTO conversation_turn_tool_call_reviews
+        (id, turn_id, call_id, decision, evidence_note, external_reference, reviewed_by)
+      VALUES (:id, :turn_id, :call_id, :decision, :evidence_note, :external_reference, 'owner')
+    `).run({
+      ':id': createId(),
+      ':turn_id': turn_id,
+      ':call_id': call_id,
+      ':decision': decision,
+      ':evidence_note': evidence_note.trim(),
+      ':external_reference': external_reference,
+    });
+    return this.listConversationTurnToolCallReviews(turn_id, call_id).at(-1);
+  }
+
+  recordConversationTurnToolCall({ turn_id, call_id, capability, arguments: callArguments = {}, status, result = null, error = null }) {
+    if (!turn_id || !call_id || !capability || !status) {
+      throw new TypeError('A turn, call ID, capability, and journal status are required');
+    }
+    const serializedArguments = JSON.stringify(callArguments);
+    if (serializedArguments.length > 16384) {
+      throw new Error('Native tool journal arguments exceed the 16KB limit');
+    }
+    // Capability results are returned to the resident in full, but the durable
+    // audit journal has a deliberately bounded payload. Preserve ordinary
+    // results verbatim and store an explicitly marked preview for oversized
+    // results so a large read/search response cannot strand an already-run
+    // capability in the executing state.
+    const serializedResult = result === null ? null : serializeToolJournalResult(result);
+
+    if (status === 'requested') {
+      const turn = this.getConversationTurn(turn_id);
+      if (!turn || turn.status !== 'running') throw new Error('Tool call requires a running House turn');
+      this.db.prepare(`
+        INSERT INTO conversation_turn_tool_calls
+          (id, turn_id, call_id, capability, arguments, status)
+        VALUES (:id, :turn_id, :call_id, :capability, :arguments, 'requested')
+      `).run({
+        ':id': createId(), ':turn_id': turn_id, ':call_id': call_id,
+        ':capability': capability, ':arguments': serializedArguments,
+      });
+    } else {
+      if (status === 'awaiting_approval') {
+        const updated = this.db.prepare(`
+          UPDATE conversation_turn_tool_calls
+          SET awaiting_approval = 1, updated_at = CURRENT_TIMESTAMP
+          WHERE turn_id = :turn_id AND call_id = :call_id AND status = 'requested'
+        `).run({ ':turn_id': turn_id, ':call_id': call_id });
+        if (Number(updated.changes) !== 1) {
+          throw new Error(`Invalid native tool journal transition to awaiting_approval for call ${call_id}`);
+        }
+        return this.getConversationTurnToolCall(turn_id, call_id);
+      }
+      const transitions = {
+        executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        failed: { from: 'executing', where: "status IN (:from, 'requested')", set: "status = 'failed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        not_executed: { from: 'requested', set: "status = 'not_executed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+      };
+      const transition = transitions[status];
+      if (!transition) throw new TypeError(`Unsupported native tool journal status: ${status}`);
+      const params = { ':turn_id': turn_id, ':call_id': call_id, ':from': transition.from };
+      if (['failed', 'not_executed', 'uncertain'].includes(status)) {
+        params[':error'] = error === null ? null : String(error);
+      }
+      if (['failed', 'succeeded', 'not_executed'].includes(status)) params[':result'] = serializedResult;
+      const updated = this.db.prepare(`
+        UPDATE conversation_turn_tool_calls
+        SET ${transition.set}
+        WHERE turn_id = :turn_id AND call_id = :call_id AND ${transition.where || 'status = :from'}
+      `).run(params);
+      if (Number(updated.changes) !== 1) {
+        throw new Error(`Invalid native tool journal transition to ${status} for call ${call_id}`);
+      }
+    }
+    return this.getConversationTurnToolCall(turn_id, call_id);
+  }
+
+  // ==================== Resident Capability Controls ====================
+
+  listResidentCapabilityControls(residentId) {
+    return this.db.prepare(`
+      SELECT capability, enabled, datetime(updated_at) AS updated_at
+      FROM resident_capability_controls WHERE resident_id = :resident_id
+      ORDER BY capability
+    `).all({ ':resident_id': residentId }).map(row => ({ ...row, enabled: row.enabled === 1 }));
+  }
+
+  isResidentCapabilityEnabled(residentId, capability) {
+    if (!isResidentCapability(capability)) return false;
+    const row = this.db.prepare(`
+      SELECT enabled FROM resident_capability_controls
+      WHERE resident_id = :resident_id AND capability = :capability
+    `).get({ ':resident_id': residentId, ':capability': capability });
+    return row ? row.enabled === 1 : !RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability);
+  }
+
+  setResidentCapabilityEnabled(residentId, capability, enabled) {
+    if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (typeof enabled !== 'boolean') throw new Error('Capability enabled must be a boolean');
+    this.db.prepare(`
+      INSERT INTO resident_capability_controls (resident_id, capability, enabled, updated_at)
+      VALUES (:resident_id, :capability, :enabled, CURRENT_TIMESTAMP)
+      ON CONFLICT(resident_id, capability) DO UPDATE SET
+        enabled = excluded.enabled, updated_at = CURRENT_TIMESTAMP
+    `).run({
+      ':resident_id': residentId, ':capability': capability, ':enabled': enabled ? 1 : 0,
+    });
+    return { resident_id: residentId, capability, enabled: this.isResidentCapabilityEnabled(residentId, capability) };
+  }
+
   // ==================== House Agency Domain ====================
+
+  #assertResidentReferences(residentId, references = {}) {
+    for (const [field, getter, label] of [
+      ['goal_id', id => this.getGoal(id), 'Goal'],
+      ['task_id', id => this.getTask(id), 'Task'],
+      ['conversation_id', id => this.getConversation(id), 'Conversation'],
+    ]) {
+      const id = references[field];
+      if (id === undefined || id === null || id === '') continue;
+      const record = getter(id);
+      if (!record || record.resident_id !== residentId) {
+        throw new Error(`${label} must belong to the same resident`);
+      }
+    }
+  }
 
   createGoal(input) {
     const id = input.id || createId();
@@ -892,6 +1676,13 @@ export class DatabaseStorage {
   }
 
   createTask(input) {
+    if (!this.getResident(input.resident_id)) throw new Error('Task owner resident does not exist');
+    if (input.goal_id) {
+      const goal = this.getGoal(input.goal_id);
+      if (!goal || goal.resident_id !== input.resident_id) {
+        throw new Error('Task goal must belong to the same resident');
+      }
+    }
     const id = input.id || createId();
     this.db.prepare(`
       INSERT INTO house_tasks
@@ -934,6 +1725,12 @@ export class DatabaseStorage {
   updateTask(id, updates = {}) {
     const existing = this.getTask(id);
     if (!existing) return null;
+    if (updates.goal_id) {
+      const goal = this.getGoal(updates.goal_id);
+      if (!goal || goal.resident_id !== existing.resident_id) {
+        throw new Error('Task goal must belong to the same resident');
+      }
+    }
     const allowed = ['goal_id', 'title', 'description', 'status', 'priority', 'due_at', 'next_action', 'provenance'];
     const fields = [];
     const params = { ':id': id };
@@ -987,6 +1784,8 @@ export class DatabaseStorage {
   }
 
   addAgencyActivity(input) {
+    if (!this.getResident(input.resident_id)) throw new Error('Activity owner resident does not exist');
+    this.#assertResidentReferences(input.resident_id, input);
     const id = input.id || createId();
     this.db.prepare(`
       INSERT INTO house_agency_activity
@@ -1016,6 +1815,8 @@ export class DatabaseStorage {
   }
 
   createWorkCheckpoint(input) {
+    if (!this.getResident(input.resident_id)) throw new Error('Checkpoint owner resident does not exist');
+    this.#assertResidentReferences(input.resident_id, input);
     const id = input.id || createId();
     const encodeList = value => JSON.stringify(Array.isArray(value) ? value : []);
     this.db.prepare(`
@@ -1059,6 +1860,7 @@ export class DatabaseStorage {
   updateWorkCheckpoint(id, updates = {}) {
     const existing = this.getWorkCheckpoint(id);
     if (!existing) return null;
+    this.#assertResidentReferences(existing.resident_id, updates);
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status'];
     const fields = [];

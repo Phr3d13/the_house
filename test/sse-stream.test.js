@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { HouseEventBus } from '../src/events/house-event-bus.js';
+import { attachHouseEventStream } from '../src/events/sse-stream.js';
+
+class FakeResponse extends EventEmitter {
+  constructor({ blocked = false } = {}) {
+    super();
+    this.headers = null;
+    this.chunks = [];
+    this.blocked = blocked;
+    this.destroyed = false;
+    this.writableEnded = false;
+  }
+  writeHead(status, headers) { this.status = status; this.headers = headers; }
+  flushHeaders() { this.flushed = true; }
+  write(chunk) {
+    this.chunks.push(chunk);
+    return !this.blocked;
+  }
+  end() {
+    this.writableEnded = true;
+    this.emit('close');
+  }
+  drain() {
+    this.blocked = false;
+    this.emit('drain');
+  }
+}
+
+const event = {
+  schema_version: 1,
+  event_id: 'turn-1:1',
+  turn_id: 'turn-1',
+  resident_id: 'resident-1',
+  sequence: 1,
+  type: 'assistant.content.delta',
+  occurred_at: '2026-12-09T15:00:00.000Z',
+  source: { kind: 'runtime_adapter', adapter_id: 'test-adapter' },
+  data: { text: 'Hello' },
+};
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('SSE transport emits normalized House event frames and unsubscribes on close', async () => {
+  const bus = new HouseEventBus();
+  const req = new EventEmitter();
+  const res = new FakeResponse();
+  const close = attachHouseEventStream({ req, res, eventBus: bus, heartbeatMs: 60_000 });
+
+  assert.equal(res.status, 200);
+  assert.match(res.headers['Content-Type'], /^text\/event-stream/);
+  assert.equal(bus.subscriberCount, 1);
+  assert.ok(res.chunks.some(chunk => chunk.includes('retry: 1500')));
+  await bus.publish(event);
+  await tick();
+  assert.ok(res.chunks.some(chunk => chunk.includes('event: assistant.content.delta')));
+  assert.ok(res.chunks.some(chunk => chunk.includes('"text":"Hello"')));
+
+  res.emit('close');
+  assert.equal(bus.subscriberCount, 0);
+  close();
+  assert.equal(bus.subscriberCount, 0);
+});
+
+test('SSE transport disconnects a slow client when its bounded queue overflows', async () => {
+  const bus = new HouseEventBus();
+  const req = new EventEmitter();
+  const res = new FakeResponse({ blocked: true });
+  attachHouseEventStream({ req, res, eventBus: bus, heartbeatMs: 60_000, maxQueue: 1 });
+
+  await bus.publish(event); // pump is blocked writing this event
+  await bus.publish({ ...event, event_id: 'turn-1:2', sequence: 2 }); // one queued
+  await bus.publish({ ...event, event_id: 'turn-1:3', sequence: 3 }); // overflow closes stream
+  assert.equal(res.writableEnded, true);
+  assert.equal(bus.subscriberCount, 0);
+});
+
+test('SSE transport requires a valid event bus and response', () => {
+  assert.throws(() => attachHouseEventStream({}), /requires request, response, and event bus/);
+});

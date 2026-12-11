@@ -1,0 +1,643 @@
+/**
+ * House-owned resident autonomy scheduler.
+ *
+ * This is deliberately separate from inference admission and action scheduling:
+ * it advances durable resident-owned work while preserving one inference at a
+ * time. Inference slices are bounded; a resident's waking period is not.
+ */
+import { ResidentWorkStack } from './resident-work-stack.js';
+
+export class AutonomyScheduler {
+  constructor(options = {}) {
+    if (!options.storage || !options.api) {
+      throw new TypeError('AutonomyScheduler requires House storage and API instances');
+    }
+    this.storage = options.storage;
+    this.workStack = options.workStack || new ResidentWorkStack({ storage: options.storage, now: options.now || (() => new Date()) });
+    this.api = options.api;
+    this.turnCoordinator = options.turnCoordinator || null;
+    this.intervalMs = options.intervalMs ?? 30_000;
+    this.now = options.now || (() => new Date());
+    this.setIntervalFn = options.setIntervalFn || setInterval;
+    this.clearIntervalFn = options.clearIntervalFn || clearInterval;
+    this.timer = null;
+    this.isRunning = false;
+    this.isStopping = false;
+    this.tickPromise = null;
+    this.activeResidents = new Set();
+    this.deferredResidents = new Set();
+    this.pendingWakeResidents = new Set();
+    this.reconciledRestingResidents = new Set();
+    this.lastServedResidentId = null;
+    this.stopPromise = null;
+    this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
+    this.dreamingCoordinator = options.dreamingCoordinator || null;
+    this.residencyBroker = options.residencyBroker || null;
+    this.resolveModelKey = options.resolveModelKey || null;
+  }
+
+  setResidencyBroker(broker, resolveModelKey) {
+    if (broker !== null && broker !== undefined &&
+        (typeof broker.setResidentAwake !== 'function' ||
+         typeof broker.setResidentAsleep !== 'function')) {
+      throw new TypeError('Residency broker must expose setResidentAwake() and setResidentAsleep()');
+    }
+    if (resolveModelKey !== null && resolveModelKey !== undefined &&
+        typeof resolveModelKey !== 'function') {
+      throw new TypeError('resolveModelKey must be a function');
+    }
+    this.residencyBroker = broker || null;
+    this.resolveModelKey = resolveModelKey || null;
+  }
+
+  async #retainResidentModel(residentId, reason = 'resident_awake') {
+    this.reconciledRestingResidents.delete(residentId);
+    if (!this.residencyBroker || !this.resolveModelKey) return null;
+    const modelKey = await this.resolveModelKey(residentId);
+    if (typeof modelKey !== 'string' || !modelKey.includes('/')) return null;
+    const result = await this.residencyBroker.setResidentAwake({ residentId, modelKey, reason });
+    if (!result?.retained) {
+      console.warn(`[Autonomy scheduler] Could not retain resident model for ${residentId}: ${result?.reason || 'unknown'}`);
+    }
+    return result;
+  }
+
+  async #releaseResidentModel(residentId) {
+    if (!this.residencyBroker?.setResidentAsleep ||
+        this.reconciledRestingResidents.has(residentId)) return false;
+    this.reconciledRestingResidents.add(residentId);
+    const modelKey = await this.resolveModelKey?.(residentId);
+    return await this.residencyBroker.setResidentAsleep(residentId, modelKey || null);
+  }
+
+  setDreamingCoordinator(coordinator) {
+    if (coordinator !== null && typeof coordinator?.runIfDue !== 'function') {
+      throw new TypeError('Dreaming coordinator must expose runIfDue()');
+    }
+    this.dreamingCoordinator = coordinator;
+  }
+
+  wakeResident(residentId) {
+    if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
+    this.pendingWakeResidents.add(residentId);
+    // An explicit wake (owner input, tool result, new desire, or owner enabling
+    // autonomy) transitions a sleeping resident back to awake before dispatch.
+    const lifecycle = this.workStack.list(residentId);
+    const transition = lifecycle.mode === 'asleep'
+      ? this.workStack.setMode(residentId, 'awake', 'event_wake')
+      : Promise.resolve();
+    void transition.then(async () => {
+      if (this.workStack.list(residentId).mode === 'awake') {
+        await this.#retainResidentModel(residentId, 'event_wake');
+      }
+      if (!this.tickPromise) {
+        queueMicrotask(() => {
+          if (this.isRunning && !this.isStopping) {
+            void this.tick().catch(error => {
+              console.error(`[Autonomy scheduler] Event-driven wake failed: ${error.message}`);
+            });
+          }
+        });
+      }
+    }).catch(error => {
+      console.error(`[Autonomy scheduler] Could not wake resident ${residentId}: ${error.message}`);
+    });
+    return true;
+  }
+
+  start() {
+    if (this.isRunning) return;
+    this.isStopping = false;
+    this.isRunning = true;
+    this.timer = this.setIntervalFn(() => {
+      void this.tick().catch(error => {
+        console.error(`[Autonomy scheduler] Tick failed: ${error.message}`);
+      });
+    }, this.intervalMs);
+    // Defer the startup sweep one microtask so callers that explicitly request
+    // an immediate tick during startup join the same in-flight sweep instead
+    // of racing it and dispatching the same durable wake twice.
+    queueMicrotask(() => {
+      if (!this.isRunning || this.isStopping) return;
+      void this.tick().catch(error => {
+        console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
+      });
+    });
+  }
+
+  async stop() {
+    if (this.stopPromise) return this.stopPromise;
+    const operation = this.#stop();
+    this.stopPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.stopPromise === operation) this.stopPromise = null;
+    }
+  }
+
+  async #stop() {
+    // Stop future wakeups first. A tick already in progress remains owned by
+    // this scheduler until its accepted cycle is cancelled or settles.
+    this.isStopping = true;
+    this.isRunning = false;
+    if (this.timer) {
+      this.clearIntervalFn(this.timer);
+      this.timer = null;
+    }
+
+    // Dreaming uses the same House inference broker but is a distinct bounded
+    // operation. Abort it before waiting for the scheduler tick to drain.
+    if (this.dreamingCoordinator && typeof this.dreamingCoordinator.cancelAll === 'function') {
+      await this.dreamingCoordinator.cancelAll('House server shutdown');
+    }
+
+    const activeResidents = [...this.activeResidents];
+    if (activeResidents.length > 0 && typeof this.api.cancelAgencyCycle === 'function') {
+      const outcomes = await Promise.allSettled(activeResidents.map(residentId =>
+        this.#cancelActiveCycle(residentId),
+      ));
+      const failures = outcomes
+        .filter(outcome => outcome.status === 'rejected')
+        .map(outcome => outcome.reason);
+      if (failures.length > 0) {
+        throw new AggregateError(
+          failures,
+          'Autonomy scheduler could not confirm cancellation of every active cycle',
+        );
+      }
+    }
+
+    // Do not release runtime or storage ownership while a scheduled cycle is
+    // still unwinding and persisting its terminal House turn outcome.
+    const pending = this.tickPromise;
+    if (pending) {
+      let timeout;
+      try {
+        await Promise.race([
+          pending,
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error(
+                `Autonomy scheduler did not drain within ${this.stopTimeoutMs}ms after shutdown cancellation`,
+              )),
+              this.stopTimeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
+
+  async #cancelActiveCycle(residentId) {
+    const deadline = Date.now() + this.stopTimeoutMs;
+    let lastError = null;
+    while (this.activeResidents.has(residentId)) {
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Could not reach a cancellable state for autonomy cycle ${residentId} before shutdown deadline${lastError ? `: ${lastError}` : ''}`,
+        );
+      }
+
+      let result;
+      try {
+        result = await this.api.cancelAgencyCycle(residentId, {
+          reason: 'House server shutdown',
+        });
+      } catch (error) {
+        throw new Error(
+          `Could not cancel autonomy cycle for resident ${residentId}: ${error.message}`,
+          { cause: error },
+        );
+      }
+
+      if (result?.success) return result;
+      lastError = result?.error || result?.code || 'cancellation was not confirmed';
+      if (result?.code !== 'NO_AGENCY_CYCLE' &&
+          result?.code !== 'AGENCY_CYCLE_NOT_CANCELLABLE') {
+        throw new Error(
+          `Could not cancel autonomy cycle for resident ${residentId}: ${lastError}`,
+        );
+      }
+
+      // The scheduler claims the wake before the API has necessarily persisted
+      // its durable turn. Retry this short startup window rather than mistaking
+      // it for an un-cancellable active runtime operation.
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return { success: true, data: { already_settled: true } };
+  }
+
+  async tick() {
+    if (!this.isRunning || this.isStopping) return;
+    if (this.tickPromise) return this.tickPromise;
+    const operation = this.#runDueResidents();
+    this.tickPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.tickPromise === operation) this.tickPromise = null;
+      if (this.pendingWakeResidents.size && this.isRunning && !this.isStopping) {
+        queueMicrotask(() => {
+          if (this.isRunning && !this.isStopping) {
+            void this.tick().catch(error => {
+              console.error(`[Autonomy scheduler] Follow-up lifecycle tick failed: ${error.message}`);
+            });
+          }
+        });
+      }
+    }
+  }
+
+  async #runDueResidents() {
+    const listed = this.storage.listResidents({ perPage: 1000 });
+    const residents = Array.isArray(listed) ? listed : (listed?.data || []);
+    this.pendingWakeResidents.clear();
+    const now = this.now();
+    const nowMs = now.getTime();
+    const lastIndex = residents.findIndex(resident => resident?.id === this.lastServedResidentId);
+    const roundRobinResidents = lastIndex >= 0
+      ? [...residents.slice(lastIndex + 1), ...residents.slice(0, lastIndex + 1)]
+      : residents;
+
+    for (const resident of roundRobinResidents) {
+      if (!this.isRunning || this.isStopping) break;
+      if (!resident) continue;
+      if (resident.status !== 'active') {
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
+      if (this.activeResidents.has(resident.id)) continue;
+
+      let settings = this.storage.getResidentAutonomySettings(resident.id);
+      if (!settings?.enabled) {
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
+      // Upgrade residents who already had autonomy enabled before the
+      // lifecycle stack existed: give their first bounded self-directed turn
+      // immediately rather than waiting out an old long interval.
+      const configuredWake = Date.parse(settings.next_wake_at || '');
+      if (!settings.lifecycle && !settings.last_wake_at &&
+          (!Number.isFinite(configuredWake) || configuredWake > nowMs)) {
+        const updatedSettings = this.storage.updateResidentAutonomySettings(resident.id, {
+          ...settings,
+          next_wake_at: now.toISOString(),
+        });
+        // Storage adapters may persist the update without returning the
+        // resulting row. Keep the in-memory snapshot usable in either case.
+        settings = updatedSettings || {
+          ...settings,
+          next_wake_at: now.toISOString(),
+        };
+      }
+      let lifecycle = this.workStack.list(resident.id);
+      if (lifecycle.mode === 'awake') {
+        try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
+        catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
+      } else {
+        await this.#releaseResidentModel(resident.id);
+      }
+      const hasUnexpiredClaim = lifecycle.items.some(item =>
+        item.status === 'claimed' && Date.parse(item.lease_expires_at || '') > nowMs,
+      );
+      // A still-live lease belongs to the previous bounded worker. Wait for
+      // expiry before recovering it; never start a second slice alongside it.
+      if (hasUnexpiredClaim) continue;
+      const isRecoverable = item => {
+        if (item.status === 'claimed') {
+          return Date.parse(item.lease_expires_at || '') <= nowMs;
+        }
+        if (item.status !== 'pending') return false;
+        if (!item.available_at) return true;
+        const availableAt = Date.parse(item.available_at);
+        return !Number.isFinite(availableAt) || availableAt <= nowMs;
+      };
+      let pendingWork = lifecycle.items
+        .filter(isRecoverable)
+        .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      // Sleeping residents do not receive routine autonomy turns. Their only
+      // background inference is a due dreaming pass, which may create a desire
+      // and wake them. DreamingCoordinator enforces its own interval/threshold.
+      if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
+        try {
+          await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
+          await this.dreamingCoordinator.runIfDue(resident.id);
+        } catch (dreamError) {
+          console.error(`[Autonomy scheduler] Sleeping resident ${resident.id} dreaming failed: ${dreamError.message}`);
+        }
+        lifecycle = this.workStack.list(resident.id);
+        pendingWork = lifecycle.items
+          .filter(isRecoverable)
+          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+        if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
+          await this.workStack.setPhase(resident.id, 'asleep', { reason: 'dreaming_complete_no_desire' });
+          lifecycle = this.workStack.list(resident.id);
+        }
+      }
+      // Reconcile a crash after the direct owner turn completed but before its
+      // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
+      const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
+      if (pendingOwner?.payload?.turn_id) {
+        const ownerTurn = this.storage.getConversationTurn?.(pendingOwner.payload.turn_id);
+        if (ownerTurn?.status === 'running') {
+          this.deferredResidents.add(resident.id);
+          continue;
+        }
+        if (ownerTurn?.status === 'completed') {
+          await this.workStack.enqueue(resident.id, {
+            id: `continuation:owner-turn:${ownerTurn.id}`,
+            type: 'continuation',
+            source_id: `owner-turn:${ownerTurn.id}`,
+            payload: {
+              reason: 'owner_turn_completed',
+              conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
+              turn_id: ownerTurn.id,
+              message_id: pendingOwner.payload.message_id || null,
+              assistant_message_id: ownerTurn.assistant_message_id || null,
+              owner_message: pendingOwner.payload.content || null,
+              assistant_response: ownerTurn.assistant_message_id
+                ? (this.storage.getConversationMessage?.(ownerTurn.assistant_message_id)?.content || null)
+                : null,
+              has_images: pendingOwner.payload.has_images === true,
+            },
+          });
+          await this.workStack.settlePending(resident.id, pendingOwner.id, 'completed', {
+            turn_id: ownerTurn.id,
+            recovered_after_restart: true,
+          });
+        } else if (ownerTurn && ['cancelled', 'superseded'].includes(ownerTurn.status)) {
+          await this.workStack.settlePending(resident.id, pendingOwner.id, 'cancelled', {
+            turn_id: ownerTurn.id,
+          });
+        }
+        lifecycle = this.workStack.list(resident.id);
+        pendingWork = lifecycle.items
+          .filter(isRecoverable)
+          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      }
+      // A crash can occur after the work item receives its retry timestamp but
+      // before autonomy settings are updated. Reconstruct the wake from the
+      // durable work stack instead of waiting for the ordinary long interval.
+      const futureWorkAt = lifecycle.items
+        .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
+        .map(item => Date.parse(item.available_at))
+        .filter(timestamp => Number.isFinite(timestamp) && timestamp > nowMs)
+        .sort((a, b) => a - b)[0] ?? null;
+      if (futureWorkAt !== null) {
+        const configuredWake = Date.parse(settings.next_wake_at || '');
+        if (!Number.isFinite(configuredWake) || futureWorkAt < configuredWake) {
+          const nextWakeAt = new Date(futureWorkAt).toISOString();
+          settings = this.storage.updateResidentAutonomySettings(resident.id, {
+            ...settings,
+            next_wake_at: nextWakeAt,
+            last_status: 'work_waiting',
+          }) || { ...settings, next_wake_at: nextWakeAt, last_status: 'work_waiting' };
+        }
+      }
+      if (lifecycle.mode === 'awake') {
+        try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
+        catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
+      }
+      let hasPendingWork = pendingWork.length > 0;
+      // An awake resident remains entitled to resume after a House restart.
+      // Do not rely on an old timer or a generated continuation token to
+      // reconstruct their next thought.
+      if (!hasPendingWork && futureWorkAt === null &&
+          settings.lifecycle?.mode === 'awake' &&
+          lifecycle.mode === 'awake' &&
+          !['failed', 'deferred_busy'].includes(settings.last_status)) {
+        await this.workStack.enqueue(resident.id, {
+          id: `resume-awake:${resident.id}:${now.toISOString()}`,
+          type: 'self_directed',
+          source_id: `resume-awake:${resident.id}:${now.toISOString()}`,
+          payload: { reason: 'resume_awake_lifecycle' },
+        });
+        lifecycle = this.workStack.list(resident.id);
+        pendingWork = lifecycle.items
+          .filter(isRecoverable)
+          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+        hasPendingWork = pendingWork.length > 0;
+      }
+      const dueAt = Date.parse(settings.next_wake_at || '');
+      const scheduledDue = lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
+      if (!hasPendingWork && !scheduledDue) continue;
+
+      // Owner-facing turns and resident work share the same per-resident
+      // admission lane. Never start an autonomous slice while one is active
+      // or waiting; the durable item remains pending for the next tick.
+      const turnStats = this.turnCoordinator?.getResidentStats?.(resident.id);
+      if (turnStats && (turnStats.active > 0 || turnStats.queued > 0)) {
+        this.deferredResidents.add(resident.id);
+        if (settings.last_status !== 'deferred_busy') {
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...settings, last_status: 'deferred_busy', last_error: null,
+          });
+        }
+        continue;
+      }
+      this.deferredResidents.delete(resident.id);
+
+      if (!hasPendingWork) {
+        await this.workStack.enqueue(resident.id, {
+          id: `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`,
+          type: 'self_directed',
+          source_id: `scheduled-wake:${settings.next_wake_at}`,
+          payload: { reason: 'scheduled_wake' },
+        });
+      }
+      const workItem = await this.workStack.claimNext(resident.id);
+      if (!workItem) continue;
+
+      const intervalMs = settings.interval_minutes * 60_000;
+      const nextWakeAt = new Date(nowMs + intervalMs).toISOString();
+      this.storage.updateResidentAutonomySettings(resident.id, {
+        ...this.storage.getResidentAutonomySettings(resident.id),
+        last_wake_at: now.toISOString(),
+        next_wake_at: nextWakeAt,
+        last_status: 'starting',
+        last_error: null,
+      });
+      this.activeResidents.add(resident.id);
+
+      try {
+        const idempotencyKey = workItem.active_attempt_key || `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
+        const result = await this.api.runAgencyCycle(
+          resident.id,
+          { timeout: settings.timeout_ms },
+          {
+            idempotency_key: idempotencyKey,
+            source: 'autonomy',
+            wake_reason: workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
+            work_item: workItem,
+          },
+        );
+        const latest = this.storage.getResidentAutonomySettings(resident.id);
+        const cycleStatus = result?.success ? (result.data?.status || 'completed') : 'failed';
+        const cycleError = result?.data?.error || result?.error ||
+          (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        const retryScheduled = cycleStatus === 'failed' &&
+          result?.data?.safe_to_retry === true &&
+          workItem.attempts < 3;
+        const retryAt = retryScheduled
+          ? new Date(this.now().getTime() + Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)))).toISOString()
+          : null;
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
+          cycleStatus === 'completed' ? 'completed' :
+            cycleStatus === 'cancelled' ? 'cancelled' :
+              retryScheduled ? 'pending' : 'failed',
+          {
+            turn_id: result?.data?.turn?.id || null,
+            status: cycleStatus,
+            error: cycleError,
+            error_code: result?.data?.error_code || null,
+            ...(retryAt ? { retry_after_at: retryAt } : {}),
+          },
+        );
+        let sliceCount = null;
+        if (cycleStatus === 'completed') {
+          sliceCount = await this.workStack.recordSlice(resident.id);
+        }
+        this.storage.updateResidentAutonomySettings(resident.id, {
+          ...this.storage.getResidentAutonomySettings(resident.id),
+          last_status: cycleStatus,
+          last_error: cycleError,
+        });
+
+        // Dreaming runs after the bounded slice, not inside its prompt. A
+        // dream may enqueue a new desire; otherwise the resident can sleep.
+        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator) {
+          try {
+            const dream = await this.dreamingCoordinator.runIfDue(resident.id);
+            if (dream?.status === 'completed') {
+              console.log(`[Autonomy scheduler] Resident ${resident.id} completed a dreaming pass (${dream.memory_count} memories, ${dream.desire_count || 0} desires)`);
+            }
+          } catch (dreamError) {
+            console.error(`[Autonomy scheduler] Resident ${resident.id} dreaming failed: ${dreamError.message}`);
+          }
+        }
+
+        const afterDream = this.workStack.list(resident.id);
+        const afterCycleNow = this.now().getTime();
+        let moreWork = afterDream.items.some(item => item.status === 'pending' &&
+          (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
+        const nextDelayedWorkAt = afterDream.items
+          .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
+          .map(item => Date.parse(item.available_at))
+          .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
+          .sort((a, b) => a - b)[0] ?? null;
+        const pendingIntentionWork = afterDream.items.some(item =>
+          item.type === 'intention' && item.status === 'pending'
+        );
+        if (!moreWork && !pendingIntentionWork && cycleStatus === 'completed') {
+          // An active durable intention is the resident's own declaration that
+          // there is still something worth pursuing. Resume it without asking
+          // the model to emit a private scheduler marker.
+          const intention = afterDream.intentions.find(item => item.status === 'active');
+          if (intention) {
+            const sequence = sliceCount ?? afterDream.session_slices ?? 0;
+            await this.workStack.enqueue(resident.id, {
+              id: `intention-resume:${intention.id}:slice:${sequence}`,
+              type: 'intention',
+              source_id: `intention-resume:${intention.id}:slice:${sequence}`,
+              payload: {
+                intention_id: intention.id,
+                title: intention.title,
+                description: intention.description,
+                next_action: intention.next_action,
+                ...(intention.source_context || {}),
+              },
+            });
+            moreWork = true;
+          }
+        }
+        if (moreWork) {
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: this.now().toISOString(),
+            last_status: 'work_pending',
+            last_error: null,
+          });
+          this.wakeResident(resident.id);
+        } else if (nextDelayedWorkAt !== null) {
+          // Preserve the earliest future retry even when another work item
+          // was processed in the meantime. Otherwise a successful intervening
+          // slice could put the resident to sleep and strand delayed work.
+          const nextWakeAt = new Date(nextDelayedWorkAt).toISOString();
+          await this.workStack.setMode(resident.id, 'awake', 'waiting_for_delayed_work');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: nextWakeAt,
+            last_status: retryScheduled ? 'retry_scheduled' : 'work_waiting',
+            last_error: retryScheduled ? cycleError : null,
+          });
+        } else if (retryScheduled) {
+          // Defensive fallback for malformed/missing retry timestamps.
+          await this.workStack.setMode(resident.id, 'awake', 'retry_after_transient_inference_failure');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: retryAt,
+            last_status: 'retry_scheduled',
+            last_error: cycleError,
+          });
+        } else if (cycleStatus === 'failed') {
+          // Non-retryable or side-effect-uncertain failures wait for the normal
+          // resident interval and remain visibly failed rather than replaying work.
+          await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+            last_status: cycleStatus,
+            last_error: cycleError,
+          });
+        } else {
+          await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
+          await this.#releaseResidentModel(resident.id);
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: null,
+            last_status: cycleStatus,
+            last_error: cycleError,
+          });
+        }
+      } catch (error) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', { error: error.message }).catch(() => {});
+        await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure').catch(() => {});
+        try { await this.#retainResidentModel(resident.id, 'retry_after_failure'); } catch { /* retry policy remains durable */ }
+        const latest = this.storage.getResidentAutonomySettings(resident.id);
+        this.storage.updateResidentAutonomySettings(resident.id, {
+          ...latest,
+          last_status: 'failed',
+          last_error: error.message,
+          next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+        });
+        console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
+      } finally {
+        this.activeResidents.delete(resident.id);
+        this.lastServedResidentId = resident.id;
+      }
+    }
+  }
+
+  getStats() {
+    return {
+      running: this.isRunning,
+      stopping: this.isStopping,
+      tick_active: Boolean(this.tickPromise),
+      active_residents: [...this.activeResidents],
+      deferred_busy_residents: [...this.deferredResidents],
+      pending_wake_residents: [...this.pendingWakeResidents],
+      last_served_resident_id: this.lastServedResidentId,
+      interval_ms: this.intervalMs,
+    };
+  }
+}

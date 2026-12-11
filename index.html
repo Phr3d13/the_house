@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
     <title>The House</title>
     <style>
         * {
@@ -13,8 +16,8 @@
 
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: #0f0f0f;
-            color: #e0e0e0;
+            background: var(--house-bg, #0f0f0f);
+            color: var(--house-text, #e0e0e0);
             height: 100vh;
             overflow: hidden;
         }
@@ -26,15 +29,15 @@
 
         .sidebar {
             width: 280px;
-            background: #1a1a1a;
-            border-right: 1px solid #333;
+            background: var(--house-surface, #1a1a1a);
+            border-right: 1px solid var(--house-border, #333);
             display: flex;
             flex-direction: column;
         }
 
         .sidebar-header {
             padding: 16px;
-            border-bottom: 1px solid #333;
+            border-bottom: 1px solid var(--house-border, #333);
         }
 
         .sidebar-header h1 {
@@ -61,12 +64,12 @@
         }
 
         .resident-item:hover {
-            background: #2a2a2a;
+            background: var(--house-user-message, #2a2a2a);
         }
 
         .resident-item.active {
-            background: #3a3a3a;
-            border-left: 3px solid #4a90d9;
+            background: var(--house-assistant-message, #3a3a3a);
+            border-left: 3px solid var(--house-primary, #4a90d9);
         }
 
         .resident-name {
@@ -76,7 +79,25 @@
 
         .resident-status {
             font-size: 0.75rem;
-            color: #888;
+            color: var(--house-muted, #888);
+        }
+
+        .resident-autonomy {
+            width: fit-content;
+            font-size: 0.72rem;
+            padding: 2px 7px;
+            border: 1px solid #444;
+            border-radius: 999px;
+        }
+        .resident-autonomy.enabled {
+            color: #9bd6a5;
+            border-color: #365d3e;
+            background: #203326;
+        }
+        .resident-autonomy.disabled {
+            color: #999;
+            border-color: #444;
+            background: #252525;
         }
 
         .add-resident-btn {
@@ -85,13 +106,13 @@
             background: #2a2a2a;
             border: 1px solid #444;
             border-radius: 6px;
-            color: #e0e0e0;
+            color: var(--house-text, #e0e0e0);
             cursor: pointer;
             transition: background 0.2s;
         }
 
         .add-resident-btn:hover {
-            background: #3a3a3a;
+            background: var(--house-surface, #3a3a3a);
         }
 
         .main {
@@ -107,6 +128,24 @@
             padding: 20px;
         }
 
+        .house-event-stream-status {
+            position: absolute;
+            z-index: 5;
+            top: 10px;
+            right: 14px;
+            padding: 5px 9px;
+            border: 1px solid #444;
+            border-radius: 999px;
+            background: #191919eF;
+            color: #aaa;
+            font-size: .72rem;
+            letter-spacing: .01em;
+            pointer-events: none;
+        }
+        .house-event-stream-status[data-state="connected"] { color: #9bd6a5; border-color: #365d3e; }
+        .house-event-stream-status[data-state="reconnecting"] { color: #e7c17a; border-color: #6a542d; }
+        .house-event-stream-status[data-state="error"] { color: #ff9999; border-color: #713d3d; }
+
         .message {
             max-width: 800px;
             margin: 0 auto 16px;
@@ -116,32 +155,157 @@
         }
 
         .message.user {
-            background: #2a2a2a;
+            background: var(--house-user-message, #2a2a2a);
             margin-left: auto;
             border-top-right-radius: 0;
         }
 
         .message.assistant {
-            background: #3a3a3a;
+            background: var(--house-assistant-message, #3a3a3a);
             margin-right: auto;
             border-top-left-radius: 0;
         }
 
         .message.system {
-            background: #4a3a3a;
+            background: var(--house-surface, #4a3a3a);
             text-align: center;
             font-size: 0.85rem;
         }
 
+        .resident-palette-review {
+            text-align: left;
+            border: 1px solid var(--house-border, #8b754b);
+            background: var(--house-surface, #302a20);
+            box-shadow: 0 4px 18px rgba(0,0,0,.18);
+        }
+        .resident-palette-review > strong { display: block; font-size: 1rem; }
+        .palette-review-rationale { margin: 8px 0; color: var(--house-text, #e2ded5); }
+        .palette-review-details, .palette-review-status { margin: 10px 0 0; color: var(--house-muted, #c7c0b2); font-size: .85rem; }
+        .palette-review-swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+        .palette-review-swatch { width: 27px; height: 27px; border: 1px solid rgba(255,255,255,.35); border-radius: 5px; }
+        .palette-review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+        .resident-palette-review.is-reviewed { opacity: .75; }
+
         .message-content {
-            white-space: pre-wrap;
+            white-space: normal;
+            overflow-wrap: anywhere;
             word-wrap: break-word;
+        }
+
+        .message-content > :first-child { margin-top: 0; }
+        .message-content > :last-child { margin-bottom: 0; }
+        .message-content p { margin: 0 0 10px; }
+        .message-content h1,
+        .message-content h2,
+        .message-content h3,
+        .message-content h4,
+        .message-content h5,
+        .message-content h6 {
+            margin: 16px 0 8px;
+            line-height: 1.3;
+            color: var(--house-text, #f0f0f0);
+        }
+        .message-content h1 { font-size: 1.45rem; }
+        .message-content h2 { font-size: 1.3rem; }
+        .message-content h3 { font-size: 1.15rem; }
+        .message-content ul,
+        .message-content ol { margin: 8px 0 12px 24px; }
+        .message-content li { margin: 4px 0; padding-left: 3px; }
+        .message-content blockquote {
+            margin: 10px 0;
+            padding: 4px 12px;
+            border-left: 3px solid var(--house-accent, #6685a5);
+            color: var(--house-muted, #c3cbd4);
+        }
+        .message-content hr {
+            border: 0;
+            border-top: 1px solid var(--house-border, #555);
+            margin: 14px 0;
+        }
+        .message-content a { color: var(--house-link, #8fc4ff); text-decoration: underline; }
+        .message-content code {
+            padding: 2px 5px;
+            border-radius: 4px;
+            background: var(--house-surface, #20252b);
+            color: var(--house-accent, #e8c98b);
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+            font-size: .9em;
+        }
+        .message-content pre {
+            margin: 10px 0 12px;
+            padding: 12px;
+            overflow-x: auto;
+            border: 1px solid var(--house-border, #444);
+            border-radius: 6px;
+            background: var(--house-surface, #171a1e);
+            white-space: pre;
+        }
+        .message-content pre code {
+            padding: 0;
+            background: transparent;
+            color: var(--house-text, #d7e0e8);
+            font-size: .88rem;
+        }
+
+        .live-stream-message {
+            border: 1px solid var(--house-primary, #4b6077);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .live-message-status {
+            order: 2;
+            margin-top: 6px;
+            color: var(--house-muted, #aeb8c4);
+            font-size: .75rem;
+            letter-spacing: .02em;
+        }
+
+        .live-stream-message .message-content {
+            order: 1;
+        }
+
+        .resident-thinking {
+            max-width: 800px;
+            margin: 0 auto 16px;
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: #aeb8c4;
+            font-size: 0.9rem;
+        }
+
+        .thinking-dots {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .thinking-dots span {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #8fa8c4;
+            animation: thinking-pulse 1.2s infinite ease-in-out;
+        }
+
+        .thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+        .thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+        @keyframes thinking-pulse {
+            0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
+            30% { opacity: 1; transform: translateY(-4px); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .thinking-dots span { animation: none; opacity: 0.8; }
         }
 
         .input-area {
             padding: 20px;
-            border-top: 1px solid #333;
-            background: #1a1a1a;
+            border-top: 1px solid var(--house-border, #333);
+            background: var(--house-surface, #1a1a1a);
         }
 
         .input-container {
@@ -154,9 +318,9 @@
             width: 100%;
             padding: 14px 48px 14px 16px;
             border-radius: 8px;
-            border: 1px solid #444;
-            background: #2a2a2a;
-            color: #e0e0e0;
+            border: 1px solid var(--house-border, #444);
+            background: var(--house-user-message, #2a2a2a);
+            color: var(--house-text, #e0e0e0);
             font-size: 1rem;
             resize: none;
             min-height: 50px;
@@ -166,14 +330,14 @@
 
         .message-input:focus {
             outline: none;
-            border-color: #4a90d9;
+            border-color: var(--house-link, #4a90d9);
         }
 
         .send-btn {
             position: absolute;
             right: 8px;
             bottom: 8px;
-            background: #4a90d9;
+            background: var(--house-primary, #4a90d9);
             border: none;
             border-radius: 4px;
             width: 32px;
@@ -182,16 +346,16 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            color: white;
-            transition: background 0.2s;
+            color: var(--house-bg, white);
+            transition: filter 0.2s;
         }
 
         .send-btn:hover {
-            background: #3a70b9;
+            filter: brightness(1.12);
         }
 
         .send-btn:disabled {
-            background: #444;
+            background: var(--house-border, #444);
             cursor: not-allowed;
         }
 
@@ -214,12 +378,61 @@
         }
 
         .modal-content {
-            background: #1a1a1a;
+            background: var(--house-surface, #1a1a1a);
             border-radius: 12px;
             width: 500px;
             max-width: 90%;
+            max-height: 90vh;
+            overflow-y: auto;
             padding: 24px;
+            border: 1px solid var(--house-border, #333);
+        }
+
+        .capability-section {
+            border-top: 1px solid #333;
+            margin-top: 20px;
+            padding-top: 16px;
+        }
+        .capability-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 12px;
+        }
+        .capability-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 10px;
             border: 1px solid #333;
+            border-radius: 6px;
+            background: #222;
+        }
+        .capability-row input {
+            margin-top: 3px;
+            accent-color: var(--house-link, #4a90d9);
+        }
+        .capability-row label {
+            flex: 1;
+            cursor: pointer;
+        }
+        .capability-name {
+            display: block;
+            color: #eee;
+            font-weight: 500;
+        }
+        .capability-description {
+            display: block;
+            color: #999;
+            font-size: 0.8rem;
+            margin-top: 3px;
+            line-height: 1.4;
+        }
+        .capability-status {
+            color: #999;
+            font-size: 0.8rem;
+            margin-top: 10px;
+            min-height: 1.2em;
         }
 
         .modal-header {
@@ -238,14 +451,14 @@
         .close-btn {
             background: none;
             border: none;
-            color: #888;
+            color: var(--house-muted, #888);
             cursor: pointer;
             font-size: 1.5rem;
             line-height: 1;
         }
 
         .close-btn:hover {
-            color: #e0e0e0;
+            color: var(--house-text, #e0e0e0);
         }
 
         .form-group {
@@ -263,15 +476,15 @@
             width: 100%;
             padding: 10px 12px;
             border-radius: 6px;
-            border: 1px solid #444;
-            background: #2a2a2a;
-            color: #e0e0e0;
+            border: 1px solid var(--house-border, #444);
+            background: var(--house-user-message, #2a2a2a);
+            color: var(--house-text, #e0e0e0);
             font-size: 1rem;
         }
 
         .form-input:focus {
             outline: none;
-            border-color: #4a90d9;
+            border-color: var(--house-link, #4a90d9);
         }
 
         .form-input.textarea {
@@ -295,29 +508,49 @@
         }
 
         .btn-primary {
-            background: #4a90d9;
-            color: white;
+            background: var(--house-primary, #4a90d9);
+            color: var(--house-bg, white);
             border: none;
         }
 
         .btn-primary:hover {
-            background: #3a70b9;
+            filter: brightness(1.12);
         }
 
         .btn-secondary {
-            background: #2a2a2a;
-            color: #e0e0e0;
-            border: 1px solid #444;
+            background: var(--house-user-message, #2a2a2a);
+            color: var(--house-text, #e0e0e0);
+            border: 1px solid var(--house-border, #444);
         }
 
         .btn-secondary:hover {
-            background: #3a3a3a;
+            background: var(--house-assistant-message, #3a3a3a);
         }
 
         .btn:disabled {
             opacity: 0.5;
             cursor: not-allowed;
         }
+
+        .palace-modal-content { width: min(1180px, 94vw); max-height: 90vh; overflow: auto; }
+        .palace-intro { color: #a9a9a9; line-height: 1.5; margin: 0 0 16px; }
+        .palace-toolbar { display: flex; gap: 10px; margin-bottom: 18px; }
+        .palace-toolbar input { flex: 1; min-width: 0; }
+        .palace-status { color: #aaa; min-height: 1.4em; margin-bottom: 12px; font-size: .9rem; }
+        .palace-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, .8fr); gap: 18px; }
+        .palace-shelves { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; align-content: start; }
+        .palace-shelf { background: linear-gradient(145deg, #25231f, #191919); border: 1px solid #494238; border-radius: 10px; padding: 14px; min-height: 150px; }
+        .palace-shelf h3 { color: #e6c98f; font-size: .95rem; margin-bottom: 10px; letter-spacing: .03em; }
+        .palace-memory { display: block; width: 100%; text-align: left; color: #e4e0d7; background: #302d28; border: 1px solid #514a3e; border-radius: 7px; padding: 10px; margin: 7px 0; cursor: pointer; line-height: 1.4; }
+        .palace-memory:hover, .palace-memory:focus { background: #403a30; border-color: #b79b69; outline: none; }
+        .palace-memory small { display: block; color: #b8aa91; margin-top: 6px; }
+        .palace-detail { background: #191919; border: 1px solid #393939; border-radius: 10px; padding: 16px; min-height: 240px; }
+        .palace-detail h3 { color: #e6c98f; margin-bottom: 10px; }
+        .palace-detail-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; color: #e5e5e5; }
+        .palace-detail-meta { color: #999; font-size: .78rem; margin-top: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+        .palace-empty { color: #999; padding: 22px; border: 1px dashed #514a3e; border-radius: 8px; }
+        @media (max-width: 760px) { .palace-layout { grid-template-columns: 1fr; } .palace-toolbar { flex-wrap: wrap; } }
+        [hidden] { display: none !important; }
     </style>
 </head>
 <body>
@@ -326,7 +559,10 @@
             <div class="sidebar-header">
                 <h1>The House</h1>
                 <button class="btn btn-secondary" id="houseSettingsBtn" style="width:100%;margin-top:12px">House Settings</button>
+                <button class="btn btn-secondary" id="toolProposalsBtn" style="width:100%;margin-top:8px">Tool Proposals</button>
+                <button class="btn btn-secondary" id="toolApprovalsBtn" style="width:100%;margin-top:8px">Tool Approvals</button>
                 <button class="btn btn-secondary" id="editResidentBtn" style="width:100%;margin-top:8px" disabled>Edit Selected Resident</button>
+                <button class="btn btn-secondary" id="memoryPalaceBtn" style="width:100%;margin-top:8px" disabled>Memory Palace</button>
             </div>
             <div class="resident-list" id="residentList">
                 <!-- Residents will be rendered here -->
@@ -336,6 +572,8 @@
             </button>
         </aside>
         <main class="main">
+            <div id="houseEventStreamStatus" class="house-event-stream-status" data-state="connecting"
+                role="status" aria-live="polite" title="Live message transport status">Live updates: connecting…</div>
             <div class="chat-container" id="chatContainer">
                 <div class="message system">
                     Select a resident to start chatting
@@ -343,6 +581,8 @@
             </div>
             <div class="input-area">
                 <div class="input-container">
+                    <input id="imageInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+                    <button class="send-btn" id="attachImageBtn" type="button" style="background:#35485c;min-width:108px">Attach image</button>
                     <textarea
                         class="message-input"
                         id="messageInput"
@@ -355,9 +595,35 @@
                             <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
                         </svg>
                     </button>
+                    <button class="send-btn" id="stopBtn" type="button" style="background:#8b3030;min-width:88px" hidden>Stop</button>
                 </div>
             </div>
         </main>
+    </div>
+
+
+    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->
+    <div class="modal hidden" id="ownerLoginModal" role="dialog" aria-modal="true" aria-labelledby="ownerLoginTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title" id="ownerLoginTitle">Unlock The House</h2>
+            </div>
+            <p style="color:#aaa;font-size:.9rem;line-height:1.5;margin-bottom:16px">
+                Enter the House owner API key. It will be exchanged for a secure browser session and will not be stored by this page.
+            </p>
+            <form id="ownerLoginForm" method="post" action="/api/auth/login" autocomplete="on">
+                <div class="form-group">
+                    <label class="form-label" for="ownerApiKey">House owner key</label>
+                    <input class="form-input" type="password" id="ownerApiKey" name="password"
+                        autocomplete="current-password" required />
+                </div>
+                <div id="ownerLoginError" role="alert" aria-live="polite"
+                    style="color:#ff8b8b;font-size:.85rem;min-height:1.2em"></div>
+                <div class="form-actions">
+                    <button class="btn btn-primary" id="ownerLoginSubmit" type="submit">Sign in</button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <!-- Add Resident Modal -->
@@ -394,8 +660,48 @@
         </div>
     </div>
 
+    <div class="modal hidden" id="toolProposalsModal">
+        <div class="modal-content" style="width:760px">
+            <div class="modal-header">
+                <h2 class="modal-title">Resident Tool Proposals</h2>
+                <button class="close-btn" id="closeToolProposalsBtn">&times;</button>
+            </div>
+            <p style="color:#999;font-size:0.85rem;line-height:1.5;margin-bottom:16px">
+                Review resident-submitted tool ideas. Approving or rejecting records your decision only;
+                approval does not install code, grant permissions, or make a tool executable.
+            </p>
+            <div id="toolProposalsList" class="capability-list" aria-live="polite">
+                <span style="color:#888">Loading proposals…</span>
+            </div>
+            <div class="capability-status" id="toolProposalsStatus" role="status" aria-live="polite"></div>
+        </div>
+    </div>
+    <div class="modal hidden" id="toolApprovalsModal">
+        <div class="modal-content" style="width:760px;max-height:85vh;overflow:auto">
+            <div class="modal-header"><h2 class="modal-title">Resident Tool Requests</h2><button class="close-btn" id="closeToolApprovalsBtn">&times;</button></div>
+            <p style="color:#999;font-size:0.85rem;line-height:1.5;margin-bottom:16px">Each approval applies once to the exact invocation shown. Denied, expired, or unanswered requests are not executed. There is no standing approval.</p>
+            <div id="toolApprovalsList" class="capability-list" aria-live="polite"><span style="color:#888">Loading pending requests…</span></div>
+            <div class="capability-status" id="toolApprovalsStatus" role="status" aria-live="polite"></div>
+        </div>
+    </div>
     <div class="modal hidden" id="houseSettingsModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">House Settings</h2><button class="close-btn" id="closeSettingsBtn">&times;</button></div><div class="form-group"><label class="form-label" for="defaultModel">Default model for new residents</label><select class="form-input" id="defaultModel"><option value="ollama/qwen3:0.6b">ollama/qwen3:0.6b</option></select><small style="color:#888">Changing this does not alter existing residents.</small></div><div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>
-    <div class="modal hidden" id="editResidentModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">Resident Configuration</h2><button class="close-btn" id="closeEditResidentBtn">&times;</button></div><div class="form-group"><label class="form-label" for="editResidentName">Name</label><input class="form-input" id="editResidentName" maxlength="100"></div><div class="form-group"><label class="form-label" for="editResidentPrompt">Personality / system prompt</label><textarea class="form-input textarea" id="editResidentPrompt"></textarea></div><div class="form-group"><label class="form-label" for="editResidentModel">Assigned model</label><select class="form-input" id="editResidentModel"></select></div><div class="form-actions"><button class="btn btn-secondary" id="cancelEditResidentBtn">Cancel</button><button class="btn btn-primary" id="saveEditResidentBtn">Save Resident</button></div></div></div>
+    <div class="modal hidden" id="editResidentModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">Resident Configuration</h2><button class="close-btn" id="closeEditResidentBtn">&times;</button></div><div class="form-group"><label class="form-label" for="editResidentName">Name</label><input class="form-input" id="editResidentName" maxlength="100"></div><div class="form-group"><label class="form-label" for="editResidentPrompt">Personality / system prompt</label><textarea class="form-input textarea" id="editResidentPrompt"></textarea></div><div class="form-group"><label class="form-label" for="editResidentModel">Assigned model</label><select class="form-input" id="editResidentModel"></select></div><section class="capability-section" style="margin-bottom:18px"><h3 class="form-label" style="margin-bottom:8px">Resident autonomy</h3><label style="display:flex;align-items:center;gap:10px;color:#eee"><input type="checkbox" id="editResidentAutonomy"> Enable scheduled autonomy</label><p style="color:#999;font-size:0.82rem;line-height:1.45;margin-top:8px">This is reversible. Turning it off pauses future scheduled planning cycles; it does not delete past autonomy sessions, memories, goals, or tasks. A cycle already in progress may finish.</p><div class="capability-status" id="editResidentAutonomyStatus" role="status" aria-live="polite"></div></section><section class="capability-section" aria-labelledby="residentToolsHeading"><h3 class="form-label" id="residentToolsHeading">House capabilities &amp; permissions</h3><p style="color:#999;font-size:0.82rem;line-height:1.45">These are the House capabilities exposed to resident sessions. Check a capability to authorize its use; uncheck to revoke access. Authorization is checked again when a tool is executed. Proposals do not install or execute code.</p><div class="capability-list" id="residentCapabilityList"><span style="color:#888">Loading House capabilities…</span></div><div class="capability-status" id="residentCapabilityStatus" role="status" aria-live="polite"></div></section><div class="form-actions"><button class="btn btn-secondary" id="cancelEditResidentBtn">Cancel</button><button class="btn btn-primary" id="saveEditResidentBtn">Save Resident</button></div></div></div>
+    <div class="modal hidden" id="memoryPalaceModal" role="dialog" aria-modal="true" aria-labelledby="memoryPalaceTitle">
+        <div class="modal-content palace-modal-content">
+            <div class="modal-header"><h2 class="modal-title" id="memoryPalaceTitle">Memory Palace</h2><button class="close-btn" id="closeMemoryPalaceBtn" aria-label="Close Memory Palace">&times;</button></div>
+            <p class="palace-intro">A resident's saved memories, arranged as shelves. Original conversations and experiences remain in House history; these are durable memory records derived from them.</p>
+            <div class="palace-toolbar">
+                <input class="form-input" id="memoryPalaceSearch" type="search" placeholder="Search this resident's memories…" maxlength="200" />
+                <button class="btn btn-secondary" id="memoryPalaceSearchBtn">Search</button>
+                <button class="btn btn-secondary" id="memoryPalaceClearBtn">Clear</button>
+            </div>
+            <div class="palace-status" id="memoryPalaceStatus" role="status" aria-live="polite">Select a resident to explore their memories.</div>
+            <div class="palace-layout">
+                <div class="palace-shelves" id="memoryPalaceShelves"></div>
+                <aside class="palace-detail" id="memoryPalaceDetail" aria-live="polite"><h3>Memory details</h3><p class="palace-detail-content">Choose a memory from a shelf to inspect it.</p></aside>
+            </div>
+        </div>
+    </div>
     <script type="module" src="/src/ui/client.js"></script>
 </body>
 </html>

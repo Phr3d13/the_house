@@ -4,14 +4,15 @@
  */
 
 import fs from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { validateTool, ToolSchema } from './schemas.js';
+import { validateTool, validateToolProposal, CreateToolProposalInputSchema } from './schemas.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-import { builtinTools } from './executor.js';
+import { builtinTools, RESIDENT_BUILTIN_CAPABILITIES } from './executor.js';
 
 /**
  * Tool Registry
@@ -25,6 +26,8 @@ export class ToolRegistry {
   constructor(options = {}) {
     this.dataDir = options.dataDir || null;
     this.tools = new Map(); // id -> tool
+    this.proposals = new Map(); // id -> House-owned, non-executable proposal
+    this.proposalReviewLocks = new Map(); // serialize competing decisions per proposal
     this.isInitialized = false;
   }
 
@@ -40,12 +43,14 @@ export class ToolRegistry {
 
     this.dataDir = dataDir;
     const toolsDir = path.join(this.dataDir, 'tools');
+    const proposalsDir = path.join(this.dataDir, 'tool-proposals');
 
-    // Create tools directory
+    // Definitions and proposals have separate House-owned storage namespaces.
     await fs.mkdir(toolsDir, { recursive: true, mode: 0o700 });
+    await fs.mkdir(proposalsDir, { recursive: true, mode: 0o700 });
 
-    // Load existing tools
     await this.#loadTools();
+    await this.#loadProposals();
 
     this.isInitialized = true;
     console.log(`Tool registry initialized with ${this.tools.size} tools`);
@@ -70,8 +75,8 @@ export class ToolRegistry {
         try {
           const filePath = path.join(toolsDir, file);
           const content = await fs.readFile(filePath, 'utf8');
-          const tool = JSON.parse(content);
-          validateTool(tool); // Validate before adding
+          const tool = validateTool(JSON.parse(content));
+          // Apply schema defaults to older persisted definitions as well.
           this.tools.set(tool.id, tool);
         } catch (error) {
           console.warn(`Failed to load tool ${file}: ${error.message}`);
@@ -81,6 +86,133 @@ export class ToolRegistry {
       if (error.code !== 'ENOENT') {
         console.error('Error loading tools:', error.message);
       }
+    }
+  }
+
+  /**
+   * Load resident-authored proposals independently from executable tool definitions.
+   */
+  async #loadProposals() {
+    const proposalsDir = path.join(this.dataDir, 'tool-proposals');
+    try {
+      for (const file of await fs.readdir(proposalsDir)) {
+        if (!file.endsWith('.json')) continue;
+        try {
+          const proposal = validateToolProposal(JSON.parse(
+            await fs.readFile(path.join(proposalsDir, file), 'utf8')
+          ));
+          this.proposals.set(proposal.id, proposal);
+        } catch (error) {
+          console.warn(`Failed to load tool proposal ${file}: ${error.message}`);
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+
+  /**
+   * Submit a resident-authored proposal. Proposals contain no executable code.
+   */
+  async createToolProposal(residentId, proposalData) {
+    if (!this.isInitialized) throw new Error('Tool registry not initialized');
+    if (typeof residentId !== 'string' || !residentId.trim()) throw new Error('A House resident ID is required');
+    const input = CreateToolProposalInputSchema.parse(proposalData);
+    if (JSON.stringify(input.parameters || { type: 'object', properties: {} }).length > 32000) {
+      throw new Error('Tool proposal parameter schema exceeds 32 KB');
+    }
+    const now = new Date().toISOString();
+    const proposal = validateToolProposal({
+      ...input,
+      parameters: input.parameters || { type: 'object', properties: {} },
+      id: `proposal-${crypto.randomUUID()}`,
+      proposedByResidentId: residentId,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+      reviewedAt: null,
+      reviewedByOwnerId: null,
+      reviewNote: null,
+    });
+    await this.#saveProposal(proposal);
+    this.proposals.set(proposal.id, proposal);
+    return proposal;
+  }
+
+  getToolProposal(proposalId) {
+    return this.proposals.get(proposalId) || null;
+  }
+
+  getToolProposals({ status, residentId } = {}) {
+    return Array.from(this.proposals.values())
+      .filter(proposal => !status || proposal.status === status)
+      .filter(proposal => !residentId || proposal.proposedByResidentId === residentId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /**
+   * Owner review changes proposal status only. Approval does not create an
+   * executable tool or install code.
+   */
+  async reviewToolProposal(proposalId, {
+    decision,
+    reviewNote = null,
+    reviewerOwnerId,
+  } = {}) {
+    if (!this.isInitialized) throw new Error('Tool registry not initialized');
+    if (!['approved', 'rejected'].includes(decision)) {
+      throw new Error('Proposal decision must be approved or rejected');
+    }
+    if (typeof reviewerOwnerId !== 'string' || !reviewerOwnerId.trim()) {
+      throw new Error('An authenticated House owner identity is required to review proposals');
+    }
+    if (reviewNote !== null && (typeof reviewNote !== 'string' || reviewNote.length > 4000)) {
+      throw new Error('Review note must be null or a string no longer than 4000 characters');
+    }
+
+    // Multiple owner requests can arrive before the first atomic file write
+    // completes. Serialize decisions per proposal so a pending proposal cannot
+    // be approved and rejected concurrently by racing requests.
+    const previous = this.proposalReviewLocks.get(proposalId) || Promise.resolve();
+    let release;
+    const lock = new Promise(resolve => { release = resolve; });
+    this.proposalReviewLocks.set(proposalId, lock);
+    await previous;
+    try {
+      const existing = this.proposals.get(proposalId);
+      if (!existing) return null;
+      if (existing.status !== 'pending') throw new Error('Only pending tool proposals can be reviewed');
+      const now = new Date().toISOString();
+      const reviewed = validateToolProposal({
+        ...existing,
+        status: decision,
+        reviewNote,
+        reviewedAt: now,
+        reviewedByOwnerId: reviewerOwnerId,
+        updatedAt: now,
+      });
+      await this.#saveProposal(reviewed);
+      this.proposals.set(proposalId, reviewed);
+      return reviewed;
+    } finally {
+      release();
+      if (this.proposalReviewLocks.get(proposalId) === lock) {
+        this.proposalReviewLocks.delete(proposalId);
+      }
+    }
+  }
+
+  async #saveProposal(proposal) {
+    const proposalsDir = path.join(this.dataDir, 'tool-proposals');
+    await fs.mkdir(proposalsDir, { recursive: true, mode: 0o700 });
+    const target = path.join(proposalsDir, `${proposal.id}.json`);
+    const temporary = `${target}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(proposal, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, target);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
     }
   }
 
@@ -111,15 +243,19 @@ export class ToolRegistry {
       throw new Error('Tool registry not initialized');
     }
 
+    const now = new Date().toISOString();
     const tool = validateTool({
       ...toolData,
-      id: `tool-${crypto.randomUUID()}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      // A newly authored definition is not implicitly shared with every
+      // resident. Explicit null remains the deliberate all-residents value.
+      allowedResidentIds: toolData.allowedResidentIds === undefined ? [] : toolData.allowedResidentIds,
+      id: `tool-${randomUUID()}`,
+      createdAt: now,
+      updatedAt: now
     });
 
-    this.tools.set(tool.id, tool);
     await this.#saveTool(tool);
+    this.tools.set(tool.id, tool);
 
     return tool;
   }
@@ -143,11 +279,16 @@ export class ToolRegistry {
     const updated = validateTool({
       ...existing,
       ...updates,
+      // Registry identity and creation provenance are immutable. Allowing an
+      // update payload to replace id would desynchronize the Map key and the
+      // on-disk filename, and could orphan the original definition.
+      id: existing.id,
+      createdAt: existing.createdAt,
       updatedAt: new Date().toISOString()
     });
 
-    this.tools.set(toolId, updated);
     await this.#saveTool(updated);
+    this.tools.set(toolId, updated);
 
     return updated;
   }
@@ -166,8 +307,8 @@ export class ToolRegistry {
       return false;
     }
 
-    this.tools.delete(toolId);
     await this.#deleteToolFile(toolId);
+    this.tools.delete(toolId);
 
     return true;
   }
@@ -217,8 +358,14 @@ export class ToolRegistry {
 
     const toolsDir = path.join(this.dataDir, 'tools');
     const filePath = path.join(toolsDir, `${tool.id}.json`);
-
-    await fs.writeFile(filePath, JSON.stringify(tool, null, 2), { mode: 0o600 });
+    const temporary = `${filePath}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(tool, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, filePath);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   /**
@@ -235,9 +382,7 @@ export class ToolRegistry {
     try {
       await fs.unlink(filePath);
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.warn(`Failed to delete tool file ${toolId}: ${error.message}`);
-      }
+      if (error.code !== 'ENOENT') throw error;
     }
   }
 
@@ -253,7 +398,10 @@ export class ToolRegistry {
       description: tool.description,
       parameters: tool.parameters,
       enabled: true,
-      allowedResidentIds: null
+      // Null means all residents are eligible, but the House capability
+      // control is still checked at execution time. An unmapped builtin is
+      // owner-only and must not be advertised as resident-accessible.
+      allowedResidentIds: Object.hasOwn(RESIDENT_BUILTIN_CAPABILITIES, `builtin-${name}`) ? null : []
     }));
   }
 

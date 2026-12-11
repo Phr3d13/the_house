@@ -1,0 +1,198 @@
+import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+
+/**
+ * House-owned, permission-scoped context assembly for resident turns.
+ *
+ * This first version deliberately exposes only the current resident's own
+ * identity, conversation, goals, and tasks. Shared-room/project data
+ * and other residents' information are excluded until their visibility rules
+ * are explicitly defined.
+ */
+
+const DEFAULT_LIMITS = Object.freeze({
+  history_messages: 24,
+  history_message_chars: 6000,
+  history_total_chars: 18000,
+  goals: 8,
+  goal_field_chars: 2000,
+  tasks: 12,
+  task_field_chars: 1500,
+});
+
+function boundedText(value, maxChars) {
+  if (typeof value !== 'string') return '';
+  return value.length > maxChars ? value.slice(0, maxChars) : value;
+}
+
+function positiveLimit(value, fallback, maximum) {
+  return Number.isSafeInteger(value) && value > 0 ? Math.min(value, maximum) : fallback;
+}
+
+function freezeRows(rows) {
+  return Object.freeze(rows.map(row => Object.freeze(row)));
+}
+
+/**
+ * Build a bounded context package for a single resident-owned conversation.
+ * The caller must pass the current persisted user-message ID so it is not
+ * duplicated: the runtime receives that message separately as turn input.
+ */
+export function buildHouseResidentContext({
+  storage,
+  residentId,
+  conversationId,
+  currentMessageId,
+  lifecycleWorkItem = null,
+  limits = {},
+} = {}) {
+  if (!storage || typeof storage.getResident !== 'function' ||
+      typeof storage.getConversation !== 'function' ||
+      typeof storage.listConversationMessages !== 'function') {
+    throw new TypeError('House context assembly requires House storage accessors');
+  }
+  if (typeof residentId !== 'string' || !residentId.trim() ||
+      typeof conversationId !== 'string' || !conversationId.trim() ||
+      typeof currentMessageId !== 'string' || !currentMessageId.trim()) {
+    throw new TypeError('House context assembly requires resident, conversation, and current message IDs');
+  }
+
+  const resident = storage.getResident(residentId);
+  if (!resident) throw new Error('Cannot assemble context for a missing House resident');
+  const conversation = storage.getConversation(conversationId);
+  if (!conversation || conversation.resident_id !== residentId) {
+    throw new Error('Cannot assemble context from a conversation not owned by this resident');
+  }
+
+  const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
+  const historyMessageChars = positiveLimit(limits.history_message_chars, DEFAULT_LIMITS.history_message_chars, 20000);
+  const historyTotalChars = positiveLimit(limits.history_total_chars, DEFAULT_LIMITS.history_total_chars, 50000);
+  const goalLimit = positiveLimit(limits.goals, DEFAULT_LIMITS.goals, 30);
+  const goalFieldChars = positiveLimit(limits.goal_field_chars, DEFAULT_LIMITS.goal_field_chars, 5000);
+  const taskLimit = positiveLimit(limits.tasks, DEFAULT_LIMITS.tasks, 50);
+  const taskFieldChars = positiveLimit(limits.task_field_chars, DEFAULT_LIMITS.task_field_chars, 5000);
+
+  const totalMessages = typeof storage.countConversationMessages === 'function'
+    ? storage.countConversationMessages(conversationId) : null;
+  const offset = Number.isSafeInteger(totalMessages)
+    ? Math.max(0, totalMessages - (historyLimit + 1)) : 0;
+  const rawHistory = storage.listConversationMessages(conversationId, { limit: historyLimit + 1, offset });
+  let remainingHistoryChars = historyTotalChars;
+  const history = [];
+  for (const message of rawHistory || []) {
+    if (!message || message.id === currentMessageId ||
+        !['user', 'assistant'].includes(message.role) ||
+        typeof message.content !== 'string') continue;
+    if (remainingHistoryChars <= 0) break;
+    const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
+    if (!content) continue;
+    history.push({ role: message.role, content,
+      ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}) });
+    remainingHistoryChars -= content.length;
+  }
+  const goals = typeof storage.listGoals === 'function'
+    ? storage.listGoals(residentId, { status: 'active', limit: goalLimit })
+      .filter(goal => goal && goal.resident_id === residentId && goal.status === 'active')
+      .slice(0, goalLimit)
+      .map(goal => ({
+        title: boundedText(goal.title, goalFieldChars),
+        description: boundedText(goal.description, goalFieldChars),
+        priority: goal.priority,
+        ...(goal.rationale ? { rationale: boundedText(goal.rationale, goalFieldChars) } : {}),
+      }))
+    : [];
+
+  const activeTaskStatuses = new Set(['pending', 'in_progress', 'blocked']);
+  const tasks = typeof storage.listTasks === 'function'
+    ? storage.listTasks(residentId, { limit: taskLimit * 3 })
+      .filter(task => task && task.resident_id === residentId && activeTaskStatuses.has(task.status))
+      .slice(0, taskLimit)
+      .map(task => ({
+        title: boundedText(task.title, taskFieldChars),
+        description: boundedText(task.description, taskFieldChars),
+        status: task.status,
+        priority: task.priority,
+        ...(task.due_at ? { due_at: task.due_at } : {}),
+        ...(task.next_action ? { next_action: boundedText(task.next_action, taskFieldChars) } : {}),
+      }))
+    : [];
+
+  // An autonomous work item may refer back to an owner-facing turn.
+  // Resolve those references through House storage and enforce resident and
+  // conversation ownership before exposing the exchange to the runtime.
+  let ownerInteraction = null;
+  const workPayload = lifecycleWorkItem?.payload && typeof lifecycleWorkItem.payload === 'object'
+    ? lifecycleWorkItem.payload : {};
+  let sourceTurn = typeof workPayload.turn_id === 'string' &&
+      typeof storage.getConversationTurn === 'function'
+    ? storage.getConversationTurn(workPayload.turn_id) : null;
+  if (sourceTurn?.resident_id !== residentId) sourceTurn = null;
+  const sourceConversationId = workPayload.conversation_id || sourceTurn?.conversation_id || null;
+  const sourceConversation = sourceConversationId
+    ? storage.getConversation(sourceConversationId) : null;
+  if (sourceConversation?.resident_id === residentId) {
+    const userMessageId = workPayload.message_id || sourceTurn?.user_message_id || null;
+    const assistantMessageId = workPayload.assistant_message_id || sourceTurn?.assistant_message_id || null;
+    const userMessage = userMessageId && typeof storage.getConversationMessage === 'function'
+      ? storage.getConversationMessage(userMessageId) : null;
+    const assistantMessage = assistantMessageId && typeof storage.getConversationMessage === 'function'
+      ? storage.getConversationMessage(assistantMessageId) : null;
+    ownerInteraction = {
+      conversation_id: sourceConversation.id,
+      turn_id: sourceTurn?.id || workPayload.turn_id || null,
+      user_message: userMessage?.conversation_id === sourceConversation.id && userMessage.role === 'user'
+        ? boundedText(userMessage.content, 6000) : boundedText(workPayload.owner_message, 6000),
+      assistant_response: assistantMessage?.conversation_id === sourceConversation.id && assistantMessage.role === 'assistant'
+        ? boundedText(assistantMessage.content, 6000)
+        : boundedText(workPayload.assistant_response, 6000),
+      assistant_message_id: assistantMessage?.id || workPayload.assistant_message_id || null,
+      has_images: workPayload.has_images === true || Boolean(userMessage?.attachments?.length),
+    };
+  }
+  const autonomySettings = typeof storage.getResidentAutonomySettings === 'function'
+    ? storage.getResidentAutonomySettings(residentId) || {} : {};
+  const lifecycle = autonomySettings.lifecycle && typeof autonomySettings.lifecycle === 'object'
+    ? autonomySettings.lifecycle : {};
+  const activeIntentions = (Array.isArray(lifecycle.intentions) ? lifecycle.intentions : [])
+    .filter(item => item?.status === 'active')
+    .slice(-12)
+    .map(item => ({
+      id: item.id,
+      title: boundedText(item.title, 240),
+      description: boundedText(item.description, 1000),
+      next_action: boundedText(item.next_action, 500),
+      created_at: item.created_at || null,
+    }));
+  const lifecycleWork = lifecycleWorkItem ? {
+    id: boundedText(lifecycleWorkItem.id, 200),
+    type: boundedText(lifecycleWorkItem.type, 80),
+    source_id: boundedText(lifecycleWorkItem.source_id, 200),
+    payload: workPayload,
+    owner_interaction: ownerInteraction,
+  } : null;
+
+  return Object.freeze({
+    version: 1,
+    resident: Object.freeze({
+      id: resident.id,
+      name: boundedText(resident.name, 200),
+      system_prompt: boundedText(resident.system_prompt, 12000),
+      ...(resolveResidentModelSelection(resident)
+        ? { model: boundedText(resolveResidentModelSelection(resident), 256) }
+        : {}),
+    }),
+    conversation: Object.freeze({
+      id: conversation.id,
+      ...(conversation.summary ? { summary: boundedText(conversation.summary, 4000) } : {}),
+    }),
+    conversation_history: freezeRows(history),
+    goals: freezeRows(goals),
+    tasks: freezeRows(tasks),
+    lifecycle_work: lifecycleWork,
+    active_intentions: freezeRows(activeIntentions),
+    included: Object.freeze({
+      history_messages: history.length,
+      goals: goals.length,
+      tasks: tasks.length,
+    }),
+  });
+}

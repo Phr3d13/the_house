@@ -39,3 +39,22 @@ test('missing optional config file is not fatal', () => {
   assert.equal(result.loaded, false);
   assert.equal(result.reason, 'not-found');
 });
+
+test('repairs permissive House environment file permissions before loading secrets', async t => {
+  if (process.platform === 'win32') {
+    t.skip('Windows uses inherited filesystem ACLs rather than POSIX mode bits');
+    return;
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'house-config-permissions-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'server.env');
+  await writeFile(file, 'HOUSE_OWNER_API_KEY=private-secret\n');
+  await chmod(file, 0o644);
+
+  const env = {};
+  const result = loadHouseEnvironment({ env, configPath: file });
+  const fileStat = await (await import('node:fs/promises')).stat(file);
+  assert.equal(result.loaded, true);
+  assert.equal(env.HOUSE_OWNER_API_KEY, 'private-secret');
+  assert.equal(fileStat.mode & 0o777, 0o600);
+});

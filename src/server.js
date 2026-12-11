@@ -4,24 +4,100 @@
  */
 
 import { createServer } from 'http';
-import { resolve } from 'path';
+import { isIP } from 'node:net';
+import { watch } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { dirname, resolve } from 'path';
+import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
 import { loadHouseEnvironment } from './config/environment.js';
+import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
-import { LettaRuntime } from './runtime/index.js';
-import { ResidentManager } from './resident/index.js';
+import { HouseEventBus } from './events/house-event-bus.js';
+import { attachHouseEventStream } from './events/sse-stream.js';
+import { createDefaultRuntimeAdapter } from './runtime/default-adapter.js';
+import { assertRuntimeAdapter } from './runtime/contract.js';
+import { getRuntimeAssociation, setRuntimeAssociation, restoreRuntimeResident } from './runtime/association.js';
 import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
+import { ToolApprovalManager } from './tool/tool-approval-manager.js';
+import { createDiagnosticTools } from './tool/diagnostics.js';
+import { createWorkspaceTools } from './tool/workspace.js';
+import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
+import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
+import { DreamingCoordinator } from './agency/dreaming-coordinator.js';
+import { InferenceScheduler } from './inference/inference-scheduler.js';
+import { resolveResidentModelSelection } from './inference/resident-model-selection.js';
+import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
+import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
-import toolsRouter from './api/tools.js';
-import actionsRouter from './api/actions.js';
+
+function isLoopbackBindHost(host) {
+  const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
+  if (value === 'localhost') return true;
+  if (isIP(value) === 4) return Number(value.split('.')[0]) === 127;
+  return isIP(value) === 6 && value === '::1';
+}
+
+// Resolve source assets relative to this module, independently of the
+// installation's writable data directory.
+const SERVER_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
+
+// Fingerprint the exact browser-facing source served by this process. The
+// endpoint recomputes it so an updated source tree is detected without relying
+// on a manually maintained build number.
+async function getUiClientVersion() {
+  const files = [
+    resolve(SERVER_SOURCE_DIR, '..', 'index.html'),
+    resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
+  ];
+  const hash = createHash('sha256');
+  for (const file of files) {
+    hash.update(file);
+    hash.update(await readFile(file));
+  }
+  return hash.digest('hex');
+}
+
+function watchUiAssets(onChange) {
+  const directories = [
+    resolve(SERVER_SOURCE_DIR, '..'),
+    resolve(SERVER_SOURCE_DIR, 'ui'),
+  ];
+  let lastVersion = null;
+  let debounce = null;
+  let closed = false;
+  const watchers = directories.map(directory => watch(directory, { persistent: false }, () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(async () => {
+      if (closed) return;
+      try {
+        const nextVersion = await getUiClientVersion();
+        if (lastVersion && nextVersion !== lastVersion) onChange(nextVersion);
+        lastVersion = nextVersion;
+      } catch (error) {
+        console.warn('[House UI updates] Could not refresh asset fingerprint:', error.message);
+      }
+    }, 180);
+    debounce.unref?.();
+  }));
+  void getUiClientVersion().then(version => { lastVersion = version; }).catch(error => {
+    console.warn('[House UI updates] Initial asset fingerprint unavailable:', error.message);
+  });
+  return () => {
+    closed = true;
+    clearTimeout(debounce);
+    for (const watcher of watchers) watcher.close();
+  };
+}
 
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
@@ -35,42 +111,108 @@ export class HouseServer {
    * @param {string} options.databasePath - Full path to database file (overrides dataDir)
    * @param {Object} options.runtime - Runtime integration options
    * @param {string} options.runtime.model - Model to use for Letta agents
+   * @param {number} options.maxConcurrentInference - Maximum whole resident turns admitted at once (default: 1)
+   * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or the House repository root)
    */
   constructor(options = {}) {
-    this.port = options.port || 8000;
+    this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
+    this.allowInsecureRemote = options.allowInsecureRemote ??
+      process.env.HOUSE_ALLOW_INSECURE_REMOTE === 'true';
+    if (!isLoopbackBindHost(this.host) && !this.allowInsecureRemote) {
+      throw new Error(
+        'House refuses a non-loopback HTTP bind by default because owner credentials and session traffic would be unencrypted. ' +
+        'Bind to 127.0.0.1 behind a trusted HTTPS reverse proxy, or explicitly set HOUSE_ALLOW_INSECURE_REMOTE=true only on a trusted network.'
+      );
+    }
+    if (!isLoopbackBindHost(this.host)) {
+      console.warn('[House security] Non-loopback HTTP binding explicitly enabled; protect this interface with a trusted network boundary.');
+    }
     this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.ownerSessions = new OwnerSessionStore();
+    this.loginRateLimiter = new LoginRateLimiter();
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
-    this.api = new HouseAPI(this.storage, { runtime: null }); // Runtime will be set in initialize()
+    this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
+    this.eventBus = options.eventBus || new HouseEventBus();
+    this.eventStreams = new Set();
+    this.uiAssetWatcher = null;
+    this.api = new HouseAPI(this.storage, {
+      runtime: null,
+      eventBus: this.eventBus,
+    }); // Runtime will be set in initialize()
     this.server = null;
+    this.listenerClosePromise = null;
+    this.isInitialized = false;
     this.isRunning = false;
     this.activeRequests = 0;
     this.shuttingDown = false;
+    this.shutdownIncomplete = false;
     this.signalHandlers = null;
+    this.startPromise = null;
+    this.shutdownRequested = false;
+    this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
     // Runtime integration (Letta)
+    this.runtimeAdapter = options.runtimeAdapter || null;
+    // A supplied adapter is not considered an owned runtime until its
+    // House contract has been validated during initialize().
     this.runtime = null;
+    this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
+    this.runtimeProfile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'house-text';
+    // An explicit native-model override wins; otherwise the persisted House default model is authoritative.
+    // Leave this null so createDefaultRuntimeAdapter can fall back to runtimeModel.
+    this.nativeModel = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? null;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
+    // Whole-turn inference admission limit; default remains conservative until
+    // resource measurements justify allowing multiple resident turns at once.
+    this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
+    this.inferenceIdleTimeoutMs = options.inferenceIdleTimeoutMs;
+    this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+    this.turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: this.inferenceScheduler });
+    this.api.turnCoordinator = this.turnCoordinator;
+    this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
     // allowed separate server instances (and isolated tests) to share mutable
     // state and even overwrite each other's storage references.
     this.toolRegistry = new ToolRegistry();
-    this.toolExecutor = new ToolExecutor({ toolRegistry: this.toolRegistry });
+    this.toolApprovalManager = new ToolApprovalManager({ storage: this.storage });
+    this.toolExecutor = new ToolExecutor({
+      spaces: this.residentSpaces,
+      toolRegistry: this.toolRegistry,
+      approvalManager: this.toolApprovalManager,
+      diagnostics: createDiagnosticTools({
+        dataDir: this.dataDir,
+        getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
+        getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
+      }),
+      workspace: createWorkspaceTools({
+        rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || resolve(SERVER_SOURCE_DIR, '..'),
+      }),
+    });
+    this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();
     this.actionScheduler = new ActionScheduler({
       toolExecutor: this.toolExecutor,
       scheduleRegistry: this.scheduleRegistry,
     });
+    // Autonomy is a separate House-owned wake loop. All residents remain
+    // opted out until the owner explicitly enables it per resident.
+    this.dreamingCoordinator = null;
+    this.autonomyScheduler = new AutonomyScheduler({
+      storage: this.storage,
+      api: this.api,
+      turnCoordinator: this.turnCoordinator,
+    });
+    this.api.autonomyScheduler = this.autonomyScheduler;
+    this.api.workStack = this.autonomyScheduler.workStack;
+    this.toolExecutor.workStack = this.autonomyScheduler.workStack;
     
-    // Resident manager for managing resident identity, state, and message processing
-    this.residentManager = new ResidentManager();
   }
 
   /**
@@ -83,41 +225,132 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
-    this.toolExecutor.setStorage(this.storage);
-    this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
-    console.log(`House Core server initialized with data directory: ${this.dataDir}`);
-    
-    // Set server instance reference for runtime access
-    this.storage.setServerInstance(this);
-    
-    // Initialize runtime integration (only once)
-    if (!this.runtime) {
-      this.runtime = new LettaRuntime({ 
-        model: this.runtimeModel, 
+    try {
+      // The House owns global inference admission. A stopped HouseServer gets
+      // a fresh scheduler; adapters may consume it but must not close it.
+      if (this.inferenceScheduler.closed) {
+        this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
+      }
+      // A graceful stop closes House turn admission. Recreate the coordinator
+      // on a later start so the same HouseServer instance remains restartable.
+      if (this.turnCoordinator.closed) {
+        this.turnCoordinator = new HouseTurnCoordinator({
+          inferenceScheduler: this.inferenceScheduler,
+        });
+      } else {
+        this.turnCoordinator.inferenceScheduler = this.inferenceScheduler;
+      }
+      this.api.turnCoordinator = this.turnCoordinator;
+      this.autonomyScheduler.turnCoordinator = this.turnCoordinator;
+      this.toolExecutor.setStorage(this.storage);
+      this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
+      console.log(`House Core server initialized with data directory: ${this.dataDir}`);
+
+      // Set server instance reference for runtime access.
+      this.storage.setServerInstance(this);
+
+      // Initialize the replaceable runtime integration (only once).
+      const runtime = this.runtime || this.runtimeAdapter || await this.runtimeFactory({
+        model: this.runtimeModel,
+        nativeModel: this.nativeModel,
+        runtimeProfile: this.runtimeProfile,
         storage: this.storage,
         dataDir: this.dataDir,
-        toolExecutor: this.toolExecutor
+        toolExecutor: this.toolExecutor,
+        maxConcurrentInference: this.maxConcurrentInference,
+        inferenceIdleTimeoutMs: this.inferenceIdleTimeoutMs,
+        inferenceScheduler: this.inferenceScheduler,
       });
+      // Validate before claiming ownership. An invalid adapter has never
+      // been initialized and cannot own runtime resources that need stopping.
+      assertRuntimeAdapter(runtime);
+      if (typeof runtime.setInferenceScheduler === 'function') {
+        runtime.setInferenceScheduler(this.inferenceScheduler);
+      }
+      this.runtime = runtime;
+      await this.runtime.initialize();
+      assertRuntimeAdapter(this.runtime, { initialized: true });
+
+      // Only reconcile durable pending/running turns after this House has
+      // successfully established its runtime. A stale House-owned Letta
+      // process makes runtime initialization fail closed; in that case the
+      // previous turn records must remain untouched and visibly unresolved.
+      const interruptedTurns = this.storage.recoverInterruptedConversationTurns();
+      if (interruptedTurns > 0) {
+        console.warn(`Marked ${interruptedTurns} unfinished conversation turn(s) as interrupted after runtime recovery`);
+      }
+
+      // Pass runtime to API for attach/detach operations.
+      this.api.runtime = this.runtime;
+      this.toolExecutor.setResidencyBroker?.(this.runtime?.broker || null);
+
+      // The native runtime exposes House's shared inference broker and selected
+      // model. Keep reflection provider-independent at the coordinator boundary;
+      // legacy adapters without this broker do not expose resident dreaming.
+      this.dreamingCoordinator = this.runtime?.broker && this.runtime?.model
+        ? new DreamingCoordinator({
+            storage: this.storage,
+            broker: this.runtime.broker,
+            model: this.runtime.model,
+            workStack: this.autonomyScheduler.workStack,
+          })
+        : null;
+      this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
+      const residencyBroker = this.runtime?.broker &&
+        typeof this.runtime.broker.setResidentAwake === 'function' &&
+        typeof this.runtime.broker.setResidentAsleep === 'function'
+        ? this.runtime.broker : null;
+      this.autonomyScheduler.setResidencyBroker(residencyBroker, residentId => {
+        const resident = this.storage.getResident(residentId);
+        // Resident capability execution treats state.configuration.model as
+        // the authoritative assignment. Resolve residency from that same
+        // source before falling back to legacy/top-level runtime settings.
+        return resolveResidentModelSelection(resident, this.runtime?.model);
+      });
+      this.toolExecutor.setDreamingCoordinator(this.dreamingCoordinator);
+      if (!this.dreamingCoordinator) {
+        console.warn(`[House dreaming] Dreaming unavailable for runtime adapter: ${this.runtime?.adapterId || 'unknown'}`);
+      }
+
+      // Resume residents with existing runtime_info (restart scenario).
+      await this.#resumeResidents();
+
+      // Initialize tool and action registries.
+      await this.toolRegistry.initialize(this.dataDir);
+      await this.scheduleRegistry.initialize(this.dataDir);
+
+      this.isInitialized = true;
+    } catch (error) {
+      // Initialization owns the database lease from storage.initialize().
+      // Release every resource acquired during this attempt before surfacing
+      // the error, so a failed startup cannot strand a live database lease.
+      this.api.runtime = null;
+      this.storage.setServerInstance(null);
+      let runtimeStopped = !this.runtime;
+      if (this.runtime && typeof this.runtime.stop === 'function') {
+        try {
+          await this.runtime.stop();
+          runtimeStopped = true;
+        } catch (stopError) {
+          console.error('[House server] Runtime cleanup after initialization failure failed:', stopError);
+        }
+      }
+      if (runtimeStopped) {
+        this.inferenceScheduler.close(new Error('House initialization failed'));
+        this.runtime = null;
+        try {
+          await this.storage.close();
+        } catch (closeError) {
+          console.error('[House server] Storage cleanup after initialization failure failed:', closeError);
+        }
+      } else {
+        // Keep the database lease and storage connection alive when runtime
+        // cleanup is ambiguous. Closing storage here could let another House
+        // instance claim the installation while its Letta process is active.
+        console.error('[House server] Storage lease retained because runtime cleanup could not be confirmed');
+      }
+      throw error;
     }
-    await this.runtime.initialize();
-    
-    // Initialize resident manager with runtime
-    this.residentManager.setRuntime(this.runtime);
-    
-    // Pass runtime to API for attach/detach operations
-    this.api.runtime = this.runtime;
-    
-    // Pass resident manager to API
-    this.api.residentManager = this.residentManager;
-    
-    // Resume residents with existing runtime_info (restart scenario)
-    await this.#resumeResidents();
-    
-    // Initialize tool and action registries
-    await this.toolRegistry.initialize(this.dataDir);
-    await this.scheduleRegistry.initialize(this.dataDir);
-    
-    this.isInitialized = true;
   }
   
   /**
@@ -134,28 +367,33 @@ export class HouseServer {
       // runtime sessions resumed automatically.
       if (resident.status && resident.status !== 'active') continue;
 
-      // Check if resident has runtime_info with agentId
-      if (resident.runtime_info?.agentId) {
+      const adapterId = this.runtime?.adapterId || 'letta';
+      const association = getRuntimeAssociation(resident.runtime_info, adapterId);
+      if (association) {
         try {
-          console.log(`Resuming resident ${resident.id} with agent ${resident.runtime_info.agentId}`);
+          console.log(`Resuming resident ${resident.id} through ${adapterId}`);
           
-          // Ask the runtime adapter to restore the real Letta session.
-          // Never fabricate a conversation ID: it would not identify a real
-          // Letta conversation and would make the resident appear attached.
-          const resumed = await this.runtime.resumeResident(
-            resident.id,
-            resident.runtime_info.agentId
-          );
-          // Keep the canonical runtime association synchronized with the
-          // actual conversation selected by the adapter.
+          // The adapter-specific identifiers remain inside its namespaced
+          // association payload; House treats that payload as opaque.
+          const resumed = await restoreRuntimeResident(this.runtime, resident.id, association);
+          const nextAssociation = {
+            runtime_id: this.runtime.runtimeId || association.runtime_id,
+            data: association.data,
+          };
+          // The adapter-neutral restore contract may return an updated opaque
+          // association when it selects or refreshes its backend conversation.
+          if (resumed?.association && typeof resumed.association === 'object') {
+            nextAssociation.data = resumed.association;
+          } else if (typeof resumed?.conversationId === 'string' && resumed.conversationId) {
+            nextAssociation.data = {
+              ...association.data,
+              conversation_id: resumed.conversationId,
+            };
+          }
           this.storage.updateResident(resident.id, {
-            runtime_info: {
-              ...resident.runtime_info,
-              runtimeId: this.runtime.runtimeId,
-              conversationId: resumed.conversationId
-            }
+            runtime_info: setRuntimeAssociation(resident.runtime_info, adapterId, nextAssociation),
           });
-          console.log(`  Resumed resident ${resident.id} with conversation ${resumed.conversationId}`);
+          console.log(`  Resumed resident ${resident.id} through ${adapterId}`);
         } catch (error) {
           console.error(`Failed to resume resident ${resident.id}:`, error.message);
         }
@@ -168,13 +406,75 @@ export class HouseServer {
   /**
    * Start the server
    */
+  #installSignalHandlers() {
+    if (this.signalHandlers) return;
+    const handleSignal = async signal => {
+      this.shutdownRequested = true;
+      console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
+      try {
+        // A signal can arrive while storage/runtime initialization is still
+        // in progress. Wait for startup to reach its safe boundary before
+        // teardown so shutdown never closes resources underneath initialize().
+        const startup = this.startPromise;
+        if (startup) {
+          try {
+            await startup;
+          } catch (startupError) {
+            console.error('[House server] Startup did not complete before shutdown:', startupError);
+          }
+        }
+        await this.stop();
+      } catch (error) {
+        console.error(`[House server] Error during ${signal} shutdown:`, error);
+        process.exitCode = 1;
+      }
+    };
+    this.signalHandlers = {
+      SIGTERM: () => { void handleSignal('SIGTERM'); },
+      SIGINT: () => { void handleSignal('SIGINT'); },
+    };
+    process.on('SIGTERM', this.signalHandlers.SIGTERM);
+    process.on('SIGINT', this.signalHandlers.SIGINT);
+  }
+
   async start() {
     if (this.isRunning) {
       console.log('Server is already running');
       return;
     }
+    if (this.shutdownIncomplete) {
+      throw new Error('House shutdown is incomplete; retry stop() before restarting the server');
+    }
+    if (this.startPromise) return this.startPromise;
+    if (this.shutdownRequested) {
+      throw new Error('House startup is waiting for graceful shutdown to finish');
+    }
 
+    this.shutdownRequested = false;
+    this.#installSignalHandlers();
+    const operation = this.#startServer();
+    this.startPromise = operation;
+    try {
+      return await operation;
+    } catch (error) {
+      if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
+        if (this.signalHandlers) {
+          process.off('SIGTERM', this.signalHandlers.SIGTERM);
+          process.off('SIGINT', this.signalHandlers.SIGINT);
+          this.signalHandlers = null;
+        }
+      }
+      throw error;
+    } finally {
+      if (this.startPromise === operation) this.startPromise = null;
+    }
+  }
+
+  async #startServer() {
     await this.initialize();
+    // If Ctrl+C arrived during initialization, the signal handler will run
+    // stop() after this promise settles. Do not briefly open the HTTP listener.
+    if (this.shutdownRequested) return;
 
     this.server = createServer(async (req, res) => {
       // Increment active request counter
@@ -183,6 +483,13 @@ export class HouseServer {
       // Handle request
       try {
         res.setHeader('Content-Type', 'application/json');
+        // Resident memories, conversations, and owner settings are private
+        // House data. Prevent browser and intermediary caches from retaining
+        // authenticated API responses, and apply baseline browser hardening.
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('X-Frame-Options', 'DENY');
 
         // Handle preflight requests
         if (req.method === 'OPTIONS') {
@@ -192,6 +499,22 @@ export class HouseServer {
         }
 
         const requestPath = new URL(req.url, 'http://localhost').pathname;
+
+        // Apply a bounded per-address failed-login window before accepting a
+        // credential body. This protects the owner key exchange from guessing
+        // and avoids repeatedly parsing attacker-supplied login payloads.
+        const loginAddress = req.socket.remoteAddress || 'unknown';
+        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          const loginStatus = this.loginRateLimiter.getStatus(loginAddress);
+          if (!loginStatus.allowed) {
+            res.writeHead(429, {
+              'Content-Type': 'application/json',
+              'Retry-After': String(Math.max(1, Math.ceil(loginStatus.retry_after_ms / 1000))),
+            });
+            res.end(JSON.stringify({ success: false, error: 'Too many unsuccessful sign-in attempts. Try again later.' }));
+            return;
+          }
+        }
 
         // Login needs its credential body before authentication. Read it once;
         // all other request bodies are read after the authentication boundary.
@@ -218,10 +541,12 @@ export class HouseServer {
           }
           const authentication = ownerApiAuthentication(this.ownerApiKey, body?.api_key);
           if (!authentication.authenticated) {
+            if (authentication.statusCode === 401) this.loginRateLimiter.recordFailure(loginAddress);
             res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: false, error: authentication.error }));
             return;
           }
+          this.loginRateLimiter.reset(loginAddress);
           const token = this.ownerSessions.create();
           res.writeHead(200, {
             'Content-Type': 'application/json',
@@ -312,6 +637,22 @@ export class HouseServer {
         const { pathname, query } = parseRequestTarget(req.url);
         const method = req.method;
 
+        // Authenticated owner-only live stream of normalized House runtime
+        // events. SSE itself is transient; assistant deltas are checkpointed in
+        // durable House turn state so clients can restore output after refresh
+        // or reconnect without relying on transport replay.
+        if (pathname === '/api/v1/events' && method === 'GET') {
+          let closeStream;
+          closeStream = attachHouseEventStream({
+            req,
+            res,
+            eventBus: this.eventBus,
+            onClose: () => this.eventStreams.delete(closeStream),
+          });
+          this.eventStreams.add(closeStream);
+          return;
+        }
+
         // Read each request stream at most once.
         if (!bodyRead && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
           body = await this.readRequestBody(req);
@@ -319,7 +660,7 @@ export class HouseServer {
         }
 
         // Route request
-        const response = await this.#routeRequest(method, pathname, query, body);
+        const response = await this.#routeRequest(method, pathname, query, body, req.headers, req.housePrincipal || null);
 
         // Send response
         const headers = {
@@ -328,12 +669,16 @@ export class HouseServer {
         };
         res.writeHead(response.statusCode || 200, headers);
         const contentType = response.headers?.['Content-Type'] || 'application/json';
-        if (contentType.includes('text/html') || contentType.includes('javascript')) {
+        if (Buffer.isBuffer(response.body) || contentType.includes('text/html') || contentType.includes('javascript')) {
           res.end(response.body);
         } else {
           res.end(JSON.stringify(response.body));
         }
       } catch (error) {
+        // A disconnected client can abort a body read or close its response
+        // socket. Still release active-request accounting, but do not attempt
+        // to write an error response to a dead connection.
+        if (res.destroyed || res.writableEnded) return;
         if (error.statusCode >= 400 && error.statusCode < 500) {
           res.writeHead(error.statusCode, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, error: error.publicMessage || 'Invalid request' }));
@@ -350,6 +695,14 @@ export class HouseServer {
       }
     });
 
+    // Bound HTTP resource retention. The body parser separately caps request
+    // payloads at 1 MiB; these server deadlines bound slow header/body sends
+    // and keep-alive idle time for clients that never finish a request.
+    this.server.requestTimeout = 120000;
+    this.server.headersTimeout = 30000;
+    this.server.keepAliveTimeout = 5000;
+    this.server.maxHeadersCount = 100;
+
     this.server.listen(this.port, this.host, () => {
       console.log(`House Core server listening on port ${this.port}`);
       this.isRunning = true;
@@ -359,128 +712,337 @@ export class HouseServer {
     await new Promise((resolve) => {
       this.server.on('listening', resolve);
     });
+    this.uiAssetWatcher?.();
+    this.uiAssetWatcher = watchUiAssets(version => {
+      void this.eventBus.publish({
+        schema_version: 1,
+        event_id: randomUUID(),
+        type: 'client.update_available',
+        turn_id: 'ui-assets',
+        resident_id: 'house',
+        data: { version },
+      }).catch(error => console.warn('[House UI updates] Broadcast failed:', error.message));
+    });
 
-    // Keep signal handling scoped to this server instance. Never call
-    // process.exit() from a reusable server: tests, embedded hosts, and other
-    // House instances must retain control of the process lifecycle.
-    if (!this.signalHandlers) {
-      const handleSignal = async (signal) => {
-        console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
-        try {
-          await this.stop();
-        } catch (error) {
-          console.error(`[House server] Error during ${signal} shutdown:`, error);
-          process.exitCode = 1;
-        }
-      };
-      this.signalHandlers = {
-        SIGTERM: () => { void handleSignal('SIGTERM'); },
-        SIGINT: () => { void handleSignal('SIGINT'); },
-      };
-      process.on('SIGTERM', this.signalHandlers.SIGTERM);
-      process.on('SIGINT', this.signalHandlers.SIGINT);
-    }
+    // Start only after storage/runtime initialization and the HTTP listener.
+    // The scheduler is inert unless a resident has owner-enabled autonomy.
+    this.autonomyScheduler.start();
+
+    // Signal handlers were installed before initialization so Ctrl+C is also
+    // graceful while House is starting.
   }
 
   /**
-   * Stop the server - super-resilient shutdown protocol
-   * 
-   * Shutdown phases:
-   * 1. Notify residents shutdown is incoming
-   * 2. Mark all residents as shutdown-ready (force if needed)
-   * 3. Wait for active requests to complete
-   * 4. Close storage with sync
-   * 5. Mark shutdown complete
+   * Stop the server and release owned resources.
+   *
+   * Shutdown order:
+   * 1. Stop accepting new HTTP connections without waiting for active handlers.
+   * 2. Stop scheduled triggers and close House turn admission.
+   * 3. Cancel dispatched turns, then drain accepted handlers and HTTP sockets.
+   * 4. Stop the runtime, persist shutdown state, and close the database lease.
+   * Cleanup continues after individual phase failures.
    */
   async stop() {
+    // Concurrent shutdown requests share the same operation and completion.
+    if (this.stopPromise) return this.stopPromise;
+    const operation = this.#stopServer();
+    this.stopPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.stopPromise === operation) this.stopPromise = null;
+    }
+  }
+
+  async #stopServer() {
+    if (this.shuttingDown) {
+      console.log('Shutdown already in progress');
+      return;
+    }
+    if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
+      console.log('Server has no active resources to stop');
+      return;
+    }
+
+    // Check unresolved pre-existing runtime work before closing the owner
+    // API. If recovery is needed, the owner must still be able to reach the
+    // recovery endpoint rather than being forced to restart the server.
+    if (this.runtime && typeof this.runtime.assertShutdownReady === 'function') {
+      await this.runtime.assertShutdownReady();
+    }
+
+    this.shuttingDown = true;
+    this.shutdownIncomplete = true;
+    const failures = [];
+    const attempt = async (phase, operation) => {
+      try {
+        await operation();
+        return true;
+      } catch (error) {
+        failures.push(new Error(`${phase}: ${error.message}`, { cause: error }));
+        console.error(`[House server] ${phase} failed during shutdown:`, error);
+        return false;
+      }
+    };
+
+    console.log('=== House Core Shutdown Protocol ===');
+
+    this.uiAssetWatcher?.();
+    this.uiAssetWatcher = null;
+
+    // End long-lived event streams before closing the listener. This lets
+    // shutdown drain cleanly without waiting for browser reconnect timeouts.
+    for (const closeStream of [...this.eventStreams]) closeStream();
+
+    // Stop accepting new connections immediately, but do not wait for active
+    // HTTP handlers yet: those handlers may be waiting on resident turns that
+    // shutdown itself must cancel. SSE streams were closed above; idle keep-
+    // alive sockets can be closed without interrupting active requests.
+    const closingServer = this.server;
+    let listenerClosePromise = this.listenerClosePromise || null;
+    if (closingServer?.listening) {
+      listenerClosePromise = new Promise((resolve, reject) => {
+        try {
+          closingServer.close(error => error ? reject(error) : resolve());
+        } catch (error) {
+          reject(error);
+        }
+      });
+      this.listenerClosePromise = listenerClosePromise;
+      // Attach a rejection observer immediately; the original promise remains
+      // available for the awaited result after accepted handlers have drained.
+      void listenerClosePromise.catch(() => {});
+      closingServer.closeIdleConnections?.();
+
+      // A listener that remains active after close() is a hard ownership
+      // boundary. Do not proceed to runtime or storage cleanup.
+      if (closingServer.listening) {
+        // The callback may still be pending; observe a later rejection without
+        // blocking shutdown forever on a listener that failed to stop.
+        void listenerClosePromise.catch(() => {});
+        this.listenerClosePromise = null;
+        const closeError = new Error('HTTP listener remained active after close()');
+        failures.push(new Error('HTTP listener shutdown: ' + closeError.message, { cause: closeError }));
+        this.shuttingDown = false;
+        throw new AggregateError(
+          failures,
+          'House shutdown is incomplete: HTTP listener is still active; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
+        );
+      }
+    }
+    // close() stops new connections synchronously. Keep the server handle until
+    // its callback confirms all active handlers have drained later in shutdown.
+    this.isRunning = false;
+
+    // Stop future scheduled triggers and drain already accepted scheduler
+    // work before allowing runtime or storage resources to close.
+    const autonomySchedulerStopped = this.autonomyScheduler
+      ? await attempt('Autonomy scheduler shutdown', () => this.autonomyScheduler.stop())
+      : true;
+    const actionSchedulerStopped = this.actionScheduler
+      ? await attempt('Action scheduler shutdown', () => this.actionScheduler.stop())
+      : true;
+    const schedulerStopped = autonomySchedulerStopped && actionSchedulerStopped;
+    if (!schedulerStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: scheduled work is unresolved; runtime and storage were intentionally kept available. Retry shutdown after scheduled work settles.',
+      );
+    }
+
+    // Close House admission before draining accepted requests. This cancels
+    // turns still waiting in the resident/global inference queues and prevents
+    // requests that are still preparing context from dispatching after shutdown.
+    const coordinatorClosed = await attempt('House turn admission shutdown', async () => {
+      this.turnCoordinator?.close(new Error('House server is shutting down'));
+    });
+    if (!coordinatorClosed) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: House turn admission could not be closed; runtime and storage were intentionally kept available.',
+      );
+    }
+
+    // Active provider turns must be cancelled before waiting for their HTTP
+    // callers to settle. Waiting first can leave an autonomy/chat turn sitting
+    // inside its normal inference timeout while runtime.stop() is unreachable.
+    const activeTurnsCancelled = await attempt('Active runtime turn cancellation', async () => {
+      const activeRequests = this.runtime?.activeTurnRequestIds;
+      if (!activeRequests || typeof activeRequests.entries !== 'function') return;
+      const entries = [...activeRequests.entries()].filter(([, requestId]) =>
+        typeof requestId === 'string' && requestId.length > 0,
+      );
+      const outcomes = await Promise.all(entries.map(async ([residentId, requestId]) => {
+        const dispatchPhase = this.turnCoordinator?.getTurnExecutionPhase?.(requestId);
+        if (dispatchPhase && dispatchPhase !== 'dispatched') {
+          // close() already aborted this House lease before provider dispatch.
+          // Do not send a conversation-scoped provider abort during preflight:
+          // the conversation may contain an unrelated pre-existing run.
+          return { cancelled: true, requestId, dispatched: false };
+        }
+        if (typeof this.runtime?.cancelResidentTurn !== 'function') {
+          throw new Error('Runtime adapter cannot cancel an active House turn');
+        }
+        const result = await this.runtime.cancelResidentTurn(
+          residentId,
+          requestId,
+          'House server shutdown',
+        );
+        if (result?.outcome_uncertain === true || result?.backend_confirmed === false) {
+          throw new Error(
+            `Runtime interrupted resident ${residentId}, but backend inference cancellation was not confirmed. Runtime and storage must remain available.`,
+          );
+        }
+        if (!result?.cancelled && activeRequests.get(residentId) === requestId) {
+          throw new Error(
+            result?.reason || `Runtime did not confirm cancellation for resident ${residentId}`,
+          );
+        }
+        return result;
+      }));
+      return outcomes;
+    });
+    if (!activeTurnsCancelled) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: one or more active runtime turns could not be safely cancelled; runtime and storage were intentionally kept available. Retry shutdown after resolving the active turn.',
+      );
+    }
+
+    // Cancellation has been confirmed and queued turns have been rejected.
+    // Allow their API handlers to persist terminal outcomes before runtime or
+    // database ownership is released. A stuck handler fails closed on timeout.
+    const requestsDrained = await attempt('Accepted request drain', async () => {
+      const deadline = Date.now() + this.shutdownDrainTimeoutMs;
+      while (this.activeRequests > 0) {
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `Timed out waiting for ${this.activeRequests} accepted request(s) to persist their outcomes`,
+          );
+        }
+        console.log(`[House server] Waiting for ${this.activeRequests} active request(s) to finish...`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    });
+    if (!requestsDrained) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: accepted requests did not drain; runtime and storage were intentionally kept available. Retry shutdown after the requests settle.',
+      );
+    }
+
+    // The listener's close callback now confirms every accepted connection has
+    // ended. A callback error keeps the listener handle and House resources for
+    // a safe retry rather than releasing the runtime underneath a live socket.
+    if (listenerClosePromise) {
+      const listenerClosed = await attempt('HTTP listener drain', async () => {
+        let timeout;
+        try {
+          await Promise.race([
+            listenerClosePromise,
+            new Promise((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error(
+                  `HTTP listener did not drain within ${this.shutdownDrainTimeoutMs}ms`,
+                )),
+                this.shutdownDrainTimeoutMs,
+              );
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+      });
+      if (!listenerClosed || closingServer?.listening) {
+        this.shuttingDown = false;
+        throw new AggregateError(
+          failures,
+          'House shutdown is incomplete: HTTP connections did not close cleanly; runtime and storage were intentionally kept available. Retry shutdown after the listener closes.',
+        );
+      }
+    }
+    this.server = null;
+    this.listenerClosePromise = null;
+
+    // Only after accepted requests and scheduled work have drained may the runtime be stopped.
+    let runtimeStopped = !this.runtime;
+    if (this.runtime && typeof this.runtime.stop === 'function') {
+      runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
+    }
+
+    // The database lease and durable House state must remain available when
+    // the runtime cannot prove that its work has stopped. Leave the server
+    // initialized (but no longer listening) so stop() can be retried safely.
+    if (!runtimeStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: runtime ownership is unresolved; storage and the database lease were intentionally kept open. Retry shutdown after resolving the runtime stop failure.',
+      );
+    }
+
+    // Global inference admission belongs to House. Runtime shutdown must have
+    // drained all consumers before House closes the scheduler.
+    if (this.inferenceScheduler) {
+      const stats = this.inferenceScheduler.getStats();
+      if (stats.active !== 0 || stats.queued !== 0) {
+        this.shuttingDown = false;
+        throw new Error(
+          `House shutdown blocked: inference scheduler still owns ${stats.active} active and ${stats.queued} queued request(s)`
+        );
+      }
+      this.inferenceScheduler.close(new Error('House is shutting down'));
+    }
+
+    let storageClosed = !this.storage.db;
+    if (this.storage.db) {
+      await attempt('Resident shutdown marking', async () => {
+        const result = this.storage.markAllShutdownReady();
+        console.log(`[House server] Marked ${result.marked} active resident(s) as shutdown-ready`);
+      });
+      await attempt('Shutdown state recording', async () => {
+        this.storage.recordShutdownStep('storage_closed');
+        this.storage.recordShutdownStep('fully_shutdown');
+      });
+      storageClosed = await attempt('Storage close', () => this.storage.close());
+    }
+
+    // Storage close is an ownership boundary, not best-effort bookkeeping.
+    // If it fails, retain the storage/runtime references and initialized state
+    // so the same HouseServer can retry cleanup instead of abandoning a live
+    // connection or database lease.
+    if (!storageClosed) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: storage close failed; runtime and storage ownership references were retained. Retry shutdown after resolving the storage error.',
+      );
+    }
+
+    this.api.runtime = null;
+    this.storage.setServerInstance(null);
+    if (runtimeStopped) this.runtime = null;
+    this.isInitialized = false;
+    this.isRunning = false;
+    this.shuttingDown = false;
+    this.shutdownIncomplete = false;
+    this.shutdownRequested = false;
+
+    if (failures.length > 0) {
+      // Keep signal handling installed so another shutdown request can retry
+      // any resource cleanup that did not complete this time.
+      throw new AggregateError(failures, 'House server shutdown completed with errors');
+    }
+
     if (this.signalHandlers) {
       process.off('SIGTERM', this.signalHandlers.SIGTERM);
       process.off('SIGINT', this.signalHandlers.SIGINT);
       this.signalHandlers = null;
     }
-
-    // Prevent concurrent shutdown attempts - use atomic compare-and-swap
-    if (this.shuttingDown) {
-      console.log('Shutdown already in progress');
-      return;
-    }
-
-    if (!this.isRunning) {
-      console.log('Server is not running');
-      return;
-    }
-
-    this.shuttingDown = true;
-
-    try {
-      console.log('=== House Core Shutdown Protocol ===');
-      console.log('Phase 0: Stopping runtime integration...');
-      
-      // Phase 0: Stop runtime integration first
-      if (this.runtime) {
-        await this.runtime.stop();
-        console.log('Phase 0 complete: Runtime integration stopped');
-      }
-      
-      console.log('Phase 0.5: Stopping action scheduler...');
-      
-      // Phase 0.5: Stop action scheduler
-      if (this.actionScheduler) {
-        await this.actionScheduler.stop();
-        console.log('Phase 0.5 complete: Action scheduler stopped');
-      }
-      
-      console.log('Phase 1: Notifying residents...');
-      
-      // Phase 1: Mark all active residents as shutdown-ready
-      // This ensures we can detect which residents were actively working
-      const shutdownMark = this.storage.markAllShutdownReady();
-      console.log(`Phase 1 complete: Marked ${shutdownMark.marked} active resident(s) as shutdown-ready`);
-
-      // Phase 2: Stop accepting new connections
-      console.log('Phase 2: Stopping accepting new connections...');
-      if (this.server) {
-        await new Promise((resolve, reject) => {
-          this.server.close(() => {
-            resolve();
-          });
-        }).catch((error) => {
-          console.log(`Server close: ${error.message}`);
-        });
-      }
-
-      // Phase 3: Wait for active requests to complete (no deadline - safety first)
-      console.log('Phase 3: Waiting for active requests to complete...');
-      while (this.activeRequests > 0) {
-        console.log(`  Active requests: ${this.activeRequests}`);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      console.log('Phase 3 complete: No active requests remaining');
-
-      // Phase 4: Record shutdown state BEFORE closing storage
-      console.log('Phase 4: Recording shutdown state...');
-      this.storage.recordShutdownStep('storage_closed');
-      this.storage.recordShutdownStep('fully_shutdown');
-      console.log('Phase 4 complete: Shutdown state recorded');
-
-      // Phase 5: Sync and close storage (with full fsync)
-      console.log('Phase 5: Syncing and closing storage...');
-      await this.storage.close();
-      console.log('Phase 5 complete: Storage closed with full sync');
-
-    } catch (error) {
-      console.error('Shutdown error:', error);
-      // Even on error, try to close storage
-      try {
-        await this.storage.close();
-      } catch (e) {
-        console.error('Storage close error:', e);
-      }
-      throw error;
-    }
-
-    this.isRunning = false;
-    this.shuttingDown = false;
     console.log('=== Shutdown Complete ===');
   }
 
@@ -494,41 +1056,65 @@ export class HouseServer {
    * Read request body
    */
   async readRequestBody(req) {
-    const maxBodyBytes = 1024 * 1024;
+    // Image-bearing conversation messages need room for bounded base64 data.
+    // Keep every other endpoint at the original 1 MiB ceiling.
+    const isConversationMessage = req.method === 'POST' &&
+      /^\/api\/v1\/conversations\/[^/]+\/messages$/.test(new URL(req.url, 'http://localhost').pathname);
+    const maxBodyBytes = isConversationMessage ? 12 * 1024 * 1024 : 1024 * 1024;
     return new Promise((resolve, reject) => {
-      let body = '';
+      const chunks = [];
       let receivedBytes = 0;
       let settled = false;
 
-      req.on('data', (chunk) => {
+      req.on('data', chunk => {
         if (settled) return;
         receivedBytes += chunk.length;
         if (receivedBytes > maxBodyBytes) {
           settled = true;
-          const error = new Error('Request body exceeds the 1 MiB limit');
+          chunks.length = 0;
+          const error = new Error(`Request body exceeds the ${Math.ceil(maxBodyBytes / (1024 * 1024))} MiB limit`);
           error.statusCode = 413;
           error.publicMessage = error.message;
           reject(error);
           req.resume();
           return;
         }
-        body += chunk.toString('utf8');
+        chunks.push(Buffer.from(chunk));
       });
 
       req.on('end', () => {
         if (settled) return;
+        settled = true;
         try {
+          // Decode once after concatenation: decoding each network chunk
+          // independently corrupts UTF-8 characters split across chunks.
+          const body = new TextDecoder('utf-8', { fatal: true })
+            .decode(Buffer.concat(chunks, receivedBytes));
           resolve(body ? JSON.parse(body) : null);
         } catch {
-          const error = new Error('Request body must contain valid JSON');
+          const error = new Error('Request body must contain valid UTF-8 JSON');
           error.statusCode = 400;
           error.publicMessage = error.message;
           reject(error);
         }
       });
 
-      req.on('error', (error) => {
-        if (!settled) reject(error);
+      req.on('aborted', () => {
+        if (settled) return;
+        settled = true;
+        chunks.length = 0;
+        const error = new Error('Request body was aborted by the client');
+        error.code = 'request_body_aborted';
+        error.statusCode = 400;
+        error.publicMessage = error.message;
+        reject(error);
+      });
+
+      req.on('error', error => {
+        if (settled) return;
+        settled = true;
+        chunks.length = 0;
+        reject(error);
       });
     });
   }
@@ -536,7 +1122,7 @@ export class HouseServer {
   /**
    * Route request to appropriate handler
    */
-  async #routeRequest(method, pathname, query, body) {
+  async #routeRequest(method, pathname, query, body, headers = {}, principal = null) {
     // Health check
     if (pathname === '/health' && method === 'GET') {
       return {
@@ -545,14 +1131,58 @@ export class HouseServer {
       };
     }
 
+    // Public, read-only fingerprint used by the browser to detect stale UI
+    // assets. It contains no owner or resident data.
+    if (method === 'GET' && pathname === '/client-version') {
+      try {
+        return {
+          statusCode: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+          body: { version: await getUiClientVersion() },
+        };
+      } catch (error) {
+        console.error('Failed to calculate UI client version:', error);
+        return { statusCode: 500, body: { error: 'Could not determine UI version' } };
+      }
+    }
+
+    // Serve the small PNG favicon assets from the repository root.
+    const faviconAssets = new Set(['/favicon-16x16.png', '/favicon-32x32.png', '/favicon-96x96.png']);
+    if (method === 'GET' && faviconAssets.has(pathname)) {
+      try {
+        const favicon = await readFile(resolve(SERVER_SOURCE_DIR, '..', pathname.slice(1)));
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' },
+          body: favicon,
+        };
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return { statusCode: 404, body: { error: 'Favicon not found' } };
+      }
+    }
+
     // Static file serving for UI
     if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       try {
-        const html = await readFile(resolve(this.dataDir, '..', 'index.html'), 'utf-8');
+        const html = await readFile(resolve(SERVER_SOURCE_DIR, '..', 'index.html'), 'utf-8');
+        const version = await getUiClientVersion();
+        // Give every browser module URL the exact source fingerprint. This
+        // defeats stale module-map / intermediary cache entries even when a
+        // browser shell or bootstrapper keeps the same page origin.
+        const versionedHtml = html
+          .replace('<head>', `<head>\n    <meta name="house-client-version" content="${version}">`)
+          .replace('src="/src/ui/client.js"', `src="/src/ui/client.js?v=${version}"`);
         return {
           statusCode: 200,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
-          body: html
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+          body: versionedHtml
         };
       } catch (error) {
         console.error('Failed to serve index.html:', error);
@@ -563,15 +1193,31 @@ export class HouseServer {
       }
     }
 
+    // Serve the shared browser model-catalog helper as an ES module.
+    if (method === 'GET' && pathname === '/src/ui/model-catalog.js') {
+      try {
+        const catalogScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: catalogScript
+        };
+      } catch (error) {
+        console.error('Failed to serve UI model catalog module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI model catalog' } };
+      }
+    }
+
     // Serve the browser client module. Without this route the HTML loads,
     // but its module request receives a JSON 404, so none of the UI controls
     // are initialized and the resident list is never fetched.
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
-        const clientScript = await readFile(resolve(this.dataDir, '..', 'src/ui/client.js'), 'utf-8');
+        const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
+          .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
-          headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
           body: clientScript
         };
       } catch (error) {
@@ -584,11 +1230,34 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      if (path === 'tool-approvals' && method === 'GET') {
+        return { statusCode: 200, body: { success: true, data: this.toolApprovalManager.listPending(), timestamp: new Date().toISOString() } };
+      }
+      {
+        const prefix = 'tool-approvals/';
+        const suffix = '/decision';
+        if (path.startsWith(prefix) && path.endsWith(suffix) && method === 'POST') {
+          const approvalId = path.slice(prefix.length, -suffix.length);
+          const result = this.toolApprovalManager.decide(approvalId, body || {}, principal);
+          return { statusCode: result.success ? 200 : 409, body: { ...result, timestamp: new Date().toISOString() } };
+        }
+      }
+
       if (path === 'settings') {
         if (method === 'GET') return { statusCode: 200, body: this.api.getHouseSettings() };
         if (method === 'PATCH') return { statusCode: 200, body: this.api.updateHouseSettings(body) };
       }
       if (path === 'models' && method === 'GET') return { statusCode: 200, body: await this.api.listAvailableModels() };
+      if (path === 'providers/ollama/models' && method === 'GET') {
+        return {
+          statusCode: 200,
+          body: {
+            success: true,
+            data: await this.ollamaDiscovery.discover(),
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
 
       // Residents
       if (path === 'residents') {
@@ -598,6 +1267,74 @@ export class HouseServer {
         if (method === 'GET') {
           return { statusCode: 200, body: await this.api.listResidents(query) };
         }
+      }
+
+      // Owner-controlled recovery for a runtime operation that predates
+      // the attempted House turn. These are House resident IDs only; Letta
+      // identifiers remain private to the runtime adapter.
+      {
+        const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel))?$/);
+        if (match) {
+          const [, residentId, action] = match;
+          if (!action && method === 'GET') {
+            return { statusCode: 200, body: await this.api.getResidentRuntimeRecovery(residentId) };
+          }
+          if (action === 'cancel' && method === 'POST') {
+            const result = await this.api.cancelResidentRuntimeRecovery(residentId);
+            return { statusCode: result.success ? 200 : 409, body: result };
+          }
+        }
+      }
+
+      // Resident-scoped memory access. The resident ID is part of the
+      // resource path and storage applies it in the SQL predicate as well.
+      {
+        const match = path.match(/^residents\/([^/]+)\/memories\/([^/]+)$/);
+        if (match) {
+          const [, residentId, memoryId] = match;
+          if (method === 'GET') return { statusCode: 200, body: this.api.getMemory(memoryId, residentId) };
+          if (method === 'DELETE') return { statusCode: 200, body: this.api.deleteMemory(memoryId, residentId) };
+        }
+      }
+
+      // Resident-authored visual identity is House-owned. Reads expose the active
+      // palette and pending proposals; only the authenticated owner can review.
+      {
+        const match = path.match(/^residents\/([^/]+)\/visual-identity$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.getResidentVisualIdentity(match[1]) };
+        }
+        const proposalMatch = path.match(/^residents\/([^/]+)\/visual-identity\/proposals\/([^/]+)\/decision$/);
+        if (proposalMatch && method === 'POST') {
+          return { statusCode: 200, body: this.api.reviewResidentVisualPalette(proposalMatch[1], proposalMatch[2], body || {}) };
+        }
+      }
+
+      // Owner-readable resident lifecycle state: phase, intention, current
+      // action, pending work, and scheduler admission status.
+      {
+        const match = path.match(/^residents\/([^/]+)\/lifecycle$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.getResidentLifecycle(match[1]) };
+        }
+      }
+
+      // Owner-controlled per-resident autonomy settings. Autonomy defaults OFF.
+      {
+        const match = path.match(/^residents\/([^/]+)\/autonomy$/);
+        if (match) {
+          if (method === 'GET') return { statusCode: 200, body: this.api.getResidentAutonomy(match[1]) };
+          if (method === 'PATCH') return { statusCode: 200, body: this.api.updateResidentAutonomy(match[1], body || {}) };
+        }
+      }
+
+      // Owner-controlled resident capability grants and revocations. This
+      // route is protected by the existing owner-authenticated /api boundary.
+      {
+        let match = path.match(/^residents\/([^/]+)\/capabilities$/);
+        if (match && method === 'GET') return { statusCode: 200, body: this.api.listResidentCapabilities(match[1]) };
+        match = path.match(/^residents\/([^/]+)\/capabilities\/([a-z_]+)$/);
+        if (match && method === 'PATCH') return { statusCode: 200, body: this.api.setResidentCapability(match[1], match[2], body || {}) };
       }
 
       // House-owned resident agency records
@@ -674,11 +1411,21 @@ export class HouseServer {
         }
       }
 
+      // Owner-only cancellation for the active resident planning cycle.
+      {
+        const match = path.match(/^residents\/([^/]+)\/agency\/cycle\/cancel$/);
+        if (match && method === 'POST') {
+          const result = await this.api.cancelAgencyCycle(match[1]);
+          return { statusCode: result.success ? 200 : 409, body: result };
+        }
+      }
+
       // Explicit owner-triggered resident agency cycle (never scheduled automatically)
       {
         const match = path.match(/^residents\/([^/]+)\/agency\/cycle$/);
         if (match && method === 'POST') {
-          return { statusCode: 200, body: await this.api.runAgencyCycle(match[1], body || {}) };
+          const result = await this.api.runAgencyCycle(match[1], body || {}, { idempotency_key: headers['idempotency-key'] });
+          return { statusCode: result.code === 'AGENCY_CYCLE_IN_PROGRESS' ? 409 : 200, body: result };
         }
       }
 
@@ -724,6 +1471,20 @@ export class HouseServer {
         }
       }
 
+      // Resident experience timeline (must come before general residents/ route)
+      if (path.startsWith('residents/') && path.endsWith('/experiences') && method === 'GET') {
+        const match = path.match(/^residents\/([^/]+)\/experiences$/);
+        if (match) {
+          return {
+            statusCode: 200,
+            body: this.api.listExperiences(match[1], {
+              limit: query.limit,
+              offset: query.offset,
+            }),
+          };
+        }
+      }
+
       // Memories (must come before general residents/ route)
       if (path.startsWith('residents/') && path.includes('/memories')) {
         // Extract resident ID from path: residents/{id}/memories
@@ -735,6 +1496,7 @@ export class HouseServer {
               statusCode: 200,
               body: this.api.listMemories(residentId, {
                 type: query.type,
+                search: query.search,
                 limit: parseInt(query.limit) || 50,
                 offset: parseInt(query.offset) || 0,
               }),
@@ -779,7 +1541,7 @@ export class HouseServer {
         // cannot change status or bypass runtime cleanup.
         const activateMatch = path.match(/^residents\/([^/]+)\/activate$/);
         if (activateMatch && method === 'POST') {
-          return { statusCode: 200, body: this.api.activateResident(activateMatch[1]) };
+          return { statusCode: 200, body: await this.api.activateResident(activateMatch[1]) };
         }
 
         // Check for deactivate endpoint first (must be before ID extraction)
@@ -816,9 +1578,11 @@ export class HouseServer {
         return { statusCode: 200, body: this.api.getCrashRecoveryList() };
       }
 
-      if (path.startsWith('residents/') && path.endsWith('/crash-recovery/cleared') && method === 'POST') {
-        const id = path.substring(10, path.length - 24); // Extract ID, excluding '/crash-recovery/cleared'
-        return { statusCode: 200, body: this.api.clearCrashRecovery(id) };
+      if (method === 'POST') {
+        const match = path.match(/^residents\/([^/]+)\/crash-recovery\/cleared$/);
+        if (match) {
+          return { statusCode: 200, body: this.api.clearCrashRecovery(match[1]) };
+        }
       }
 
       if (path.startsWith('residents/') && path.endsWith('/message') && method === 'POST') {
@@ -827,7 +1591,7 @@ export class HouseServer {
           const residentId = match[1];
           return {
             statusCode: 201,
-            body: await this.api.sendResidentMessage(residentId, body)
+            body: await this.api.sendResidentMessage(residentId, body, { idempotency_key: headers['idempotency-key'] })
           };
         }
       }
@@ -838,7 +1602,69 @@ export class HouseServer {
           const residentId = match[1];
           return { 
             statusCode: 200, 
-            body: await this.api.generateMessage(residentId, body)
+            body: await this.api.generateMessage(residentId, body, { idempotency_key: headers['idempotency-key'] })
+          };
+        }
+      }
+
+      // Shared conversation snapshot for every connected House client.
+      if (path.startsWith('conversations/') && path.endsWith('/state') && method === 'GET') {
+        const match = path.match(/^conversations\/([^/]+)\/state$/);
+        if (match) {
+          const result = this.api.getConversationState(match[1], {
+            limit: parseInt(query.limit) || 100,
+            ...(query.offset !== undefined ? { offset: parseInt(query.offset) || 0 } : {}),
+          });
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+      }
+
+      // Read-only native capability execution journal for a turn in this conversation.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls$/);
+        if (match && method === 'GET') {
+          const result = this.api.listConversationTurnToolCalls(match[1], match[2]);
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+      }
+
+      // Owner reconciliation is append-only evidence, never a retry or journal-state mutation.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls\/([^/]+)\/reviews$/);
+        if (match && method === 'POST') {
+          const result = this.api.recordConversationTurnToolCallReview(
+            match[1], match[2], match[3], body,
+          );
+          return { statusCode: result.success ? 201 : 400, body: result };
+        }
+      }
+
+      // Owner cancellation is scoped to a durable House turn inside its conversation.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/cancel$/);
+        if (match && method === 'POST') {
+          const result = await this.api.cancelConversationTurn(match[1], match[2]);
+          return { statusCode: result.success ? 200 : 409, body: result };
+        }
+      }
+
+      // Persistent conversation image bytes are served only within their
+      // owning conversation/message relationship and inherit owner API auth.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/messages\/([^/]+)\/attachments\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const [, conversationId, messageId, attachmentId] = match;
+          const attachment = this.storage.getConversationAttachment(conversationId, messageId, attachmentId);
+          if (!attachment) return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
+          return {
+            statusCode: 200,
+            headers: {
+              'Content-Type': attachment.mime_type,
+              'Content-Length': String(attachment.byte_size),
+              'Cache-Control': 'private, max-age=31536000, immutable',
+              'X-Content-Type-Options': 'nosniff',
+            },
+            body: Buffer.from(attachment.data),
           };
         }
       }
@@ -848,7 +1674,7 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
-          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body) };
+          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body, { idempotency_key: headers['idempotency-key'] }) };
         }
       }
 
@@ -923,7 +1749,7 @@ export class HouseServer {
 
       if (path.startsWith('residents/') && path.endsWith('/runtime-detach') && method === 'POST') {
         const id = path.substring(10, path.length - 15); // Extract ID, excluding '/runtime-detach'
-        return { statusCode: 200, body: this.api.detachRuntime(id) };
+        return { statusCode: 200, body: await this.api.detachRuntime(id) };
       }
 
       // Debug routes (removed)
@@ -933,6 +1759,43 @@ export class HouseServer {
     // Tools API routes
     if (pathname.startsWith('/api/tools/')) {
       const path = pathname.substring(11); // Remove '/api/tools/'
+
+      // Resident-authored proposals are separate from executable tool records.
+      // These review endpoints inherit the owner-only /api authentication boundary.
+      if (path === 'proposals' && method === 'GET') {
+        return {
+          statusCode: 200,
+          body: { proposals: this.toolRegistry.getToolProposals({
+            status: query.status,
+            residentId: query.residentId,
+          }) },
+        };
+      }
+
+      const proposalReviewMatch = path.match(/^proposals\/([^/]+)\/review$/);
+      if (proposalReviewMatch && method === 'POST') {
+        try {
+          const proposal = await this.toolRegistry.reviewToolProposal(
+            decodeURIComponent(proposalReviewMatch[1]),
+            {
+              decision: body?.decision,
+              reviewNote: body?.reviewNote ?? null,
+              reviewerOwnerId: principal?.kind === 'owner' ? principal.subjectId : null,
+            },
+          );
+          if (!proposal) return { statusCode: 404, body: { error: 'Tool proposal not found' } };
+          return { statusCode: 200, body: { proposal } };
+        } catch (error) {
+          return { statusCode: 400, body: { error: error.message } };
+        }
+      }
+
+      if (path.startsWith('proposals/') && method === 'GET') {
+        const proposalId = decodeURIComponent(path.substring('proposals/'.length));
+        const proposal = this.toolRegistry.getToolProposal(proposalId);
+        if (!proposal) return { statusCode: 404, body: { error: 'Tool proposal not found' } };
+        return { statusCode: 200, body: { proposal } };
+      }
 
       // Handle tool-specific routes
       if (path === 'tools') {
@@ -958,6 +1821,10 @@ export class HouseServer {
         const { residentId } = query;
         const tools = this.toolExecutor.getAvailableTools(residentId || null);
         return { statusCode: 200, body: { tools } };
+      }
+
+      if (path === 'tools/stats' && method === 'GET') {
+        return { statusCode: 200, body: this.toolExecutor.getStats() };
       }
 
       if (path.startsWith('tools/')) {
@@ -1031,56 +1898,44 @@ export class HouseServer {
         }
       }
 
-      if (path.startsWith('schedules/')) {
-        const scheduleId = path.substring(10); // Extract schedule ID
-        if (method === 'GET') {
+      if (path === 'schedules/stats' && method === 'GET') {
+        return { statusCode: 200, body: this.actionScheduler.getStats() };
+      }
+
+      const scheduleMatch = path.match(/^schedules\/([^/]+)(?:\/(enable|disable|trigger))?$/);
+      if (scheduleMatch) {
+        const [, scheduleId, operation] = scheduleMatch;
+
+        if (!operation && method === 'GET') {
           const schedule = this.scheduleRegistry.getSchedule(scheduleId);
-          if (!schedule) {
-            return { statusCode: 404, body: { error: 'Schedule not found' } };
-          }
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
           return { statusCode: 200, body: { schedule } };
         }
-        if (method === 'PUT') {
+        if (!operation && method === 'PUT') {
           const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, body);
-          if (!schedule) {
-            return { statusCode: 404, body: { error: 'Schedule not found' } };
-          }
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
           return { statusCode: 200, body: { schedule } };
         }
-        if (method === 'DELETE') {
+        if (!operation && method === 'DELETE') {
           const deleted = await this.scheduleRegistry.deleteSchedule(scheduleId);
-          if (!deleted) {
-            return { statusCode: 404, body: { error: 'Schedule not found' } };
-          }
+          if (!deleted) return { statusCode: 404, body: { error: 'Schedule not found' } };
           return { statusCode: 200, body: { success: true } };
         }
-        if (method === 'PATCH') {
-          if (path.endsWith('/enable')) {
-            const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, { enabled: true });
-            if (!schedule) {
-              return { statusCode: 404, body: { error: 'Schedule not found' } };
-            }
-            return { statusCode: 200, body: { schedule } };
-          }
-          if (path.endsWith('/disable')) {
-            const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, { enabled: false });
-            if (!schedule) {
-              return { statusCode: 404, body: { error: 'Schedule not found' } };
-            }
-            return { statusCode: 200, body: { schedule } };
-          }
-          if (path.endsWith('/trigger')) {
-            const schedule = this.scheduleRegistry.getSchedule(scheduleId);
-            if (!schedule) {
-              return { statusCode: 404, body: { error: 'Schedule not found' } };
-            }
-            try {
-              // Trigger the schedule manually
-              const result = await this.actionScheduler.triggerSchedule(schedule);
-              return { statusCode: 200, body: result };
-            } catch (error) {
-              return { statusCode: 500, body: { error: error.message } };
-            }
+        if (method === 'PATCH' && (operation === 'enable' || operation === 'disable')) {
+          const schedule = await this.scheduleRegistry.updateSchedule(scheduleId, {
+            enabled: operation === 'enable',
+          });
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
+          return { statusCode: 200, body: { schedule } };
+        }
+        if (method === 'PATCH' && operation === 'trigger') {
+          const schedule = this.scheduleRegistry.getSchedule(scheduleId);
+          if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
+          try {
+            const result = await this.actionScheduler.triggerSchedule(schedule);
+            return { statusCode: ['SCHEDULE_ALREADY_RUNNING', 'SCHEDULE_OUTCOME_UNCERTAIN', 'SCHEDULE_NOT_TRIGGERABLE'].includes(result.code) ? 409 : 200, body: result };
+          } catch (error) {
+            return { statusCode: 500, body: { error: error.message } };
           }
         }
       }

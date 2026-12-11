@@ -77,6 +77,12 @@ test('House goals, tasks, projects and activity persist with resident ownership'
 });
 
 
+function parseSDKToolResult(result) {
+  assert.ok(result && Array.isArray(result.content), 'SDK tools must return AgentToolResult.content');
+  const text = result.content.filter(part => part.type === 'text').map(part => part.text || '').join('\n');
+  return JSON.parse(text);
+}
+
 test('resident capability executions are recorded in House activity history', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-tools-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
@@ -92,16 +98,16 @@ test('resident capability executions are recorded in House activity history', as
   const createGoal = tools.find(tool => tool.name === 'house_create_goal');
   const createTask = tools.find(tool => tool.name === 'house_create_task');
   const createCheckpoint = tools.find(tool => tool.name === 'house_create_checkpoint');
-  const output = JSON.parse(await dateTool.execute('call-1', {}, undefined, undefined, {
+  const output = parseSDKToolResult(await dateTool.execute('call-1', {}, undefined, undefined, {
     agentId: 'runtime-agent', conversationId: 'runtime-conversation',
   }));
   assert.equal(output.success, true);
-  const goal = JSON.parse(await createGoal.execute('call-2', { title: 'Resident-authored goal' }));
+  const goal = parseSDKToolResult(await createGoal.execute('call-2', { title: 'Resident-authored goal' }));
   assert.equal(goal.success, true);
-  const task = JSON.parse(await createTask.execute('call-3', { title: 'Resident-authored task', goal_id: goal.data.id }));
+  const task = parseSDKToolResult(await createTask.execute('call-3', { title: 'Resident-authored task', goal_id: goal.data.id }));
   assert.equal(task.success, true);
   assert.equal(task.data.resident_id, 'resident-tool');
-  const checkpoint = JSON.parse(await createCheckpoint.execute('call-4', {
+  const checkpoint = parseSDKToolResult(await createCheckpoint.execute('call-4', {
     intent: 'Continue research', task_id: task.data.id, completed_steps: ['Created task'],
     next_action: 'Find the first source',
   }));
@@ -125,15 +131,32 @@ test('agency-cycle tools enforce one safe planning mutation and cannot close wor
   const tools = executor.getSDKTools('resident-cycle', { maxMutations: 1, agencyCycle: true });
   const createTask = tools.find(tool => tool.name === 'house_create_task');
   const updateTask = tools.find(tool => tool.name === 'house_update_task');
-  const first = JSON.parse(await createTask.execute('one', { title: 'One bounded action' }));
+  const first = parseSDKToolResult(await createTask.execute('one', { title: 'One bounded action' }));
   assert.equal(first.success, true);
-  const second = JSON.parse(await createTask.execute('two', { title: 'Second action' }));
+  const second = parseSDKToolResult(await createTask.execute('two', { title: 'Second action' }));
   assert.equal(second.success, false);
-  const closeAttempt = JSON.parse(await updateTask.execute('three', {
+  const closeAttempt = parseSDKToolResult(await updateTask.execute('three', {
     task_id: first.data.id, status: 'completed',
   }));
   assert.equal(closeAttempt.success, false);
   assert.equal(storage.getTask(first.data.id).status, 'pending');
+
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-cycle',
+    intent: 'Keep this checkpoint open until the work is actually done',
+  });
+  const checkpointTools = new ToolExecutor({ storage }).getSDKTools('resident-cycle', {
+    maxMutations: 5,
+    agencyCycle: true,
+  });
+  const updateCheckpoint = checkpointTools.find(tool => tool.name === 'house_update_checkpoint');
+  const closeCheckpoint = parseSDKToolResult(await updateCheckpoint.execute('four', {
+    checkpoint_id: checkpoint.id,
+    status: 'completed',
+  }));
+  assert.equal(closeCheckpoint.success, false);
+  assert.match(closeCheckpoint.error, /cannot close or abandon/i);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'active');
 });
 
 test('owner-triggered agency cycle is persisted and receives a one-mutation budget', async (t) => {
@@ -174,8 +197,14 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
   assert.equal(calls.length, 1);
   assert.equal(calls[0].residentId, 'resident-owner-cycle');
   assert.equal(calls[0].options.agencyCycle, true);
+  assert.equal(calls[0].options.isolatedConversation, true);
+  assert.equal(calls[0].options.houseConversationId, result.data.conversation_id);
   assert.equal(calls[0].options.maxToolMutations, 1);
   assert.match(calls[0].prompt, /Do not mark tasks completed or cancelled/);
+  assert.match(calls[0].prompt, /House has made a bounded planning opportunity available/);
+  assert.match(calls[0].prompt, /Your goals, interests, beliefs, and intentions are your own/);
+  assert.match(calls[0].prompt, /You may disagree, decline, wait, rest/);
+  assert.doesNotMatch(calls[0].prompt, /The House owner explicitly requested this bounded review/);
   const messages = storage.listConversationMessages(result.data.conversation_id);
   assert.equal(messages.length, 2);
   assert.equal(messages[0].metadata.source, 'house-agency-cycle');
@@ -408,7 +437,7 @@ test('resident lifecycle status can only change through explicit activation oper
   });
   const api = new HouseAPI(storage);
 
-  const paused = api.deactivateResident('resident-lifecycle-state', { reason: 'Owner pause' });
+  const paused = await api.deactivateResident('resident-lifecycle-state', { reason: 'Owner pause' });
   assert.equal(paused.success, true);
   assert.equal(paused.data.status, 'deactivated');
   assert.equal(paused.data.status_reason, 'Owner pause');
@@ -421,8 +450,323 @@ test('resident lifecycle status can only change through explicit activation oper
   assert.match(attemptedPatch.error, /lifecycle state must be changed through/);
   assert.equal(storage.getResident('resident-lifecycle-state').status, 'deactivated');
 
-  const activated = api.activateResident('resident-lifecycle-state');
+  const activated = await api.activateResident('resident-lifecycle-state');
   assert.equal(activated.success, true);
   assert.equal(activated.data.status, 'active');
   assert.equal(activated.data.status_reason, null);
+});
+
+
+test('agency cycles are idempotent and serialize concurrent work per resident', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-agency-cycle-lock-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-cycle-lock', name: 'Cycle Lock', system_prompt: 'Test', state: {} });
+
+  let releaseRuntime;
+  let runtimeStarted;
+  const started = new Promise(resolve => { runtimeStarted = resolve; });
+  const blocked = new Promise(resolve => { releaseRuntime = resolve; });
+  let runtimeCalls = 0;
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'runtime-cycle-lock',
+    async createResident() {
+      return { agentId: 'agent-cycle-lock', runtimeId: 'runtime-cycle-lock', conversationId: 'runtime-conversation' };
+    },
+    async generateResponse() {
+      runtimeCalls += 1;
+      runtimeStarted();
+      await blocked;
+      return { content: 'I chose to wait after reviewing my work.', runtimeMessageIds: [] };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+
+  const firstPromise = api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-001' });
+  await started;
+
+  const retry = await api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-001' });
+  assert.equal(retry.success, true);
+  assert.equal(retry.data.duplicate, true);
+  assert.equal(retry.data.status, 'running');
+
+  const competing = await api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-002' });
+  assert.equal(competing.success, false);
+  assert.equal(competing.code, 'AGENCY_CYCLE_IN_PROGRESS');
+  assert.equal(runtimeCalls, 1);
+
+  releaseRuntime();
+  const first = await firstPromise;
+  assert.equal(first.success, true);
+  assert.equal(first.data.status, 'completed');
+  assert.equal(runtimeCalls, 1);
+
+  const replay = await api.runAgencyCycle('resident-cycle-lock', {}, { idempotency_key: 'cycle-lock-001' });
+  assert.equal(replay.success, true);
+  assert.equal(replay.data.duplicate, true);
+  assert.equal(replay.data.status, 'completed');
+  assert.equal(replay.data.owner_triggered, true);
+  assert.equal(replay.data.resident_id, 'resident-cycle-lock');
+  assert.equal(replay.data.action_budget, 1);
+  assert.equal(runtimeCalls, 1);
+});
+
+test('agency cycle timeout is bounded and validated before runtime work', async () => {
+  let runtimeCalls = 0;
+  const api = new HouseAPI({
+    getResident: () => ({ id: 'resident-timeout', status: 'active' }),
+  }, {
+    runtime: {
+      isInitialized: true,
+      async createResident() { runtimeCalls += 1; },
+      async generateResponse() { runtimeCalls += 1; },
+    },
+  });
+  const result = await api.runAgencyCycle('resident-timeout', { timeout: 999999 });
+  assert.equal(result.success, false);
+  assert.match(result.error, /between 1000 and 600000/);
+  assert.equal(runtimeCalls, 0);
+});
+
+
+test('owner cancellation aborts only the active agency turn and records a cancelled durable turn', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-agency-cancel-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-agency-cancel', name: 'Agency Cancel', system_prompt: 'Test', state: {} });
+
+  let releaseRuntime;
+  let runtimeStarted;
+  const started = new Promise(resolve => { runtimeStarted = resolve; });
+  const blocked = new Promise(resolve => { releaseRuntime = resolve; });
+  let activeRequestId = null;
+  let cancellationRequested = false;
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map(),
+    runtimeId: 'runtime-agency-cancel',
+    async createResident() {
+      return { agentId: 'agent-agency-cancel', runtimeId: 'runtime-agency-cancel', conversationId: 'runtime-conversation' };
+    },
+    async generateResponse(residentId, message, role, options) {
+      activeRequestId = options.requestId;
+      runtimeStarted();
+      await blocked;
+      if (cancellationRequested) throw new Error('Turn cancelled by owner');
+      return { content: 'Unexpected completion', runtimeMessageIds: [] };
+    },
+    async cancelResidentTurn(residentId, requestId) {
+      assert.equal(requestId, activeRequestId);
+      cancellationRequested = true;
+      releaseRuntime();
+      return { cancelled: true, requestId };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const cycle = api.runAgencyCycle('resident-agency-cancel', {}, {
+    idempotency_key: 'agency-cancel-001',
+  });
+
+  await started;
+  const cancelled = await api.cancelAgencyCycle('resident-agency-cancel');
+  assert.equal(cancelled.success, true);
+  assert.equal(cancelled.data.status, 'cancelled');
+
+  const result = await cycle;
+  assert.equal(result.data.status, 'cancelled');
+  const turn = storage.getConversationTurnByIdempotencyKey('resident-agency-cancel', 'agency-cancel-001');
+  assert.equal(turn.status, 'cancelled');
+  assert.match(turn.error, /cancelled by House owner/i);
+  const activity = storage.listAgencyActivity('resident-agency-cancel')
+    .find(entry => entry.activity_type === 'decision');
+  assert.equal(activity.status, 'cancelled');
+  assert.equal(api.agencyCyclesInFlight.has('resident-agency-cancel'), false);
+});
+
+
+test('storage rejects cross-resident goal, task, checkpoint, conversation, and activity links', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-ownership-boundary-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'owner-a', name: 'A', system_prompt: 'A', state: {} });
+  storage.createResident({ id: 'owner-b', name: 'B', system_prompt: 'B', state: {} });
+  const goalA = storage.createGoal({ resident_id: 'owner-a', title: 'A goal' });
+  const taskA = storage.createTask({ resident_id: 'owner-a', goal_id: goalA.id, title: 'A task' });
+  const conversationA = storage.createConversation({ resident_id: 'owner-a', summary: 'A conversation' });
+  const checkpointA = storage.createWorkCheckpoint({
+    resident_id: 'owner-a', goal_id: goalA.id, task_id: taskA.id,
+    conversation_id: conversationA.id, intent: 'A checkpoint',
+  });
+
+  assert.throws(
+    () => storage.createConversationTurn({
+      resident_id: 'owner-b',
+      conversation_id: conversationA.id,
+      idempotency_key: 'cross-resident-turn',
+      user_message: { id: 'cross-resident-message', content: 'Must not cross' },
+    }),
+    /does not belong to the specified resident/i,
+  );
+  assert.equal(storage.listConversationMessages(conversationA.id).length, 0);
+
+  assert.throws(
+    () => storage.createTask({ resident_id: 'owner-b', goal_id: goalA.id, title: 'B task' }),
+    /same resident/i,
+  );
+  const taskB = storage.createTask({ resident_id: 'owner-b', title: 'B task' });
+  assert.throws(
+    () => storage.updateTask(taskB.id, { goal_id: goalA.id }),
+    /same resident/i,
+  );
+  assert.throws(
+    () => storage.createWorkCheckpoint({
+      resident_id: 'owner-b', goal_id: goalA.id, intent: 'Cross-linked checkpoint',
+    }),
+    /same resident/i,
+  );
+  const checkpointB = storage.createWorkCheckpoint({ resident_id: 'owner-b', intent: 'B checkpoint' });
+  assert.throws(
+    () => storage.updateWorkCheckpoint(checkpointB.id, { conversation_id: conversationA.id }),
+    /same resident/i,
+  );
+  assert.throws(
+    () => storage.addAgencyActivity({
+      resident_id: 'owner-b', goal_id: goalA.id,
+      activity_type: 'decision', summary: 'Cross-resident activity',
+    }),
+    /same resident/i,
+  );
+
+  assert.equal(storage.getWorkCheckpoint(checkpointA.id).resident_id, 'owner-a');
+  assert.equal(storage.getTask(taskA.id).resident_id, 'owner-a');
+});
+
+
+test('House turn reports when a resident prompt crosses the runtime dispatch boundary', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-runtime-dispatch-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-dispatch', name: 'Dispatch Resident', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-dispatch',
+    summary: 'Dispatch lifecycle test',
+  });
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map([['resident-dispatch', { conversationId: 'runtime-conversation' }]]),
+    async generateResponse(_residentId, _prompt, _role, options) {
+      options.onRuntimeDispatchStarted?.({ turnId: options.requestId, residentId: 'resident-dispatch' });
+      options.onRuntimeDispatchAccepted?.({ turnId: options.requestId, residentId: 'resident-dispatch' });
+      return { content: 'I received the prompt.', runtimeMessageIds: [] };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Please review your work.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.dispatch_state, 'accepted');
+});
+
+test('House turn distinguishes a persisted prompt that failed before runtime dispatch', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-runtime-undispatched-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-undispatched', name: 'Undispatched Resident', system_prompt: 'Test', state: {} });
+  const conversation = storage.createConversation({
+    resident_id: 'resident-undispatched',
+    summary: 'Undispatched lifecycle test',
+  });
+  const runtime = {
+    isInitialized: true,
+    activeSessions: new Map([['resident-undispatched', { conversationId: 'runtime-conversation' }]]),
+    async generateResponse() {
+      throw new Error('Runtime was busy before dispatch');
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Please review your work.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'failed');
+  assert.equal(result.data.dispatch_state, 'not_dispatched');
+  assert.equal(storage.listConversationMessages(conversation.id).length, 1);
+});
+
+
+test('model residency requests are accepted and persisted as agency activity', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-model-residency-activity-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'resident-residency-activity',
+    name: 'Residency Activity',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const activity = storage.addAgencyActivity({
+    resident_id: 'resident-residency-activity',
+    activity_type: 'model_residency_request',
+    status: 'granted',
+    summary: 'House granted a temporary model residency lease',
+    details: { model: 'ollama/qwen3:4b', lease_id: 'lease-test' },
+  });
+
+  assert.equal(activity.activity_type, 'model_residency_request');
+  assert.equal(activity.status, 'granted');
+  assert.equal(activity.details.lease_id, 'lease-test');
+  assert.equal(
+    storage.listAgencyActivity('resident-residency-activity')[0].id,
+    activity.id,
+  );
+
+  const handoff = storage.addAgencyActivity({
+    resident_id: 'resident-residency-activity',
+    activity_type: 'model_handoff_request',
+    status: 'succeeded',
+    summary: 'Resident temporarily handed off to a vision specialist',
+    details: {
+      from_model: 'ollama/qwen3-coder-next:latest',
+      to_model: 'ollama/gemma3:4b',
+      returned_to_assigned_model: true,
+    },
+  });
+  assert.equal(handoff.activity_type, 'model_handoff_request');
+  assert.equal(handoff.details.to_model, 'ollama/gemma3:4b');
+  assert.equal(
+    storage.listAgencyActivity('resident-residency-activity').some(entry => entry.id === handoff.id),
+    true,
+  );
 });

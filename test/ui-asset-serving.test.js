@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const serverSource = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+const clientSource = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
+
+test('server serves all linked favicon PNGs as raw image bytes', () => {
+  assert.match(serverSource, /favicon-16x16\.png/);
+  assert.match(serverSource, /favicon-32x32\.png/);
+  assert.match(serverSource, /favicon-96x96\.png/);
+  assert.match(serverSource, /'Content-Type': 'image\/png'/);
+  assert.match(serverSource, /Buffer\.isBuffer\(response\.body\)/);
+});
+
+test('server serves HTML and browser modules from the installed source tree, not the writable data directory', () => {
+  assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, '\.\.', 'index\.html'\)/);
+  assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, 'ui\/client\.js'\)/);
+  assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, 'ui\/model-catalog\.js'\)/);
+  assert.doesNotMatch(serverSource, /readFile\(resolve\(this\.dataDir, '\.\.', '(?:index\.html|src\/ui\/client\.js)'\)/);
+});
+
+test('conversation selection reports fetch, parse, and render timings without logging conversation content', () => {
+  assert.match(clientSource, /\[House UI timing\] Resident selection/);
+  assert.match(clientSource, /\[House UI timing\] Conversation history/);
+  for (const field of ['discoveryFetchMs', 'discoveryParseMs', 'historyFetchMs', 'historyParseMs', 'historyRenderMs', 'selectionToHistoryReadyMs']) {
+    assert.ok(clientSource.includes(field), `expected timing field ${field}`);
+  }
+  assert.doesNotMatch(clientSource, /console\.(?:info|log)\([^\n]*(?:message\.content|messages\.map)/);
+});
+
+
+test('server exposes a no-store UI fingerprint and embeds the served version in HTML', () => {
+  assert.match(serverSource, /async function getUiClientVersion\(\)/);
+  assert.match(serverSource, /pathname === '\/client-version'/);
+  assert.match(serverSource, /Cache-Control': 'no-store'/);
+  assert.match(serverSource, /house-client-version/);
+  assert.match(serverSource, /src="\/src\/ui\/client\.js\?v=/);
+  assert.match(serverSource, /model-catalog\.js\?v=/);
+  assert.match(serverSource, /createHash\('sha256'\)/);
+});
+
+test('browser receives immediate UI update events and checks the version on SSE reconnect', () => {
+  assert.ok(serverSource.includes('watchUiAssets'));
+  assert.ok(serverSource.includes("type: 'client.update_available'"));
+  assert.ok(serverSource.includes('eventBus.publish'));
+  assert.ok(clientSource.includes('source.addEventListener("client.update_available"'));
+  assert.ok(clientSource.includes('void checkClientVersion(); // Reconcile updates missed while disconnected.'));
+  assert.ok(!clientSource.includes('window.setInterval(() => { void checkClientVersion(); maybeReloadForClientUpdate(); }, 10_000)'));
+  assert.ok(clientSource.includes('fetch("/client-version"'));
+  assert.ok(clientSource.includes('HOUSE_CLIENT_VERSION && result.version === HOUSE_CLIENT_VERSION'));
+});
+test('browser detects stale UI assets and defers automatic reload during active work', () => {
+  assert.match(clientSource, /function checkClientVersion\(\)/);
+  assert.match(clientSource, /fetch\("\/client-version"/);
+  assert.match(clientSource, /clientUpdatePending/);
+  assert.match(clientSource, /function hasActiveUiWork\(\)/);
+  assert.match(clientSource, /sendingResidentIds\.size > 0/);
+  assert.match(clientSource, /Boolean\(activeTurnId\)/);
+  assert.match(clientSource, /isCancellingTurn/);
+  assert.match(clientSource, /modalOpen/);
+  assert.match(clientSource, /window\.location\.reload\(\)/);
+  assert.match(clientSource, /maybeReloadForClientUpdate\(\)/);
+});
+
+test('owner authentication uses an in-page password form compatible with browser password managers', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<form id="ownerLoginForm" method="post" action="\/api\/auth\/login" autocomplete="on">/);
+  assert.match(html, /type="password" id="ownerApiKey" name="password"/);
+  assert.match(html, /autocomplete="current-password"/);
+  assert.match(clientSource, /function requestOwnerLogin\(\)/);
+  assert.match(clientSource, /ownerLoginForm\?\.addEventListener\("submit"/);
+  assert.match(clientSource, /JSON\.stringify\(\{ api_key: apiKey \}\)/);
+  assert.match(clientSource, /ownerApiKeyInput\.value = ""/);
+  assert.doesNotMatch(clientSource, /window\.prompt\("Enter the House owner API key/);
+  assert.doesNotMatch(clientSource, /localStorage\.(?:setItem|getItem).*api.?key/i);
+});
+
+
+test('approval polling reauthenticates expired owner sessions and prevents overlapping polls', async () => {
+  assert.match(clientSource, /let toolApprovalPollInFlight = false/);
+  assert.match(clientSource, /if \(toolApprovalPollInFlight\) return/);
+  assert.match(clientSource, /const response = await apiFetch\(\`\$\{API_BASE_URL\}\/tool-approvals\`/);
+  assert.doesNotMatch(clientSource, /response\.status === 401\)[\s\S]{0,180}clearInterval\(toolApprovalRefreshTimer\)/);
+  assert.match(clientSource, /finally \{\s*toolApprovalPollInFlight = false;\s*\}/);
+  assert.match(clientSource, /startToolApprovalWatch\(\);/);
+});

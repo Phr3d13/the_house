@@ -1,0 +1,265 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+
+function createStorage() {
+  const settings = new Map();
+  return {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        enabled: true,
+        lifecycle: { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+  };
+}
+
+test('resident work stack prioritizes owner messages while preserving FIFO within priority', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-a', { id: 'desire-1', type: 'desire', payload: { text: 'research' } });
+  await stack.enqueue('resident-a', { id: 'owner-1', type: 'owner_message', payload: { text: 'first' } });
+  await stack.enqueue('resident-a', { id: 'owner-2', type: 'owner_message', payload: { text: 'second' } });
+
+  const first = await stack.claimNext('resident-a');
+  assert.equal(first.id, 'owner-1');
+  assert.equal(first.attempts, 1);
+  assert.equal((await stack.settle('resident-a', first.id, first.lease_id)).success, true);
+
+  const second = await stack.claimNext('resident-a');
+  assert.equal(second.id, 'owner-2');
+});
+
+test('work stack deduplicates source events and rejects stale lease settlement', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const first = await stack.enqueue('resident-a', {
+    id: 'tool-event-1', type: 'tool_result', source_id: 'tool-call-1',
+  });
+  const duplicate = await stack.enqueue('resident-a', {
+    id: 'tool-event-2', type: 'tool_result', source_id: 'tool-call-1',
+  });
+  assert.equal(first.duplicate, false);
+  assert.equal(duplicate.duplicate, true);
+  const claimed = await stack.claimNext('resident-a');
+  assert.deepEqual(
+    await stack.settle('resident-a', claimed.id, 'expired-lease'),
+    { success: false, code: 'STALE_WORK_LEASE' },
+  );
+  assert.equal((await stack.settle('resident-a', claimed.id, claimed.lease_id)).success, true);
+});
+
+test('expired work leases are recovered after a process interruption', async () => {
+  const storage = createStorage();
+  let now = new Date('2026-12-11T07:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+  await stack.enqueue('resident-a', { id: 'continuation-1', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-a');
+  now = new Date('2026-12-11T07:00:02.000Z');
+  const recovered = await stack.claimNext('resident-a');
+  assert.equal(recovered.id, claimed.id);
+  assert.equal(recovered.attempts, 2);
+  assert.notEqual(recovered.lease_id, claimed.lease_id);
+  assert.equal(recovered.active_attempt_key, claimed.active_attempt_key,
+    'a recovered claim must not replay a turn under a new idempotency key');
+  await stack.settle('resident-a', recovered.id, recovered.lease_id, 'pending', {
+    retry_after_at: '2026-12-11T07:00:10.000Z',
+  });
+  now = new Date('2026-12-11T07:00:11.000Z');
+  const safeRetry = await stack.claimNext('resident-a');
+  assert.notEqual(safeRetry.active_attempt_key, claimed.active_attempt_key,
+    'a confirmed safe retry must receive a new idempotency key');
+});
+
+test('desires wake a sleeping resident and prevent sleeping with pending work', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  assert.equal((await stack.setMode('resident-a', 'asleep', 'no worthwhile work')).success, true);
+  const added = await stack.addDesire('resident-a', {
+    content: 'Investigate a question from a past conversation',
+    source_ids: ['experience-1'],
+  });
+  assert.equal(added.duplicate, false);
+  assert.equal(stack.list('resident-a').mode, 'awake');
+  assert.equal(stack.list('resident-a').reason, 'new_desire');
+  const sleep = await stack.setMode('resident-a', 'asleep', 'should not sleep yet');
+  assert.equal(sleep.success, false);
+  assert.equal(sleep.code, 'WORK_REMAINS_PENDING');
+});
+
+test('completed work can be followed by sleep without losing desire history', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.addDesire('resident-a', { content: 'Explore a useful topic' });
+  const item = await stack.claimNext('resident-a');
+  await stack.settle('resident-a', item.id, item.lease_id);
+  const sleeping = await stack.setMode('resident-a', 'asleep', 'no worthwhile work remains');
+  assert.equal(sleeping.success, true);
+  assert.equal(stack.list('resident-a').desires[0].content, 'Explore a useful topic');
+});
+
+test('memory review is a distinct work phase and deduplicates by experience source', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const first = await stack.enqueueMemoryReview('resident-a', {
+    source_id: 'experience-42',
+    reason: 'meaningful decision',
+    payload: { summary: 'A durable project decision was made.' },
+  });
+  const duplicate = await stack.enqueueMemoryReview('resident-a', {
+    source_id: 'experience-42',
+    reason: 'retry after reconnect',
+  });
+  assert.equal(first.item.type, 'memory_review');
+  assert.equal(first.item.priority, 78);
+  assert.equal(duplicate.duplicate, true);
+  const claimed = await stack.claimNext('resident-a');
+  assert.equal(claimed.type, 'memory_review');
+  assert.equal(claimed.payload.reason, 'meaningful decision');
+});
+
+test('directly handled owner events can be settled without acquiring a worker lease', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-a', {
+    id: 'owner-message-turn-1',
+    type: 'owner_message',
+    source_id: 'turn-1',
+    payload: { turn_id: 'turn-1' },
+  });
+  const settled = await stack.settlePending('resident-a', 'owner-message-turn-1', 'completed', {
+    turn_id: 'turn-1',
+  });
+  assert.equal(settled.success, true);
+  assert.equal(settled.item.status, 'completed');
+  assert.deepEqual(settled.item.result, { turn_id: 'turn-1' });
+  assert.equal(await stack.claimNext('resident-a'), null);
+});
+
+test('settling a desire records whether it was pursued, declined, or stalled', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const added = await stack.addDesire('resident-a', { content: 'Investigate a useful open question' });
+  const item = await stack.claimNext('resident-a');
+  await stack.settle('resident-a', item.id, item.lease_id, 'completed', { note: 'One useful step taken' });
+  const desire = stack.list('resident-a').desires.find(entry => entry.id === added.desire.id);
+  assert.equal(desire.status, 'pursued');
+  assert.ok(desire.settled_at);
+});
+
+test('pending continuation requests coalesce to one next slice', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-a', {
+    id: 'continuation-first',
+    type: 'continuation',
+    source_id: 'continuation:first',
+    payload: { reason: 'finish the research', previous_item_id: 'first' },
+  });
+  const merged = await stack.enqueue('resident-a', {
+    id: 'continuation-second',
+    type: 'continuation',
+    source_id: 'continuation:second',
+    payload: { reason: 'include the new owner question', previous_item_id: 'second' },
+  });
+  assert.equal(merged.coalesced, true);
+  const pending = stack.list('resident-a').items.filter(item =>
+    item.type === 'continuation' && item.status === 'pending',
+  );
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].payload.reason, 'include the new owner question');
+  assert.equal(pending[0].payload.previous_item_id, 'second');
+});
+
+test('durable intentions persist across bounded slices and can be updated or completed', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const created = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Understand the new autonomy lifecycle',
+    description: 'Trace the scheduler and runtime context end to end.',
+    next_action: 'Inspect the first autonomous continuation.',
+    source_context: {
+      turn_id: 'owner-turn-1',
+      conversation_id: 'owner-conversation-1',
+      message_id: 'owner-message-1',
+      owner_message: 'Please follow up on this.',
+    },
+  });
+  assert.equal(created.intention.status, 'active');
+  assert.equal(stack.list('resident-a').phase, 'considering');
+
+  const first = await stack.claimNext('resident-a');
+  assert.equal(first.type, 'intention');
+  assert.equal(first.payload.intention_id, created.intention.id);
+  assert.equal(first.payload.turn_id, 'owner-turn-1');
+  assert.equal(first.payload.owner_message, 'Please follow up on this.');
+  assert.equal(stack.list('resident-a').phase, 'acting');
+  await stack.settle('resident-a', first.id, first.lease_id, 'completed');
+  assert.equal(stack.list('resident-a').phase, 'reviewing');
+
+  await stack.manageIntention('resident-a', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Compare the next autonomous turn with the original owner interaction.',
+  });
+  const updatedWork = stack.list('resident-a').items.find(item =>
+    item.type === 'intention' && item.status === 'pending');
+  assert.equal(updatedWork.payload.next_action,
+    'Compare the next autonomous turn with the original owner interaction.');
+
+  await stack.manageIntention('resident-a', {
+    action: 'complete',
+    intention_id: created.intention.id,
+  });
+  const final = stack.list('resident-a');
+  assert.equal(final.intentions[0].status, 'completed');
+  assert.equal(final.items.find(item => item.id === updatedWork.id).status, 'superseded');
+});
+
+test('dreaming is visible as a phase without waking the sleeping resident', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.setMode('resident-a', 'asleep', 'no worthwhile work');
+  const dreaming = await stack.setPhase('resident-a', 'dreaming', { reason: 'scheduled_dreaming' });
+  assert.equal(dreaming.mode, 'asleep');
+  assert.equal(dreaming.phase, 'dreaming');
+  const saving = await stack.setPhase('resident-a', 'saving_memory', { reason: 'memory_checkpoint' });
+  assert.equal(saving.mode, 'awake');
+  assert.equal(saving.phase, 'saving_memory');
+  const sleeping = await stack.setPhase('resident-a', 'asleep', { reason: 'dreaming_complete_no_desire' });
+  assert.equal(sleeping.mode, 'asleep');
+  assert.equal(sleeping.phase, 'asleep');
+});
+
+test('a full work stack never evicts pending work and prunes terminal history first', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  for (let index = 0; index < 500; index += 1) {
+    await stack.enqueue('resident-capacity', {
+      id: `pending-${index}`,
+      type: 'owner_message',
+      payload: { index },
+    });
+  }
+  await assert.rejects(
+    stack.enqueue('resident-capacity', { id: 'must-not-evict', type: 'owner_message' }),
+    /will not discard pending or claimed work/,
+  );
+  assert.equal(stack.list('resident-capacity').items.length, 500);
+  assert.equal(stack.list('resident-capacity').items[0].id, 'pending-0');
+
+  const first = await stack.claimNext('resident-capacity');
+  await stack.settle('resident-capacity', first.id, first.lease_id, 'completed');
+  await stack.enqueue('resident-capacity', { id: 'new-work', type: 'owner_message' });
+  const afterPrune = stack.list('resident-capacity').items;
+  assert.equal(afterPrune.length, 500);
+  assert.ok(!afterPrune.some(item => item.id === 'pending-0'));
+  assert.ok(afterPrune.some(item => item.id === 'new-work'));
+  assert.equal(afterPrune.filter(item => item.status === 'pending').length, 500);
+});
+
+test('work item payloads are bounded before they enter durable lifecycle state', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await assert.rejects(
+    stack.enqueue('resident-payload-limit', {
+      type: 'continuation',
+      payload: { content: 'x'.repeat(16001) },
+    }),
+    /payload exceeds the 16000-character limit/,
+  );
+  assert.equal(stack.list('resident-payload-limit').items.length, 0);
+});

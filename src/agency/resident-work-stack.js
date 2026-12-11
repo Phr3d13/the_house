@@ -1,0 +1,550 @@
+import { createHash, randomUUID } from 'node:crypto';
+
+/**
+ * Durable resident work stack and lifecycle state.
+ *
+ * House owns this queue and its ordering. It is intentionally independent of
+ * provider conversation history: owner messages, tool results, intentions and
+ * wake signals survive process restarts without being injected into every prompt.
+ */
+const PRIORITY = Object.freeze({
+  owner_message: 100,
+  safety_event: 95,
+  tool_result: 80,
+  memory_review: 78,
+  resident_message: 70,
+  continuation: 60,
+  intention: 50,
+  desire: 30,
+  self_directed: 10,
+});
+const TERMINAL = new Set(['completed', 'cancelled', 'failed', 'superseded']);
+const MAX_ITEMS = 500;
+const MAX_PAYLOAD_CHARS = 16000;
+
+function cleanText(value, max = MAX_PAYLOAD_CHARS) {
+  return String(value ?? '').slice(0, max);
+}
+function normalizeItem(input, now) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('A work item must be an object');
+  }
+  const type = String(input.type || '');
+  if (!Object.hasOwn(PRIORITY, type)) throw new TypeError(`Unsupported work item type: ${type}`);
+  const id = typeof input.id === 'string' && input.id.trim()
+    ? input.id.trim()
+    : `work:${randomUUID()}`;
+  if (id.length > 200) throw new Error('Work item ID must not exceed 200 characters');
+  if (input.source_id !== undefined && input.source_id !== null &&
+      (typeof input.source_id !== 'string' || input.source_id.length > 200)) {
+    throw new Error('Work item source ID must be a string no longer than 200 characters');
+  }
+  const payload = input.payload === undefined ? null : JSON.parse(JSON.stringify(input.payload));
+  if (JSON.stringify(payload).length > MAX_PAYLOAD_CHARS) {
+    throw new Error(`Work item payload exceeds the ${MAX_PAYLOAD_CHARS}-character limit`);
+  }
+  return {
+    id,
+    type,
+    priority: Number.isFinite(input.priority)
+      ? Math.max(0, Math.min(100, Math.trunc(input.priority)))
+      : PRIORITY[type],
+    status: 'pending',
+    payload,
+    created_at: now.toISOString(),
+    updated_at: now.toISOString(),
+    attempts: 0,
+    active_attempt_key: null,
+    available_at: null,
+    lease_id: null,
+    lease_expires_at: null,
+    source_id: input.source_id || null,
+  };
+}
+
+/**
+ * Storage contract: getResidentAutonomySettings(id) and
+ * updateResidentAutonomySettings(id, settings). The settings record is already
+ * durable and resident-scoped, so this adds no schema migration.
+ */
+export class ResidentWorkStack {
+  constructor({ storage, now = () => new Date(), leaseMs = 120000 } = {}) {
+    if (!storage?.getResidentAutonomySettings || !storage?.updateResidentAutonomySettings) {
+      throw new TypeError('ResidentWorkStack requires House autonomy settings storage');
+    }
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1000) {
+      throw new TypeError('leaseMs must be at least 1000ms');
+    }
+    this.storage = storage;
+    this.now = now;
+    this.leaseMs = leaseMs;
+    this.tails = new Map();
+  }
+
+  #serialize(residentId, operation) {
+    const previous = this.tails.get(residentId) || Promise.resolve();
+    const current = previous.then(operation, operation);
+    const tracked = current.catch(() => {});
+    this.tails.set(residentId, tracked);
+    return current.finally(() => {
+      if (this.tails.get(residentId) === tracked) this.tails.delete(residentId);
+    });
+  }
+
+  #read(residentId) {
+    const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+    const stored = settings.lifecycle && typeof settings.lifecycle === 'object'
+      ? settings.lifecycle : {};
+    return {
+      settings,
+      state: {
+        ...stored,
+        mode: stored.mode === 'asleep' ? 'asleep' : 'awake',
+        phase: ['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(stored.phase)
+          ? stored.phase : (stored.mode === 'asleep' ? 'asleep' : 'considering'),
+        current_action: stored.current_action && typeof stored.current_action === 'object'
+          ? stored.current_action : null,
+        current_intention_id: typeof stored.current_intention_id === 'string' ? stored.current_intention_id : null,
+        reason: cleanText(stored.reason || 'initial', 500),
+        session_slices: Number.isInteger(stored.session_slices) ? Math.max(0, stored.session_slices) : 0,
+        last_session_slices: Number.isInteger(stored.last_session_slices) ? Math.max(0, stored.last_session_slices) : 0,
+        desires: Array.isArray(stored.desires) ? stored.desires : [],
+        intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
+        items: Array.isArray(stored.items) ? stored.items : [],
+      },
+    };
+  }
+
+  #write(residentId, settings, state) {
+    const items = Array.isArray(state.items) ? state.items : [];
+    const nonTerminalItems = items.filter(item => !TERMINAL.has(item.status));
+    if (nonTerminalItems.length > MAX_ITEMS) {
+      throw new Error(`Resident work stack is full (${MAX_ITEMS} non-terminal items); House will not discard pending or claimed work`);
+    }
+    const terminalItems = items.filter(item => TERMINAL.has(item.status));
+    const terminalCapacity = MAX_ITEMS - nonTerminalItems.length;
+    const retainedTerminal = terminalCapacity > 0 ? terminalItems.slice(-terminalCapacity) : [];
+    const retainedTerminalIds = new Set(retainedTerminal.map(item => item.id));
+    const boundedItems = items.filter(item =>
+      !TERMINAL.has(item.status) || retainedTerminalIds.has(item.id)
+    );
+    const next = {
+      ...settings,
+      lifecycle: {
+        version: 1,
+        mode: state.mode === 'asleep' ? 'asleep' : 'awake',
+        phase: ['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(state.phase)
+          ? state.phase : (state.mode === 'asleep' ? 'asleep' : 'considering'),
+        current_action: state.current_action && typeof state.current_action === 'object'
+          ? JSON.parse(JSON.stringify(state.current_action)) : null,
+        current_intention_id: typeof state.current_intention_id === 'string' ? state.current_intention_id : null,
+        reason: cleanText(state.reason, 500),
+        session_slices: Number.isInteger(state.session_slices) ? Math.max(0, state.session_slices) : 0,
+        last_session_slices: Number.isInteger(state.last_session_slices) ? Math.max(0, state.last_session_slices) : 0,
+        changed_at: this.now().toISOString(),
+        desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
+        intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
+        items: boundedItems,
+      },
+    };
+    this.storage.updateResidentAutonomySettings(residentId, next);
+    return next.lifecycle;
+  }
+
+  enqueue(residentId, input) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = normalizeItem(input, this.now());
+      const duplicate = state.items.find(existing =>
+        existing.id === item.id ||
+        (item.source_id && existing.source_id === item.source_id && !TERMINAL.has(existing.status)),
+      );
+      if (duplicate) return { item: duplicate, duplicate: true, state };
+      if (item.type === 'continuation') {
+        const queuedContinuation = state.items.find(existing =>
+          existing.type === 'continuation' && existing.status === 'pending',
+        );
+        if (queuedContinuation) {
+          queuedContinuation.payload = {
+            ...(queuedContinuation.payload && typeof queuedContinuation.payload === 'object'
+              ? queuedContinuation.payload : {}),
+            ...(item.payload && typeof item.payload === 'object' ? item.payload : {}),
+          };
+          queuedContinuation.source_id = item.source_id || queuedContinuation.source_id;
+          queuedContinuation.updated_at = this.now().toISOString();
+          state.mode = 'awake';
+          state.phase = 'considering';
+          state.current_action = null;
+          state.reason = 'continuation_coalesced';
+          this.#write(residentId, settings, state);
+          return { item: queuedContinuation, duplicate: true, coalesced: true, state };
+        }
+      }
+      state.items.push(item);
+      if (item.type === 'owner_message') state.session_slices = 0;
+      state.mode = 'awake';
+      state.phase = 'considering';
+      state.current_action = null;
+      state.reason = item.type === 'owner_message' ? 'owner_message' : 'work_enqueued';
+      this.#write(residentId, settings, state);
+      return { item, duplicate: false, state };
+    });
+  }
+
+  claimNext(residentId, { leaseMs = this.leaseMs } = {}) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const now = this.now();
+      const nowMs = now.getTime();
+      for (const item of state.items) {
+        if (item.status === 'claimed' && Date.parse(item.lease_expires_at) <= nowMs) {
+          item.status = 'pending';
+          item.lease_id = null;
+          item.lease_expires_at = null;
+          item.updated_at = now.toISOString();
+        }
+      }
+      const next = state.items
+        .filter(item => {
+          if (item.status !== 'pending' || !item.available_at) return item.status === 'pending';
+          const availableAt = Date.parse(item.available_at);
+          return !Number.isFinite(availableAt) || availableAt <= nowMs;
+        })
+        .sort((a, b) => b.priority - a.priority ||
+          Date.parse(a.created_at) - Date.parse(b.created_at))[0];
+      if (!next) {
+        this.#write(residentId, settings, state);
+        return null;
+      }
+      next.status = 'claimed';
+      next.available_at = null;
+      state.mode = 'awake';
+      state.phase = 'acting';
+      state.current_action = {
+        work_item_id: next.id,
+        type: next.type,
+        summary: cleanText(next.payload?.next_action || next.payload?.title ||
+          next.payload?.content || next.payload?.capability || next.type, 500),
+        intention_id: typeof next.payload?.intention_id === 'string' ? next.payload.intention_id : null,
+        started_at: now.toISOString(),
+      };
+      state.current_intention_id = typeof next.payload?.intention_id === 'string'
+        ? next.payload.intention_id : state.current_intention_id;
+      next.attempts += 1;
+      // Keep the same idempotency identity when a claimed item is recovered
+      // after a crash. A new key is minted only after House has observed a
+      // safe, completed failure and explicitly scheduled another attempt.
+      if (typeof next.active_attempt_key !== 'string' || !/^lifecycle:[a-f0-9]{64}$/.test(next.active_attempt_key)) {
+        const digest = createHash('sha256')
+          .update(`${residentId}\0${next.id}\0${next.attempts}`)
+          .digest('hex');
+        next.active_attempt_key = `lifecycle:${digest}`;
+      }
+      next.lease_id = `lease:${randomUUID()}`;
+      next.lease_expires_at = new Date(nowMs + leaseMs).toISOString();
+      next.updated_at = now.toISOString();
+      this.#write(residentId, settings, state);
+      return JSON.parse(JSON.stringify(next));
+    });
+  }
+
+  settle(residentId, itemId, leaseId, outcome = 'completed', details = {}) {
+    if (!['completed', 'pending', 'cancelled', 'failed'].includes(outcome)) {
+      throw new TypeError('Unsupported work item outcome');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = state.items.find(entry => entry.id === itemId);
+      if (!item || item.status !== 'claimed' || item.lease_id !== leaseId) {
+        return { success: false, code: 'STALE_WORK_LEASE' };
+      }
+      item.status = outcome;
+      item.available_at = outcome === 'pending' && typeof details?.retry_after_at === 'string'
+        ? details.retry_after_at : null;
+      if (outcome === 'pending' && item.available_at) {
+        // This is a deliberate retry after a known-safe provider failure.
+        // The next claim receives a fresh turn idempotency key.
+        item.active_attempt_key = null;
+      }
+      if (item.type === 'desire' && item.payload?.desire_id) {
+        const desire = state.desires.find(entry => entry.id === item.payload.desire_id);
+        if (desire) {
+          desire.status = outcome === 'completed' ? 'pursued'
+            : outcome === 'cancelled' ? 'declined'
+              : outcome === 'failed' ? 'stalled' : desire.status;
+          if (TERMINAL.has(outcome)) desire.settled_at = this.now().toISOString();
+        }
+      }
+      if (details && typeof details === 'object') {
+        const serialized = JSON.stringify(details);
+        item.result = serialized.length <= MAX_PAYLOAD_CHARS
+          ? JSON.parse(serialized)
+          : { truncated: true, preview: serialized.slice(0, MAX_PAYLOAD_CHARS - 100) };
+      } else {
+        item.result = null;
+      }
+      item.updated_at = this.now().toISOString();
+      item.lease_id = null;
+      item.lease_expires_at = null;
+      state.phase = 'reviewing';
+      state.current_action = null;
+      if (item.type === 'intention' && item.payload?.intention_id) {
+        const intention = state.intentions.find(entry => entry.id === item.payload.intention_id);
+        state.current_intention_id = intention?.status === 'active' ? intention.id : null;
+      }
+      this.#write(residentId, settings, state);
+      return { success: true, item: JSON.parse(JSON.stringify(item)) };
+    });
+  }
+
+  settlePending(residentId, itemId, outcome = 'completed', details = {}) {
+    if (!['completed', 'cancelled', 'superseded', 'failed'].includes(outcome)) {
+      throw new TypeError('Unsupported pending work item outcome');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = state.items.find(entry => entry.id === itemId);
+      if (!item || !['pending', 'claimed'].includes(item.status)) {
+        return { success: false, code: 'WORK_ITEM_NOT_SETTLEABLE' };
+      }
+      item.status = outcome;
+      const serialized = JSON.stringify(details ?? null);
+      item.result = serialized.length <= MAX_PAYLOAD_CHARS
+        ? JSON.parse(serialized)
+        : { truncated: true, preview: serialized.slice(0, MAX_PAYLOAD_CHARS - 100) };
+      item.updated_at = this.now().toISOString();
+      item.lease_id = null;
+      item.lease_expires_at = null;
+      this.#write(residentId, settings, state);
+      return { success: true, item: JSON.parse(JSON.stringify(item)) };
+    });
+  }
+
+  setMode(residentId, mode, reason = mode) {
+    if (!['awake', 'asleep'].includes(mode)) throw new TypeError('Lifecycle mode must be awake or asleep');
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      if (mode === 'asleep' && state.items.some(item =>
+        ['pending', 'claimed'].includes(item.status))) {
+        return { success: false, code: 'WORK_REMAINS_PENDING', state };
+      }
+      if (mode === 'asleep') {
+        state.last_session_slices = state.session_slices || 0;
+        state.session_slices = 0;
+      }
+      state.mode = mode;
+      state.phase = mode === 'asleep' ? 'asleep' : 'considering';
+      if (mode === 'asleep') {
+        state.current_action = null;
+        state.current_intention_id = null;
+      }
+      state.reason = reason;
+      this.#write(residentId, settings, state);
+      return { success: true, state };
+    });
+  }
+
+  recordSlice(residentId) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      state.session_slices = (Number.isInteger(state.session_slices) ? state.session_slices : 0) + 1;
+      this.#write(residentId, settings, state);
+      return state.session_slices;
+    });
+  }
+
+  enqueueMemoryReview(residentId, { source_id, reason = 'new_experience', payload = null } = {}) {
+    if (typeof source_id !== 'string' || !source_id.trim()) {
+      throw new TypeError('A memory review requires a source_id');
+    }
+    return this.enqueue(residentId, {
+      id: `memory-review:${source_id}`,
+      type: 'memory_review',
+      source_id,
+      payload: { reason: cleanText(reason, 200), ...(payload === null ? {} : { event: payload }) },
+    });
+  }
+
+  addDesire(residentId, desire) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const text = cleanText(desire?.content, 2000).trim();
+      if (!text) throw new TypeError('A desire needs content');
+      const sourceIds = [...new Set((Array.isArray(desire.source_ids) ? desire.source_ids : [])
+        .filter(value => typeof value === 'string'))].slice(0, 20);
+      const existing = state.desires.find(item =>
+        item.status === 'active' && item.content.toLowerCase() === text.toLowerCase(),
+      );
+      if (existing) return { desire: existing, duplicate: true };
+      const now = this.now();
+      const item = {
+        id: desire.id || `desire:${randomUUID()}`,
+        content: text,
+        source_ids: sourceIds,
+        status: 'active',
+        created_at: now.toISOString(),
+      };
+      state.desires.push(item);
+      state.session_slices = 0;
+      state.mode = 'awake';
+      state.phase = 'considering';
+      state.current_action = null;
+      state.reason = 'new_desire';
+      state.items.push(normalizeItem({
+        id: `desire-work:${item.id}`,
+        type: 'desire',
+        payload: { desire_id: item.id, content: item.content, source_ids: sourceIds },
+        source_id: item.id,
+      }, now));
+      this.#write(residentId, settings, state);
+      return { desire: item, duplicate: false };
+    });
+  }
+
+
+  setPhase(residentId, phase, details = {}) {
+    if (!['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(phase)) {
+      throw new TypeError('Unsupported resident lifecycle phase');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      state.phase = phase;
+      if (phase === 'asleep') {
+        state.mode = 'asleep';
+        state.current_action = null;
+      } else if (phase !== 'dreaming') {
+        state.mode = 'awake';
+      }
+      if (details && typeof details === 'object' &&
+          typeof details.intention_id === 'string') {
+        state.current_intention_id = details.intention_id;
+      }
+      if (details && typeof details === 'object' &&
+          typeof details.reason === 'string') {
+        state.reason = cleanText(details.reason, 500);
+      }
+      this.#write(residentId, settings, state);
+      return JSON.parse(JSON.stringify(state));
+    });
+  }
+
+  manageIntention(residentId, input = {}) {
+    const action = input.action;
+    if (!['create', 'update', 'complete', 'abandon', 'list'].includes(action)) {
+      throw new TypeError('Intention action must be create, update, complete, abandon, or list');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      if (action === 'list') {
+        return { intentions: JSON.parse(JSON.stringify(state.intentions)) };
+      }
+      const now = this.now();
+      const id = typeof input.intention_id === 'string' ? input.intention_id.trim() : '';
+      let intention = id ? state.intentions.find(item => item.id === id) : null;
+      if (action === 'create') {
+        const title = cleanText(input.title, 240).trim();
+        if (!title) throw new TypeError('An intention requires a title');
+        const duplicate = state.intentions.find(item =>
+          item.status === 'active' && item.title.toLowerCase() === title.toLowerCase());
+        if (duplicate) return { intention: JSON.parse(JSON.stringify(duplicate)), duplicate: true };
+        intention = {
+          id: `intention:${randomUUID()}`,
+          title,
+          description: cleanText(input.description, 2000).trim(),
+          next_action: cleanText(input.next_action, 1000).trim(),
+          source_desire_id: typeof input.source_desire_id === 'string' ? input.source_desire_id : null,
+          source_context: input.source_context && typeof input.source_context === 'object'
+            ? {
+                turn_id: cleanText(input.source_context.turn_id, 200) || null,
+                conversation_id: cleanText(input.source_context.conversation_id, 200) || null,
+                message_id: cleanText(input.source_context.message_id, 200) || null,
+                assistant_message_id: cleanText(input.source_context.assistant_message_id, 200) || null,
+                owner_message: cleanText(input.source_context.owner_message, 6000) || null,
+                assistant_response: cleanText(input.source_context.assistant_response, 6000) || null,
+                has_images: input.source_context.has_images === true,
+              } : null,
+          status: 'active',
+          created_at: now.toISOString(),
+          updated_at: now.toISOString(),
+          completed_at: null,
+        };
+        state.intentions.push(intention);
+        state.current_intention_id = intention.id;
+        state.mode = 'awake';
+        state.phase = 'considering';
+        state.reason = 'new_intention';
+        state.items.push(normalizeItem({
+          id: `intention-work:${intention.id}`,
+          type: 'intention',
+          source_id: intention.id,
+          payload: {
+            intention_id: intention.id,
+            title: intention.title,
+            description: intention.description,
+            next_action: intention.next_action,
+            ...(intention.source_context || {}),
+          },
+        }, now));
+      } else {
+        if (!intention || intention.status !== 'active') {
+          throw new Error('Active intention not found for this resident');
+        }
+        if (action === 'update') {
+          if (input.title !== undefined) intention.title = cleanText(input.title, 240).trim();
+          if (input.description !== undefined) intention.description = cleanText(input.description, 2000).trim();
+          if (input.next_action !== undefined) intention.next_action = cleanText(input.next_action, 1000).trim();
+          if (input.title !== undefined && !intention.title) {
+            throw new TypeError('An intention title cannot be empty');
+          }
+          intention.updated_at = now.toISOString();
+          const queuedIntention = state.items.find(item =>
+            item.type === 'intention' && item.payload?.intention_id === intention.id &&
+            item.status === 'pending');
+          const updatedPayload = {
+            intention_id: intention.id,
+            title: intention.title,
+            description: intention.description,
+            next_action: intention.next_action,
+            ...(intention.source_context || {}),
+          };
+          if (queuedIntention) {
+            queuedIntention.payload = updatedPayload;
+            queuedIntention.updated_at = now.toISOString();
+          } else {
+            state.items.push(normalizeItem({
+              id: `intention-update:${intention.id}:${now.getTime()}`,
+              type: 'intention',
+              source_id: `intention-update:${intention.id}:${now.getTime()}`,
+              payload: updatedPayload,
+            }, now));
+          }
+          state.mode = 'awake';
+          state.phase = 'considering';
+        } else {
+          intention.status = action === 'complete' ? 'completed' : 'abandoned';
+          intention.completed_at = now.toISOString();
+          intention.updated_at = now.toISOString();
+          if (state.current_intention_id === intention.id) state.current_intention_id = null;
+          for (const item of state.items) {
+            if (item.type === 'intention' && item.payload?.intention_id === intention.id &&
+                item.status === 'pending') {
+              item.status = 'superseded';
+              item.lease_id = null;
+              item.lease_expires_at = null;
+              item.updated_at = now.toISOString();
+            }
+          }
+        }
+      }
+      this.#write(residentId, settings, state);
+      return { intention: JSON.parse(JSON.stringify(intention)), duplicate: false };
+    });
+  }
+
+  list(residentId) {
+    const { state } = this.#read(residentId);
+    return JSON.parse(JSON.stringify(state));
+  }
+}
+
+export const RESIDENT_WORK_PRIORITY = PRIORITY;

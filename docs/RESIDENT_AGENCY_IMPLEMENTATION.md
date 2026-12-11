@@ -94,28 +94,43 @@ All records must have House-owned IDs, timestamps, ownership checks, and audit m
 **Important security boundary:** the HTTP server now requires a House owner credential for every `/api/` route and binds an owner principal at the HTTP boundary. Browser login/logout and cookie-authenticated mutations reject supplied cross-origin requests. The resident ID in a route still identifies a requested House actor; it is not proof of resident identity. The public HTTP API is owner-only for now; resident principals are minted only by trusted internal runtime orchestration, and resident-specific HTTP authentication/authorization remains unimplemented. Do not expose this service to untrusted networks until transport protection, route-level policy, and integration verification are complete.
 
 ## Delivery approach
-Implement in small, reviewable changes on the resident-agency-foundation branch. Do not merge incomplete work to main. Report each gate as implemented, tested, or awaiting local verification; never conflate those states.
-## Implementation progress
 
-The first implementation slice is now on `resident-agency-foundation`:
+Implement in small, reviewable changes on `resident-autonomy-readiness`. Do not merge incomplete work to `main`. Report each gate as implemented, covered by tests, or awaiting local verification; never conflate those states.
 
-- Added additive schema migration 1.3.0 for House-owned goals, tasks, projects, project membership, agency activity, and durable work checkpoints.
-- Added storage and House API operations for resident-owned goals/tasks, owner-created projects, activity history, and checkpoints.
-- Enforced resident ownership when goals, tasks, and checkpoints reference one another or a canonical conversation.
-- Connected reviewed House capabilities to each resident's Letta SDK session: date/time, basic system information, goal/task listing and creation, task updates, and checkpoint listing/creation/updates.
-- Resident capability calls are recorded in House activity history. Tool arguments are not copied into audit records by default.
-- Metadata-only custom tool registrations remain non-executable. No arbitrary code execution has been introduced.
-- Added an explicit owner-triggered planning-cycle endpoint. It is not scheduled automatically, has a one-successful-mutation budget, and cannot mark tasks completed or cancelled.
-- Added isolated tests and a CI workflow for syntax checks plus the agency/tool/runtime test slice.
+## Current implementation progress — Dec 8, 2026
 
-These changes are implementation in progress, not yet verified. CI runs have been observed, but the GitHub Actions job terminates before exposing any executed steps or logs (`steps: null`, `logs_url: null`), so neither a code failure nor a passing test result can be established. Local Ollama/Letta behavior remains unverified until the owner runs the eventual smoke test.
+### House-owned persistence and continuity
+- Added additive schema migrations for House-owned goals, tasks, projects, project membership, agency activity, durable work checkpoints, conversation turns, and database-instance ownership.
+- Canonical user/assistant conversation history is stored by House. Turn creation and user-message persistence are atomic; assistant-message persistence and turn completion are atomic.
+- Per-resident idempotency keys prevent duplicate runtime execution on retries. Turn states distinguish pending, running, completed, failed, and interrupted.
+- Startup marks unfinished turns interrupted only after the SQLite database lease is acquired.
+- Conversation retrieval uses deterministic insertion order when messages share a timestamp second.
 
+### Runtime boundary and process ownership
+- HouseServer enforces versioned House runtime adapter contract v1. Letta remains the default implementation behind that House-owned contract.
+- Runtime adapters can be injected for isolated tests. Resident identity, canonical history, and durable turn state remain House-owned.
+- Runtime process identity and data paths are scoped to each House instance. Process discovery is report-only; ambiguous process records never authorize termination. A runtime may stop only the ChildProcess handle it created and still owns.
+- If server initialization fails, the partially initialized runtime is stopped where possible and the database lease is released.
+- Shutdown closes the HTTP listener before stopping scheduled triggers, drains accepted requests before stopping the runtime, and continues cleanup if a runtime shutdown phase fails.
+- Runtime cancellation is bound to the exact House turn ID and fails closed when the SDK session cannot confirm abort.
 
-### Current security implementation and verification
+### Capabilities and bounded planning
+- Reviewed House capabilities are bound to the canonical resident identity, require a trusted House principal, validate input and resource ownership, and record invocation/result activity.
+- Resident-bound built-in tool calls re-check active resident status at execution time.
+- Metadata-only tool registrations do not execute code. Arbitrary JavaScript, arbitrary HTTP requests, and scheduled direct-runtime messages remain disabled.
+- The owner-triggered agency cycle uses the canonical durable conversation pipeline, idempotency, per-resident serialization, a bounded timeout, and a one-mutating-tool-call-attempt budget.
+- Prohibited attempts to close tasks or checkpoints consume the agency mutation budget even though the underlying state change is rejected.
+- An authenticated owner route can cancel only the currently active planning turn. General pause/stop controls and broader capability revocation remain unimplemented.
 
-- Added House-owned principal branding and centralized owner/resident/service authorization policy.
-- Added owner API-key enforcement, eight-hour process-local browser sessions, HttpOnly/SameSite cookies, loopback default binding, request-body limits, and origin checks for login, logout, and cookie-authenticated mutations.
-- The current HTTP surface authenticates the owner only. Resident HTTP authentication and route-specific resident principal binding remain future work; resident principals are used only by trusted internal runtime capability orchestration.
-- Resident tool capabilities now validate their trusted resident principal, resource ownership, bounded input shapes, and agency-cycle mutation limits before writing.
-- Runtime timeout handling now preserves the House timeout error even when the SDK rejects its in-flight operation after abort.
-- GitHub Actions is unavailable because the repository owner's account is blocked from using Actions by a billing restriction. Tests are present but have not been executed here; static review must not be reported as a passing test run. Local isolated verification remains outstanding.
+### Security and shared spaces
+- The HTTP API remains owner-authenticated. Resident principals are minted only by trusted internal House orchestration; resident-specific HTTP authentication is future work.
+- House-owned resident relationships and shared conversations use explicit membership and visibility rules. Private resident history is not implicitly shared.
+- Scheduled HTTP, custom JavaScript, and direct-runtime message actions are disabled rather than exposed without a safe capability boundary.
+
+### Tests and verification state
+- The default test suite includes isolated database-lease, process-isolation, runtime adapter contract/lifecycle/cancellation, conversation-turn, agency-domain, tool-bridge, authorization, and HTTP-boundary coverage.
+- Tests have **not** been executed in this assessment. GitHub Actions are unavailable because of the repository billing restriction. The presence of tests is not evidence that they pass.
+- Local verification must use temporary databases/data directories and mock runtime adapters. Do not touch the user's live House installation, Ollama, Letta Code app-server, or unrelated House processes.
+- The final local Ollama/Letta smoke test remains outstanding.
+
+All current changes are on `resident-autonomy-readiness`, not merged to `main`. See `docs/RESIDENT_AUTONOMY_READINESS.md`, `PROJECT_STATUS.md`, and `DEVELOPMENT_STATUS.md` for the current readiness gates and operational inventory.
