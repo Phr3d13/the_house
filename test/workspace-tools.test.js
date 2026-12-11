@@ -71,14 +71,16 @@ test('workspace read returns UTF-8 text and rejects traversal, hidden, sensitive
   });
 });
 
-test('workspace read returns bounded image metadata and an ephemeral vision payload', async () => {
+test('workspace text read rejects images and the dedicated image reader returns an ephemeral vision payload', async () => {
   await withWorkspace(async ({tools})=>{
-    const result=await tools.read({path:'diagram.png'});
+    await assert.rejects(tools.read({path:'diagram.png'}), /use house_workspace_read_image instead/);
+    const result=await tools.readImage({path:'diagram.png'});
     assert.equal(result.mime_type,'image/png');assert.equal(result.format,'png');
     assert.equal(result.width,2);assert.equal(result.height,3);
     assert.equal(result.vision_input,true);assert.equal(result.read_only,true);
     assert.match(result.ephemeral_image_data_url,/^data:image\/png;base64,/);
     assert.equal(Object.hasOwn(result,'content'),false);
+    await assert.rejects(tools.readImage({path:'README.md'}), /not a supported PNG, JPEG, or WebP image/);
   });
 });
 test('workspace read rejects images with excessive dimensions', async () => {
@@ -122,7 +124,7 @@ test('workspace capabilities execute only for the bound resident and return SDK-
     });
     const tools = executor.getSDKTools('resident-workspace');
     const names = tools.map(tool => tool.name);
-    for (const name of ['house_workspace_list', 'house_workspace_read', 'house_workspace_search']) {
+    for (const name of ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search']) {
       assert.ok(names.includes(name));
     }
     const read = tools.find(tool => tool.name === 'house_workspace_read');
@@ -130,6 +132,11 @@ test('workspace capabilities execute only for the bound resident and return SDK-
     const payload = JSON.parse(result.content[0].text);
     assert.equal(payload.success, true);
     assert.match(payload.data.content, /Workspace capability test phrase/);
+    const imageRead = tools.find(tool => tool.name === 'house_workspace_read_image');
+    const imagePayload = JSON.parse((await imageRead.execute('read-image', { path: 'diagram.png' })).content[0].text);
+    assert.equal(imagePayload.success, true);
+    assert.equal(imagePayload.data.vision_input, true);
+    assert.equal(JSON.stringify(imagePayload).includes('ephemeral_image_data_url'), false);
     workspaceEnabled = false;
     const revoked = JSON.parse((await read.execute('read-after-revoke', { path: 'README.md' })).content[0].text);
     assert.equal(revoked.success, false);
