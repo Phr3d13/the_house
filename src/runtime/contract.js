@@ -8,7 +8,7 @@ export function assertRuntimeAdapter(runtime, { initialized = false } = {}) {
   if (initialized) {
     if (runtime.isInitialized !== true) throw new TypeError('House runtime initialize() must set isInitialized = true');
     if (typeof runtime.runtimeId !== 'string' || !runtime.runtimeId.trim()) throw new TypeError('Initialized House runtime must expose a non-empty runtimeId');
-    if (runtime.adapterId !== 'house-text') throw new TypeError('Initialized runtime must identify as house-text');
+    if (typeof runtime.adapterId !== 'string' || !runtime.adapterId.trim()) throw new TypeError('Initialized House runtime must expose a non-empty adapterId');
   }
   return runtime;
 }
