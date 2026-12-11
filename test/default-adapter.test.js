@@ -4,11 +4,15 @@ import { createDefaultRuntimeAdapter } from '../src/runtime/default-adapter.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
 test('defaults to the House-native runtime when no profile is configured', async (t) => {
-  const previous = process.env.HOUSE_RUNTIME;
+  const previousRuntime = process.env.HOUSE_RUNTIME;
+  const previousNativeModel = process.env.HOUSE_NATIVE_MODEL;
   delete process.env.HOUSE_RUNTIME;
+  delete process.env.HOUSE_NATIVE_MODEL;
   t.after(() => {
-    if (previous === undefined) delete process.env.HOUSE_RUNTIME;
-    else process.env.HOUSE_RUNTIME = previous;
+    if (previousRuntime === undefined) delete process.env.HOUSE_RUNTIME;
+    else process.env.HOUSE_RUNTIME = previousRuntime;
+    if (previousNativeModel === undefined) delete process.env.HOUSE_NATIVE_MODEL;
+    else process.env.HOUSE_NATIVE_MODEL = previousNativeModel;
   });
 
   // HouseServer owns and injects the shared scheduler. Mirror that production
@@ -23,4 +27,6 @@ test('defaults to the House-native runtime when no profile is configured', async
   });
 
   assert.equal(runtime.constructor.name, 'HouseTextResidentRuntime');
+  assert.equal(runtime.model.provider_id, 'ollama');
+  assert.equal(runtime.model.model_id, 'qwen3:0.6b');
 });
