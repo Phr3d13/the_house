@@ -5,12 +5,15 @@
  * it decides when an enabled resident receives a bounded opportunity to assess
  * their own House work. It does not keep an LLM running between opportunities.
  */
+import { ResidentWorkStack } from './resident-work-stack.js';
+
 export class AutonomyScheduler {
   constructor(options = {}) {
     if (!options.storage || !options.api) {
       throw new TypeError('AutonomyScheduler requires House storage and API instances');
     }
     this.storage = options.storage;
+    this.workStack = options.workStack || new ResidentWorkStack({ storage: options.storage, now: options.now || (() => new Date()) });
     this.api = options.api;
     this.turnCoordinator = options.turnCoordinator || null;
     this.intervalMs = options.intervalMs ?? 30_000;
@@ -184,86 +187,123 @@ export class AutonomyScheduler {
       if (this.activeResidents.has(resident.id)) continue;
 
       const settings = this.storage.getResidentAutonomySettings(resident.id);
-      if (!settings?.enabled || !settings.next_wake_at) {
+      if (!settings?.enabled) {
         this.deferredResidents.delete(resident.id);
         continue;
       }
-      const dueAt = Date.parse(settings.next_wake_at);
-      if (!Number.isFinite(dueAt) || dueAt > nowMs) continue;
+      const lifecycle = this.workStack.list(resident.id);
+      const hasPendingWork = lifecycle.items.some(item => item.status === 'pending');
+      const dueAt = Date.parse(settings.next_wake_at || '');
+      const scheduledDue = Number.isFinite(dueAt) && dueAt <= nowMs;
+      if (!hasPendingWork && !scheduledDue) continue;
 
-      // Scheduled autonomy is background work, never a reason to interrupt or
-      // jump ahead of an owner-facing turn. Leave the durable wake due and let
-      // a later scheduler tick retry after the resident is idle.
+      // Owner-facing turns and resident work share the same per-resident
+      // admission lane. Never start an autonomous slice while one is active
+      // or waiting; the durable item remains pending for the next tick.
       const turnStats = this.turnCoordinator?.getResidentStats?.(resident.id);
       if (turnStats && (turnStats.active > 0 || turnStats.queued > 0)) {
         this.deferredResidents.add(resident.id);
         if (settings.last_status !== 'deferred_busy') {
           this.storage.updateResidentAutonomySettings(resident.id, {
-            ...settings,
-            last_status: 'deferred_busy',
-            last_error: null,
+            ...settings, last_status: 'deferred_busy', last_error: null,
           });
         }
         continue;
       }
       this.deferredResidents.delete(resident.id);
 
-      // Claim the wake durably before dispatch. A crash between claim and
-      // dispatch may skip one opportunity, but cannot duplicate a model turn.
+      if (!hasPendingWork) {
+        await this.workStack.enqueue(resident.id, {
+          id: `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`,
+          type: 'self_directed',
+          source_id: `scheduled-wake:${settings.next_wake_at}`,
+          payload: { reason: 'scheduled_wake' },
+        });
+      }
+      const workItem = await this.workStack.claimNext(resident.id);
+      if (!workItem) continue;
+
       const intervalMs = settings.interval_minutes * 60_000;
       const nextWakeAt = new Date(nowMs + intervalMs).toISOString();
-      const claimed = {
-        ...settings,
+      this.storage.updateResidentAutonomySettings(resident.id, {
+        ...this.storage.getResidentAutonomySettings(resident.id),
         last_wake_at: now.toISOString(),
         next_wake_at: nextWakeAt,
         last_status: 'starting',
         last_error: null,
-      };
-      this.storage.updateResidentAutonomySettings(resident.id, claimed);
+      });
       this.activeResidents.add(resident.id);
 
       try {
-        const idempotencyKey = `autonomy:${resident.id}:${settings.next_wake_at}`;
+        const idempotencyKey = `lifecycle:${resident.id}:${workItem.id}`;
         const result = await this.api.runAgencyCycle(
           resident.id,
           { timeout: settings.timeout_ms },
           {
             idempotency_key: idempotencyKey,
             source: 'autonomy',
-            wake_reason: 'scheduled',
+            wake_reason: `work:${workItem.type}`,
+            work_item: workItem,
           },
         );
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         const cycleStatus = result?.success ? (result.data?.status || 'completed') : 'failed';
         const cycleError = result?.data?.error || result?.error ||
-          (cycleStatus === 'failed' ? 'Autonomy cycle did not complete' : null);
+          (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
+          cycleStatus === 'completed' ? 'completed' :
+            cycleStatus === 'cancelled' ? 'cancelled' : 'failed',
+          { turn_id: result?.data?.turn?.id || null, status: cycleStatus, error: cycleError },
+        );
         this.storage.updateResidentAutonomySettings(resident.id, {
-          ...latest,
+          ...this.storage.getResidentAutonomySettings(resident.id),
           last_status: cycleStatus,
           last_error: cycleError,
         });
 
-        // Reflection is deliberately separate from the planning prompt and is
-        // throttled by DreamingCoordinator. A failed dream never retroactively
-        // changes the outcome of the completed autonomy turn.
+        // Dreaming runs after the bounded slice, not inside its prompt. A
+        // dream may enqueue a new desire; otherwise the resident can sleep.
         if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator) {
           try {
             const dream = await this.dreamingCoordinator.runIfDue(resident.id);
             if (dream?.status === 'completed') {
-              console.log(`[Autonomy scheduler] Resident ${resident.id} completed a dreaming pass (${dream.memory_count} memories)`);
+              console.log(`[Autonomy scheduler] Resident ${resident.id} completed a dreaming pass (${dream.memory_count} memories, ${dream.desire_count || 0} desires)`);
             }
           } catch (dreamError) {
             console.error(`[Autonomy scheduler] Resident ${resident.id} dreaming failed: ${dreamError.message}`);
           }
         }
+
+        const afterDream = this.workStack.list(resident.id);
+        const moreWork = afterDream.items.some(item => item.status === 'pending');
+        if (moreWork) {
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: this.now().toISOString(),
+            last_status: 'work_pending',
+            last_error: null,
+          });
+        } else {
+          await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+            last_status: 'asleep',
+            last_error: null,
+          });
+        }
       } catch (error) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', { error: error.message }).catch(() => {});
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         this.storage.updateResidentAutonomySettings(resident.id, {
           ...latest,
           last_status: 'failed',
           last_error: error.message,
+          next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
         });
-        console.error(`[Autonomy scheduler] Resident ${resident.id} cycle failed: ${error.message}`);
+        console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
       } finally {
         this.activeResidents.delete(resident.id);
       }
