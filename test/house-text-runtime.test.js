@@ -1327,6 +1327,11 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     assert.equal(requests[2].model.model_id, 'qwen3:4b');
     assert.equal(requests[2].messages.some(message => message.images?.length), false);
     assert.equal(result.adapter_metadata.model_handoffs[0].images_attached, 1);
+    assert.deepEqual(result.adapter_metadata.sensory_evidence, [{
+      kind: 'image', source: 'conversation attachment', index: 1,
+      mime_type: 'image/png', byte_length: 5, model: 'gemma3:4b', status: 'processed',
+    }]);
+    assert.match(requests[2].messages.at(-1).content, /HOUSE SENSORY EVIDENCE/);
     assert.equal(result.content, 'The image contains a cyan focal point.The image has been inspected and summarized.');
   } finally {
     await runtime.stop();
