@@ -209,6 +209,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     const entry=await resolveEntry(relativePath,{expectedType:'file'});
     if(entry.stat.size>MAX_IMAGE_BYTES)throw new Error('Image exceeds the '+MAX_IMAGE_BYTES+'-byte workspace vision limit');
     const buffer=await fs.readFile(entry.absolutePath);
+    if(buffer.length>MAX_IMAGE_BYTES)throw new Error('Image exceeds the '+MAX_IMAGE_BYTES+'-byte workspace vision limit');
     const image=imageDimensions(buffer);
     if(!image)throw new Error('The selected workspace file is not a supported PNG, JPEG, or WebP image');
     validateImageDimensions(image);
@@ -270,8 +271,22 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
         filesScanned += 1;
         bytesScanned += stat.size;
         let fileText;
-        try { fileText = decodeText(await fs.readFile(real)); }
-        catch { continue; }
+        try {
+          const buffer = await fs.readFile(real);
+          // Re-check actual bytes after reading; a file may grow between stat
+          // and read while another local process updates the workspace.
+          if (buffer.length > MAX_SEARCH_FILE_BYTES) {
+            bytesScanned -= stat.size;
+            truncated = true;
+            break;
+          }
+          bytesScanned += buffer.length - stat.size;
+          if (bytesScanned > MAX_SEARCH_BYTES) {
+            truncated = true;
+            break;
+          }
+          fileText = decodeText(buffer);
+        } catch { continue; }
         const lines = fileText.split(/\r?\n/);
         const relative = path.relative(start.root, real).split(path.sep).join('/');
         for (let index = 0; index < lines.length; index += 1) {
