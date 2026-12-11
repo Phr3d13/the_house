@@ -184,7 +184,7 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
       calls.push(request);
       request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
       request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
-      request.execution_context.markDispatched();
+      request.execution_context?.markDispatched?.();
       return { content: 'I reviewed my House work and created one next task.' };
     },
   };
@@ -340,7 +340,7 @@ test('resident runtime recovery restores the House-recorded adapter association'
     async executeTurn(request) {
       request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
       request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
-      request.execution_context.markDispatched();
+      request.execution_context?.markDispatched?.();
       return { content: 'I resumed my existing runtime identity.' };
     },
   };
@@ -477,7 +477,7 @@ test('agency cycles are idempotent and serialize concurrent work per resident', 
       runtimeCalls += 1;
       request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
       request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
-      request.execution_context.markDispatched();
+      request.execution_context?.markDispatched?.();
       runtimeStarted();
       await blocked;
       return { content: 'I chose to wait after reviewing my work.' };
@@ -561,7 +561,7 @@ test('owner cancellation aborts only the active agency turn and records a cancel
       activeRequestId = request.turn_id;
       request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
       request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
-      request.execution_context.markDispatched();
+      request.execution_context?.markDispatched?.();
       runtimeStarted();
       await blocked;
       if (cancellationRequested) throw new Error('Turn cancelled by owner');
@@ -678,7 +678,7 @@ test('House turn reports when a resident prompt crosses the runtime dispatch bou
     async executeTurn(request) {
       request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
       request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
-      request.execution_context.markDispatched();
+      request.execution_context?.markDispatched?.();
       return { content: 'I received the prompt.' };
     },
   };
