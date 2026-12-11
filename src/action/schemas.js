@@ -199,17 +199,20 @@ export function validateSchedule(rawData) {
  * @returns {Object} Validated schedule object
  */
 export function createSchedule(options) {
+  const input = CreateScheduleInputSchema.parse(options);
   const now = new Date().toISOString();
-  
+
+  // Schedule identity and execution history are House-owned. Only fields in
+  // the create schema may come from the API caller.
   const schedule = {
     id: `schedule-${crypto.randomUUID()}`,
     createdAt: now,
     updatedAt: now,
     triggerCount: 0,
     enabled: true,
-    ...options
+    ...input,
   };
-  
+
   return validateSchedule(schedule);
 }
 
