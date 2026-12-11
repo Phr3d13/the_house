@@ -13,20 +13,13 @@ Files ending in `.manual.js` are retained for historical or focused integration 
 The following scripts import the real `HouseServer` and can connect to local Ollama inference:
 
 - `api.manual.js`
-- `failure-recovery.manual.js`
 - `full-shutdown.manual.js`
 - `shutdown-counter.manual.js`
 - `shutdown-slow.manual.js`
 - `shutdown.manual.js`
 - `simple-server.manual.js`
 
-`restart-integration.manual.js` uses the mock adapter and intentionally preserves its test database for inspection. Other manual scripts use mock adapters, storage-only code, or isolated HTTP behavior, but remain legacy utilities; review their ports, data paths, and cleanup behavior before running them. Do not run manual scripts concurrently or use a broad shell glob.
-
-For the explicit crash-recovery integration:
-
-```sh
-HOUSE_RUN_MANUAL_TESTS=1 node test/failure-recovery.manual.js
-```
+Other manual scripts use mock adapters, storage-only code, or isolated HTTP behavior. They remain opt-in utilities; review their ports, data paths, and cleanup behavior before running them. Do not run manual scripts concurrently or use a broad shell glob.
 
 ## Live runtime boundary
 
