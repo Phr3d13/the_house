@@ -67,6 +67,18 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   await reopened.close();
 });
 
+function waitForSignal(promise, description, timeoutMs = 5000) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(
+        `Timed out after ${timeoutMs}ms waiting for ${description}`,
+      )), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function fakeClock(iso) {
   let current = new Date(iso);
   return {
@@ -486,7 +498,7 @@ test('autonomy scheduler serializes ticks and drains an accepted cycle on stop',
   };
   const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
   scheduler.start();
-  await startedPromise;
+  await waitForSignal(startedPromise, 'the scheduler to dispatch its accepted cycle');
   const concurrentTick = scheduler.tick();
   const stopping = scheduler.stop();
   release();
@@ -609,7 +621,7 @@ test('autonomy scheduler cancels an active cycle before draining on shutdown', a
   };
   const scheduler = new AutonomyScheduler({ storage, api, now: clock.now });
   scheduler.start();
-  await started;
+  await waitForSignal(started, 'the scheduler to dispatch its shutdown-test cycle');
   await scheduler.stop();
 
   assert.deepEqual(cancellations, [{
@@ -1006,7 +1018,7 @@ test('autonomy scheduler invokes the separate dreaming coordinator after a compl
   });
 
   scheduler.start();
-  await dreamInvoked;
+  await waitForSignal(dreamInvoked, 'the scheduler to invoke the dreaming coordinator');
   await scheduler.tickPromise;
   await scheduler.stop();
 
