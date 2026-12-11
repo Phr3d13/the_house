@@ -2229,7 +2229,11 @@ export class HouseAPI {
               id: `continuation:owner-turn:${turn.id}`,
               type: 'continuation',
               source_id: `owner-turn:${turn.id}`,
-              payload: { reason: 'owner_turn_completed', conversation_id, turn_id: turn.id },
+              payload: {
+                reason: 'owner_turn_completed', conversation_id, turn_id: turn.id,
+                message_id: userMessage.id, owner_message: String(content || '').slice(0, 6000),
+                has_images: Boolean(images?.length),
+              },
             });
             this.autonomyScheduler?.wakeResident?.(residentId);
           } catch (error) {
