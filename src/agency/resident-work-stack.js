@@ -164,6 +164,15 @@ export class ResidentWorkStack {
         return { success: false, code: 'STALE_WORK_LEASE' };
       }
       item.status = outcome;
+      if (item.type === 'desire' && item.payload?.desire_id) {
+        const desire = state.desires.find(entry => entry.id === item.payload.desire_id);
+        if (desire) {
+          desire.status = outcome === 'completed' ? 'pursued'
+            : outcome === 'cancelled' ? 'declined'
+              : outcome === 'failed' ? 'stalled' : desire.status;
+          if (TERMINAL.has(outcome)) desire.settled_at = this.now().toISOString();
+        }
+      }
       if (details && typeof details === 'object') {
         const serialized = JSON.stringify(details);
         item.result = serialized.length <= MAX_PAYLOAD_CHARS
