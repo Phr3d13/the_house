@@ -116,6 +116,24 @@ export class ResidentWorkStack {
         (item.source_id && existing.source_id === item.source_id && !TERMINAL.has(existing.status)),
       );
       if (duplicate) return { item: duplicate, duplicate: true, state };
+      if (item.type === 'continuation') {
+        const queuedContinuation = state.items.find(existing =>
+          existing.type === 'continuation' && existing.status === 'pending',
+        );
+        if (queuedContinuation) {
+          queuedContinuation.payload = {
+            ...(queuedContinuation.payload && typeof queuedContinuation.payload === 'object'
+              ? queuedContinuation.payload : {}),
+            ...(item.payload && typeof item.payload === 'object' ? item.payload : {}),
+          };
+          queuedContinuation.source_id = item.source_id || queuedContinuation.source_id;
+          queuedContinuation.updated_at = this.now().toISOString();
+          state.mode = 'awake';
+          state.reason = 'continuation_coalesced';
+          this.#write(residentId, settings, state);
+          return { item: queuedContinuation, duplicate: true, coalesced: true, state };
+        }
+      }
       state.items.push(item);
       if (item.type === 'owner_message') state.session_slices = 0;
       state.mode = 'awake';
