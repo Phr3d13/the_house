@@ -1228,6 +1228,15 @@ export class HouseServer {
         }
       }
 
+      // Owner-readable resident lifecycle state: phase, intention, current
+      // action, pending work, and scheduler admission status.
+      {
+        const match = path.match(/^residents\/([^/]+)\/lifecycle$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.getResidentLifecycle(match[1]) };
+        }
+      }
+
       // Owner-controlled per-resident autonomy settings. Autonomy defaults OFF.
       {
         const match = path.match(/^residents\/([^/]+)\/autonomy$/);
