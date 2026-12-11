@@ -7,6 +7,7 @@ import {
 } from './contract.js';
 import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
 import { ModelResidencyManager } from './model-residency-manager.js';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 
 function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
@@ -318,7 +319,9 @@ export class HouseInferenceBroker {
       throw new TypeError('Inference onAdmissionState must be a function');
     }
 
+    const debugStartedAt = Date.now();
     const initial = normalizeInferenceRequest(request);
+    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: `${initial.model.provider_id}/${initial.model.model_id}`, message_count: initial.messages.length, tool_count: initial.tools.length });
     const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
     const normalized = normalizeInferenceRequest({
       ...initial,
@@ -395,6 +398,7 @@ export class HouseInferenceBroker {
       // immediately before the provider adapter begins its request.
       await onDispatch?.();
       dispatched = true;
+      houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
       this.residencyManager.beginInference(modelKey, normalized.request_id);
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
       iterator = handle.events[Symbol.asyncIterator]();
@@ -420,6 +424,7 @@ export class HouseInferenceBroker {
       if (!terminal) {
         throw new Error('Inference adapter stream ended without a terminal event');
       }
+      houseDebug.log('inference', 'provider_terminal', { request_id: normalized.request_id, model: modelKey, terminal_type: terminal.type, sequence: terminal.sequence, elapsed_ms: Date.now() - debugStartedAt });
       if (terminal.type === 'failed') {
         const error = new Error(terminal.data.message);
         error.code = terminal.data.code;
@@ -442,6 +447,7 @@ export class HouseInferenceBroker {
         events: Object.freeze(emitted),
       });
     } catch (error) {
+      houseDebug.error('inference', 'request_failed', error, { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt, emitted_event_count: emitted.length });
       if (controller.signal.aborted && !dispatched) {
         throw this.#abortError(controller.signal, false);
       }
@@ -486,6 +492,7 @@ export class HouseInferenceBroker {
       }
       throw error;
     } finally {
+      houseDebug.log('inference', 'request_cleanup', { request_id: normalized.request_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt });
       if (deadlineTimer) clearTimeout(deadlineTimer);
       externalSignal?.removeEventListener('abort', abortFromExternal);
       if (iterator && typeof iterator.return === 'function' && !controller.signal.aborted) {
