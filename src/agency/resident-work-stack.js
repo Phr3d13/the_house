@@ -344,7 +344,7 @@ export class ResidentWorkStack {
       }
       state.reason = reason;
       this.#write(residentId, settings, state);
-      houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase, reason });
+      houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase });
       return { success: true, state };
     });
   }
