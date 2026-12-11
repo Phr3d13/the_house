@@ -168,8 +168,15 @@ export function normalizeInferenceEvent(event, { requestId, expectedSequence } =
       normalized = { finish_reason: typeof data.finish_reason === 'string' ? data.finish_reason : 'stop' };
       if (data.usage && typeof data.usage === 'object' && !Array.isArray(data.usage)) normalized.usage = Object.freeze({ ...data.usage });
       break;
-    case 'failed':
-      normalized = { code: required(data.code, 'failure code'), message: required(data.message, 'failure message'), retryable: data.retryable === true }; break;
+    case 'failed': {
+      normalized = { code: required(data.code, 'failure code'), message: required(data.message, 'failure message'), retryable: data.retryable === true };
+      if (data.diagnostics && typeof data.diagnostics === 'object' && !Array.isArray(data.diagnostics)) {
+        const serialized = JSON.stringify(data.diagnostics);
+        if (serialized.length > 4000) throw new TypeError('Inference failure diagnostics exceed 4 KB');
+        normalized.diagnostics = Object.freeze({ ...data.diagnostics });
+      }
+      break;
+    }
     case 'cancelled':
       normalized = { confirmed: data.confirmed === true, reason: typeof data.reason === 'string' ? data.reason : null }; break;
   }
