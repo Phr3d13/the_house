@@ -1349,7 +1349,7 @@ test('resident-directed vision mode attaches held images only after a vision-cap
       conversation_id: 'conversation-resident-directed-vision',
       house_context: houseContext('resident-directed-vision', 'conversation-resident-directed-vision'),
       input: {
-        role: 'user', content: 'Inspect this favicon.',
+        role: 'user', content: 'Can you run that same sequence again with this image?',
         images: ['data:image/png;base64,aGVsbG8='],
       },
       available_capabilities: ['house_request_model_handoff', 'house_return_to_assigned_model'],
@@ -1388,6 +1388,11 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     assert.equal(requests[0].model.model_id, 'qwen3:4b');
     assert.equal(requests[0].messages.some(message => message.images?.length), false);
     assert.match(requests[0].messages.find(message => message.role === 'system' && message.content.includes('RESIDENT-DIRECTED VISION MODE')).content, /required_capabilities/);
+    const imageGrounding = requests[0].messages.find(message => message.role === 'system' && message.content.includes('CURRENT-TURN IMAGE REFERENCE'));
+    assert.ok(imageGrounding, 'the current attachment receives explicit reference grounding');
+    assert.match(imageGrounding.content, /“this image”/);
+    assert.match(imageGrounding.content, /image payload\(s\) attached to the current user message/);
+    assert.match(imageGrounding.content, /Do not substitute a workspace file/);
     assert.equal(requests[1].model.model_id, 'gemma3:4b');
     assert.deepEqual(requests[1].messages.filter(message => message.images?.length).flatMap(message => message.images), ['data:image/png;base64,aGVsbG8=']);
     assert.equal(requests[2].model.model_id, 'qwen3:4b');
