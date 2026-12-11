@@ -381,7 +381,8 @@ export class AutonomyScheduler {
       // An awake resident remains entitled to resume after a House restart.
       // Do not rely on an old timer or a generated continuation token to
       // reconstruct their next thought.
-      if (!hasPendingWork && lifecycle.mode === 'awake' &&
+      if (!hasPendingWork && settings.lifecycle?.mode === 'awake' &&
+          lifecycle.mode === 'awake' &&
           !['failed', 'deferred_busy'].includes(settings.last_status)) {
         await this.workStack.enqueue(resident.id, {
           id: `resume-awake:${resident.id}:${now.toISOString()}`,
