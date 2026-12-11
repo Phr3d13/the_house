@@ -1862,6 +1862,7 @@ export class HouseAPI {
         });
         ownerWorkItem = queued.item;
         if (queued.duplicate) ownerWorkItem = queued.item;
+        this.autonomyScheduler?.wakeResident?.(residentId);
       } catch (error) {
         console.warn(`[House lifecycle] Could not enqueue owner message ${turn.id}: ${error.message}`);
       }
@@ -2134,6 +2135,7 @@ export class HouseAPI {
                       error: typeof step.error === 'string' ? step.error.slice(0, 1000) : null,
                     },
                   });
+                  this.autonomyScheduler?.wakeResident?.(residentId);
                 } catch (error) {
                   // Tool journaling is authoritative; lifecycle wake bookkeeping
                   // must not turn a completed capability into an uncertain call.
@@ -2217,6 +2219,7 @@ export class HouseAPI {
               source_id: `owner-turn:${turn.id}`,
               payload: { reason: 'owner_turn_completed', conversation_id, turn_id: turn.id },
             });
+            this.autonomyScheduler?.wakeResident?.(residentId);
           } catch (error) {
             console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
           }
