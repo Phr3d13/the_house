@@ -438,7 +438,7 @@ export class AutonomyScheduler {
       this.activeResidents.add(resident.id);
 
       try {
-        const idempotencyKey = `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
+        const idempotencyKey = workItem.active_attempt_key || `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
         const result = await this.api.runAgencyCycle(
           resident.id,
           { timeout: settings.timeout_ms },
