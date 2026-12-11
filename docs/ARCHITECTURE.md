@@ -1,6 +1,6 @@
 # Architecture Direction
 
-**Status: foundational direction; implementation details remain to be designed and validated.**
+**Status: House-native runtime implemented; broader architecture continues to evolve.**
 
 ## Core separation
 
@@ -71,4 +71,4 @@ These questions should be answered through documented design decisions and worki
 
 The House owns resident identity, history, memory, orchestration, tool authorization, autonomy, inference admission, and turn lifecycle. Its current native text runtime executes through the House inference broker and the Ollama provider adapter. No external agent framework is required or selectable.
 
-See [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md) for the ownership boundaries, target architecture, migration phases, and first implementation step.
+See [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md) for current ownership boundaries, execution flow, runtime contract, and retained data behavior.
