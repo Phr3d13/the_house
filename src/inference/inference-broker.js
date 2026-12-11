@@ -210,6 +210,38 @@ export class HouseInferenceBroker {
     });
   }
 
+  async setResidentAwake({ residentId, modelKey, reason = 'resident_awake' } = {}) {
+    const hold = this.residencyManager.setResidentAwake(residentId, modelKey, reason);
+    const separator = modelKey.indexOf('/');
+    const providerId = modelKey.slice(0, separator);
+    const modelId = modelKey.slice(separator + 1);
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      this.residencyManager.setResidentAsleep(residentId);
+      return Object.freeze({ retained: false, reason: 'provider_retention_unsupported' });
+    }
+    // If this is the model currently generating, its request already carries
+    // the persistent keep-alive hint. Avoid a competing provider request.
+    if (this.residencyManager.isModelActive(modelKey)) {
+      return Object.freeze({ retained: true, deferred: true, hold });
+    }
+    try {
+      const result = await adapter.retainModel(modelId, '-1');
+      if (!result?.retained) {
+        this.residencyManager.setResidentAsleep(residentId);
+        return Object.freeze({ retained: false, reason: result?.reason || 'provider_retention_failed' });
+      }
+      return Object.freeze({ retained: true, deferred: false, hold });
+    } catch (error) {
+      this.residencyManager.setResidentAsleep(residentId);
+      return Object.freeze({ retained: false, reason: 'provider_retention_failed', detail: error.message });
+    }
+  }
+
+  setResidentAsleep(residentId) {
+    return this.residencyManager.setResidentAsleep(residentId);
+  }
+
   releaseResidencyLease(leaseId, residentId) {
     return this.residencyManager.releaseLease(leaseId, residentId);
   }
