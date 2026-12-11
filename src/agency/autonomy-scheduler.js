@@ -60,15 +60,21 @@ export class AutonomyScheduler {
   wakeResident(residentId) {
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     this.pendingWakeResidents.add(residentId);
-    if (!this.tickPromise) {
-      queueMicrotask(() => {
-        if (this.isRunning && !this.isStopping) {
-          void this.tick().catch(error => {
-            console.error(`[Autonomy scheduler] Event-driven wake failed: ${error.message}`);
-          });
-        }
-      });
-    }
+    // An explicit wake (owner input, tool result, new desire, or owner enabling
+    // autonomy) transitions a sleeping resident back to awake before dispatch.
+    void this.workStack.setMode(residentId, 'awake', 'event_wake').then(() => {
+      if (!this.tickPromise) {
+        queueMicrotask(() => {
+          if (this.isRunning && !this.isStopping) {
+            void this.tick().catch(error => {
+              console.error(`[Autonomy scheduler] Event-driven wake failed: ${error.message}`);
+            });
+          }
+        });
+      }
+    }).catch(error => {
+      console.error(`[Autonomy scheduler] Could not wake resident ${residentId}: ${error.message}`);
+    });
     return true;
   }
 
