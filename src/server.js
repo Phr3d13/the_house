@@ -852,6 +852,11 @@ export class HouseServer {
           requestId,
           'House server shutdown',
         );
+        if (result?.outcome_uncertain === true || result?.backend_confirmed === false) {
+          throw new Error(
+            `Runtime interrupted resident ${residentId}, but backend inference cancellation was not confirmed. Runtime and storage must remain available.`,
+          );
+        }
         if (!result?.cancelled && activeRequests.get(residentId) === requestId) {
           throw new Error(
             result?.reason || `Runtime did not confirm cancellation for resident ${residentId}`,
