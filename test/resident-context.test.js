@@ -181,3 +181,37 @@ test('autonomous work context includes the complete owner exchange and active in
     'I will investigate the underlying issue.');
   assert.equal(context.active_intentions[0].id, 'intention-1');
 });
+
+test('autonomous context resolves a resident-owned owner exchange and durable intentions', () => {
+  const base = makeStorage();
+  const sourceMessages = [
+    { id: 'owner-source', conversation_id: 'conversation-a', role: 'user', content: 'Please investigate this image.' },
+    { id: 'assistant-source', conversation_id: 'conversation-a', role: 'assistant', content: 'I will inspect it and report back.' },
+  ];
+  const storage = {
+    ...base,
+    getConversationTurn: id => id === 'turn-source'
+      ? { id, resident_id: 'resident-a', conversation_id: 'conversation-a',
+          user_message_id: 'owner-source', assistant_message_id: 'assistant-source' }
+      : null,
+    getConversationMessage: id => sourceMessages.find(item => item.id === id) || null,
+    getResidentAutonomySettings: () => ({
+      lifecycle: { intentions: [{
+        id: 'intent-source', title: 'Investigate the image',
+        description: 'Inspect the image from the owner exchange.',
+        next_action: 'Verify visual evidence.',
+        status: 'active', created_at: '2026-12-11T00:00:00.000Z',
+      }] },
+    }),
+  };
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: { id: 'continuation-source', type: 'continuation',
+      payload: { turn_id: 'turn-source' } },
+  });
+  assert.equal(context.lifecycle_work.owner_interaction.user_message, 'Please investigate this image.');
+  assert.equal(context.lifecycle_work.owner_interaction.assistant_response, 'I will inspect it and report back.');
+  assert.equal(context.lifecycle_work.owner_interaction.has_images, false);
+  assert.equal(context.active_intentions[0].id, 'intent-source');
+});
