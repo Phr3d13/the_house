@@ -455,7 +455,7 @@ export class HouseTextResidentRuntime {
     let retainedImageBytes = 0;
     for (const item of retainedCurrentTurnImages) {
       const match = typeof item.data_url === 'string'
-        ? item.data_url.match(/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
+        ? item.data_url.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
         : null;
       if (!match) throw new Error('Current-turn image cache rejected an unsupported image payload');
       const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
@@ -1094,8 +1094,8 @@ export class HouseTextResidentRuntime {
                   'Describe only what is visibly supported; distinguish observation from inference and state uncertainty.',
                   retainedCurrentTurnImages.map((item, index) =>
                     `Image ${index + 1} (${item.source}): ${item.message_text}`
-                  ).join('\\n'),
-                ].join('\\n'),
+                  ).join('\n'),
+                ].join('\n'),
                 images: retainedCurrentTurnImages.map(item => item.data_url),
               });
               attachedVisionImages = retainedCurrentTurnImages.length;
