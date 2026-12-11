@@ -33,9 +33,10 @@ Debug mode is off by default.
   mode changes (IDs and types only; never work payloads).
 - **dreaming** — manual/scheduled run requests, selected model, experience/batch
   counts, completion outcome, and failures.
-- **memory** — memory/experience tool invocation start/end, resident, outcome,
-  and duration; no memory text or search terms.
-- **tools** — other tool invocation start/end, resident, outcome, and duration.
+- **memory** — memory/experience capability invocation start/end, resident,
+  outcome, and duration; no memory text or search terms.
+- **tools** — other resident capability and tool invocation start/end, resident,
+  outcome, and duration.
 - **shutdown** — phased server shutdown, runtime stop, and autonomy drain outcomes.
 
 These events are intended to let an operator correlate a resident turn with
