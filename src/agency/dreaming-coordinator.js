@@ -11,6 +11,7 @@ import { buildResidentExperienceTimeline } from './experience-timeline.js';
 import { runDreaming } from './dreaming.js';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
@@ -182,6 +183,8 @@ export class DreamingCoordinator {
   }
 
   async #run(residentId, { trigger, signal = null, provenance = {} } = {}) {
+    const debugDreamStartedAt = Date.now();
+    houseDebug.log('dreaming', 'run_requested', { resident_id: residentId, trigger });
     if (this.active.has(residentId)) {
       return { status: 'skipped', reason: 'dreaming_already_active' };
     }
@@ -263,6 +266,7 @@ export class DreamingCoordinator {
         console.error(`[House dreaming] Could not record ${trigger} activity for resident ${residentId}: ${activityError.message}`);
       }
     };
+    houseDebug.log('dreaming', 'run_started', { resident_id: residentId, trigger, model: typeof model === 'string' ? model : `${model.provider_id}/${model.model_id}`, experience_count: experiences.length });
     recordActivity('started', `Resident started a ${trigger} dreaming reflection pass`, {
       experience_count: experiences.length,
     });
@@ -286,6 +290,7 @@ export class DreamingCoordinator {
         });
       }
       const reflectionErrors = [];
+      houseDebug.log('dreaming', 'reflection_started', { resident_id: residentId, trigger, batch_count: Math.ceil(experiences.length / this.batchSize) });
       const result = await runDreaming({
         residentId,
         experiences,
