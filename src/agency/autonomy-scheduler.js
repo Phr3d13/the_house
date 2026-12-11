@@ -7,6 +7,23 @@
  */
 import { ResidentWorkStack } from './resident-work-stack.js';
 
+const MAX_CONSECUTIVE_WORK_SLICES = 6;
+
+function readContinuationDirective(content) {
+  const matches = [...String(content || '').matchAll(/^\\s*HOUSE_NEXT:\\s*(\\{[^\\r\\n]*\\})\\s*$/gm)];
+  if (!matches.length) return null;
+  try {
+    const value = JSON.parse(matches.at(-1)[1]);
+    if (typeof value.continue !== 'boolean') return null;
+    return {
+      continue: value.continue,
+      reason: typeof value.reason === 'string' ? value.reason.trim().slice(0, 240) : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export class AutonomyScheduler {
   constructor(options = {}) {
     if (!options.storage || !options.api) {
@@ -354,6 +371,21 @@ export class AutonomyScheduler {
             cycleStatus === 'cancelled' ? 'cancelled' : 'failed',
           { turn_id: result?.data?.turn?.id || null, status: cycleStatus, error: cycleError },
         );
+        if (cycleStatus === 'completed') {
+          const sliceCount = await this.workStack.recordSlice(resident.id);
+          const directive = readContinuationDirective(result?.data?.assistant_message?.content);
+          if (directive?.continue && sliceCount < MAX_CONSECUTIVE_WORK_SLICES) {
+            await this.workStack.enqueue(resident.id, {
+              id: `continuation:${workItem.id}:slice:${sliceCount}`,
+              type: 'continuation',
+              source_id: `continuation:${workItem.id}:slice:${sliceCount}`,
+              payload: {
+                reason: directive.reason || 'resident_chose_to_continue',
+                previous_item_id: workItem.id,
+              },
+            });
+          }
+        }
         this.storage.updateResidentAutonomySettings(resident.id, {
           ...this.storage.getResidentAutonomySettings(resident.id),
           last_status: cycleStatus,
