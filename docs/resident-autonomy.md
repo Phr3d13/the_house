@@ -105,7 +105,7 @@ The owner can inspect the live lifecycle through the authenticated endpoint:
 GET /api/v1/residents/{resident_id}/lifecycle
 ```
 
-The response includes awake/asleep mode, current phase (considering, acting, reviewing, dreaming, or asleep), current action, active intentions, desires, pending/recent work, session slice counts, wake timestamps, and scheduler admission state. This is an inspection endpoint; it does not change resident state.
+The response includes awake/asleep mode, current phase (considering, acting, reviewing, saving_memory, dreaming, or asleep), current action, active intentions, desires, pending/recent work, session slice counts, wake timestamps, and scheduler admission state. This is an inspection endpoint; it does not change resident state.
 
 The work stack remains authoritative for lifecycle state. The internal autonomy conversation remains separate from owner chat history. Owner interaction and persisted attachments are supplied as bounded context only when a queued work item references that interaction.
 
