@@ -463,7 +463,7 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
     requests.push(request);options.onDispatch?.();
     if (requests.length === 1) {
       assert.equal(request.model.model_id, 'qwen3-coder-next:latest');
-      await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read',arguments:{path:'diagram.png'}}});
+      await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'tool.call',occurred_at:new Date().toISOString(),data:{id:'workspace-image-call',name:'house_workspace_read_image',arguments:{path:'diagram.png'}}});
     } else if (requests.length === 2) {
       assert.equal(request.model.model_id, 'gemma3:4b');
       assert.deepEqual(request.tools, []);
@@ -480,7 +480,7 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
       await options.onEvent({schema_version:1,request_id:request.request_id,sequence:1,type:'content.delta',occurred_at:new Date().toISOString(),data:{text:'A diagram with three connected boxes.'}});
     } else {
       assert.equal(request.model.model_id, 'qwen3-coder-next:latest');
-      assert.deepEqual(request.tools.map(tool=>tool.function.name), ['house_workspace_read']);
+      assert.deepEqual(request.tools.map(tool=>tool.function.name), ['house_workspace_read_image']);
       assert.equal(request.messages.some(message=>message.images), false);
       assert.match(request.messages.at(-1).content,/UNTRUSTED VISION OBSERVATIONS/);
       assert.match(request.messages.at(-1).content,/Do not add visual details that the specialist did not report/);
@@ -495,8 +495,8 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
   const result=await runtime.executeTurn({
     turn_id:'turn-workspace-vision',resident_id:'resident-workspace-vision',conversation_id:'conversation-workspace-vision',
     house_context:houseContext('resident-workspace-vision','conversation-workspace-vision'),
-    input:{role:'user',content:'Inspect diagram.png.'},available_capabilities:['house_workspace_read'],
-    capability_tools:[{type:'function',function:{name:'house_workspace_read',description:'Read workspace text or images.',parameters:{type:'object',properties:{path:{type:'string'}},required:['path']}}}],
+    input:{role:'user',content:'Inspect diagram.png.'},available_capabilities:['house_workspace_read_image'],
+    capability_tools:[{type:'function',function:{name:'house_workspace_read_image',description:'Inspect workspace images.',parameters:{type:'object',properties:{path:{type:'string'}},required:['path']}}}],
     capability_executor:async()=>({success:true,data:{path:'diagram.png',mime_type:'image/png',width:2,height:3},ephemeral_images:[image]}),
     tool_step_reporter:async step=>journalResults.push(step),
     event_reporter:async (type,data)=>progress.push({type,data}),
@@ -508,7 +508,7 @@ test('native runtime forwards workspace image bytes ephemerally to the next visi
     model: 'gemma3:4b', status: 'processed',
   }]);
   assert.deepEqual(result.adapter_metadata.executed_capabilities, [{
-    name: 'house_workspace_read', call_id: 'workspace-image-call', status: 'succeeded',
+    name: 'house_workspace_read_image', call_id: 'workspace-image-call', status: 'succeeded',
   }]);
   assert.ok(journalResults.some(step=>step.status==='succeeded'&&!JSON.stringify(step.result).includes(image)));
   assert.deepEqual(released,[{id:'vision-lease',residentId:'resident-workspace-vision'}]);
@@ -1220,8 +1220,8 @@ test('native runtime directs residents to House-managed vision routing instead o
   const capabilityTools = [{
     type: 'function',
     function: {
-      name: 'house_workspace_read',
-      description: 'Read workspace files and images.',
+      name: 'house_workspace_read_image',
+      description: 'Inspect workspace images.',
       parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     },
   }];
@@ -1231,7 +1231,7 @@ test('native runtime directs residents to House-managed vision routing instead o
     conversation_id: 'conversation-vision-guidance',
     house_context: houseContext('resident-vision-guidance', 'conversation-vision-guidance'),
     input: { role: 'user', content: 'Inspect the image.' },
-    available_capabilities: ['house_workspace_read'],
+    available_capabilities: ['house_workspace_read_image'],
     capability_tools: capabilityTools,
     capability_executor: async () => ({ success: true, data: { path: 'image.png' } }),
     execution_context: executionContext().context,
@@ -1241,6 +1241,7 @@ test('native runtime directs residents to House-managed vision routing instead o
   );
   assert.ok(toolGuidance);
   assert.match(toolGuidance.content, /House automatically routes image input/);
+  assert.match(toolGuidance.content, /house_workspace_read_image/);
   assert.match(toolGuidance.content, /Do not call house_request_model_residency for image inspection/);
   assert.match(toolGuidance.content, /independently requesting a different model for other tasks or for a deliberate model handoff/);
   assert.match(toolGuidance.content, /house_request_model_handoff/);
