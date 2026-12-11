@@ -132,3 +132,57 @@ test('diagnostic capability reports approval wait before its execution boundary'
   assert.equal(result.success, true);
   assert.deepEqual(lifecycle, ['awaiting_approval', 'executing']);
 });
+
+
+test('workspace change listing is read-only while every workspace write requires one-time owner approval', async () => {
+  const manager = new ToolApprovalManager({ timeoutMs: 5000 });
+  const residentId = 'workspace-approval-resident';
+  let writes = 0;
+  const storage = {
+    getResident: id => id === residentId ? { id, name: 'Jarvis', status: 'active' } : null,
+    isResidentCapabilityEnabled: (id, capability) => id === residentId &&
+      ['house_list_recent_changes', 'house_workspace_write'].includes(capability),
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({
+    storage,
+    approvalManager: manager,
+    workspace: {
+      listRecentChanges: async () => ({ changes: [], read_only: true }),
+      write: async args => { writes += 1; return { operation: args.operation, path: args.path, read_only: false }; },
+    },
+  });
+  const principal = createResidentPrincipal(residentId);
+
+  const listing = await executor.executeResidentCapability(
+    residentId, 'house_list_recent_changes', { since_hours: 24 }, principal,
+  );
+  assert.equal(listing.success, true);
+  assert.equal(listing.data.read_only, true);
+  assert.equal(manager.listPending().length, 0);
+
+  const deniedInvocation = executor.executeResidentCapability(
+    residentId, 'house_workspace_write',
+    { operation: 'create', path: 'notes.txt', content: 'not yet' }, principal,
+  );
+  const [deniedPending] = manager.listPending();
+  assert.equal(deniedPending.tool_name, 'house_workspace_write');
+  assert.equal(deniedPending.arguments.operation, 'create');
+  assert.equal(writes, 0, 'workspace must not change before owner approval');
+  assert.equal(manager.decide(deniedPending.id, { decision: 'deny' }, createOwnerPrincipal()).success, true);
+  const denied = await deniedInvocation;
+  assert.equal(denied.success, false);
+  assert.equal(denied.not_executed, true);
+  assert.equal(writes, 0);
+
+  const approvedInvocation = executor.executeResidentCapability(
+    residentId, 'house_workspace_write',
+    { operation: 'update', path: 'notes.txt', content: 'approved content' }, principal,
+  );
+  const [approvedPending] = manager.listPending();
+  assert.equal(approvedPending.arguments.operation, 'update');
+  assert.equal(manager.decide(approvedPending.id, { decision: 'approve' }, createOwnerPrincipal()).success, true);
+  const approved = await approvedInvocation;
+  assert.equal(approved.success, true);
+  assert.equal(writes, 1);
+});
