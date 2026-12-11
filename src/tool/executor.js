@@ -609,6 +609,8 @@ export class ToolExecutor {
             } : null);
         data = await this.workStack.manageIntention(residentId, {
           ...args,
+          ...(!args.source_desire_id && typeof sourceWorkPayload?.desire_id === 'string'
+            ? { source_desire_id: sourceWorkPayload.desire_id } : {}),
           ...(sourceContext ? { source_context: sourceContext } : {}),
         });
         recordActivity('decision', 'succeeded', 'Resident managed a durable intention', {
