@@ -33,7 +33,7 @@ function makeStorage({ events, settings = { enabled: true } }) {
   };
 }
 
-function responseBroker() {
+function responseBroker({ desires = [] } = {}) {
   const requests = [];
   return {
     requests,
@@ -41,7 +41,7 @@ function responseBroker() {
       requests.push(request);
       const payload = JSON.parse(request.messages[1].content);
       let result;
-      if (payload.purpose === 'reflect_batch') {
+      if (payload.purpose === 'identify_desires') {\n        result = desires.map(desire => ({ ...desire, source_ids: desire.source_ids || [payload.experiences[0]?.id].filter(Boolean) }));\n      } else if (payload.purpose === 'reflect_batch') {
         result = [{
           type: 'lesson',
           content: 'A durable lesson supported by the recorded experience.',
@@ -85,7 +85,7 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.memories.length, 3);
   assert.equal(storage.memories[0].metadata.source, 'house-dreaming');
   assert.ok(storage.memories[0].metadata.source_ids.length > 0);
-  assert.equal(broker.requests.length, 4, 'three reflection batches plus one consolidation call');
+  assert.equal(broker.requests.length, 5, 'three reflection batches, consolidation, and desire formation');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'completed');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_memory_count, 3);
   assert.equal(storage.activities[0].activity_type, 'note');
@@ -278,4 +278,33 @@ test('dreaming preserves valid reflection batches when another batch is malforme
   assert.equal(result.reflection_errors.length, 2, 'the summary plus six messages span three batches');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dreamed_at, undefined);
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
+});
+
+test('dreaming can create grounded desires that wake a sleeping resident', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `desire-event-${index}`,
+    content: `A question or discovery from experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const broker = responseBroker({
+    desires: [{
+      type: 'desire',
+      content: 'Investigate the unresolved question that emerged in this conversation.',
+    }],
+  });
+  const coordinator = new DreamingCoordinator({
+    storage, broker, model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'), minExperiences: 5,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+  assert.equal(result.status, 'completed');
+  assert.equal(result.desire_count, 1);
+  assert.equal(result.desires[0].status, 'active');
+  const lifecycle = storage.getResidentAutonomySettings('resident-a').lifecycle;
+  assert.equal(lifecycle.mode, 'awake');
+  assert.equal(lifecycle.reason, 'new_desire');
+  assert.equal(lifecycle.items.at(-1).type, 'desire');
+  assert.equal(lifecycle.items.at(-1).payload.content, result.desires[0].content);
 });
