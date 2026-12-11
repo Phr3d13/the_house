@@ -462,6 +462,7 @@ export class ResidentWorkStack {
                 title: intention.title,
                 description: intention.description,
                 next_action: intention.next_action,
+                ...(intention.source_context || {}),
               },
             }, now));
             state.mode = 'awake';
