@@ -298,7 +298,7 @@ All House data and action endpoints under `/api/` require an authenticated House
 mkdir -p ~/.config/the-house
 chmod 700 ~/.config/the-house
 umask 077
-printf 'HOUSE_OWNER_API_KEY=%s\\n' "$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')" > ~/.config/the-house/server.env
+printf 'HOUSE_OWNER_API_KEY=%s\n' "$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')" > ~/.config/the-house/server.env
 chmod 600 ~/.config/the-house/server.env
 ```
 
@@ -331,9 +331,9 @@ Workspace access is deliberately bounded: paths must be relative to the root; ab
 
 ## Project Status
 
-**Current status: Resident POC / autonomy readiness in progress**
+**Current status: House-native runtime on `main`; autonomy readiness in progress**
 
-The active implementation branch is `resident-autonomy-readiness`; it is not merged to `main` and has not been applied to the user's live installation. The branch includes House-owned canonical conversation turns, SQLite instance ownership, runtime adapter contract v1, resident goals/tasks/projects/checkpoints, bounded owner-triggered planning, and constrained resident capabilities.
+The House-native text runtime is the sole supported execution path. Resident identity, conversations, memory, tools, autonomy scheduling, and turn lifecycle are House-owned; Ollama currently provides local model inference through the House inference broker. The remaining work is focused on validating and strengthening the native runtime and resident autonomy.
 
 **Remaining readiness work:**
 
