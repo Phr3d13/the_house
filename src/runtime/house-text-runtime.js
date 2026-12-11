@@ -1058,6 +1058,7 @@ export class HouseTextResidentRuntime {
           })),
         });
         const invocationEphemeralImages = [];
+        const invocationVisionMessages = [];
         for (const call of invocationCalls) {
           if (turnSignal.aborted) {
             throw turnSignal.reason || new Error('House turn cancelled before capability execution');
@@ -1086,7 +1087,7 @@ export class HouseTextResidentRuntime {
             };
             let attachedVisionImages = 0;
             if (capabilities.includes('vision') && retainedCurrentTurnImages.length) {
-              messages.push({
+              invocationVisionMessages.push({
                 role: 'user',
                 content: [
                   'House has attached the current-turn image payloads for your requested vision handoff.',
@@ -1105,7 +1106,7 @@ export class HouseTextResidentRuntime {
               const imageText = pending.map((item, index) =>
                 `Image ${index + 1} (${item.source}): ${item.message_text}`
               ).join('\n');
-              messages.push({
+              invocationVisionMessages.push({
                 role: 'user',
                 content: [
                   'House has attached the pending image payloads for your requested vision handoff.',
@@ -1154,7 +1155,7 @@ export class HouseTextResidentRuntime {
             }
             if (pendingVisionImages.length) {
               const pending = pendingVisionImages.splice(0);
-              messages.push({
+              invocationVisionMessages.push({
                 role: 'user',
                 content: [
                   'House has attached the pending image payloads to your assigned vision-capable model.',
@@ -1205,6 +1206,9 @@ export class HouseTextResidentRuntime {
               ? { success: true, data: durableCapabilityResult.data }
               : { success: false, error: durableCapabilityResult?.error || 'execution was denied' }),
           });
+          // Keep provider tool-call ordering valid: the tool result precedes
+          // any image-bearing user message created by the handoff control.
+          if (invocationVisionMessages.length) messages.push(...invocationVisionMessages);
           if (durableCapabilityResult?.success === true && ephemeralImages.length) {
             invocationEphemeralImages.push(...ephemeralImages);
           }
