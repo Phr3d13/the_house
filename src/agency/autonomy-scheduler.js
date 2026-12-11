@@ -252,7 +252,9 @@ export class AutonomyScheduler {
       // Upgrade residents who already had autonomy enabled before the
       // lifecycle stack existed: give their first bounded self-directed turn
       // immediately rather than waiting out an old long interval.
-      if (!settings.lifecycle && !settings.last_wake_at) {
+      const configuredWake = Date.parse(settings.next_wake_at || '');
+      if (!settings.lifecycle && !settings.last_wake_at &&
+          (!Number.isFinite(configuredWake) || configuredWake > nowMs)) {
         settings = this.storage.updateResidentAutonomySettings(resident.id, {
           ...settings,
           next_wake_at: now.toISOString(),
