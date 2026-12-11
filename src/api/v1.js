@@ -1166,6 +1166,19 @@ export class HouseAPI {
     const result = queuedCancellation
       ? { cancelled: true, requestId: turn.id, dispatched: false }
       : await this.runtime.cancelResidentTurn(residentId, turn.id, reason);
+    if (result?.outcome_uncertain === true || result?.backend_confirmed === false) {
+      const reason = 'House interrupted this agency turn, but the inference provider did not confirm that backend generation stopped. Shutdown must not treat this as a completed cancellation.';
+      if (typeof this.storage.markConversationTurnUncertain === 'function') {
+        this.storage.markConversationTurnUncertain(turn.id, reason);
+      }
+      return {
+        success: false,
+        code: 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED',
+        error: reason,
+        outcome_uncertain: true,
+        backend_confirmed: false,
+      };
+    }
     if (!result?.cancelled) {
       // The turn may have completed naturally while backend cancellation was
       // being confirmed. Re-read its durable state before declaring failure.
