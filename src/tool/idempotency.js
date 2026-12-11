@@ -69,6 +69,8 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_propose_color_palette: HOUSE_MUTATION,
   house_save_memory: HOUSE_MUTATION,
   house_request_model_residency: HOUSE_MUTATION,
+  house_request_model_handoff: HOUSE_MUTATION,
+  house_return_to_assigned_model: HOUSE_MUTATION,
   house_dream: HOUSE_MUTATION,
 });
 
