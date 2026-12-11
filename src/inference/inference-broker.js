@@ -325,12 +325,19 @@ export class HouseInferenceBroker {
       options: {
         ...initial.options,
         keep_alive: (() => {
-          const keepAlive = initial.options.keep_alive ?? this.residencyManager.getKeepAlive(modelKey);
+          const explicitlyRequested = initial.options.keep_alive;
+          const keepAlive = explicitlyRequested ?? this.residencyManager.getKeepAlive(modelKey);
+          // A manager result of "0" means there is no lifecycle hold or
+          // temporary lease. For an ordinary inference, retain the model for
+          // the conservative default window rather than unloading immediately.
+          const effective = explicitlyRequested === undefined && keepAlive === '0'
+            ? (this.residencyManager.defaultKeepAlive ?? '30s')
+            : keepAlive;
           // Ollama expects indefinite/unload sentinels as JSON numbers, not
           // duration strings ("-1" is rejected by Go's duration parser).
-          if (keepAlive === '-1') return -1;
-          if (keepAlive === '0') return 0;
-          return keepAlive ?? this.residencyManager.defaultKeepAlive ?? '30s';
+          if (effective === '-1') return -1;
+          if (effective === '0') return 0;
+          return effective ?? this.residencyManager.defaultKeepAlive ?? '30s';
         })(),
       },
     });
@@ -500,7 +507,7 @@ export class HouseInferenceBroker {
         // dispatched with a shorter keep-alive hint. Refresh the provider hold
         // after the active request has fully closed.
         try {
-          const retained = await adapter.retainModel?.(normalized.model.model_id, '-1');
+          const retained = await adapter.retainModel?.(normalized.model.model_id, -1);
           if (!retained?.retained && retained?.reason !== 'model_not_loaded') {
             for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
           }
@@ -509,7 +516,7 @@ export class HouseInferenceBroker {
         }
         this.pendingResidencyReleases.delete(modelKey);
       } else if (this.pendingResidencyReleases.delete(modelKey)) {
-        try { await adapter.retainModel?.(normalized.model.model_id, '0'); }
+        try { await adapter.retainModel?.(normalized.model.model_id, 0); }
         catch { /* the model may already have unloaded */ }
       } else {
         const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
