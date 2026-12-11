@@ -2111,7 +2111,7 @@ export class HouseAPI {
             };
           })() : {}),
           ...(this.runtime?.adapterId === 'house-text' ? {
-            tool_step_reporter: step => {
+            tool_step_reporter: async step => {
               if (step?.turn_id !== turn.id || typeof step.call_id !== 'string' ||
                   !RESIDENT_CAPABILITIES.includes(step.capability)) {
                 throw new Error('House rejected an invalid native tool journal record');
