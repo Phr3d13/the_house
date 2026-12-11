@@ -430,6 +430,10 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
         size_bytes: stat.size, modified_at: stat.mtime.toISOString(), read_only: false };
     }
     if (!existing) throw new Error('Workspace file does not exist');
+    if (existing.size > MAX_READ_BYTES) throw new Error('Workspace writes are limited to existing text files no larger than ' + MAX_READ_BYTES + ' bytes');
+    const existingBuffer = await fs.readFile(target);
+    if (existingBuffer.length > MAX_READ_BYTES) throw new Error('Workspace writes are limited to existing text files no larger than ' + MAX_READ_BYTES + ' bytes');
+    decodeText(existingBuffer);
     if (operation === 'delete') {
       await fs.unlink(target);
       return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
