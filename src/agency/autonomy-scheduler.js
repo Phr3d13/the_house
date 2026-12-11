@@ -114,10 +114,14 @@ export class AutonomyScheduler {
         console.error(`[Autonomy scheduler] Tick failed: ${error.message}`);
       });
     }, this.intervalMs);
-    // Startup checks enabled residents for due awake work and due sleeping
-    // dreams. Event arrivals bypass this safety-net timer through wakeResident().
-    void this.tick().catch(error => {
-      console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
+    // Defer the startup sweep one microtask so callers that explicitly request
+    // an immediate tick during startup join the same in-flight sweep instead
+    // of racing it and dispatching the same durable wake twice.
+    queueMicrotask(() => {
+      if (!this.isRunning || this.isStopping) return;
+      void this.tick().catch(error => {
+        console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
+      });
     });
   }
 
