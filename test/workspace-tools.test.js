@@ -89,7 +89,8 @@ test('workspace read rejects images with excessive dimensions', async () => {
     Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(png,0);
     png.write('IHDR',12,'ascii');png.writeUInt32BE(9000,16);png.writeUInt32BE(9000,20);
     await writeFile(path.join(root,'oversized-dimensions.png'),png);
-    await assert.rejects(tools.read({path:'oversized-dimensions.png'}),/dimensions exceed/);
+    await assert.rejects(tools.readImage({path:'oversized-dimensions.png'}),/dimensions exceed/);
+    await assert.rejects(tools.read({path:'oversized-dimensions.png'}),/use house_workspace_read_image instead/);
   });
 });
 
