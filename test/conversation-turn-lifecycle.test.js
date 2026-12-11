@@ -64,6 +64,36 @@ test('conversation turn persistence is atomic, idempotent, and terminally record
   assert.equal(storage.listConversationPartialTurns('conversation-turn-test').length, 0);
 });
 
+test('conversation idempotency rejects a different image attachment under the same key', async t => {
+  const storage = await createFixture(t);
+  const firstImage = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02]);
+  const sameImage = Buffer.from(firstImage);
+  const differentImage = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x03, 0x04]);
+  const base = {
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'image-idempotency-key',
+    user_message: { id: 'image-turn-first', content: 'Inspect this.' },
+  };
+  const first = storage.createConversationTurn({
+    ...base,
+    attachments: [{ id: 'attachment-first', mime_type: 'image/png', data: firstImage }],
+  });
+  const samePayloadRetry = storage.createConversationTurn({
+    ...base,
+    user_message: { id: 'image-turn-retry', content: 'Inspect this.' },
+    attachments: [{ id: 'attachment-retry', mime_type: 'image/png', data: sameImage }],
+  });
+  assert.equal(samePayloadRetry.created, false);
+  assert.equal(samePayloadRetry.turn.id, first.turn.id);
+  assert.throws(() => storage.createConversationTurn({
+    ...base,
+    user_message: { id: 'image-turn-different', content: 'Inspect this.' },
+    attachments: [{ id: 'attachment-different', mime_type: 'image/png', data: differentImage }],
+  }), /different conversation turn or attachment set/);
+  assert.equal(storage.countConversationMessages('conversation-turn-test'), 1);
+});
+
 test('oversized native tool results are journaled as bounded previews without stranding execution', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
