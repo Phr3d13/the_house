@@ -62,6 +62,15 @@ test('expired work leases are recovered after a process interruption', async () 
   assert.equal(recovered.id, claimed.id);
   assert.equal(recovered.attempts, 2);
   assert.notEqual(recovered.lease_id, claimed.lease_id);
+  assert.equal(recovered.active_attempt_key, claimed.active_attempt_key,
+    'a recovered claim must not replay a turn under a new idempotency key');
+  await stack.settle('resident-a', recovered.id, recovered.lease_id, 'pending', {
+    retry_after_at: '2026-12-11T07:00:10.000Z',
+  });
+  now = new Date('2026-12-11T07:00:11.000Z');
+  const safeRetry = await stack.claimNext('resident-a');
+  assert.notEqual(safeRetry.active_attempt_key, claimed.active_attempt_key,
+    'a confirmed safe retry must receive a new idempotency key');
 });
 
 test('desires wake a sleeping resident and prevent sleeping with pending work', async () => {
