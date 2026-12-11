@@ -431,7 +431,28 @@ export class ResidentWorkStack {
           if (input.title !== undefined) intention.title = cleanText(input.title, 240).trim();
           if (input.description !== undefined) intention.description = cleanText(input.description, 2000).trim();
           if (input.next_action !== undefined) intention.next_action = cleanText(input.next_action, 1000).trim();
+          if (input.title !== undefined && !intention.title) {
+            throw new TypeError('An intention title cannot be empty');
+          }
           intention.updated_at = now.toISOString();
+          const alreadyQueued = state.items.some(item =>
+            item.type === 'intention' && item.payload?.intention_id === intention.id &&
+            ['pending', 'claimed'].includes(item.status));
+          if (!alreadyQueued) {
+            state.items.push(normalizeItem({
+              id: `intention-update:${intention.id}:${now.getTime()}`,
+              type: 'intention',
+              source_id: `intention-update:${intention.id}:${now.getTime()}`,
+              payload: {
+                intention_id: intention.id,
+                title: intention.title,
+                description: intention.description,
+                next_action: intention.next_action,
+              },
+            }, now));
+            state.mode = 'awake';
+            state.phase = 'considering';
+          }
         } else {
           intention.status = action === 'complete' ? 'completed' : 'abandoned';
           intention.completed_at = now.toISOString();
