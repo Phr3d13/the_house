@@ -507,6 +507,7 @@ export class HouseTextResidentRuntime {
           'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
           'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
           'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
+          'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read.',
           residentVisionRouting
             ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
             : 'House automatically routes image input through a vision specialist when needed. Do not call house_request_model_residency for image inspection; House handles that automatic specialist route itself. This automatic path does not prevent you from independently requesting a different model for other tasks or for a deliberate model handoff.',
