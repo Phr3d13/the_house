@@ -22,6 +22,7 @@ export function loadHouseEnvironment(options = {}) {
     if (error.code === 'ENOENT') return { loaded: false, configPath, reason: 'not-found' };
     throw new Error(`Unable to inspect House environment file at ${configPath}: ${error.message}`, { cause: error });
   }
+  if (!fileStat.isFile()) throw new Error(`House environment config must be a regular file: ${configPath}`);
   if (process.platform !== 'win32' && (fileStat.mode & 0o077) !== 0) {
     // This file may contain the owner API key and provider credentials.
     // Repair permissive POSIX mode bits before loading any secrets.
@@ -40,6 +41,7 @@ export function loadHouseEnvironment(options = {}) {
   try {
     contents = readFileSync(configPath, 'utf8');
   } catch (error) {
+    if (error.code === 'ENOENT') return { loaded: false, configPath, reason: 'not-found' };
     throw new Error(`Unable to read House environment file at ${configPath}: ${error.message}`, { cause: error });
   }
 
