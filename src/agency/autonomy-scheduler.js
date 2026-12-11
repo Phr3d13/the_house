@@ -75,8 +75,8 @@ export class AutonomyScheduler {
     return result;
   }
 
-  #releaseResidentModel(residentId) {
-    return this.residencyBroker?.setResidentAsleep?.(residentId) ?? false;
+  async #releaseResidentModel(residentId) {
+    return await (this.residencyBroker?.setResidentAsleep?.(residentId) ?? false);
   }
 
   setDreamingCoordinator(coordinator) {
@@ -303,7 +303,7 @@ export class AutonomyScheduler {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
         catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
       } else {
-        this.#releaseResidentModel(resident.id);
+        await this.#releaseResidentModel(resident.id);
       }
       const hasUnexpiredClaim = lifecycle.items.some(item =>
         item.status === 'claimed' && Date.parse(item.lease_expires_at || '') > nowMs,
@@ -500,7 +500,7 @@ export class AutonomyScheduler {
           });
         } else {
           await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
-          this.#releaseResidentModel(resident.id);
+          await this.#releaseResidentModel(resident.id);
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
