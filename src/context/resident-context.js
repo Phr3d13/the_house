@@ -130,8 +130,10 @@ export function buildHouseResidentContext({
   if (sourceConversation?.resident_id === residentId) {
     const userMessageId = workPayload.message_id || sourceTurn?.user_message_id || null;
     const assistantMessageId = workPayload.assistant_message_id || sourceTurn?.assistant_message_id || null;
-    const userMessage = userMessageId ? storage.getConversationMessage(userMessageId) : null;
-    const assistantMessage = assistantMessageId ? storage.getConversationMessage(assistantMessageId) : null;
+    const userMessage = userMessageId && typeof storage.getConversationMessage === 'function'
+      ? storage.getConversationMessage(userMessageId) : null;
+    const assistantMessage = assistantMessageId && typeof storage.getConversationMessage === 'function'
+      ? storage.getConversationMessage(assistantMessageId) : null;
     ownerInteraction = {
       conversation_id: sourceConversation.id,
       turn_id: sourceTurn?.id || workPayload.turn_id || null,
