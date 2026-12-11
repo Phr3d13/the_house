@@ -35,6 +35,10 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
+  const handoff = tools.find(tool => tool.name === 'house_request_model_handoff');
+  assert.deepEqual(handoff.parameters.not, {
+    required: ['model', 'required_capabilities'],
+  }, 'handoff schema must reject requests that specify both selection modes');
 });
 
 test('resident space capabilities keep private notes isolated and publish explicit copies', async t => {
