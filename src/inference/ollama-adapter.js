@@ -307,7 +307,7 @@ export class OllamaInferenceAdapter {
                 message: sawThinking
                   ? 'Ollama completed with thinking output but no assistant content. For thinking models, consider disabling think mode or increasing the output budget.'
                   : 'Ollama completed without assistant content.',
-                retryable: chunk.done_reason === 'length',
+                retryable: false,
                 diagnostics: {
                   model: request.model.model_id,
                   done_reason: typeof chunk.done_reason === 'string' ? chunk.done_reason : null,
