@@ -844,7 +844,7 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   const runtime = {
     adapterId: 'house-text',
     isInitialized: true,
-    activeSessions: new Map([['resident-legacy', { agentId: 'agent-legacy' }]]),
+    activeSessions: new Map([['resident-legacy', { resident_id: 'resident-legacy' }]]),
     async executeTurn(request) {
       capturedTurns.push(request);
       request.options.onRuntimeDispatchStarted?.();
@@ -894,14 +894,14 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   assert.equal(third.success, true);
   assert.equal(capturedTurns.length, 3);
   assert.equal(capturedTurns[2].options.isolatedConversation, true,
-    'other owner chats must also avoid the contaminated legacy Letta thread');
+    'other owner chats must also avoid contaminated imported runtime context');
   assert.ok(capturedTurns[2].options.conversationContext,
     'each House chat receives its own bounded context bootstrap');
 });
 
 
 
-test('every clean Letta owner chat gets its own provider conversation', async (t) => {
+test('each clean House owner chat receives an isolated runtime context', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-clean-owner-isolation-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
@@ -927,7 +927,7 @@ test('every clean Letta owner chat gets its own provider conversation', async (t
   const runtime = {
     adapterId: 'house-text',
     isInitialized: true,
-    activeSessions: new Map([['resident-clean', { agentId: 'agent-clean' }]]),
+    activeSessions: new Map([['resident-clean', { resident_id: 'resident-clean' }]]),
     async executeTurn(request) {
       capturedTurns.push(request);
       request.options.onRuntimeDispatchStarted?.();
