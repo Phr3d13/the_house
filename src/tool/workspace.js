@@ -65,9 +65,10 @@ const SENSITIVE_FILE_NAMES = new Set([
   '.env', '.env.local', '.env.development', '.env.production',
   'id_rsa', 'id_ed25519', 'credentials', 'credentials.json',
   'secrets.json', 'auth.json', 'tokens.json', 'authorized_keys', 'known_hosts',
-  '.netrc', '.npmrc', '.pypirc', 'kubeconfig', 'service-account.json', 'terraform.tfstate', 'terraform.tfstate.backup',
+  '.netrc', '.npmrc', '.pypirc', 'kubeconfig', 'service-account.json', 'serviceaccountkey.json', 'google-services.json',
+  'id_ed25519', 'id_ecdsa', 'id_dsa', 'id_xmss', 'terraform.tfstate', 'terraform.tfstate.backup',
 ]);
-const SENSITIVE_SUFFIXES = ['.env', '.pem', '.key', '.crt', '.cer', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.sqlite3', '.db', '.tfstate', '.tfstate.backup', '.secret', '.credentials'];
+const SENSITIVE_SUFFIXES = ['.env', '.pem', '.key', '.crt', '.cer', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.sqlite3', '.db', '.tfstate', '.tfstate.backup', '.secret', '.credentials', '.env'];
 
 function isWithinRoot(root, candidate) {
   const rel = path.relative(root, candidate);
@@ -93,7 +94,7 @@ function isSensitiveFile(name) {
   const lower = name.toLowerCase();
   return SENSITIVE_FILE_NAMES.has(lower) ||
     SENSITIVE_SUFFIXES.some(suffix => lower.endsWith(suffix)) ||
-    /(^|[._-])(api[_-]?keys?|access[_-]?keys?|private[_-]?keys?|ssh[_-]?keys?|secret|secrets|credential|credentials|password|token|tokens|kubeconfig|service[_-]?account)([._-]|$)/.test(lower) ||
+    /(^|[._-])(api[_-]?keys?|access[_-]?keys?|private[_-]?keys?|ssh[_-]?keys?|secret|secrets|credential|credentials|password|token|tokens|kubeconfig|service[_-]?account|firebase[_-]?adminsdk)([._-]|$)/.test(lower) ||
     /^\.env(?:\.|$)/i.test(name);
 }
 
