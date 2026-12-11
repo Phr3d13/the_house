@@ -222,7 +222,7 @@ test('deactivated residents cannot start an agency cycle', async () => {
       isInitialized: true,
       adapterId: 'house-text',
       async provisionResident() { runtimeCalls += 1; },
-      async generateResponse() { runtimeCalls += 1; },
+      async executeTurn() { runtimeCalls += 1; },
     },
   });
 
