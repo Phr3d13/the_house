@@ -1556,6 +1556,27 @@ export class HouseServer {
         }
       }
 
+      // Persistent conversation image bytes are served only within their
+      // owning conversation/message relationship and inherit owner API auth.
+      {
+        const match = path.match(/^conversations\/([^/]+)\/messages\/([^/]+)\/attachments\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const [, conversationId, messageId, attachmentId] = match;
+          const attachment = this.storage.getConversationAttachment(conversationId, messageId, attachmentId);
+          if (!attachment) return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
+          return {
+            statusCode: 200,
+            headers: {
+              'Content-Type': attachment.mime_type,
+              'Content-Length': String(attachment.byte_size),
+              'Cache-Control': 'private, max-age=31536000, immutable',
+              'X-Content-Type-Options': 'nosniff',
+            },
+            body: attachment.data,
+          };
+        }
+      }
+
       // Conversation messages endpoints
       if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'POST') {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
