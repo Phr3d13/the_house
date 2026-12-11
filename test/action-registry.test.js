@@ -117,4 +117,14 @@ test('known schedule outcomes are durably recorded against their trigger identit
   assert.equal(completed.triggerCount, 1);
   assert.equal(await registry.completeTrigger(schedule.id, 'different-trigger', { success: true }), null);
   assert.equal(registry.getSchedule(schedule.id).lastTriggerStatus, 'completed');
+
+  const failedAttempt = await registry.beginTrigger(schedule.id, 'trigger-outcome-2');
+  assert.equal(failedAttempt.accepted, true);
+  const failed = await registry.completeTrigger(schedule.id, 'trigger-outcome-2', {
+    success: false, error: 'capability was revoked',
+  });
+  assert.equal(failed.lastTriggerStatus, 'failed');
+  assert.equal(registry.isScheduleDue(failed, new Date(Date.now() + 120_000)), false);
+  // A deliberate owner-triggered retry remains possible after a known failure.
+  assert.equal((await registry.beginTrigger(schedule.id, 'trigger-outcome-3')).accepted, true);
 });
