@@ -359,7 +359,8 @@ test('explicit House-native profile initializes the native runtime and provision
 test('HouseServer defaults to the House-native runtime profile', () => {
   const server = new HouseServer({ runtimeFactory: () => { throw new Error('factory should not run'); } });
   assert.equal(server.runtimeProfile, 'house-text');
-  assert.equal(server.nativeModel, 'ollama/qwen3:4b-instruct');
+  assert.equal(server.nativeModel, null);
+  assert.equal(server.runtimeModel, 'ollama/qwen3:0.6b');
   assert.equal(server.runtimeFactory instanceof Function, true);
 });
 
