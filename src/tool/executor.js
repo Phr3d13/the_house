@@ -730,29 +730,46 @@ export class ToolExecutor {
         if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
           throw new Error('Memory type must be fact, preference, or working_note');
         }
-        const createdAt = new Date().toISOString();
-        data = this.storage.createMemory({
-          id: randomUUID(),
-          resident_id: residentId,
-          type: memoryType,
-          content: args.content.trim(),
-          metadata: {
-            source: 'resident-directed',
-            save_reason: args.reason?.trim() || 'Resident judged this worth remembering',
-            captured_at: createdAt,
-            ...(Array.isArray(args.source_experience_ids) && args.source_experience_ids.length
-              ? { source_experience_ids: [...new Set(args.source_experience_ids)] } : {}),
-            ...(typeof provenance.conversation_id === 'string' ? { conversation_id: provenance.conversation_id } : {}),
-            ...(typeof provenance.turn_id === 'string' ? { turn_id: provenance.turn_id } : {}),
-            ...(typeof provenance.source_message_id === 'string' ? { source_message_id: provenance.source_message_id } : {}),
-            version: 1,
-          },
-        });
-        recordActivity('note', 'succeeded', 'Resident saved a durable memory', {
-          event_type: 'memory_saved',
-          memory_id: data.id,
-          memory_type: memoryType,
-        });
+        try {
+          await this.workStack?.setPhase?.(residentId, 'saving_memory', {
+            reason: 'resident_memory_checkpoint',
+          });
+        } catch (phaseError) {
+          console.warn('[House lifecycle] Could not publish memory-save phase:', phaseError.message);
+        }
+        try {
+          const createdAt = new Date().toISOString();
+          data = this.storage.createMemory({
+            id: randomUUID(),
+            resident_id: residentId,
+            type: memoryType,
+            content: args.content.trim(),
+            metadata: {
+              source: 'resident-directed',
+              save_reason: args.reason?.trim() || 'Resident judged this worth remembering',
+              captured_at: createdAt,
+              ...(Array.isArray(args.source_experience_ids) && args.source_experience_ids.length
+                ? { source_experience_ids: [...new Set(args.source_experience_ids)] } : {}),
+              ...(typeof provenance.conversation_id === 'string' ? { conversation_id: provenance.conversation_id } : {}),
+              ...(typeof provenance.turn_id === 'string' ? { turn_id: provenance.turn_id } : {}),
+              ...(typeof provenance.source_message_id === 'string' ? { source_message_id: provenance.source_message_id } : {}),
+              version: 1,
+            },
+          });
+          recordActivity('note', 'succeeded', 'Resident saved a durable memory', {
+            event_type: 'memory_saved',
+            memory_id: data.id,
+            memory_type: memoryType,
+          });
+        } finally {
+          try {
+            await this.workStack?.setPhase?.(residentId, 'acting', {
+              reason: 'memory_checkpoint_finished',
+            });
+          } catch (phaseError) {
+            console.warn('[House lifecycle] Could not restore acting phase after memory save:', phaseError.message);
+          }
+        }
       } else if (capability === 'house_request_model_residency') {
         if (!this.residencyBroker?.requestResidencyLease) throw new Error('House model residency broker is unavailable');
         const configuration = resident.state?.configuration || {};
