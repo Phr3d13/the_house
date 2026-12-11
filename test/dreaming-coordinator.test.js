@@ -96,6 +96,7 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.activities[0].activity_type, 'note');
   assert.equal(storage.activities[0].details.source, 'house-dreaming');
   assert.ok(result.session_id);
+  assert.ok(broker.requests.every(request => request.request_id.startsWith(`dreaming:resident-a:${result.session_id}:`)), 'each inference request is correlated to its dreaming session');
   assert.equal(storage.activities[0].details.run_id, result.session_id);
   assert.equal(storage.activities.at(-1).details.run_id, result.session_id);
 
