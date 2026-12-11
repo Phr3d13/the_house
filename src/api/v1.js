@@ -2114,7 +2114,31 @@ export class HouseAPI {
                   !RESIDENT_CAPABILITIES.includes(step.capability)) {
                 throw new Error('House rejected an invalid native tool journal record');
               }
-              return this.storage.recordConversationTurnToolCall(step);
+              const recorded = this.storage.recordConversationTurnToolCall(step);
+              if (this.workStack && ['succeeded', 'failed'].includes(step.status)) {
+                try {
+                  const resultText = step.result === null || step.result === undefined
+                    ? null : JSON.stringify(step.result).slice(0, 6000);
+                  await this.workStack.enqueue(residentId, {
+                    id: `tool-result:${turn.id}:${step.call_id}`,
+                    type: 'tool_result',
+                    source_id: `tool-call:${turn.id}:${step.call_id}`,
+                    payload: {
+                      turn_id: turn.id,
+                      call_id: step.call_id,
+                      capability: step.capability,
+                      status: step.status,
+                      result: resultText,
+                      error: typeof step.error === 'string' ? step.error.slice(0, 1000) : null,
+                    },
+                  });
+                } catch (error) {
+                  // Tool journaling is authoritative; lifecycle wake bookkeeping
+                  // must not turn a completed capability into an uncertain call.
+                  console.warn(`[House lifecycle] Could not enqueue tool result ${step.call_id}: ${error.message}`);
+                }
+              }
+              return recorded;
             },
           } : {}),
           event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
