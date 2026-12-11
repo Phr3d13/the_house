@@ -70,9 +70,10 @@ export class ResidentWorkStack {
   #serialize(residentId, operation) {
     const previous = this.tails.get(residentId) || Promise.resolve();
     const current = previous.then(operation, operation);
-    this.tails.set(residentId, current.catch(() => {}));
+    const tracked = current.catch(() => {});
+    this.tails.set(residentId, tracked);
     return current.finally(() => {
-      if (this.tails.get(residentId) === current) this.tails.delete(residentId);
+      if (this.tails.get(residentId) === tracked) this.tails.delete(residentId);
     });
   }
 
@@ -162,9 +163,14 @@ export class ResidentWorkStack {
         return { success: false, code: 'STALE_WORK_LEASE' };
       }
       item.status = outcome;
-      item.result = details && typeof details === 'object'
-        ? JSON.parse(cleanText(JSON.stringify(details), MAX_PAYLOAD_CHARS))
-        : null;
+      if (details && typeof details === 'object') {
+        const serialized = JSON.stringify(details);
+        item.result = serialized.length <= MAX_PAYLOAD_CHARS
+          ? JSON.parse(serialized)
+          : { truncated: true, preview: serialized.slice(0, MAX_PAYLOAD_CHARS - 100) };
+      } else {
+        item.result = null;
+      }
       item.updated_at = this.now().toISOString();
       item.lease_id = null;
       item.lease_expires_at = null;
