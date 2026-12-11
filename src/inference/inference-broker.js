@@ -276,8 +276,12 @@ export class HouseInferenceBroker {
     const adapter = this.adapters.get(model.slice(0, separator));
     if (!adapter || typeof adapter.retainModel !== 'function') return released;
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
-    try { await adapter.retainModel(model.slice(separator + 1), '0'); }
-    catch { /* the model may already have unloaded or the provider may be stopping */ }
+    try {
+      await adapter.retainModel(model.slice(separator + 1), '0');
+    } catch (error) {
+      // Keep rest non-fatal, but never hide why the provider rejected the release.
+      console.warn(`[Inference broker] Failed to release resident model ${model}:`, error);
+    }
     return released;
   }
 
