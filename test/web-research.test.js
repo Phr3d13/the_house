@@ -24,15 +24,14 @@ test('web search parsers return source URLs and snippets', () => {
 });
 
 test('web page reader extracts readable text, metadata, and links without executing page scripts', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(
+  const fetchImpl = async () => new Response(
     '<html><head><title>Example Research</title><meta name="description" content="A useful page"></head>' +
     '<body><nav>Ignore navigation</nav><main><h1>Research topic</h1><p>This is useful information.</p>' +
     '<p><a href="/source">Source link</a></p><script>window.pwned = true</script></main><footer>Ignore footer</footer></body></html>',
     { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
   );
-  try {
-    const page = await readPublicWeb('https://93.184.216.34/article');
+  {
+    const page = await readPublicWeb('https://93.184.216.34/article', { fetchImpl });
     assert.equal(page.title, 'Example Research');
     assert.equal(page.description, 'A useful page');
     assert.match(page.content, /Research topic/);
@@ -40,8 +39,6 @@ test('web page reader extracts readable text, metadata, and links without execut
     assert.doesNotMatch(page.content, /Ignore navigation|Ignore footer|window.pwned/);
     assert.deepEqual(page.links, [{ text: 'Source link', url: 'https://93.184.216.34/source' }]);
     assert.match(page.note, /untrusted data/);
-  } finally {
-    globalThis.fetch = originalFetch;
   }
 });
 
@@ -57,8 +54,7 @@ test('web reader rejects private and loopback addresses before network access', 
 });
 
 test('resident web capabilities are read-only, bounded, and resident-scoped', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(
+  const webFetchImpl = async () => new Response(
     '<html><body><article><h1>House Web</h1><p>Readable research result.</p></article></body></html>',
     { status: 200, headers: { 'content-type': 'text/html' } }
   );
@@ -70,7 +66,7 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
     addAgencyActivity: () => {},
   };
   try {
-    const executor = new ToolExecutor({ storage });
+    const executor = new ToolExecutor({ storage, webFetchImpl });
     const tools = executor.getSDKTools('resident-web');
     assert.ok(tools.some(tool => tool.name === 'house_web_search'));
     assert.ok(tools.some(tool => tool.name === 'house_web_read'));
@@ -97,15 +93,12 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
       createResidentPrincipal('other-resident'),
     ).catch(error => error);
     assert.match(denied.message, /trusted principal/);
-  } finally {
-    globalThis.fetch = originalFetch;
   }
 });
 
 test('web reader cancels an oversized response stream instead of leaving it draining', async () => {
-  const originalFetch = globalThis.fetch;
   let cancelled = false;
-  globalThis.fetch = async () => new Response(new ReadableStream({
+  const fetchImpl = async () => new Response(new ReadableStream({
     start(controller) {
       controller.enqueue(new Uint8Array(2 * 1024 * 1024 + 1));
     },
@@ -113,13 +106,9 @@ test('web reader cancels an oversized response stream instead of leaving it drai
       cancelled = true;
     },
   }), { status: 200, headers: { 'content-type': 'text/plain' } });
-  try {
-    await assert.rejects(
-      readPublicWeb('https://93.184.216.34/oversized'),
-      /2 MiB safety limit/,
-    );
-    assert.equal(cancelled, true);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  await assert.rejects(
+    readPublicWeb('https://93.184.216.34/oversized', { fetchImpl }),
+    /2 MiB safety limit/,
+  );
+  assert.equal(cancelled, true);
 });
