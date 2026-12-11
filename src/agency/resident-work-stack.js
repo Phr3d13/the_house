@@ -94,8 +94,11 @@ export class ResidentWorkStack {
 
   #read(residentId) {
     const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+    // Work on an isolated snapshot. Storage adapters may return live object
+    // references; mutating nested arrays before #write validates capacity would
+    // otherwise leak rejected enqueue operations into durable state.
     const stored = settings.lifecycle && typeof settings.lifecycle === 'object'
-      ? settings.lifecycle : {};
+      ? JSON.parse(JSON.stringify(settings.lifecycle)) : {};
     return {
       settings,
       state: {
