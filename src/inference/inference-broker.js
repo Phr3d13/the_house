@@ -304,7 +304,13 @@ export class HouseInferenceBroker {
   }
 
   getResidencyStatus() {
-    return this.residencyManager.getStatus();
+    const status = this.residencyManager.getStatus();
+    houseDebug.log('residency', 'status_snapshot', {
+      active_inferences: status.active?.length ?? null,
+      resident_holds: status.resident_holds?.length ?? null,
+      leases: status.leases?.length ?? null,
+    });
+    return status;
   }
 
   async execute(request, { onEvent, onDispatch, onAdmissionState, admissionLease = null } = {}) {
