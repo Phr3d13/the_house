@@ -137,7 +137,7 @@ export class ActionScheduler {
     for (const schedule of dueSchedules) {
       if (!this.isRunning || this.isStopping) break;
       try {
-        await this.#triggerSchedule(schedule);
+        await this.#triggerSchedule(schedule, { manual: false });
       } catch (error) {
         console.error(`Error triggering schedule ${schedule.id}: ${error.message}`);
       }
@@ -151,14 +151,14 @@ export class ActionScheduler {
    */
   async triggerSchedule(schedule) {
     if (this.isStopping) throw new Error('Action scheduler is stopping and cannot accept new work');
-    return this.#trackOperation(() => this.#triggerSchedule(schedule));
+    return this.#trackOperation(() => this.#triggerSchedule(schedule, { manual: true }));
   }
 
   /**
    * Internal: Trigger a schedule (used by the scheduler loop)
    * @param {Object} schedule - Schedule to trigger
    */
-  async #triggerSchedule(schedule) {
+  async #triggerSchedule(schedule, { manual = false } = {}) {
     const scheduleId = String(schedule?.id || '');
     if (!scheduleId) throw new TypeError('A schedule ID is required');
     if (this.activeSchedules.has(scheduleId)) {
@@ -172,7 +172,7 @@ export class ActionScheduler {
 
     const operation = (async () => {
       const triggerId = randomUUID();
-      const begun = await this.scheduleRegistry.beginTrigger(scheduleId, triggerId);
+      const begun = await this.scheduleRegistry.beginTrigger(scheduleId, triggerId, { requireEnabled: !manual });
       if (!begun?.accepted) {
         return {
           success: false,
@@ -184,9 +184,10 @@ export class ActionScheduler {
           executedAt: new Date().toISOString(),
         };
       }
-      console.log(`Triggering schedule: ${schedule.name} (${schedule.id})`);
+      const executionSchedule = begun.schedule || schedule;
+      console.log(`Triggering schedule: ${executionSchedule.name} (${executionSchedule.id})`);
       try {
-        const result = await this.#executeAction(schedule.action, schedule.residentId);
+        const result = await this.#executeAction(executionSchedule.action, executionSchedule.residentId);
         const persisted = await this.scheduleRegistry.completeTrigger(scheduleId, triggerId, result);
         if (!persisted) throw new Error('Schedule trigger outcome could not be durably associated with its execution');
         return result;
