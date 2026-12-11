@@ -221,6 +221,20 @@ export class AutonomyScheduler {
       let pendingWork = lifecycle.items
         .filter(item => item.status === 'pending')
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      // Sleeping residents do not receive routine autonomy turns. Their only
+      // background inference is a due dreaming pass, which may create a desire
+      // and wake them. DreamingCoordinator enforces its own interval/threshold.
+      if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
+        try {
+          await this.dreamingCoordinator.runIfDue(resident.id);
+        } catch (dreamError) {
+          console.error(`[Autonomy scheduler] Sleeping resident ${resident.id} dreaming failed: ${dreamError.message}`);
+        }
+        lifecycle = this.workStack.list(resident.id);
+        pendingWork = lifecycle.items
+          .filter(item => item.status === 'pending')
+          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      }
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
       const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
@@ -257,7 +271,7 @@ export class AutonomyScheduler {
       }
       const hasPendingWork = pendingWork.length > 0;
       const dueAt = Date.parse(settings.next_wake_at || '');
-      const scheduledDue = Number.isFinite(dueAt) && dueAt <= nowMs;
+      const scheduledDue = lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
       if (!hasPendingWork && !scheduledDue) continue;
 
       // Owner-facing turns and resident work share the same per-resident
@@ -353,7 +367,7 @@ export class AutonomyScheduler {
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
-            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+            next_wake_at: null,
             last_status: cycleStatus,
             last_error: cycleError,
           });
