@@ -430,6 +430,17 @@ export class AutonomyScheduler {
             last_error: null,
           });
           this.wakeResident(resident.id);
+        } else if (cycleStatus === 'failed') {
+          // Failures are not useful work and should not create an immediate
+          // retry loop. Keep the resident awake for one interval-delayed retry.
+          await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+            last_status: cycleStatus,
+            last_error: cycleError,
+          });
         } else {
           await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
           const current = this.storage.getResidentAutonomySettings(resident.id);
