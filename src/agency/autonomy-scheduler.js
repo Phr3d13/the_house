@@ -27,6 +27,7 @@ export class AutonomyScheduler {
     this.activeResidents = new Set();
     this.deferredResidents = new Set();
     this.pendingWakeResidents = new Set();
+    this.reconciledRestingResidents = new Set();
     this.lastServedResidentId = null;
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
@@ -50,6 +51,7 @@ export class AutonomyScheduler {
   }
 
   async #retainResidentModel(residentId, reason = 'resident_awake') {
+    this.reconciledRestingResidents.delete(residentId);
     if (!this.residencyBroker || !this.resolveModelKey) return null;
     const modelKey = await this.resolveModelKey(residentId);
     if (typeof modelKey !== 'string' || !modelKey.includes('/')) return null;
@@ -61,7 +63,9 @@ export class AutonomyScheduler {
   }
 
   async #releaseResidentModel(residentId) {
-    if (!this.residencyBroker?.setResidentAsleep) return false;
+    if (!this.residencyBroker?.setResidentAsleep ||
+        this.reconciledRestingResidents.has(residentId)) return false;
+    this.reconciledRestingResidents.add(residentId);
     const modelKey = await this.resolveModelKey?.(residentId);
     return await this.residencyBroker.setResidentAsleep(residentId, modelKey || null);
   }
