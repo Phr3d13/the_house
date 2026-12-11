@@ -153,6 +153,11 @@ export class ToolExecutor {
     this.workspace = options.workspace || null;
     this.spaces = options.spaces || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
+    // Optional transport seams are used by isolated tests; resident tool
+    // arguments cannot select or override the network transport.
+    this.webFetchImpl = options.webFetchImpl || null;
+    this.webRequestImpl = options.webRequestImpl || null;
+    this.webDnsLookup = options.webDnsLookup || null;
     this.residencyBroker = options.residencyBroker || null;
     this.executedTools = new Map(); // Track execution history
   }
