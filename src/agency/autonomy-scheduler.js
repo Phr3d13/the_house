@@ -6,6 +6,7 @@
  * time. Inference slices are bounded; a resident's waking period is not.
  */
 import { ResidentWorkStack } from './resident-work-stack.js';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 export class AutonomyScheduler {
   constructor(options = {}) {
@@ -78,6 +79,7 @@ export class AutonomyScheduler {
   }
 
   wakeResident(residentId) {
+    houseDebug.log('autonomy', 'resident_wake_requested', { resident_id: residentId });
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     this.pendingWakeResidents.add(residentId);
     // An explicit wake (owner input, tool result, new desire, or owner enabling
@@ -231,6 +233,8 @@ export class AutonomyScheduler {
   }
 
   async tick() {
+    const debugTickStartedAt = Date.now();
+    houseDebug.log('autonomy', 'tick_started', { running: this.isRunning, stopping: this.isStopping, pending_wakes: this.pendingWakeResidents.size });
     if (!this.isRunning || this.isStopping) return;
     if (this.tickPromise) return this.tickPromise;
     const operation = this.#runDueResidents();
@@ -239,6 +243,7 @@ export class AutonomyScheduler {
       return await operation;
     } finally {
       if (this.tickPromise === operation) this.tickPromise = null;
+      houseDebug.log('autonomy', 'tick_finished', { elapsed_ms: Date.now() - debugTickStartedAt, pending_wakes: this.pendingWakeResidents.size });
       if (this.pendingWakeResidents.size && this.isRunning && !this.isStopping) {
         queueMicrotask(() => {
           if (this.isRunning && !this.isStopping) {
@@ -265,6 +270,7 @@ export class AutonomyScheduler {
     for (const resident of roundRobinResidents) {
       if (!this.isRunning || this.isStopping) break;
       if (!resident) continue;
+      houseDebug.log('autonomy', 'resident_evaluated', { resident_id: resident.id, status: resident.status, enabled: this.storage.getResidentAutonomySettings(resident.id)?.enabled === true });
       if (resident.status !== 'active') {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
