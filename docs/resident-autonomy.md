@@ -109,14 +109,13 @@ The response includes awake/asleep mode, current phase (considering, acting, rev
 
 The work stack remains authoritative for lifecycle state. The internal autonomy conversation remains separate from owner chat history. Owner interaction and persisted attachments are supplied as bounded context only when a queued work item references that interaction.
 
-## Current limitations
+## Remaining limitations
 
-This is the first scheduling milestone, not the complete Resident Autonomy Loop.
+- Each inference opportunity is still one bounded work slice. The resident must explicitly choose continuation or sleep; the continuation decision is still parsed from the final response marker and should eventually become a structured runtime result.
+- Durable intentions now preserve multi-slice objectives, but there is not yet a full project-management lifecycle that automatically reconciles every task, checkpoint, and intention.
+- The memory checkpoint is resident-directed guidance inside a turn. A separate automatically scheduled memory-consolidation phase is not yet implemented.
+- Lifecycle state is inspectable through the owner API, but there is not yet a dedicated owner UI showing awake/asleep, current intention, action, and work queue.
+- There is not yet a daily inference/action quota. The owner controls autonomy frequency and timeout, and each slice has a bounded tool-mutation allowance.
+- Shutdown recovery safely retains durable work and leases, but full semantic checkpoint/resume of a partially completed objective remains an area for further work.
 
-- Wake opportunities are periodic only; meaningful House events do not trigger an immediate wake yet.
-- A cycle is a bounded planning conversation, not an open-ended work session. Residents can inspect their House goals/tasks and make one planning mutation, but they cannot yet carry out a multi-step project independently.
-- A cycle interrupted by shutdown remains represented in House's durable conversation-turn history, but automatic checkpoint-based resumption is not implemented yet.
-- There is not yet a dedicated owner UI for autonomy settings; use the authenticated API.
-- There is not yet a daily cycle quota. The owner controls frequency with the minimum one-hour interval and must explicitly opt each resident in.
-
-The next autonomy milestone should add durable decision/run records, checkpoint-aware continuation, event-triggered wake opportunities, and stronger per-day resource budgets before expanding what a resident can do.
+These boundaries keep the current implementation conservative while leaving the resident in control of which objectives are worth pursuing.
