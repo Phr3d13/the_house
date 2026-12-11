@@ -396,6 +396,9 @@ export class ToolExecutor {
     };
 
     recordActivity('tool_invocation', 'started', `Resident invoked ${capability}`);
+    const capabilityDebugStartedAt = Date.now();
+    const capabilityDebugCategory = /memory|experience/i.test(capability) ? 'memory' : /dream/i.test(capability) ? 'dreaming' : 'tools';
+    houseDebug.log(capabilityDebugCategory, 'capability_started', { capability, resident_id: residentId });
     let executionStarted = false;
     try {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
@@ -1033,8 +1036,10 @@ export class ToolExecutor {
       }
 
       recordActivity('tool_result', 'succeeded', `Resident capability ${capability} completed`);
+      houseDebug.log(capabilityDebugCategory, 'capability_finished', { capability, resident_id: residentId, success: true, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
       return { success: true, data, ...(ephemeralImages.length ? { ephemeral_images: ephemeralImages } : {}) };
     } catch (error) {
+      houseDebug.error(capabilityDebugCategory, 'capability_failed', error, { capability, resident_id: residentId, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
       recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
       return {
         success: false,
