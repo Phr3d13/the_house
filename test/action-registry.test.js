@@ -65,3 +65,56 @@ test('schedule updates cannot replace identity, owner, or execution history', as
   assert.equal(persisted.residentId, 'resident-original');
   assert.equal(persisted.name, 'Updated name');
 });
+
+test('an interrupted schedule trigger becomes uncertain and is never replayed on restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-schedule-recovery-'));
+  const firstRegistry = new ScheduleRegistry();
+  await firstRegistry.initialize(directory);
+  t.after(async () => { await rm(directory, { recursive: true, force: true }); });
+
+  const schedule = await firstRegistry.createSchedule({
+    residentId: 'resident-recovery',
+    name: 'Potentially mutating action',
+    triggerType: 'once',
+    trigger: '2026-01-01T00:00:00.000Z',
+    action: { type: 'call-tool', payload: { toolId: 'house_save_memory' } },
+  });
+  const begun = await firstRegistry.beginTrigger(schedule.id, 'trigger-attempt-1');
+  assert.equal(begun.accepted, true);
+  assert.equal(firstRegistry.getSchedule(schedule.id).lastTriggerStatus, 'running');
+  assert.equal(firstRegistry.getSchedule(schedule.id).triggerCount, 1);
+
+  // Simulate a process crash: a fresh registry loads the persisted 'running' marker.
+  const restartedRegistry = new ScheduleRegistry();
+  await restartedRegistry.initialize(directory);
+  const recovered = restartedRegistry.getSchedule(schedule.id);
+  assert.equal(recovered.lastTriggerStatus, 'uncertain');
+  assert.equal(recovered.lastTriggerId, 'trigger-attempt-1');
+  assert.equal(restartedRegistry.isScheduleDue(recovered, new Date('2026-12-11T00:00:00.000Z')), false);
+  assert.deepEqual(
+    await restartedRegistry.beginTrigger(schedule.id, 'trigger-attempt-2'),
+    { accepted: false, reason: 'schedule_outcome_uncertain' },
+  );
+});
+
+test('known schedule outcomes are durably recorded against their trigger identity', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-schedule-outcome-'));
+  const registry = new ScheduleRegistry();
+  await registry.initialize(directory);
+  t.after(async () => { await rm(directory, { recursive: true, force: true }); });
+
+  const schedule = await registry.createSchedule({
+    residentId: 'resident-outcome',
+    name: 'Known action',
+    triggerType: 'recurring',
+    trigger: '* * * * *',
+    action: { type: 'call-tool', payload: { toolId: 'builtin-datetime' } },
+  });
+  const begun = await registry.beginTrigger(schedule.id, 'trigger-outcome-1');
+  assert.equal(begun.accepted, true);
+  const completed = await registry.completeTrigger(schedule.id, 'trigger-outcome-1', { success: true });
+  assert.equal(completed.lastTriggerStatus, 'completed');
+  assert.equal(completed.triggerCount, 1);
+  assert.equal(await registry.completeTrigger(schedule.id, 'different-trigger', { success: true }), null);
+  assert.equal(registry.getSchedule(schedule.id).lastTriggerStatus, 'completed');
+});
