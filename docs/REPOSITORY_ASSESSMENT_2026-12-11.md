@@ -114,6 +114,7 @@ The client repository currently contains five tracked files: the browser UI (`in
 **Patch:**
 - Non-loopback HTTP upstreams now fail closed unless `CLIENT_ALLOW_INSECURE_API_HTTP=true` is explicitly set.
 - Exact browser origins for a trusted HTTPS reverse proxy can be configured through `CLIENT_ALLOWED_ORIGINS`; wildcard origins are not supported.
+- `CLIENT_UPSTREAM_ORIGIN` can present the same upstream host/port with an HTTPS origin scheme when House uses secure cookies behind TLS termination.
 - Client documentation now describes the remote proxy requirements.
 
 ## Controls reviewed with no defect confirmed in the inspected paths
