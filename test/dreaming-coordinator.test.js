@@ -88,6 +88,9 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.memories[0].metadata.source, 'house-dreaming');
   assert.ok(storage.memories[0].metadata.source_ids.length > 0);
   assert.equal(broker.requests.length, 5, 'three reflection batches, consolidation, and desire formation');
+  assert.match(broker.requests[0].messages[0].content, /Test Resident, reflecting on your own experiences/);
+  assert.match(broker.requests[0].messages[0].content, /Your identity, memories, interests, and desires belong to you/);
+  assert.match(broker.requests[0].messages[0].content, /does not author your inner life/);
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'completed');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_memory_count, 3);
   assert.equal(storage.activities[0].activity_type, 'note');
