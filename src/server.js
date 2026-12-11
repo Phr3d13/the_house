@@ -634,6 +634,10 @@ export class HouseServer {
           res.end(JSON.stringify(response.body));
         }
       } catch (error) {
+        // A disconnected client can abort a body read or close its response
+        // socket. Still release active-request accounting, but do not attempt
+        // to write an error response to a dead connection.
+        if (res.destroyed || res.writableEnded) return;
         if (error.statusCode >= 400 && error.statusCode < 500) {
           res.writeHead(error.statusCode, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, error: error.publicMessage || 'Invalid request' }));
@@ -1051,6 +1055,15 @@ export class HouseServer {
           error.publicMessage = error.message;
           reject(error);
         }
+      });
+
+      req.on('aborted', () => {
+        if (settled) return;
+        settled = true;
+        chunks.length = 0;
+        const error = new Error('Request body was aborted by the client');
+        error.code = 'request_body_aborted';
+        reject(error);
       });
 
       req.on('error', error => {
