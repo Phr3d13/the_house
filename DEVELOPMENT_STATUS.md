@@ -4,11 +4,11 @@
 
 **Resident POC continuity and safe autonomy readiness.**
 
-The active engineering branch is `resident-autonomy-readiness`. Changes on this branch are not merged to `main` and have not been applied to the user's live installation.
+`main` is the canonical development branch. The `resident-autonomy-readiness` work was merged into `main` on 2026-12-11 (merge commit `f8d4eece`). The merged source has not been verified against the user's live installation.
 
 The implementation direction is House-first:
 - House owns resident identity, canonical conversation history, durable turns, goals, tasks, projects, relationships, permissions, activity, and capability policy.
-- Letta is currently the replaceable cognition/runtime adapter behind House runtime adapter contract v1.
+- The House-native runtime and House-owned contracts are the intended architecture. Legacy Letta packages and compatibility code still exist in this snapshot; their removal is not yet complete.
 - Ollama is the replaceable inference provider.
 - Desktop, web, mobile, and future AR/VR clients are stateless windows into House-owned APIs.
 
