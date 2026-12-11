@@ -952,6 +952,8 @@ export class HouseAPI {
       '- Do not claim work was completed outside this cycle.',
       '- Do not create work merely to demonstrate activity. Waiting or declining an obsolete desire is valid.',
       '',
+      'Use the House-provided lifecycle_work and active_intentions context. When following an owner turn, lifecycle_work.owner_interaction contains both the owner message and your completed response; treat them as historical context and preserve the thread of work without asking the owner to re-authorize it.',
+      'If a line of work will take more than one bounded slice, create a durable intention with house_manage_intention before yielding. Keep its next_action current as you make progress; complete or abandon it when the objective is resolved or no longer worthwhile. Do not create an intention for trivial one-step work.',
       'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose, what actually happened, and whether there is a concrete continuation worth queuing.',
       'Final line: emit exactly HOUSE_NEXT: {"continue":true,"reason":"..."} only when you genuinely want to take one concrete next step immediately; otherwise emit HOUSE_NEXT: {"continue":false,"reason":"sleep"}. Keep reason under 240 characters. Do not set continue true merely to stay busy.',
     ].join('\n') : [
