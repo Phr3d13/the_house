@@ -212,7 +212,22 @@ export class HouseInferenceBroker {
   }
 
   async setResidentAwake({ residentId, modelKey, reason = 'resident_awake' } = {}) {
+    const previous = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const hold = this.residencyManager.setResidentAwake(residentId, modelKey, reason);
+    if (previous?.model === modelKey) {
+      return Object.freeze({ retained: true, deferred: false, existing: true, hold });
+    }
+    if (previous && previous.model !== modelKey &&
+        !this.residencyManager.getResidentHolds?.().some(item => item.model === previous.model)) {
+      const previousSeparator = previous.model.indexOf('/');
+      const previousAdapter = this.adapters.get(previous.model.slice(0, previousSeparator));
+      if (previousAdapter?.retainModel && !this.residencyManager.isModelActive(previous.model)) {
+        try { await previousAdapter.retainModel(previous.model.slice(previousSeparator + 1), '0'); }
+        catch { /* the previous model may already have unloaded */ }
+      } else if (this.residencyManager.isModelActive(previous.model)) {
+        this.pendingResidencyReleases.add(previous.model);
+      }
+    }
     const separator = modelKey.indexOf('/');
     const providerId = modelKey.slice(0, separator);
     const modelId = modelKey.slice(separator + 1);
