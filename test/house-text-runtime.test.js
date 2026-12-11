@@ -1319,6 +1319,7 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     });
 
     assert.equal(requests.length, 3);
+    assert.equal(new Set(requests.map(request => request.request_id)).size, 3, 'each handoff continuation must use a unique request ID');
     assert.equal(requests[0].model.model_id, 'qwen3:4b');
     assert.equal(requests[0].messages.some(message => message.images?.length), false);
     assert.match(requests[0].messages.find(message => message.role === 'system' && message.content.includes('RESIDENT-DIRECTED VISION MODE')).content, /required_capabilities/);
