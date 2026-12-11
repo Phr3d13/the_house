@@ -1017,15 +1017,16 @@ export class HouseServer {
       /^\/api\/v1\/conversations\/[^/]+\/messages$/.test(new URL(req.url, 'http://localhost').pathname);
     const maxBodyBytes = isConversationMessage ? 12 * 1024 * 1024 : 1024 * 1024;
     return new Promise((resolve, reject) => {
-      let body = '';
+      const chunks = [];
       let receivedBytes = 0;
       let settled = false;
 
-      req.on('data', (chunk) => {
+      req.on('data', chunk => {
         if (settled) return;
         receivedBytes += chunk.length;
         if (receivedBytes > maxBodyBytes) {
           settled = true;
+          chunks.length = 0;
           const error = new Error(`Request body exceeds the ${Math.ceil(maxBodyBytes / (1024 * 1024))} MiB limit`);
           error.statusCode = 413;
           error.publicMessage = error.message;
@@ -1033,23 +1034,30 @@ export class HouseServer {
           req.resume();
           return;
         }
-        body += chunk.toString('utf8');
+        chunks.push(Buffer.from(chunk));
       });
 
       req.on('end', () => {
         if (settled) return;
         try {
+          // Decode once after concatenation: decoding each network chunk
+          // independently corrupts UTF-8 characters split across chunks.
+          const body = new TextDecoder('utf-8', { fatal: true })
+            .decode(Buffer.concat(chunks, receivedBytes));
           resolve(body ? JSON.parse(body) : null);
         } catch {
-          const error = new Error('Request body must contain valid JSON');
+          const error = new Error('Request body must contain valid UTF-8 JSON');
           error.statusCode = 400;
           error.publicMessage = error.message;
           reject(error);
         }
       });
 
-      req.on('error', (error) => {
-        if (!settled) reject(error);
+      req.on('error', error => {
+        if (settled) return;
+        settled = true;
+        chunks.length = 0;
+        reject(error);
       });
     });
   }
