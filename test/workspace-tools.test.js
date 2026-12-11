@@ -23,6 +23,10 @@ async function withWorkspace(run) {
   await writeFile(path.join(root, '.env'), 'HOUSE_OWNER_API_KEY=not-for-residents\n');
   await writeFile(path.join(root, 'credentials.json'), '{"token":"not-for-residents"}\n');
   await writeFile(path.join(root, 'private.pem'), 'private-key-material\n');
+  await writeFile(path.join(root, 'api_key.txt'), 'api-key-material\n');
+  await writeFile(path.join(root, 'service-account.json'), '{"private_key":"not-for-residents"}\n');
+  await writeFile(path.join(root, 'terraform.tfstate'), '{"secret":"not-for-residents"}\n');
+  await writeFile(path.join(root, 'kubeconfig'), 'token: not-for-residents\n');
   await writeFile(path.join(root, '.hidden.txt'), 'hidden text\n');
   await mkdir(path.join(root, 'node_modules'));
   await mkdir(path.join(root, 'secrets'));
@@ -46,6 +50,10 @@ test('workspace listing excludes hidden, dependency, sensitive, and symlink entr
     assert.ok(!names.includes('.env'));
     assert.ok(!names.includes('credentials.json'));
     assert.ok(!names.includes('private.pem'));
+    assert.ok(!names.includes('api_key.txt'));
+    assert.ok(!names.includes('service-account.json'));
+    assert.ok(!names.includes('terraform.tfstate'));
+    assert.ok(!names.includes('kubeconfig'));
     assert.ok(!names.includes('.hidden.txt'));
     assert.ok(!names.includes('node_modules'));
     assert.ok(!names.includes('secrets'));
@@ -63,6 +71,10 @@ test('workspace read returns UTF-8 text and rejects traversal, hidden, sensitive
     await assert.rejects(tools.read({ path: '../outside.txt' }), /Parent traversal/);
     await assert.rejects(tools.read({ path: '.env' }), /hidden workspace paths/);
     await assert.rejects(tools.read({ path: 'credentials.json' }), /excluded from resident access/);
+    await assert.rejects(tools.read({ path: 'api_key.txt' }), /excluded from resident access/);
+    await assert.rejects(tools.read({ path: 'service-account.json' }), /excluded from resident access/);
+    await assert.rejects(tools.read({ path: 'terraform.tfstate' }), /excluded from resident access/);
+    await assert.rejects(tools.read({ path: 'kubeconfig' }), /excluded from resident access/);
     await assert.rejects(tools.read({ path: 'outside-link.txt' }), /Symbolic links/);
     await writeFile(path.join(root, 'binary.dat'), Buffer.from([0, 1, 2]));
     await assert.rejects(tools.read({ path: 'binary.dat' }), /Binary files/);
