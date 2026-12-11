@@ -341,6 +341,7 @@ export class ToolExecutor {
       lastExecuted: new Date().toISOString()
     });
 
+    houseDebug.log('tools', 'invocation_finished', { tool_id: toolId, resident_id: residentId, success: result.success === true, elapsed_ms: result.durationMs });
     return result;
   }
 
