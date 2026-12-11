@@ -170,16 +170,15 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
 
   storage.createResident({ id: 'resident-owner-cycle', name: 'Cycle Resident', system_prompt: 'Test', state: {} });
   const calls = [];
+  const activeSessions = new Map();
   const runtime = {
     isInitialized: true,
-    activeSessions: new Map(),
+    adapterId: 'house-text',
+    activeSessions,
     runtimeId: 'runtime-test',
-    async createResident() {
-      return {
-        agentId: 'agent-cycle-test',
-        runtimeId: 'runtime-test',
-        conversationId: 'runtime-conversation-cycle',
-      };
+    async provisionResident(resident) {
+      activeSessions.set(resident.id, { resident_id: resident.id });
+      return { association: {} };
     },
     async generateResponse(residentId, prompt, role, options) {
       calls.push({ residentId, prompt, role, options });
@@ -221,7 +220,8 @@ test('deactivated residents cannot start an agency cycle', async () => {
   }, {
     runtime: {
       isInitialized: true,
-      async createResident() { runtimeCalls += 1; },
+      adapterId: 'house-text',
+      async provisionResident() { runtimeCalls += 1; },
       async generateResponse() { runtimeCalls += 1; },
     },
   });
@@ -252,12 +252,13 @@ test('deactivation removes runtime mapping and blocks all new resident turns', a
   const activeSessions = new Map([['resident-deactivate-flow', { agentId: 'agent-1' }]]);
   let runtimeCalls = 0;
   const runtime = {
+    adapterId: 'house-text',
     activeSessions,
     async deleteResident(id) {
       runtimeCalls += 1;
       activeSessions.delete(id);
     },
-    async createResident() {
+    async provisionResident() {
       runtimeCalls += 1;
       throw new Error('Deactivated resident must not be provisioned');
     },
@@ -309,35 +310,32 @@ test('resident runtime recovery resumes the House-recorded agent instead of crea
   });
   storage.updateResident('resident-runtime-resume', {
     runtime_info: {
-      agentId: 'existing-letta-agent',
-      runtimeId: 'existing-runtime',
-      conversationId: 'old-conversation',
+      adapters: {
+        'house-text': { runtime_id: 'runtime-previous', data: { resident_id: 'resident-runtime-resume' } },
+      },
     },
   });
 
   const activeSessions = new Map();
-  let createCalls = 0;
-  let resumeCalls = 0;
-  let resumedAgentId = null;
+  let provisionCalls = 0;
+  let restoreCalls = 0;
+  let restoredResidentId = null;
   const runtime = {
     isInitialized: true,
+    adapterId: 'house-text',
     runtimeId: 'runtime-current',
     activeSessions,
-    async createResident() {
-      createCalls += 1;
-      throw new Error('Recovery must not create a duplicate Letta agent');
+    async provisionResident() {
+      provisionCalls += 1;
+      throw new Error('Recovery must restore the House association, not provision a duplicate');
     },
-    async resumeResident(residentId, agentId) {
-      resumeCalls += 1;
-      resumedAgentId = agentId;
-      const result = {
-        residentId,
-        agentId,
-        runtimeId: 'runtime-current',
-        conversationId: 'resumed-conversation',
-      };
+    async restoreResident(residentId, association) {
+      restoreCalls += 1;
+      restoredResidentId = residentId;
+      assert.deepEqual(association, { resident_id: residentId });
+      const result = { resident_id: residentId };
       activeSessions.set(residentId, result);
-      return result;
+      return { association };
     },
     async generateResponse(residentId, prompt) {
       return {
@@ -353,12 +351,13 @@ test('resident runtime recovery resumes the House-recorded agent instead of crea
   const result = await api.runAgencyCycle('resident-runtime-resume');
 
   assert.equal(result.success, true);
-  assert.equal(createCalls, 0);
-  assert.equal(resumeCalls, 1);
-  assert.equal(resumedAgentId, 'existing-letta-agent');
+  assert.equal(provisionCalls, 0);
+  assert.equal(restoreCalls, 1);
+  assert.equal(restoredResidentId, 'resident-runtime-resume');
   const updated = storage.getResident('resident-runtime-resume');
-  assert.equal(updated.runtime_info.agentId, 'existing-letta-agent');
-  assert.equal(updated.runtime_info.conversationId, 'resumed-conversation');
+  assert.deepEqual(updated.runtime_info.adapters['house-text'].data, {
+    resident_id: 'resident-runtime-resume',
+  });
 });
 
 
@@ -383,19 +382,14 @@ test('deactivation waits for an in-flight runtime start and cleans up its late s
   let deleteCalls = 0;
   const runtime = {
     isInitialized: true,
+    adapterId: 'house-text',
     runtimeId: 'runtime-race-test',
     activeSessions,
-    async createResident(resident) {
+    async provisionResident(resident) {
       startEntered();
       await new Promise(resolve => { releaseStart = resolve; });
-      const result = {
-        residentId: resident.id,
-        agentId: 'late-agent',
-        runtimeId: 'runtime-race-test',
-        conversationId: 'late-conversation',
-      };
-      activeSessions.set(resident.id, result);
-      return result;
+      activeSessions.set(resident.id, { resident_id: resident.id });
+      return { association: {} };
     },
     async deleteResident(residentId) {
       deleteCalls += 1;
@@ -474,10 +468,12 @@ test('agency cycles are idempotent and serialize concurrent work per resident', 
   let runtimeCalls = 0;
   const runtime = {
     isInitialized: true,
+    adapterId: 'house-text',
     activeSessions: new Map(),
     runtimeId: 'runtime-cycle-lock',
-    async createResident() {
-      return { agentId: 'agent-cycle-lock', runtimeId: 'runtime-cycle-lock', conversationId: 'runtime-conversation' };
+    async provisionResident(resident) {
+      this.activeSessions.set(resident.id, { resident_id: resident.id });
+      return { association: {} };
     },
     async generateResponse() {
       runtimeCalls += 1;
@@ -553,10 +549,12 @@ test('owner cancellation aborts only the active agency turn and records a cancel
   let cancellationRequested = false;
   const runtime = {
     isInitialized: true,
+    adapterId: 'house-text',
     activeSessions: new Map(),
     runtimeId: 'runtime-agency-cancel',
-    async createResident() {
-      return { agentId: 'agent-agency-cancel', runtimeId: 'runtime-agency-cancel', conversationId: 'runtime-conversation' };
+    async provisionResident(resident) {
+      this.activeSessions.set(resident.id, { resident_id: resident.id });
+      return { association: {} };
     },
     async generateResponse(residentId, message, role, options) {
       activeRequestId = options.requestId;
