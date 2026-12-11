@@ -948,7 +948,7 @@ test('active durable intentions resume beyond six slices and permit rest without
   const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
   scheduler.start();
   await scheduler.tick();
-  for (let attempt = 0; attempt < 20 && (calls.length < 2 || stack.list('resident-continuous').mode !== 'asleep'); attempt += 1) {
+  for (let attempt = 0; attempt < 200 && (calls.length < 8 || stack.list('resident-continuous').mode !== 'asleep'); attempt += 1) {
     await new Promise(resolve => setImmediate(resolve));
   }
   await scheduler.stop();
