@@ -613,21 +613,37 @@ export class HouseTextResidentRuntime {
         })();
     let resolveFinished;
     const finished = new Promise(resolve => { resolveFinished = resolve; });
+    const timeoutStartedAt = Date.now();
+    let deadlineMs = Number.POSITIVE_INFINITY;
+    if (options.timeout !== undefined && options.timeout !== null) {
+      if (!Number.isSafeInteger(options.timeout) || options.timeout < 1 || options.timeout > 600000) {
+        throw new TypeError('House turn timeout must be an integer between 1 and 600000 milliseconds');
+      }
+      deadlineMs = Math.min(deadlineMs, timeoutStartedAt + options.timeout);
+    }
+    if (options.deadline_at !== undefined && options.deadline_at !== null) {
+      if (typeof options.deadline_at !== 'string' || !Number.isFinite(Date.parse(options.deadline_at))) {
+        throw new TypeError('House turn deadline_at must be a valid date/time string');
+      }
+      deadlineMs = Math.min(deadlineMs, Date.parse(options.deadline_at));
+    }
+    if (Number.isFinite(deadlineMs) && deadlineMs - timeoutStartedAt > 600000) {
+      throw new TypeError('House turn deadline may not exceed 600000 milliseconds');
+    }
+    const turnTimeoutMs = Number.isFinite(deadlineMs)
+      ? Math.max(0, deadlineMs - timeoutStartedAt) : null;
+    const deadlineAt = Number.isFinite(deadlineMs)
+      ? new Date(deadlineMs).toISOString() : null;
     const active = {
       turnId, residentId, controller: turnController, signal: turnSignal,
       dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false, finished, resolveFinished,
     };
     this.activeTurns.set(residentId, active);
-    const timeoutMs = Number.isSafeInteger(options.timeout) && options.timeout > 0
-      ? options.timeout : null;
-    const deadlineAt = typeof options.deadline_at === 'string'
-      ? options.deadline_at
-      : timeoutMs ? new Date(Date.now() + timeoutMs).toISOString() : null;
-    const turnTimeout = timeoutMs ? setTimeout(() => {
-      const timeoutError = new Error(`House turn exceeded its ${timeoutMs}ms execution timeout`);
+    const turnTimeout = turnTimeoutMs !== null ? setTimeout(() => {
+      const timeoutError = new Error(`House turn exceeded its ${turnTimeoutMs}ms execution deadline`);
       timeoutError.code = 'house_turn_timeout';
       turnController.abort(timeoutError);
-    }, timeoutMs) : null;
+    }, turnTimeoutMs) : null;
     // Keep turns bounded, but allow substantial multi-step research and work.
     const maxCapabilityCalls = 25;
     const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
