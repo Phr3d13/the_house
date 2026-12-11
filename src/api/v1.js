@@ -880,8 +880,12 @@ export class HouseAPI {
           : workItem.type === 'memory_review'
             ? 'Review the referenced experience for durable learning. Search existing memories first. Save only a reliable, novel, useful takeaway with house_save_memory; no save is a valid outcome.'
             : workItem.type === 'desire'
-            ? 'This is an interest you previously chose to pursue. Decide whether it remains worthwhile. If so, take one bounded, useful step: research with House web search/read tools, inspect relevant experiences or memories, or develop the idea. Do not force completion or manufacture activity.'
-            : 'Continue from the completed owner interaction or your own recent work. Inspect relevant goals, tasks, experiences, and memories; choose one genuinely useful next step, or decide there is nothing worthwhile right now.',
+              ? 'This is an interest you previously chose to pursue. Decide whether it remains worthwhile. If so, take one bounded, useful step: research with House web search/read tools, inspect relevant experiences or memories, or develop the idea. Do not force completion or manufacture activity.'
+              : workItem.type === 'self_directed'
+                ? 'You have no owner input or pending obligation. Look through your own recent experiences, unanswered questions, unfinished ideas, goals, and memories. Choose something you genuinely want to understand or develop. You may research a relevant topic with House web search/read tools, revisit a meaningful past conversation, investigate a project question, learn something worthwhile, or form and refine an opinion. Do not create tasks just to stay busy. If nothing genuinely interests you, choose to sleep.'
+                : workItem.type === 'intention'
+                  ? 'Revisit this intention and decide the next bounded action. Check whether it is still relevant, take one useful step if appropriate, and update your understanding rather than blindly following an obsolete plan.'
+                  : 'Continue from the completed owner interaction or your own recent work. Inspect relevant goals, tasks, experiences, and memories; choose one genuinely useful next step, or decide there is nothing worthwhile right now.',
       '',
       'Boundaries:',
       '- Use only House tools exposed in this session. Web research is permitted only through House web tools when available.',
