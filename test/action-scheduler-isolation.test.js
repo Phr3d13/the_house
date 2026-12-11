@@ -274,3 +274,38 @@ test('cron day-of-month and day-of-week restrictions use standard OR matching', 
   assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-07T12:00:00.000Z')), true);
   assert.equal(registry.isScheduleDue(schedule, new Date('2026-12-08T12:00:00.000Z')), false);
 });
+
+test('manual and scheduled triggers cannot execute the same schedule concurrently', async () => {
+  const registry = createRegistry();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let executions = 0;
+  const scheduler = new ActionScheduler({
+    scheduleRegistry: registry,
+    toolExecutor: { async executeTool() { return { success: true }; } },
+  });
+  scheduler._testOnly = true;
+  const schedule = {
+    id: 'schedule-concurrent',
+    name: 'concurrent',
+    residentId: 'resident-a',
+    action: { type: 'blocked-test', payload: {} },
+  };
+  // The unknown action path is fast, so hold the registry increment to keep
+  // the first trigger inside the in-flight guard.
+  const originalIncrement = registry.incrementTriggerCount.bind(registry);
+  registry.incrementTriggerCount = async id => {
+    executions += 1;
+    await gate;
+    await originalIncrement(id);
+  };
+  const first = scheduler.triggerSchedule(schedule);
+  await Promise.resolve();
+  await Promise.resolve();
+  const second = await scheduler.triggerSchedule(schedule);
+  assert.equal(second.code, 'SCHEDULE_ALREADY_RUNNING');
+  release();
+  const firstResult = await first;
+  assert.equal(firstResult.success, false);
+  assert.equal(executions, 1);
+});
