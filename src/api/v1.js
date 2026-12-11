@@ -2151,7 +2151,7 @@ export class HouseAPI {
 
       if (ownerWorkItem && this.workStack) {
         try {
-          await this.workStack.settle(residentId, ownerWorkItem.id, ownerWorkItem.lease_id, 'completed', {
+          await this.workStack.settlePending(residentId, ownerWorkItem.id, 'completed', {
             turn_id: turn.id, assistant_message_id: completed.assistant_message?.id || null,
           });
         } catch (error) {
