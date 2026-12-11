@@ -150,12 +150,7 @@ export class ActionScheduler {
    */
   async triggerSchedule(schedule) {
     if (this.isStopping) throw new Error('Action scheduler is stopping and cannot accept new work');
-    return this.#trackOperation(async () => {
-      console.log(`Manually triggering schedule: ${schedule.name} (${schedule.id})`);
-      const result = await this.#executeAction(schedule.action, schedule.residentId);
-      await this.scheduleRegistry.incrementTriggerCount(schedule.id);
-      return result;
-    });
+    return this.#trackOperation(() => this.#triggerSchedule(schedule));
   }
 
   /**
@@ -163,15 +158,33 @@ export class ActionScheduler {
    * @param {Object} schedule - Schedule to trigger
    */
   async #triggerSchedule(schedule) {
-    console.log(`Triggering schedule: ${schedule.name} (${schedule.id})`);
+    const scheduleId = String(schedule?.id || '');
+    if (!scheduleId) throw new TypeError('A schedule ID is required');
+    if (this.activeSchedules.has(scheduleId)) {
+      return {
+        success: false,
+        code: 'SCHEDULE_ALREADY_RUNNING',
+        error: 'This schedule already has an execution in progress',
+        executedAt: new Date().toISOString(),
+      };
+    }
 
-    // Execute the action
-    const result = await this.#executeAction(schedule.action, schedule.residentId);
-
-    // Update schedule stats
-    await this.scheduleRegistry.incrementTriggerCount(schedule.id);
-
-    return result;
+    const operation = (async () => {
+      console.log(`Triggering schedule: ${schedule.name} (${schedule.id})`);
+      const result = await this.#executeAction(schedule.action, schedule.residentId);
+      // Publish the trigger count only after the action result is known and
+      // persistence succeeds. The in-flight guard also covers manual triggers.
+      await this.scheduleRegistry.incrementTriggerCount(schedule.id);
+      return result;
+    })();
+    this.activeSchedules.set(scheduleId, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.activeSchedules.get(scheduleId) === operation) {
+        this.activeSchedules.delete(scheduleId);
+      }
+    }
   }
 
   /**
