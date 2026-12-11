@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
@@ -120,4 +120,21 @@ test('storage does not reconcile unfinished turns until House runtime recovery i
   assert.equal(second.recoverInterruptedConversationTurns(), 2);
   assert.equal(second.getConversationTurn(pending.turn.id).status, 'interrupted');
   assert.equal(second.getConversationTurn(running.turn.id).status, 'interrupted');
+});
+
+test('House SQLite database is created with owner-only permissions on POSIX', async t => {
+  if (process.platform === 'win32') {
+    t.skip('Windows uses inherited filesystem ACLs rather than POSIX mode bits');
+    return;
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'house-db-permissions-'));
+  const databasePath = join(directory, 'house.db');
+  const storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const file = await stat(databasePath);
+  assert.equal(file.mode & 0o777, 0o600);
 });
