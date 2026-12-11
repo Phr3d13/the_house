@@ -66,6 +66,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_update_task: HOUSE_MUTATION,
   house_create_checkpoint: HOUSE_MUTATION,
   house_update_checkpoint: HOUSE_MUTATION,
+  house_manage_intention: HOUSE_MUTATION,
   house_propose_tool: HOUSE_MUTATION,
   house_propose_color_palette: HOUSE_MUTATION,
   house_save_memory: HOUSE_MUTATION,
