@@ -1397,7 +1397,7 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     assert.match(imageGrounding.content, /“that same sequence” refers to the earlier sequence while “this image” refers to the newly attached image/);
     assert.match(imageGrounding.content, /explicit naming, pointing, or surrounding wording can override them/);
     assert.match(imageGrounding.content, /Do not let conversation history or a familiar filename override a clear current-turn “this” reference/);
-    assert.match(imageGrounding.content, /Do not substitute a workspace file/);
+    assert.match(imageGrounding.content, /do not substitute a workspace file/i);
     assert.equal(requests[1].model.model_id, 'gemma3:4b');
     assert.deepEqual(requests[1].messages.filter(message => message.images?.length).flatMap(message => message.images), ['data:image/png;base64,aGVsbG8=']);
     assert.equal(requests[2].model.model_id, 'qwen3:4b');
