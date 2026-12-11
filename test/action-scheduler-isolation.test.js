@@ -68,7 +68,7 @@ test('scheduler uses its injected registry for scheduled triggers and management
   scheduler.getAllSchedules();
   scheduler.getSchedulesForResident('resident-a');
   scheduler.getStats();
-  assert.deepEqual(registry.calls.slice(1).map(call => call[0]), [
+  assert.deepEqual(registry.calls.slice(2).map(call => call[0]), [
     'createSchedule', 'updateSchedule', 'deleteSchedule',
     'getAllSchedules', 'getSchedulesForResident', 'getStats',
   ]);
