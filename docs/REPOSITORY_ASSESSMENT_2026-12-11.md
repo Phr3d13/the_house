@@ -12,7 +12,7 @@ It is not a claim that every possible defect has been found. No local checkout, 
 
 At the time of the inventory, the readiness branch contained 214 tracked files, including:
 
-- 64 JavaScript source files under `src/`.
+- 63 JavaScript source files (64 files total under `src/`, including the UI memory note).
 - 73 automated `*.test.js` files under `test/`.
 - 16 manual/integration test scripts or records under `test/`.
 - 32 architecture, design, operational, and feature documents under `docs/`.
