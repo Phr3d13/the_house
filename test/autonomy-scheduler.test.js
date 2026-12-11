@@ -101,7 +101,7 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
   assert.equal(calls[0].options.work_item.type, 'self_directed');
   assert.equal(settings.get('due').last_status, 'completed');
   assert.equal(settings.get('due').last_error, null);
-  assert.equal(Date.parse(settings.get('due').next_wake_at), Date.parse('2026-12-09T13:00:00.000Z'));
+  assert.equal(settings.get('due').next_wake_at, null, 'a resident with no remaining work sleeps until a new event or dream');
 });
 
 test('autonomy scheduler defers a due cycle until the resident has no active or queued turns', async () => {
@@ -813,7 +813,7 @@ test('autonomy scheduler immediately resumes pending resident work before the sc
   assert.equal(calls[0].options.wake_reason, 'work:continuation');
   assert.equal(stack.list('resident-continuation').mode, 'asleep');
   assert.equal(stack.list('resident-continuation').items.find(item => item.id === 'continuation-after-owner').status, 'completed');
-  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T13:00:00.000Z'));
+  assert.equal(settings.next_wake_at, null, 'a completed continuation sleeps instead of scheduling another routine turn');
 });
 
 test('event-driven wake dispatches pending work without waiting for the polling interval', async () => {
