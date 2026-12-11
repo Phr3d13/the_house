@@ -184,6 +184,107 @@ test('autonomy scheduler records failures and does not retry before the next int
   assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:15:00.000Z'));
 });
 
+test('autonomy scheduler retries only safe transient failures with a fresh idempotency key', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 120, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-safe-retry', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-safe-retry', {
+    id: 'continuation-retry',
+    type: 'continuation',
+    payload: { reason: 'continue a bounded investigation' },
+  });
+  const idempotencyKeys = [];
+  let calls = 0;
+  const api = {
+    async runAgencyCycle(_id, _body, options) {
+      calls += 1;
+      idempotencyKeys.push(options.idempotency_key);
+      if (calls === 1) {
+        return {
+          success: true,
+          data: {
+            status: 'failed',
+            error: 'fetch failed',
+            error_code: 'ollama_transport_error',
+            retryable: true,
+            safe_to_retry: true,
+          },
+        };
+      }
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+
+  let state = stack.list('resident-safe-retry');
+  const pending = state.items.find(item => item.id === 'continuation-retry');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.attempts, 1);
+  assert.equal(settings.last_status, 'retry_scheduled');
+  assert.equal(Date.parse(pending.available_at), Date.parse('2026-12-09T12:00:05.000Z'));
+
+  clock.advance(5000);
+  await scheduler.tick();
+  await scheduler.stop();
+
+  state = stack.list('resident-safe-retry');
+  const completed = state.items.find(item => item.id === 'continuation-retry');
+  assert.equal(calls, 2);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.attempts, 2);
+  assert.notEqual(idempotencyKeys[0], idempotencyKeys[1]);
+  assert.equal(settings.last_status, 'completed');
+});
+
+test('autonomy scheduler does not replay work after a transient failure with possible side effects', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-unsafe-retry', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-unsafe-retry', { id: 'possibly-mutated', type: 'continuation' });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return {
+        success: true,
+        data: {
+          status: 'failed', error: 'transport failed after tool success',
+          retryable: true, safe_to_retry: false,
+        },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+  const item = stack.list('resident-unsafe-retry').items.find(entry => entry.id === 'possibly-mutated');
+  assert.equal(calls, 1);
+  assert.equal(item.status, 'failed');
+  assert.equal(settings.last_status, 'failed');
+});
+
 test('autonomy scheduler preserves nested conversation-turn errors', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
