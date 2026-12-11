@@ -1448,6 +1448,7 @@ export class HouseTextResidentRuntime {
   }
 
   async stop() {
+    houseDebug.log('shutdown', 'runtime_stop_started', { active_turns: this.activeTurns.size, active_residents: this.activeSessions.size });
     this.assertShutdownReady();
     this.stopped = true;
     this.isInitialized = false;
@@ -1458,5 +1459,6 @@ export class HouseTextResidentRuntime {
     await Promise.all(activeTurns.map(active => active.finished));
     this.activeSessions.clear();
     this.activeTurns.clear();
+    houseDebug.log('shutdown', 'runtime_stop_completed');
   }
 }
