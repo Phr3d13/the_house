@@ -36,7 +36,7 @@ test('invalid provider identifiers do not override a valid fallback model', () =
     state: { configuration: { model: 'https://example.invalid/model' } },
   }, 'ollama/qwen3:4b'), 'ollama/qwen3:4b');
   assert.equal(resolveResidentModelSelection({
-    state: { configuration: { model: 'ollama/qwen3:4b\\u0000bad' } },
+    state: { configuration: { model: 'ollama/qwen3:4b\u0000bad' } },
   }, 'ollama/qwen3:0.6b'), 'ollama/qwen3:0.6b');
 });
 
