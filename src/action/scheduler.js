@@ -3,6 +3,7 @@
  * Manages the timing and execution of scheduled tasks
  */
 
+import { randomUUID } from 'node:crypto';
 import { toolExecutor } from '../tool/executor.js';
 import { scheduleRegistry } from './registry.js';
 import { validateActionPayload } from './schemas.js';
@@ -170,12 +171,33 @@ export class ActionScheduler {
     }
 
     const operation = (async () => {
+      const triggerId = randomUUID();
+      const begun = await this.scheduleRegistry.beginTrigger(scheduleId, triggerId);
+      if (!begun?.accepted) {
+        return {
+          success: false,
+          code: begun?.reason === 'schedule_outcome_uncertain'
+            ? 'SCHEDULE_OUTCOME_UNCERTAIN' : 'SCHEDULE_NOT_TRIGGERABLE',
+          error: begun?.reason === 'schedule_outcome_uncertain'
+            ? 'The previous trigger outcome is uncertain; House will not replay this schedule automatically'
+            : 'The schedule could not be started',
+          executedAt: new Date().toISOString(),
+        };
+      }
       console.log(`Triggering schedule: ${schedule.name} (${schedule.id})`);
-      const result = await this.#executeAction(schedule.action, schedule.residentId);
-      // Publish the trigger count only after the action result is known and
-      // persistence succeeds. The in-flight guard also covers manual triggers.
-      await this.scheduleRegistry.incrementTriggerCount(schedule.id);
-      return result;
+      try {
+        const result = await this.#executeAction(schedule.action, schedule.residentId);
+        const persisted = await this.scheduleRegistry.completeTrigger(scheduleId, triggerId, result);
+        if (!persisted) throw new Error('Schedule trigger outcome could not be durably associated with its execution');
+        return result;
+      } catch (error) {
+        try {
+          await this.scheduleRegistry.failTrigger(scheduleId, triggerId, error);
+        } catch (persistenceError) {
+          console.error(`Failed to persist schedule failure for ${scheduleId}: ${persistenceError.message}`);
+        }
+        throw error;
+      }
     })();
     this.activeSchedules.set(scheduleId, operation);
     try {
