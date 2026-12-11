@@ -242,7 +242,7 @@ export class HouseInferenceBroker {
       return Object.freeze({ retained: true, deferred: true, hold });
     }
     try {
-      const result = await adapter.retainModel(modelId, '-1');
+      const result = await adapter.retainModel(modelId, -1);
       // A cold model is not a failed hold: the next inference will load it
       // with keep_alive=-1, then the post-inference refresh will pin it.
       if (!result?.retained && result?.reason !== 'model_not_loaded') {
@@ -289,7 +289,7 @@ export class HouseInferenceBroker {
     }
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
     try {
-      const result = await adapter.retainModel(model.slice(separator + 1), '0');
+      const result = await adapter.retainModel(model.slice(separator + 1), 0);
       console.info(`[Inference broker] Resident model ${model} release result:`, result);
     } catch (error) {
       // Keep rest non-fatal, but never hide why the provider rejected the release.
@@ -324,7 +324,14 @@ export class HouseInferenceBroker {
       ...initial,
       options: {
         ...initial.options,
-        keep_alive: initial.options.keep_alive ?? (this.residencyManager.getKeepAlive(modelKey) === '0' ? (this.residencyManager.defaultKeepAlive || '30s') : this.residencyManager.getKeepAlive(modelKey)),
+        keep_alive: (() => {
+          const keepAlive = initial.options.keep_alive ?? this.residencyManager.getKeepAlive(modelKey);
+          // Ollama expects indefinite/unload sentinels as JSON numbers, not
+          // duration strings ("-1" is rejected by Go's duration parser).
+          if (keepAlive === '-1') return -1;
+          if (keepAlive === '0') return 0;
+          return keepAlive ?? this.residencyManager.defaultKeepAlive ?? '30s';
+        })(),
       },
     });
     const adapter = this.adapters.get(normalized.model.provider_id);
