@@ -78,7 +78,7 @@ test('runtime denies Letta Code and arbitrary tools not supplied by the House ad
       'house_list_capabilities', 'house_list_goals',
       'house_create_goal', 'house_list_tasks', 'house_create_task',
       'house_update_task', 'house_list_checkpoints',
-      'house_create_checkpoint', 'house_update_checkpoint',
+      'house_create_checkpoint', 'house_update_checkpoint', 'house_manage_intention',
       'house_web_search', 'house_web_read',
       'house_list_memories', 'house_search_memories', 'house_search_experiences',
       'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session',
