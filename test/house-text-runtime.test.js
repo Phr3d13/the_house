@@ -1237,7 +1237,8 @@ test('native runtime directs residents to House-managed vision routing instead o
   assert.ok(toolGuidance);
   assert.match(toolGuidance.content, /House automatically routes image input/);
   assert.match(toolGuidance.content, /Do not call house_request_model_residency for image inspection/);
-  assert.match(toolGuidance.content, /does not select, load, or switch to another model/);
+  assert.match(toolGuidance.content, /independently requesting a different model for other tasks or for a deliberate model handoff/);
+  assert.match(toolGuidance.content, /house_request_model_handoff/);
   assert.doesNotMatch(toolGuidance.content, /invoke house_request_model_residency before beginning/);
   await runtime.stop();
 });
