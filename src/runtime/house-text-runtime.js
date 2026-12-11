@@ -445,7 +445,8 @@ export class HouseTextResidentRuntime {
     // vision-capable model. The default automatic House vision specialist path
     // remains unchanged unless explicitly opted into at server startup.
     const residentVisionRouting = process.env.HOUSE_VISION_ROUTING === 'resident' &&
-      availableCapabilities.includes('house_request_model_handoff');
+      availableCapabilities.includes('house_request_model_handoff') &&
+      !hasCurrentImageAttachments; // Current-turn attachments are always inspected automatically.
     const pendingVisionImages = [];
     let pendingVisionBytes = 0;
     const queueResidentVisionImages = (images, messageText, source) => {
