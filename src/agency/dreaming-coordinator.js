@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { buildResidentExperienceTimeline } from './experience-timeline.js';
 import { runDreaming } from './dreaming.js';
+import { ResidentWorkStack } from './resident-work-stack.js';
 
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
@@ -115,6 +116,7 @@ export class DreamingCoordinator {
       throw new TypeError(`minExperiences must be between 1 and ${MAX_EXPERIENCES}`);
     }
     this.storage = storage;
+    this.workStack = new ResidentWorkStack({ storage, now });
     this.broker = broker;
     this.model = model;
     this.now = now;
@@ -283,6 +285,38 @@ export class DreamingCoordinator {
         },
         now: () => this.now().toISOString(),
       });
+      // Dreams may surface a small number of grounded, actionable desires.
+      // A desire is not a task assigned by House: it is a resident-owned reason
+      // to wake and choose what to pursue next. Empty output is a valid result.
+      let desires = [];
+      let desireError = null;
+      try {
+        const proposals = await this.#infer(residentId, 'identify_desires', {
+          experiences,
+          instruction: [
+            'Identify zero to three genuine interests, unanswered questions, useful investigations, or ideas the resident may personally want to pursue next.',
+            'Do not manufacture activity, repeat completed work, or turn every experience into a task. It is valid to return no desires.',
+            'Each desire must be grounded in one or more exact supplied experience IDs and state what is interesting or unresolved, not prescribe a rigid plan.',
+            'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
+          ].join(' '),
+        }, controller.signal, model);
+        const allowedSources = new Set(experiences.map(event => event.id));
+        for (const proposal of proposals.slice(0, 3)) {
+          if (!proposal || typeof proposal.content !== 'string' || !proposal.content.trim()) continue;
+          const sourceIds = Array.isArray(proposal.source_ids)
+            ? [...new Set(proposal.source_ids.filter(id => allowedSources.has(id)))] : [];
+          if (!sourceIds.length) continue;
+          const added = await this.workStack.addDesire(residentId, {
+            content: proposal.content.trim().slice(0, 2000),
+            source_ids: sourceIds,
+          });
+          if (!added.duplicate) desires.push(added.desire);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        desireError = error.message;
+        console.warn(`[House dreaming] Desire formation failed for resident ${residentId}: ${error.message}`);
+      }
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const completedAt = this.now().toISOString();
       this.storage.updateResidentAutonomySettings(residentId, {
@@ -295,10 +329,14 @@ export class DreamingCoordinator {
           : null,
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
+        last_dream_desire_count: desires.length,
+        last_dream_desire_error: desireError,
       });
       recordActivity(reflectionErrors.length ? 'partial' : 'completed', `Resident ${trigger} dreaming reflection pass ${reflectionErrors.length ? 'partially completed' : 'completed'}`, {
         experience_count: result.source_count,
         memory_count: result.memory_count,
+        desire_count: desires.length,
+        desire_error: desireError,
         timeline_truncated: timeline.truncated_sources,
         reflected_at: completedAt,
         reflection_errors: reflectionErrors,
@@ -309,6 +347,9 @@ export class DreamingCoordinator {
         reflection_errors: reflectionErrors,
         trigger,
         ...result,
+        desires,
+        desire_count: desires.length,
+        desire_error: desireError,
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
