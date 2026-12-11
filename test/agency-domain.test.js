@@ -180,12 +180,12 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
       activeSessions.set(resident.id, { resident_id: resident.id });
       return { association: {} };
     },
-    async generateResponse(residentId, prompt, role, options) {
-      calls.push({ residentId, prompt, role, options });
-      return {
-        content: 'I reviewed my House work and created one next task.',
-        runtimeMessageIds: ['runtime-message-cycle'],
-      };
+    async executeTurn(request) {
+      calls.push(request);
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.execution_context.markDispatched();
+      return { content: 'I reviewed my House work and created one next task.' };
     },
   };
   const api = new HouseAPI(storage, { runtime });
@@ -194,16 +194,16 @@ test('owner-triggered agency cycle is persisted and receives a one-mutation budg
 
   assert.equal(result.success, true);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].residentId, 'resident-owner-cycle');
+  assert.equal(calls[0].resident_id, 'resident-owner-cycle');
   assert.equal(calls[0].options.agencyCycle, true);
   assert.equal(calls[0].options.isolatedConversation, true);
   assert.equal(calls[0].options.houseConversationId, result.data.conversation_id);
   assert.equal(calls[0].options.maxToolMutations, 1);
-  assert.match(calls[0].prompt, /Do not mark tasks completed or cancelled/);
-  assert.match(calls[0].prompt, /House has made a bounded planning opportunity available/);
-  assert.match(calls[0].prompt, /Your goals, interests, beliefs, and intentions are your own/);
-  assert.match(calls[0].prompt, /You may disagree, decline, wait, rest/);
-  assert.doesNotMatch(calls[0].prompt, /The House owner explicitly requested this bounded review/);
+  assert.match(calls[0].input.content, /Do not mark tasks completed or cancelled/);
+  assert.match(calls[0].input.content, /House has made a bounded planning opportunity available/);
+  assert.match(calls[0].input.content, /Your goals, interests, beliefs, and intentions are your own/);
+  assert.match(calls[0].input.content, /You may disagree, decline, wait, rest/);
+  assert.doesNotMatch(calls[0].input.content, /The House owner explicitly requested this bounded review/);
   const messages = storage.listConversationMessages(result.data.conversation_id);
   assert.equal(messages.length, 2);
   assert.equal(messages[0].metadata.source, 'house-agency-cycle');
@@ -262,7 +262,7 @@ test('deactivation removes runtime mapping and blocks all new resident turns', a
       runtimeCalls += 1;
       throw new Error('Deactivated resident must not be provisioned');
     },
-    async generateResponse() {
+    async executeTurn() {
       runtimeCalls += 1;
       throw new Error('Deactivated resident must not receive a turn');
     },
@@ -337,13 +337,11 @@ test('resident runtime recovery restores the House-recorded adapter association'
       activeSessions.set(residentId, result);
       return { association };
     },
-    async generateResponse(residentId, prompt) {
-      return {
-        content: 'I resumed my existing runtime identity.',
-        agentId: activeSessions.get(residentId).agentId,
-        conversationId: activeSessions.get(residentId).conversationId,
-        runtimeMessageIds: [],
-      };
+    async executeTurn(request) {
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.execution_context.markDispatched();
+      return { content: 'I resumed my existing runtime identity.' };
     },
   };
 
@@ -395,7 +393,7 @@ test('deactivation waits for an in-flight runtime start and cleans up its late s
       deleteCalls += 1;
       activeSessions.delete(residentId);
     },
-    async generateResponse() {
+    async executeTurn() {
       throw new Error('Inactive resident must not receive an agency turn');
     },
   };
@@ -475,11 +473,14 @@ test('agency cycles are idempotent and serialize concurrent work per resident', 
       this.activeSessions.set(resident.id, { resident_id: resident.id });
       return { association: {} };
     },
-    async generateResponse() {
+    async executeTurn(request) {
       runtimeCalls += 1;
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.execution_context.markDispatched();
       runtimeStarted();
       await blocked;
-      return { content: 'I chose to wait after reviewing my work.', runtimeMessageIds: [] };
+      return { content: 'I chose to wait after reviewing my work.' };
     },
   };
   const api = new HouseAPI(storage, { runtime });
@@ -556,12 +557,15 @@ test('owner cancellation aborts only the active agency turn and records a cancel
       this.activeSessions.set(resident.id, { resident_id: resident.id });
       return { association: {} };
     },
-    async generateResponse(residentId, message, role, options) {
-      activeRequestId = options.requestId;
+    async executeTurn(request) {
+      activeRequestId = request.turn_id;
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.execution_context.markDispatched();
       runtimeStarted();
       await blocked;
       if (cancellationRequested) throw new Error('Turn cancelled by owner');
-      return { content: 'Unexpected completion', runtimeMessageIds: [] };
+      return { content: 'Unexpected completion' };
     },
     async cancelResidentTurn(residentId, requestId) {
       assert.equal(requestId, activeRequestId);
@@ -671,10 +675,11 @@ test('House turn reports when a resident prompt crosses the runtime dispatch bou
   const runtime = {
     isInitialized: true,
     activeSessions: new Map([['resident-dispatch', { conversationId: 'runtime-conversation' }]]),
-    async generateResponse(_residentId, _prompt, _role, options) {
-      options.onRuntimeDispatchStarted?.({ turnId: options.requestId, residentId: 'resident-dispatch' });
-      options.onRuntimeDispatchAccepted?.({ turnId: options.requestId, residentId: 'resident-dispatch' });
-      return { content: 'I received the prompt.', runtimeMessageIds: [] };
+    async executeTurn(request) {
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.execution_context.markDispatched();
+      return { content: 'I received the prompt.' };
     },
   };
   const api = new HouseAPI(storage, { runtime });
@@ -703,7 +708,7 @@ test('House turn distinguishes a persisted prompt that failed before runtime dis
   const runtime = {
     isInitialized: true,
     activeSessions: new Map([['resident-undispatched', { conversationId: 'runtime-conversation' }]]),
-    async generateResponse() {
+    async executeTurn() {
       throw new Error('Runtime was busy before dispatch');
     },
   };
