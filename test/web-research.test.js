@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { parseDuckDuckGo, parseBing, readPublicWeb } from '../src/web/research.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
@@ -90,6 +92,52 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
       createResidentPrincipal('other-resident'),
     ).catch(error => error);
   assert.match(denied.message, /trusted principal/);
+});
+
+test('web transport connects only to the public DNS address validated before the request', async () => {
+  let connectedAddress = null;
+  const html = '<html><body><main><h1>Pinned response</h1><p>Validated destination.</p></main></body></html>';
+  const requestImpl = (options, onResponse) => {
+    const request = new EventEmitter();
+    request.setTimeout = () => request;
+    request.destroy = error => { if (error) request.emit('error', error); };
+    request.end = () => {
+      options.lookup('rebinding.example', { all: false }, (error, address, family) => {
+        if (error) {
+          request.emit('error', error);
+          return;
+        }
+        connectedAddress = address;
+        assert.equal(family, 4);
+        const response = Readable.from([Buffer.from(html)]);
+        response.statusCode = 200;
+        response.headers = { 'content-type': 'text/html' };
+        onResponse(response);
+      });
+    };
+    return request;
+  };
+  const page = await readPublicWeb('https://rebinding.example/article', {
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    requestImpl,
+  });
+  assert.equal(connectedAddress, '93.184.216.34');
+  assert.match(page.content, /Validated destination/);
+});
+
+test('web reader rejects private DNS answers and IPv4-mapped private IPv6 before connecting', async () => {
+  let requests = 0;
+  const requestImpl = () => { requests += 1; throw new Error('must not connect'); };
+  await assert.rejects(
+    readPublicWeb('https://rebinding.example/', {
+      dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+      requestImpl,
+    }),
+    /private or loopback/,
+  );
+  await assert.rejects(readPublicWeb('http://[::ffff:7f00:1]/'), /Private or loopback/);
+  await assert.rejects(readPublicWeb('http://[fd00::1]/'), /Private or loopback/);
+  assert.equal(requests, 0);
 });
 
 test('web reader cancels an oversized response stream instead of leaving it draining', async () => {
