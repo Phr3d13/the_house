@@ -34,6 +34,11 @@ function normalizeItem(input, now) {
   const id = typeof input.id === 'string' && input.id.trim()
     ? input.id.trim()
     : `work:${now.getTime()}:${Math.random().toString(36).slice(2)}`;
+  if (id.length > 200) throw new Error('Work item ID must not exceed 200 characters');
+  if (input.source_id !== undefined && input.source_id !== null &&
+      (typeof input.source_id !== 'string' || input.source_id.length > 200)) {
+    throw new Error('Work item source ID must be a string no longer than 200 characters');
+  }
   const payload = input.payload === undefined ? null : JSON.parse(JSON.stringify(input.payload));
   if (JSON.stringify(payload).length > MAX_PAYLOAD_CHARS) {
     throw new Error(`Work item payload exceeds the ${MAX_PAYLOAD_CHARS}-character limit`);
