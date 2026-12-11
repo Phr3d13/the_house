@@ -4,6 +4,7 @@
  */
 
 import { createServer } from 'http';
+import { isIP } from 'node:net';
 import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'path';
@@ -36,6 +37,13 @@ import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { parseRequestTarget } from './http/request-url.js';
+
+function isLoopbackBindHost(host) {
+  const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
+  if (value === 'localhost') return true;
+  if (isIP(value) === 4) return Number(value.split('.')[0]) === 127;
+  return isIP(value) === 6 && value === '::1';
+}
 
 // Resolve source assets relative to this module, independently of the
 // installation's writable data directory.
@@ -108,6 +116,17 @@ export class HouseServer {
   constructor(options = {}) {
     this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
+    this.allowInsecureRemote = options.allowInsecureRemote ??
+      process.env.HOUSE_ALLOW_INSECURE_REMOTE === 'true';
+    if (!isLoopbackBindHost(this.host) && !this.allowInsecureRemote) {
+      throw new Error(
+        'House refuses a non-loopback HTTP bind by default because owner credentials and session traffic would be unencrypted. ' +
+        'Bind to 127.0.0.1 behind a trusted HTTPS reverse proxy, or explicitly set HOUSE_ALLOW_INSECURE_REMOTE=true only on a trusted network.'
+      );
+    }
+    if (!isLoopbackBindHost(this.host)) {
+      console.warn('[House security] Non-loopback HTTP binding explicitly enabled; protect this interface with a trusted network boundary.');
+    }
     this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.ownerSessions = new OwnerSessionStore();
