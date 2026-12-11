@@ -1,5 +1,5 @@
 /**
- * Bounded, read-only access to one explicitly configured House workspace.
+ * Bounded access to one explicitly configured House workspace.
  *
  * Paths are relative to the configured root. Hidden paths, common dependency
  * and build directories, symlinks, and likely credential/database files are
