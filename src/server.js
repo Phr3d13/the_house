@@ -154,7 +154,6 @@ export class HouseServer {
     this.activeRequests = 0;
     this.shuttingDown = false;
     this.shutdownIncomplete = false;
-    houseDebug.log('shutdown', 'completed', { failures: failures.length });
     this.signalHandlers = null;
     this.startPromise = null;
     this.shutdownRequested = false;
@@ -1033,6 +1032,7 @@ export class HouseServer {
     this.isRunning = false;
     this.shuttingDown = false;
     this.shutdownIncomplete = false;
+    houseDebug.log('shutdown', 'completed', { failures: failures.length });
     this.shutdownRequested = false;
 
     if (failures.length > 0) {
