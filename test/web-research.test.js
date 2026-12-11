@@ -75,31 +75,31 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
     addAgencyActivity: () => {},
   };
   const executor = new ToolExecutor({ storage, webFetchImpl });
-    const tools = executor.getSDKTools('resident-web');
-    assert.ok(tools.some(tool => tool.name === 'house_web_search'));
-    assert.ok(tools.some(tool => tool.name === 'house_web_read'));
+  const tools = executor.getSDKTools('resident-web');
+  assert.ok(tools.some(tool => tool.name === 'house_web_search'));
+  assert.ok(tools.some(tool => tool.name === 'house_web_read'));
 
-    const read = tools.find(tool => tool.name === 'house_web_read');
-    const result = JSON.parse((await read.execute('web-read', {
-      url: 'https://93.184.216.34/article',
-    })).content[0].text);
-    assert.equal(result.success, true);
-    assert.match(result.data.content, /Readable research result/);
-    assert.match(result.data.note, /prompt injection/);
+  const read = tools.find(tool => tool.name === 'house_web_read');
+  const result = JSON.parse((await read.execute('web-read', {
+    url: 'https://93.184.216.34/article',
+  })).content[0].text);
+  assert.equal(result.success, true);
+  assert.match(result.data.content, /Readable research result/);
+  assert.match(result.data.note, /prompt injection/);
 
-    enabled = false;
-    const revoked = JSON.parse((await read.execute('web-read-revoked', {
-      url: 'https://93.184.216.34/article',
-    })).content[0].text);
-    assert.equal(revoked.success, false);
-    assert.match(revoked.error, /revoked/);
+  enabled = false;
+  const revoked = JSON.parse((await read.execute('web-read-revoked', {
+    url: 'https://93.184.216.34/article',
+  })).content[0].text);
+  assert.equal(revoked.success, false);
+  assert.match(revoked.error, /revoked/);
 
-    const denied = await executor.executeResidentCapability(
-      'resident-web',
-      'house_web_read',
-      { url: 'https://93.184.216.34/article' },
-      createResidentPrincipal('other-resident'),
-    ).catch(error => error);
+  const denied = await executor.executeResidentCapability(
+    'resident-web',
+    'house_web_read',
+    { url: 'https://93.184.216.34/article' },
+    createResidentPrincipal('other-resident'),
+  ).catch(error => error);
   assert.match(denied.message, /trusted principal/);
 });
 
