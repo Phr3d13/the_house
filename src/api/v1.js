@@ -2463,6 +2463,7 @@ export class HouseAPI {
           status: failedTurn.status,
           error: failedTurn.error,
           error_code: runtimeError.code || null,
+          inference_diagnostics: runtimeError.diagnostics || null,
           retryable: runtimeError.retryable === true,
           safe_to_retry: runtimeError.retryable === true && runtimeError.houseRuntimeSideEffects !== true && runtimeError.houseRuntimeOutcomeUncertain !== true,
           dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
