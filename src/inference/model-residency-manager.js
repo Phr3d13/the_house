@@ -7,6 +7,7 @@
  * hint using their own policy; this does not guarantee VRAM placement.
  */
 import { randomUUID } from 'node:crypto';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 const DEFAULTS = Object.freeze({
   maxWarmLeases: 1,
@@ -78,11 +79,14 @@ export class ModelResidencyManager {
       updated_at: new Date().toISOString(),
     });
     this.residentHolds.set(residentId, hold);
+    houseDebug.log('residency', 'resident_model_held', { resident_id: residentId, model: modelKey, reason });
     return hold;
   }
 
   setResidentAsleep(residentId) {
-    return this.residentHolds.delete(residentId);
+    const released = this.residentHolds.delete(residentId);
+    houseDebug.log('residency', 'resident_model_hold_released', { resident_id: residentId, released });
+    return released;
   }
 
   releaseResident(residentId) {
@@ -116,6 +120,7 @@ export class ModelResidencyManager {
       existing.expiresAt = Date.now() + ttlMs;
       existing.reason = reason.trim();
       existing.expectedReturnMs = expected;
+      houseDebug.log('residency', 'lease_renewed', { resident_id: residentId, model: modelKey, lease_id: existing.id, ttl_ms: ttlMs });
       return Object.freeze({ granted: true, renewed: true, lease: this.#publicLease(existing) });
     }
 
@@ -138,6 +143,7 @@ export class ModelResidencyManager {
       expectedReturnMs: expected,
     };
     this.leases.set(lease.id, lease);
+    houseDebug.log('residency', 'lease_granted', { resident_id: residentId, model: modelKey, lease_id: lease.id, ttl_ms: ttlMs });
     return Object.freeze({ granted: true, renewed: false, lease: this.#publicLease(lease) });
   }
 
