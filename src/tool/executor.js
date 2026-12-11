@@ -761,10 +761,15 @@ export class ToolExecutor {
         recordActivity('model_handoff_request', result.switched ? 'granted' : 'unchanged',
           result.switched ? 'Resident requested a temporary model handoff' : 'Resident requested the assigned model',
           { from_model: assignedModel, to_model: result.selected_model?.model_id || null, lease_id: result.lease?.id || null });
-        return { success: true, data, runtime_control: result.switched ? {
+        const runtimeControl = result.switched ? {
           action: 'handoff', model: result.selected_model, capabilities: result.selected_capabilities,
           lease_id: result.lease?.id || null, expires_at: result.lease?.expires_at || null,
-        } : null, executedAt: new Date().toISOString() };
+        } : process.env.HOUSE_VISION_ROUTING === 'resident' &&
+          result.selected_capabilities?.includes('vision') ? {
+            action: 'attach_pending_images', model: result.selected_model,
+            capabilities: result.selected_capabilities,
+          } : null;
+        return { success: true, data, runtime_control: runtimeControl, executedAt: new Date().toISOString() };
       } else if (capability === 'house_return_to_assigned_model') {
         return { success: true, data: { operation: 'return_to_assigned_model', meaning: 'The next inference invocation will use your assigned model.' },
           runtime_control: { action: 'return_to_assigned_model' }, executedAt: new Date().toISOString() };
