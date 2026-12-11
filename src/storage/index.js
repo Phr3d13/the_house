@@ -205,11 +205,21 @@ export class DatabaseStorage {
 
     // Ensure data directory exists
     const dataDir = path.dirname(this.databasePath);
-    await fs.mkdir(dataDir, { recursive: true });
+    await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
 
-    // Connect to database. Ownership is acquired before migrations or any
-    // recovery writes, including the first-start schema bootstrap.
-    this.db = new sqlite.Database(this.databasePath);
+    // Connect to database. Apply private file permissions as soon as SQLite
+    // confirms the file is open, before any House records are written.
+    // Windows ACLs are inherited from the containing directory and are not
+    // controlled by POSIX chmod bits.
+    await new Promise((resolve, reject) => {
+      this.db = new sqlite.Database(this.databasePath, error => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+    if (process.platform !== 'win32') {
+      await fs.chmod(this.databasePath, 0o600);
+    }
     try {
       this.db.exec('PRAGMA foreign_keys = ON');
       this.db.exec('PRAGMA busy_timeout = 5000');
