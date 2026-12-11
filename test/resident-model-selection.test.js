@@ -20,9 +20,13 @@ test('legacy resident model fields are resolved consistently before runtime fall
   assert.equal(resolveResidentModelSelection({}, 'ollama/qwen3:0.6b'), 'ollama/qwen3:0.6b');
 });
 
-test('invalid resident model values do not override the runtime fallback', () => {
+test('invalid resident model values do not mask valid legacy assignments or runtime fallback', () => {
   assert.equal(resolveResidentModelSelection({
     state: { configuration: { model: { provider_id: 'ollama' } } },
+    model: 'ollama/qwen3:4b',
+  }, 'ollama/qwen3:0.6b'), 'ollama/qwen3:4b');
+  assert.equal(resolveResidentModelSelection({
+    state: { configuration: { model: '   ' } },
     model: '',
   }, 'ollama/qwen3:0.6b'), 'ollama/qwen3:0.6b');
 });
