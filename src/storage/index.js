@@ -211,12 +211,11 @@ export class DatabaseStorage {
     // confirms the file is open, before any House records are written.
     // Windows ACLs are inherited from the containing directory and are not
     // controlled by POSIX chmod bits.
-    await new Promise((resolve, reject) => {
-      this.db = new sqlite.Database(this.databasePath, error => {
-        if (error) reject(error);
-        else resolve();
-      });
-    });
+    // node:sqlite's Database constructor opens the connection
+    // synchronously. It does not accept the callback used by the separate
+    // sqlite3 package; wrapping it in a callback Promise leaves startup
+    // permanently pending because that callback is never invoked.
+    this.db = new sqlite.Database(this.databasePath);
     if (process.platform !== 'win32' && this.databasePath !== ':memory:') {
       await fs.chmod(this.databasePath, 0o600);
       // Existing WAL/journal sidecars can survive an unclean prior shutdown.
