@@ -157,8 +157,9 @@ async function assertPublicUrl(rawUrl, { dnsLookup = dns.lookup, signal = null }
     }
   } catch (error) {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error('Web request cancelled'));
-    if (error.message.includes('private or loopback')) throw error;
-    throw new Error(`Web host could not be resolved: ${error.message}`);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('private or loopback')) throw error;
+    throw new Error(`Web host could not be resolved: ${message}`);
   }
   return { url, addresses };
 }
