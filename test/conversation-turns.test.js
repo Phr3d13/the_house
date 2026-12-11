@@ -123,7 +123,7 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
       };
     },
     async generateResponse() {
-      throw new Error('House should prefer executeTurn when available');
+      throw new Error('House must not fall back to the removed legacy runtime contract');
     },
   };
   const { api, messages } = createApi(runtime);
@@ -172,17 +172,14 @@ test('House API persists the user message and generated reply as canonical conve
   const runtime = {
     adapterId: 'test-native-adapter',
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse(residentId, content, role, options) {
-      assert.equal(residentId, 'house-resident-1');
-      assert.equal(content, 'Hello Jarvis');
-      assert.equal(role, 'user');
-      assert.equal(options.requestId, 'house-user-message-1');
-      return {
-        content: 'Hello. I am here.',
-        agentId: 'agent-local-test',
-        conversationId: 'conv-runtime-1',
-        runtimeMessageIds: ['runtime-message-1'],
-      };
+    async executeTurn(request) {
+      assert.equal(request.resident_id, 'house-resident-1');
+      assert.equal(request.input.content, 'Hello Jarvis');
+      assert.equal(request.input.role, 'user');
+      assert.equal(request.turn_id, 'house-user-message-1');
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      return { content: 'Hello. I am here.', adapter_metadata: { test_handle: 'opaque' } };
     },
   };
   const { api, messages } = createApi(runtime);
@@ -207,7 +204,7 @@ test('House API persists the user message and generated reply as canonical conve
 test('House API keeps the canonical user message when runtime generation fails', async () => {
   const runtime = {
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() {
+    async executeTurn() {
       throw new Error('Ollama is unavailable');
     },
   };
@@ -230,7 +227,12 @@ test('repeated idempotency key returns the original turn without calling runtime
   let runtimeCalls = 0;
   const { api, messages } = createApi({
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() { runtimeCalls++; return { content: 'One response only', agentId: 'agent-local-test', conversationId: 'conv-runtime-1' }; },
+    async executeTurn(request) {
+      runtimeCalls++;
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      return { content: 'One response only' };
+    },
   });
   const request = { idempotency_key: 'client-request-42', role: 'user', content: 'Please do this once.' };
   const first = await api.addConversationMessage('house-conversation-1', request);
@@ -246,7 +248,11 @@ test('repeated idempotency key returns the original turn without calling runtime
 test('legacy generate endpoint persists the normalized runtime assistant response', async () => {
   const { api, messages } = createApi({
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() { return { content: 'The normalized response is persisted.', agentId: 'agent-local-test', conversationId: 'conv-runtime-1', runtimeMessageIds: ['runtime-message-legacy'] }; },
+    async executeTurn(request) {
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      return { content: 'The normalized response is persisted.' };
+    },
   });
   api.storage.listConversations = () => [{ id: 'house-conversation-1', resident_id: 'house-resident-1' }];
   const result = await api.generateMessage('house-resident-1', { message: 'Please respond.' });
@@ -286,8 +292,10 @@ test('legacy generate endpoint rejects another resident conversation before writ
 test('legacy sendMessage alias uses canonical turn persistence and never queues in ResidentManager', async () => {
   const { api, messages } = createApi({
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() {
-      return { content: 'Canonical reply', agentId: 'agent-local-test', conversationId: 'conv-runtime-1' };
+    async executeTurn(request) {
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      return { content: 'Canonical reply' };
     },
   });
   const result = await api.sendMessage('house-resident-1', {
@@ -352,7 +360,7 @@ test('getResponses reads only House canonical history and validates requested co
 test('House keeps a turn running when the runtime outcome cannot be confirmed', async () => {
   const runtime = {
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
-    async generateResponse() {
+    async executeTurn() {
       const error = new Error('stream connection lost; cancellation not confirmed');
       error.houseRuntimeOutcomeUncertain = true;
       error.runtimeCancellationConfirmed = false;
