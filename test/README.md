@@ -15,7 +15,6 @@ The following scripts import the real `HouseServer` and can connect to local Oll
 - `api.manual.js`
 - `failure-recovery.manual.js`
 - `full-shutdown.manual.js`
-- `runtime-live-integration.manual.js`
 - `shutdown-counter.manual.js`
 - `shutdown-slow.manual.js`
 - `shutdown.manual.js`
