@@ -31,6 +31,15 @@ test('invalid resident model values do not mask valid legacy assignments or runt
   }, 'ollama/qwen3:0.6b'), 'ollama/qwen3:0.6b');
 });
 
+test('invalid provider identifiers do not override a valid fallback model', () => {
+  assert.equal(resolveResidentModelSelection({
+    state: { configuration: { model: 'https://example.invalid/model' } },
+  }, 'ollama/qwen3:4b'), 'ollama/qwen3:4b');
+  assert.equal(resolveResidentModelSelection({
+    state: { configuration: { model: 'ollama/qwen3:4b\\u0000bad' } },
+  }, 'ollama/qwen3:0.6b'), 'ollama/qwen3:0.6b');
+});
+
 test('resident model handoff uses the canonical model assignment resolver', async () => {
   const resident = {
     id: 'resident-handoff',
