@@ -225,3 +225,41 @@ test('dreaming is visible as a phase without waking the sleeping resident', asyn
   assert.equal(sleeping.mode, 'asleep');
   assert.equal(sleeping.phase, 'asleep');
 });
+
+test('a full work stack never evicts pending work and prunes terminal history first', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  for (let index = 0; index < 500; index += 1) {
+    await stack.enqueue('resident-capacity', {
+      id: `pending-${index}`,
+      type: 'continuation',
+      payload: { index },
+    });
+  }
+  await assert.rejects(
+    stack.enqueue('resident-capacity', { id: 'must-not-evict', type: 'continuation' }),
+    /will not discard pending or claimed work/,
+  );
+  assert.equal(stack.list('resident-capacity').items.length, 500);
+  assert.equal(stack.list('resident-capacity').items[0].id, 'pending-0');
+
+  const first = await stack.claimNext('resident-capacity');
+  await stack.settle('resident-capacity', first.id, first.lease_id, 'completed');
+  await stack.enqueue('resident-capacity', { id: 'new-work', type: 'continuation' });
+  const afterPrune = stack.list('resident-capacity').items;
+  assert.equal(afterPrune.length, 500);
+  assert.ok(!afterPrune.some(item => item.id === 'pending-0'));
+  assert.ok(afterPrune.some(item => item.id === 'new-work'));
+  assert.equal(afterPrune.filter(item => item.status === 'pending').length, 500);
+});
+
+test('work item payloads are bounded before they enter durable lifecycle state', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await assert.rejects(
+    stack.enqueue('resident-payload-limit', {
+      type: 'continuation',
+      payload: { content: 'x'.repeat(16001) },
+    }),
+    /payload exceeds the 16000-character limit/,
+  );
+  assert.equal(stack.list('resident-payload-limit').items.length, 0);
+});
