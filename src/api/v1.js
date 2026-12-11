@@ -1983,6 +1983,7 @@ export class HouseAPI {
 
     const started = this.storage.startConversationTurn(turn.id);
     if (!started.started) {
+      this.autonomyScheduler?.wakeResident?.(residentId);
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -2006,6 +2007,7 @@ export class HouseAPI {
       this.turnEventEmitters.set(turn.id, emit);
       await emit('turn.started', { user_message: userMessage });
       const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
+      this.autonomyScheduler?.wakeResident?.(residentId);
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || 'No runtime is currently attached',
       });
@@ -2253,6 +2255,9 @@ export class HouseAPI {
         const cancellationReason = runtimeError.houseRuntimeCancellationReason ||
           runtimeError.message || 'Cancelled by House owner';
         const cancelledTurn = this.storage.cancelConversationTurn(turn.id, cancellationReason);
+        if (ownerWorkItem && this.workStack) {
+          await this.workStack.settlePending(residentId, ownerWorkItem.id, 'cancelled', { turn_id: turn.id, reason: cancellationReason }).catch(() => {});
+        }
         await this.#emitRegisteredTurnEvent(turn.id, 'turn.cancelled');
         return ApiResponseSchema.parse({
           success: true,
@@ -2291,6 +2296,7 @@ export class HouseAPI {
         });
       }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
+      this.autonomyScheduler?.wakeResident?.(residentId);
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
       });
