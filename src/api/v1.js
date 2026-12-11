@@ -699,7 +699,8 @@ export class HouseAPI {
         reason: state.reason || null,
         current_action: state.current_action || (claimed ? {
           work_item_id: claimed.id, type: claimed.type,
-          summary: claimed.payload?.title || claimed.payload?.content || claimed.type,
+          summary: claimed.payload?.next_action || claimed.payload?.title || claimed.payload?.content || claimed.type,
+          intention_id: claimed.payload?.intention_id || null,
           started_at: claimed.updated_at || null,
         } : null),
         current_intention: currentIntention,
