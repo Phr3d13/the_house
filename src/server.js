@@ -373,22 +373,15 @@ export class HouseServer {
         try {
           console.log(`Resuming resident ${resident.id} through ${adapterId}`);
           
-          // The adapter-specific identifiers remain inside its namespaced
-          // association payload; House treats that payload as opaque.
+          // Runtime session data is House-native and remains opaque at this boundary.
           const resumed = await restoreRuntimeResident(this.runtime, resident.id, association);
           const nextAssociation = {
             runtime_id: this.runtime.runtimeId || association.runtime_id,
             data: association.data,
           };
-          // The adapter-neutral restore contract may return an updated opaque
-          // association when it selects or refreshes its backend conversation.
+          // Persist any updated House-native session association returned by restore.
           if (resumed?.association && typeof resumed.association === 'object') {
             nextAssociation.data = resumed.association;
-          } else if (typeof resumed?.conversationId === 'string' && resumed.conversationId) {
-            nextAssociation.data = {
-              ...association.data,
-              conversation_id: resumed.conversationId,
-            };
           }
           this.storage.updateResident(resident.id, {
             runtime_info: setRuntimeAssociation(resident.runtime_info, adapterId, nextAssociation),

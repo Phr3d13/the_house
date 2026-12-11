@@ -1023,9 +1023,7 @@ export class HouseAPI {
     try {
       // Autonomy must never run inside an owner-facing chat thread. Keep
       // one durable, House-owned planning conversation per resident and hide
-      // it from normal chat listings. The previous external runtime adapter maps this House
-      // conversation to its own provider conversation as a second isolation
-      // boundary.
+      // it from normal chat listings. It remains a House-owned conversation.
       const autonomySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
       let conversation = autonomySettings.conversation_id
         ? this.storage.getConversation?.(autonomySettings.conversation_id)

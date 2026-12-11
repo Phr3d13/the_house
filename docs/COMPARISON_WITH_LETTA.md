@@ -1,3 +1,5 @@
+> **Historical comparison (archived):** This document predates the House-native runtime migration. It describes an earlier complementary-runtime design and is not a statement of current dependencies or architecture. The current runtime is documented in [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md) and [Runtime Dependency Map](RUNTIME_DEPENDENCY_MAP.md).
+
 # The House vs Letta Server: Feature Comparison
 
 ## Executive Summary
