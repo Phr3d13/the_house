@@ -184,7 +184,13 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
     input: { role: 'user', content: 'Hello' },
     execution_context: execution.context,
   }), error => error.houseRuntimeOutcomeUncertain === true);
-  await runtime.stop();
+
+  assert.equal(runtime.unconfirmedBackendTurns.size, 1);
+  assert.throws(() => runtime.assertShutdownReady(), /cannot confirm backend termination/);
+  await assert.rejects(runtime.stop(), /cannot confirm backend termination/);
+  assert.equal(runtime.stopped, false);
+  assert.equal(runtime.isInitialized, true);
+  assert.equal(runtime.activeSessions.has('resident-1'), true);
 });
 
 test('native text runtime validates its bounded text-only contract', async () => {
