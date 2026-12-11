@@ -41,7 +41,9 @@ function responseBroker({ desires = [] } = {}) {
       requests.push(request);
       const payload = JSON.parse(request.messages[1].content);
       let result;
-      if (payload.purpose === 'identify_desires') {\n        result = desires.map(desire => ({ ...desire, source_ids: desire.source_ids || [payload.experiences[0]?.id].filter(Boolean) }));\n      } else if (payload.purpose === 'reflect_batch') {
+      if (payload.purpose === 'identify_desires') {
+        result = desires.map(desire => ({ ...desire, source_ids: desire.source_ids || [payload.experiences[0]?.id].filter(Boolean) }));
+      } else if (payload.purpose === 'reflect_batch') {
         result = [{
           type: 'lesson',
           content: 'A durable lesson supported by the recorded experience.',
