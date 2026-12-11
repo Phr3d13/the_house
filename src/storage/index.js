@@ -408,6 +408,8 @@ export class DatabaseStorage {
       last_dream_error: null,
       last_dream_experience_count: 0,
       last_dream_memory_count: 0,
+      last_dream_desire_count: 0,
+      last_dream_desire_error: null,
       ...stored,
     };
   }
