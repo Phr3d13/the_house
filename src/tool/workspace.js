@@ -6,7 +6,8 @@
  * excluded. This module never writes, executes, or follows links.
  */
 import fs from 'node:fs/promises';
-import path from 'node:path';\nimport { randomUUID as randomWriteId } from 'node:crypto';
+import path from 'node:path';
+import { randomUUID as randomWriteId } from 'node:crypto';
 
 const MAX_LIST_ENTRIES = 100;
 const MAX_LIST_SCAN_ENTRIES = 2000;
@@ -417,7 +418,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
 
     if (operation === 'create') {
       if (existing) throw new Error('File already exists; use update after reviewing its current contents');
-      if (typeof content !== 'string' || content.includes('\\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
+      if (typeof content !== 'string' || content.includes('\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
         throw new Error('New file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes');
       }
       await fs.writeFile(target, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
@@ -431,7 +432,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
       return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
         deleted: true, read_only: false };
     }
-    if (typeof content !== 'string' || content.includes('\\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
+    if (typeof content !== 'string' || content.includes('\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
       throw new Error('Updated file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes');
     }
     const temporary = path.join(parent.absolutePath, '.house-write-' + randomWriteId() + '.tmp');
