@@ -909,7 +909,7 @@ export class HouseAPI {
       '',
       'Boundaries:',
       '- Use only the House tools provided in this session. No shell, filesystem, network, or external services.',
-      '- Never modify another resident\\'s records.',
+      "- Never modify another resident's records.",
       '- Do not mark tasks completed or cancelled, or close or abandon checkpoints.',
       '- Do not claim work was completed outside this cycle.',
       '- One mutating tool-call attempt maximum. A failed attempt uses the allowance.',
