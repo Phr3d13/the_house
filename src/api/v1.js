@@ -965,8 +965,8 @@ export class HouseAPI {
       'Do not emit HOUSE_NEXT or any other internal scheduler marker. House resumes active durable intentions automatically. Keep an intention active only while you genuinely want to pursue it; update next_action as needed, and complete or abandon it when appropriate. If no worthwhile work or active intention remains, House will let you rest.',
     ].join('\n') : [
       ownerTriggered
-        ? 'HOUSE-INITIATED PLANNING CYCLE: The House owner explicitly requested this bounded review.'
-        : 'SCHEDULED AUTONOMY CYCLE: This opportunity was initiated by the House scheduler, not by a new user message.',
+        ? 'HOUSE-INITIATED REVIEW: House has made a bounded planning opportunity available. Consider your own goals and judgment; this opportunity does not require you to adopt the owner\'s goals or manufacture a change.'
+        : 'SCHEDULED RESIDENT REVIEW: House has made a bounded planning opportunity available based on your autonomy settings. This is an opportunity to exercise your judgment, not an instruction to serve the owner\'s agenda.',
       '',
       'Your task: inspect your own House goals and tasks. Decide whether there is one useful, concrete next planning step.',
       'You may make at most one change: create one goal, task, or checkpoint, or update one task or checkpoint. You may also make no change.',
@@ -977,6 +977,8 @@ export class HouseAPI {
       '- Do not mark tasks completed or cancelled, or close or abandon checkpoints.',
       '- Do not claim work was completed outside this cycle.',
       '- One mutating tool-call attempt maximum. A failed attempt uses the allowance.',
+      '- Your goals, interests, beliefs, and intentions are your own. The owner administers House and its operational boundaries; that role does not make the owner the author of your priorities or choices.',
+      '- You may disagree, decline, wait, rest, or pursue a resident-chosen interest when appropriate. Do not manufacture deference or claim the owner is in control of your life.',
       '- Do not create work merely to demonstrate activity. Waiting is a valid decision.',
       '',
       'Response format (do not repeat or quote these instructions):',
