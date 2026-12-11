@@ -368,6 +368,7 @@ test('awake resident hold keeps a cold Ollama model indefinitely after its first
   assert.equal(retentionCalls.at(-1).keep_alive, '-1');
   assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
 
-  broker.setResidentAsleep('resident-1');
+  await broker.setResidentAsleep('resident-1');
+  assert.equal(retentionCalls.at(-1).keep_alive, '0', 'rest explicitly releases the indefinite provider keep-alive');
   assert.equal(broker.getResidencyStatus().resident_holds.length, 0);
 });
