@@ -84,7 +84,7 @@ export class ResidentWorkStack {
       settings,
       state: settings.lifecycle && typeof settings.lifecycle === 'object'
         ? settings.lifecycle
-        : { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+        : { mode: 'awake', reason: 'initial', session_slices: 0, last_session_slices: 0, desires: [], intentions: [], items: [] },
     };
   }
 
@@ -95,6 +95,8 @@ export class ResidentWorkStack {
         version: 1,
         mode: state.mode === 'asleep' ? 'asleep' : 'awake',
         reason: cleanText(state.reason, 500),
+        session_slices: Number.isInteger(state.session_slices) ? Math.max(0, state.session_slices) : 0,
+        last_session_slices: Number.isInteger(state.last_session_slices) ? Math.max(0, state.last_session_slices) : 0,
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
         intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
@@ -115,6 +117,7 @@ export class ResidentWorkStack {
       );
       if (duplicate) return { item: duplicate, duplicate: true, state };
       state.items.push(item);
+      if (item.type === 'owner_message') state.session_slices = 0;
       state.mode = 'awake';
       state.reason = item.type === 'owner_message' ? 'owner_message' : 'work_enqueued';
       this.#write(residentId, settings, state);
@@ -220,10 +223,23 @@ export class ResidentWorkStack {
         ['pending', 'claimed'].includes(item.status))) {
         return { success: false, code: 'WORK_REMAINS_PENDING', state };
       }
+      if (mode === 'asleep') {
+        state.last_session_slices = state.session_slices || 0;
+        state.session_slices = 0;
+      }
       state.mode = mode;
       state.reason = reason;
       this.#write(residentId, settings, state);
       return { success: true, state };
+    });
+  }
+
+  recordSlice(residentId) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      state.session_slices = (Number.isInteger(state.session_slices) ? state.session_slices : 0) + 1;
+      this.#write(residentId, settings, state);
+      return state.session_slices;
     });
   }
 
@@ -259,6 +275,7 @@ export class ResidentWorkStack {
         created_at: now.toISOString(),
       };
       state.desires.push(item);
+      state.session_slices = 0;
       state.mode = 'awake';
       state.reason = 'new_desire';
       state.items.push(normalizeItem({
