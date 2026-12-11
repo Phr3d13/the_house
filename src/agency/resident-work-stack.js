@@ -79,12 +79,21 @@ export class ResidentWorkStack {
   }
 
   #read(residentId) {
-    const settings = this.storage.getResidentAutonomySettings(residentId);
+    const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+    const stored = settings.lifecycle && typeof settings.lifecycle === 'object'
+      ? settings.lifecycle : {};
     return {
       settings,
-      state: settings.lifecycle && typeof settings.lifecycle === 'object'
-        ? settings.lifecycle
-        : { mode: 'awake', reason: 'initial', session_slices: 0, last_session_slices: 0, desires: [], intentions: [], items: [] },
+      state: {
+        ...stored,
+        mode: stored.mode === 'asleep' ? 'asleep' : 'awake',
+        reason: cleanText(stored.reason || 'initial', 500),
+        session_slices: Number.isInteger(stored.session_slices) ? Math.max(0, stored.session_slices) : 0,
+        last_session_slices: Number.isInteger(stored.last_session_slices) ? Math.max(0, stored.last_session_slices) : 0,
+        desires: Array.isArray(stored.desires) ? stored.desires : [],
+        intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
+        items: Array.isArray(stored.items) ? stored.items : [],
+      },
     };
   }
 
