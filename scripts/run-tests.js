@@ -28,6 +28,21 @@ const args = [
   ...(watch ? ['--watch'] : []),
   ...testFiles,
 ];
-const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
-if (result.error) throw result.error;
-process.exitCode = Number.isInteger(result.status) ? result.status : 1;
+// A broken synchronization gate must not leave `npm test` waiting forever.
+const timeoutMs = Number(process.env.HOUSE_TEST_SUITE_TIMEOUT_MS || 15 * 60 * 1000);
+if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000) {
+  throw new TypeError('HOUSE_TEST_SUITE_TIMEOUT_MS must be an integer of at least 1000ms');
+}
+const result = spawnSync(process.execPath, args, {
+  stdio: 'inherit',
+  timeout: timeoutMs,
+  killSignal: 'SIGTERM',
+});
+if (result.error?.code === 'ETIMEDOUT') {
+  console.error(`Test suite exceeded its ${timeoutMs}ms safety timeout.`);
+  process.exitCode = 124;
+} else if (result.error) {
+  throw result.error;
+} else {
+  process.exitCode = Number.isInteger(result.status) ? result.status : 1;
+}
