@@ -96,6 +96,7 @@ export class DreamingCoordinator {
     minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
     minExperiences = DEFAULT_MIN_EXPERIENCES,
     maxRecords = MAX_EXPERIENCES,
+    workStack = null,
     batchSize = 20,
     concurrency = 1,
   } = {}) {
@@ -116,7 +117,7 @@ export class DreamingCoordinator {
       throw new TypeError(`minExperiences must be between 1 and ${MAX_EXPERIENCES}`);
     }
     this.storage = storage;
-    this.workStack = new ResidentWorkStack({ storage, now });
+    this.workStack = workStack || new ResidentWorkStack({ storage, now });
     this.broker = broker;
     this.model = model;
     this.now = now;
