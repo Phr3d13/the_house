@@ -698,12 +698,13 @@ export class HouseAPI {
       const intervalChanged = body.interval_minutes !== undefined &&
         body.interval_minutes !== current.interval_minutes;
       if (!current.enabled || intervalChanged || !current.next_wake_at) {
-        next.next_wake_at = new Date(Date.now() + next.interval_minutes * 60_000).toISOString();
+        next.next_wake_at = new Date().toISOString();
       }
     } else {
       next.next_wake_at = null;
     }
     const data = this.storage.updateResidentAutonomySettings(residentId, next);
+    if (data.enabled) this.autonomyScheduler?.wakeResident?.(residentId);
     this.storage.addAgencyActivity({
       resident_id: residentId,
       activity_type: 'decision',
