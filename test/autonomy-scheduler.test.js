@@ -275,7 +275,7 @@ test('autonomy scheduler preserves delayed retries while processing other pendin
   const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
   scheduler.start();
   await scheduler.tick();
-  for (let i = 0; i < 50 && calls < 2; i += 1) {
+  for (let i = 0; i < 100 && settings.last_status !== 'work_waiting'; i += 1) {
     await new Promise(resolve => setTimeout(resolve, 0));
   }
   assert.equal(calls, 2, 'the second pending item should run before the delayed retry');
