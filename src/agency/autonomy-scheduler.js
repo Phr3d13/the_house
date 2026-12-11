@@ -495,8 +495,14 @@ export class AutonomyScheduler {
         }
 
         const afterDream = this.workStack.list(resident.id);
+        const afterCycleNow = this.now().getTime();
         let moreWork = afterDream.items.some(item => item.status === 'pending' &&
-          (!item.available_at || Date.parse(item.available_at) <= this.now().getTime()));
+          (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
+        const nextDelayedWorkAt = afterDream.items
+          .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
+          .map(item => Date.parse(item.available_at))
+          .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
+          .sort((a, b) => a - b)[0] ?? null;
         if (!moreWork && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
@@ -528,10 +534,21 @@ export class AutonomyScheduler {
             last_error: null,
           });
           this.wakeResident(resident.id);
+        } else if (nextDelayedWorkAt !== null) {
+          // Preserve the earliest future retry even when another work item
+          // was processed in the meantime. Otherwise a successful intervening
+          // slice could put the resident to sleep and strand delayed work.
+          const nextWakeAt = new Date(nextDelayedWorkAt).toISOString();
+          await this.workStack.setMode(resident.id, 'awake', 'waiting_for_delayed_work');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: nextWakeAt,
+            last_status: retryScheduled ? 'retry_scheduled' : 'work_waiting',
+            last_error: retryScheduled ? cycleError : null,
+          });
         } else if (retryScheduled) {
-          // Retry only provider failures explicitly marked safe by the runtime.
-          // The same durable work item is reclaimed with a fresh lease and a
-          // new idempotency key; successful capability side effects are never replayed.
+          // Defensive fallback for malformed/missing retry timestamps.
           await this.workStack.setMode(resident.id, 'awake', 'retry_after_transient_inference_failure');
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
