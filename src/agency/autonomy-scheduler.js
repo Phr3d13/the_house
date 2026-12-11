@@ -292,6 +292,10 @@ export class AutonomyScheduler {
         pendingWork = lifecycle.items
           .filter(isRecoverable)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+        if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
+          await this.workStack.setPhase(resident.id, 'asleep', { reason: 'dreaming_complete_no_desire' });
+          lifecycle = this.workStack.list(resident.id);
+        }
       }
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
