@@ -142,7 +142,9 @@ export class HouseServer {
     this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
     this.runtimeProfile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'house-text';
-    this.nativeModel = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? 'ollama/qwen3:4b-instruct';
+    // An explicit native-model override wins; otherwise the persisted House default model is authoritative.
+    // Leave this null so createDefaultRuntimeAdapter can fall back to runtimeModel.
+    this.nativeModel = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? null;
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     // Whole-turn inference admission limit; default remains conservative until
     // resource measurements justify allowing multiple resident turns at once.
