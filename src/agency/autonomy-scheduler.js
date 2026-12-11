@@ -61,7 +61,9 @@ export class AutonomyScheduler {
   }
 
   async #releaseResidentModel(residentId) {
-    return await (this.residencyBroker?.setResidentAsleep?.(residentId) ?? false);
+    if (!this.residencyBroker?.setResidentAsleep) return false;
+    const modelKey = await this.resolveModelKey?.(residentId);
+    return await this.residencyBroker.setResidentAsleep(residentId, modelKey || null);
   }
 
   setDreamingCoordinator(coordinator) {
