@@ -931,7 +931,10 @@ export class HouseTextResidentRuntime {
             }
           } finally {
             active.inferenceInFlight = false;
-            if (!turnSignal.aborted) active.backendCancellationConfirmed = true;
+            if (!turnSignal.aborted ||
+                (visionResult?.status === 'cancelled' && visionResult?.terminal?.data?.confirmed === true)) {
+              active.backendCancellationConfirmed = true;
+            }
           }
           // Remove image payloads from the continuing resident context as soon
           // as specialist analysis completes. Only derived text crosses stages.
@@ -1036,7 +1039,10 @@ export class HouseTextResidentRuntime {
         });
         } finally {
           active.inferenceInFlight = false;
-          if (!turnSignal.aborted) active.backendCancellationConfirmed = true;
+          if (!turnSignal.aborted ||
+              (result?.status === 'cancelled' && result?.terminal?.data?.confirmed === true)) {
+            active.backendCancellationConfirmed = true;
+          }
         }
         admissionLease = null;
         inferenceInvocations += 1;
