@@ -874,9 +874,11 @@ export class HouseAPI {
       '',
       workItem.type === 'owner_message'
         ? 'Recover and thoughtfully process this owner message because its original turn did not reach a confirmed completed state. Do not pretend this is the original live conversation. If a reply is appropriate, leave a concise response in this internal cycle and identify any follow-up work.'
-        : workItem.type === 'memory_review'
-          ? 'Review the referenced experience for durable learning. Search existing memories first. Save only a reliable, novel, useful takeaway with house_save_memory; no save is a valid outcome.'
-          : workItem.type === 'desire'
+        : workItem.type === 'tool_result'
+          ? 'Ingest this completed tool result as a new experience. Check whether it changes your understanding, answers an open question, creates a useful next step, or reveals an error worth investigating. Do not repeat the tool call without a reason.'
+          : workItem.type === 'memory_review'
+            ? 'Review the referenced experience for durable learning. Search existing memories first. Save only a reliable, novel, useful takeaway with house_save_memory; no save is a valid outcome.'
+            : workItem.type === 'desire'
             ? 'This is an interest you previously chose to pursue. Decide whether it remains worthwhile. If so, take one bounded, useful step: research with House web search/read tools, inspect relevant experiences or memories, or develop the idea. Do not force completion or manufacture activity.'
             : 'Continue from the completed owner interaction or your own recent work. Inspect relevant goals, tasks, experiences, and memories; choose one genuinely useful next step, or decide there is nothing worthwhile right now.',
       '',
