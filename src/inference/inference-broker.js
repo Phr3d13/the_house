@@ -266,18 +266,31 @@ export class HouseInferenceBroker {
     // The model key lets startup recovery clear an Ollama -1 keep-alive left
     // behind by a previous House process whose in-memory hold map was lost.
     const model = hold?.model || modelKey;
-    if (!model) return released;
-    if (this.residencyManager.getResidentHolds?.().some(item => item.model === model)) return released;
+    if (!model) {
+      console.info('[Inference broker] Resident rest had no model to release', { residentId, released });
+      return released;
+    }
+    const remainingHolds = this.residencyManager.getResidentHolds?.() || [];
+    if (remainingHolds.some(item => item.model === model)) {
+      console.info(`[Inference broker] Resident model ${model} remains held by another resident`);
+      return released;
+    }
     if (this.residencyManager.isModelActive(model)) {
       this.pendingResidencyReleases.add(model);
+      console.info(`[Inference broker] Resident model ${model} release deferred; inference remains active`);
       return released;
     }
     const separator = model.indexOf('/');
-    const adapter = this.adapters.get(model.slice(0, separator));
-    if (!adapter || typeof adapter.retainModel !== 'function') return released;
+    const providerId = model.slice(0, separator);
+    const adapter = this.adapters.get(providerId);
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      console.warn('[Inference broker] No provider adapter available for resident model release', { model, providerId, adapters: [...this.adapters.keys()] });
+      return released;
+    }
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
     try {
-      await adapter.retainModel(model.slice(separator + 1), '0');
+      const result = await adapter.retainModel(model.slice(separator + 1), '0');
+      console.info(`[Inference broker] Resident model ${model} release result:`, result);
     } catch (error) {
       // Keep rest non-fatal, but never hide why the provider rejected the release.
       console.warn(`[Inference broker] Failed to release resident model ${model}:`, error);
