@@ -1,0 +1,230 @@
+/**
+ * Durable resident work stack and lifecycle state.
+ *
+ * House owns this queue and its ordering. It is intentionally independent of
+ * provider conversation history: owner messages, tool results, intentions and
+ * wake signals survive process restarts without being injected into every prompt.
+ */
+const PRIORITY = Object.freeze({
+  owner_message: 100,
+  safety_event: 95,
+  tool_result: 80,
+  resident_message: 70,
+  continuation: 60,
+  intention: 50,
+  desire: 30,
+  self_directed: 10,
+});
+const TERMINAL = new Set(['completed', 'cancelled', 'superseded']);
+const MAX_ITEMS = 500;
+const MAX_PAYLOAD_CHARS = 16000;
+
+function cleanText(value, max = MAX_PAYLOAD_CHARS) {
+  return String(value ?? '').slice(0, max);
+}
+function normalizeItem(input, now) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('A work item must be an object');
+  }
+  const type = String(input.type || '');
+  if (!Object.hasOwn(PRIORITY, type)) throw new TypeError(`Unsupported work item type: ${type}`);
+  const id = typeof input.id === 'string' && input.id.trim()
+    ? input.id.trim()
+    : `work:${now.getTime()}:${Math.random().toString(36).slice(2)}`;
+  return {
+    id,
+    type,
+    priority: Number.isFinite(input.priority)
+      ? Math.max(0, Math.min(100, Math.trunc(input.priority)))
+      : PRIORITY[type],
+    status: 'pending',
+    payload: input.payload === undefined ? null : JSON.parse(JSON.stringify(input.payload)),
+    created_at: now.toISOString(),
+    updated_at: now.toISOString(),
+    attempts: 0,
+    lease_id: null,
+    lease_expires_at: null,
+    source_id: input.source_id || null,
+  };
+}
+
+/**
+ * Storage contract: getResidentAutonomySettings(id) and
+ * updateResidentAutonomySettings(id, settings). The settings record is already
+ * durable and resident-scoped, so this adds no schema migration.
+ */
+export class ResidentWorkStack {
+  constructor({ storage, now = () => new Date(), leaseMs = 120000 } = {}) {
+    if (!storage?.getResidentAutonomySettings || !storage?.updateResidentAutonomySettings) {
+      throw new TypeError('ResidentWorkStack requires House autonomy settings storage');
+    }
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1000) {
+      throw new TypeError('leaseMs must be at least 1000ms');
+    }
+    this.storage = storage;
+    this.now = now;
+    this.leaseMs = leaseMs;
+    this.tails = new Map();
+  }
+
+  #serialize(residentId, operation) {
+    const previous = this.tails.get(residentId) || Promise.resolve();
+    const current = previous.then(operation, operation);
+    this.tails.set(residentId, current.catch(() => {}));
+    return current.finally(() => {
+      if (this.tails.get(residentId) === current) this.tails.delete(residentId);
+    });
+  }
+
+  #read(residentId) {
+    const settings = this.storage.getResidentAutonomySettings(residentId);
+    return {
+      settings,
+      state: settings.lifecycle && typeof settings.lifecycle === 'object'
+        ? settings.lifecycle
+        : { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+    };
+  }
+
+  #write(residentId, settings, state) {
+    const next = {
+      ...settings,
+      lifecycle: {
+        version: 1,
+        mode: state.mode === 'asleep' ? 'asleep' : 'awake',
+        reason: cleanText(state.reason, 500),
+        changed_at: this.now().toISOString(),
+        desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
+        intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
+        items: Array.isArray(state.items) ? state.items.slice(-MAX_ITEMS) : [],
+      },
+    };
+    this.storage.updateResidentAutonomySettings(residentId, next);
+    return next.lifecycle;
+  }
+
+  enqueue(residentId, input) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = normalizeItem(input, this.now());
+      const duplicate = state.items.find(existing =>
+        existing.id === item.id ||
+        (item.source_id && existing.source_id === item.source_id && !TERMINAL.has(existing.status)),
+      );
+      if (duplicate) return { item: duplicate, duplicate: true, state };
+      state.items.push(item);
+      state.mode = 'awake';
+      state.reason = item.type === 'owner_message' ? 'owner_message' : 'work_enqueued';
+      this.#write(residentId, settings, state);
+      return { item, duplicate: false, state };
+    });
+  }
+
+  claimNext(residentId, { leaseMs = this.leaseMs } = {}) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const now = this.now();
+      const nowMs = now.getTime();
+      for (const item of state.items) {
+        if (item.status === 'claimed' && Date.parse(item.lease_expires_at) <= nowMs) {
+          item.status = 'pending';
+          item.lease_id = null;
+          item.lease_expires_at = null;
+          item.updated_at = now.toISOString();
+        }
+      }
+      const next = state.items
+        .filter(item => item.status === 'pending')
+        .sort((a, b) => b.priority - a.priority ||
+          Date.parse(a.created_at) - Date.parse(b.created_at))[0];
+      if (!next) {
+        this.#write(residentId, settings, state);
+        return null;
+      }
+      next.status = 'claimed';
+      next.attempts += 1;
+      next.lease_id = `lease:${nowMs}:${Math.random().toString(36).slice(2)}`;
+      next.lease_expires_at = new Date(nowMs + leaseMs).toISOString();
+      next.updated_at = now.toISOString();
+      this.#write(residentId, settings, state);
+      return JSON.parse(JSON.stringify(next));
+    });
+  }
+
+  settle(residentId, itemId, leaseId, outcome = 'completed', details = {}) {
+    if (!['completed', 'pending', 'cancelled', 'failed'].includes(outcome)) {
+      throw new TypeError('Unsupported work item outcome');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = state.items.find(entry => entry.id === itemId);
+      if (!item || item.status !== 'claimed' || item.lease_id !== leaseId) {
+        return { success: false, code: 'STALE_WORK_LEASE' };
+      }
+      item.status = outcome;
+      item.result = details && typeof details === 'object'
+        ? JSON.parse(cleanText(JSON.stringify(details), MAX_PAYLOAD_CHARS))
+        : null;
+      item.updated_at = this.now().toISOString();
+      item.lease_id = null;
+      item.lease_expires_at = null;
+      this.#write(residentId, settings, state);
+      return { success: true, item: JSON.parse(JSON.stringify(item)) };
+    });
+  }
+
+  setMode(residentId, mode, reason = mode) {
+    if (!['awake', 'asleep'].includes(mode)) throw new TypeError('Lifecycle mode must be awake or asleep');
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      if (mode === 'asleep' && state.items.some(item =>
+        ['pending', 'claimed'].includes(item.status) && item.type !== 'desire')) {
+        return { success: false, code: 'WORK_REMAINS_PENDING', state };
+      }
+      state.mode = mode;
+      state.reason = reason;
+      this.#write(residentId, settings, state);
+      return { success: true, state };
+    });
+  }
+
+  addDesire(residentId, desire) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const text = cleanText(desire?.content, 2000).trim();
+      if (!text) throw new TypeError('A desire needs content');
+      const sourceIds = [...new Set((Array.isArray(desire.source_ids) ? desire.source_ids : [])
+        .filter(value => typeof value === 'string'))].slice(0, 20);
+      const existing = state.desires.find(item =>
+        item.status === 'active' && item.content.toLowerCase() === text.toLowerCase(),
+      );
+      if (existing) return { desire: existing, duplicate: true };
+      const now = this.now();
+      const item = {
+        id: desire.id || `desire:${now.getTime()}:${Math.random().toString(36).slice(2)}`,
+        content: text,
+        source_ids: sourceIds,
+        status: 'active',
+        created_at: now.toISOString(),
+      };
+      state.desires.push(item);
+      state.mode = 'awake';
+      state.reason = 'new_desire';
+      state.items.push(normalizeItem({
+        id: `desire-work:${item.id}`,
+        type: 'desire',
+        payload: { desire_id: item.id, content: item.content, source_ids: sourceIds },
+        source_id: item.id,
+      }, now));
+      this.#write(residentId, settings, state);
+      return { desire: item, duplicate: false };
+    });
+  }
+
+  list(residentId) {
+    const { state } = this.#read(residentId);
+    return JSON.parse(JSON.stringify(state));
+  }
+}
+
+export const RESIDENT_WORK_PRIORITY = PRIORITY;
