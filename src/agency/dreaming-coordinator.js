@@ -193,8 +193,10 @@ export class DreamingCoordinator {
 
     const now = this.now();
     const lastDreamed = settings?.last_dreamed_at ? timestampMs(settings.last_dreamed_at) : NaN;
-    if (trigger === 'scheduled' && Number.isFinite(lastDreamed) &&
-        now.getTime() - lastDreamed < this.minIntervalMs) {
+    const lastAttempted = settings?.last_dream_attempted_at
+      ? timestampMs(settings.last_dream_attempted_at) : lastDreamed;
+    if (trigger === 'scheduled' && Number.isFinite(lastAttempted) &&
+        now.getTime() - lastAttempted < this.minIntervalMs) {
       return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
     }
 
@@ -231,6 +233,12 @@ export class DreamingCoordinator {
     signal?.addEventListener('abort', abortFromCaller, { once: true });
     if (signal?.aborted) abortFromCaller();
     this.active.set(residentId, controller);
+    if (trigger === 'scheduled') {
+      this.storage.updateResidentAutonomySettings(residentId, {
+        ...this.storage.getResidentAutonomySettings(residentId),
+        last_dream_attempted_at: now.toISOString(),
+      });
+    }
     const sessionId = randomUUID();
     const recordActivity = (status, summary, details = {}) => {
       try {
@@ -321,6 +329,7 @@ export class DreamingCoordinator {
       const completedAt = this.now().toISOString();
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
+        last_dream_attempted_at: completedAt,
         ...(reflectionErrors.length === 0 ? { last_dreamed_at: completedAt } : {}),
         last_dream_status: reflectionErrors.length ? 'partial' : 'completed',
         last_dream_trigger: trigger,
@@ -357,6 +366,7 @@ export class DreamingCoordinator {
       const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
+        last_dream_attempted_at: this.now().toISOString(),
         last_dream_status: failureStatus,
         last_dream_trigger: trigger,
         last_dream_error: error.message,
