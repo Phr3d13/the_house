@@ -431,15 +431,28 @@ export class HouseInferenceBroker {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
       }
       this.residencyManager.endInference(normalized.request_id);
-      const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
-      if (deferredLeases.length) {
-        const lease = deferredLeases[0];
+      const awakeHold = this.residencyManager.getResidentHolds?.().find(hold => hold.model === modelKey);
+      if (awakeHold) {
+        // A resident may have become awake while this inference was already
+        // dispatched with a shorter keep-alive hint. Refresh the provider hold
+        // after the active request has fully closed.
         try {
-          const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
-          const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
-          if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
+          const retained = await adapter.retainModel?.(normalized.model.model_id, '-1');
+          if (!retained?.retained) this.residencyManager.setResidentAsleep(awakeHold.resident_id);
         } catch {
-          this.residencyManager.releaseLease(lease.id, lease.resident_id);
+          this.residencyManager.setResidentAsleep(awakeHold.resident_id);
+        }
+      } else {
+        const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
+        if (deferredLeases.length) {
+          const lease = deferredLeases[0];
+          try {
+            const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
+            const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
+            if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
+          } catch {
+            this.residencyManager.releaseLease(lease.id, lease.resident_id);
+          }
         }
       }
       release?.();
