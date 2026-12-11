@@ -9,7 +9,7 @@ test('each HouseServer owns isolated tool, schedule, and executor services', () 
   // Local-first deployments must not listen on every network interface unless
   // the operator explicitly opts in.
   assert.equal(first.host, '127.0.0.1');
-  assert.equal(new HouseServer({ host: '0.0.0.0' }).host, '0.0.0.0');
+  assert.throws(() => new HouseServer({ host: '0.0.0.0' }), /refuses a non-loopback HTTP bind/);
   assert.equal(new HouseServer({ ownerApiKey: 'test-owner-key-that-is-long-enough-123456' }).ownerApiKey,
     'test-owner-key-that-is-long-enough-123456');
 
