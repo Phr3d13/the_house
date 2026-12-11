@@ -927,8 +927,8 @@ test('resident can choose an immediate continuation and then choose sleep', asyn
           status: 'completed',
           assistant_message: {
             content: calls.length === 1
-              ? 'I found a useful lead.\\nHOUSE_NEXT: {"continue":true,"reason":"verify the lead"}'
-              : 'The follow-up is complete.\\nHOUSE_NEXT: {"continue":false,"reason":"sleep"}',
+              ? 'I found a useful lead.\nHOUSE_NEXT: {"continue":true,"reason":"verify the lead"}'
+              : 'The follow-up is complete.\nHOUSE_NEXT: {"continue":false,"reason":"sleep"}',
           },
         },
       };
