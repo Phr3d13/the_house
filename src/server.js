@@ -1892,7 +1892,7 @@ export class HouseServer {
           if (!schedule) return { statusCode: 404, body: { error: 'Schedule not found' } };
           try {
             const result = await this.actionScheduler.triggerSchedule(schedule);
-            return { statusCode: result.code === 'SCHEDULE_ALREADY_RUNNING' ? 409 : 200, body: result };
+            return { statusCode: ['SCHEDULE_ALREADY_RUNNING', 'SCHEDULE_OUTCOME_UNCERTAIN'].includes(result.code) ? 409 : 200, body: result };
           } catch (error) {
             return { statusCode: 500, body: { error: error.message } };
           }
