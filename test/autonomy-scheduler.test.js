@@ -874,6 +874,7 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   const dreamingCoordinator = {
     async runIfDue() {
       dreams += 1;
+      if (dreams > 1) return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
       return stack.addDesire('resident-dream-wake', {
         content: 'Investigate a question that surfaced in a recent experience',
         source_ids: ['experience-dream-1'],
@@ -894,7 +895,7 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   await scheduler.tick();
   await scheduler.stop();
 
-  assert.equal(dreams, 1);
+  assert.equal(dreams, 2, 'one sleeping dream pass and one post-work throttled check');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].type, 'desire');
   assert.equal(stack.list('resident-dream-wake').mode, 'asleep');
