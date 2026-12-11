@@ -438,7 +438,7 @@ export class AutonomyScheduler {
       this.activeResidents.add(resident.id);
 
       try {
-        const idempotencyKey = `lifecycle:${resident.id}:${workItem.id}`;
+        const idempotencyKey = `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
         const result = await this.api.runAgencyCycle(
           resident.id,
           { timeout: settings.timeout_ms },
@@ -453,10 +453,23 @@ export class AutonomyScheduler {
         const cycleStatus = result?.success ? (result.data?.status || 'completed') : 'failed';
         const cycleError = result?.data?.error || result?.error ||
           (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        const retryScheduled = cycleStatus === 'failed' &&
+          result?.data?.safe_to_retry === true &&
+          workItem.attempts < 3;
+        const retryAt = retryScheduled
+          ? new Date(this.now().getTime() + Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)))).toISOString()
+          : null;
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
           cycleStatus === 'completed' ? 'completed' :
-            cycleStatus === 'cancelled' ? 'cancelled' : 'failed',
-          { turn_id: result?.data?.turn?.id || null, status: cycleStatus, error: cycleError },
+            cycleStatus === 'cancelled' ? 'cancelled' :
+              retryScheduled ? 'pending' : 'failed',
+          {
+            turn_id: result?.data?.turn?.id || null,
+            status: cycleStatus,
+            error: cycleError,
+            error_code: result?.data?.error_code || null,
+            ...(retryAt ? { retry_after_at: retryAt } : {}),
+          },
         );
         let sliceCount = null;
         if (cycleStatus === 'completed') {
@@ -482,7 +495,8 @@ export class AutonomyScheduler {
         }
 
         const afterDream = this.workStack.list(resident.id);
-        let moreWork = afterDream.items.some(item => item.status === 'pending');
+        let moreWork = afterDream.items.some(item => item.status === 'pending' &&
+          (!item.available_at || Date.parse(item.available_at) <= this.now().getTime()));
         if (!moreWork && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
@@ -514,9 +528,21 @@ export class AutonomyScheduler {
             last_error: null,
           });
           this.wakeResident(resident.id);
+        } else if (retryScheduled) {
+          // Retry only provider failures explicitly marked safe by the runtime.
+          // The same durable work item is reclaimed with a fresh lease and a
+          // new idempotency key; successful capability side effects are never replayed.
+          await this.workStack.setMode(resident.id, 'awake', 'retry_after_transient_inference_failure');
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: retryAt,
+            last_status: 'retry_scheduled',
+            last_error: cycleError,
+          });
         } else if (cycleStatus === 'failed') {
-          // Failures are not useful work and should not create an immediate
-          // retry loop. Keep the resident awake for one interval-delayed retry.
+          // Non-retryable or side-effect-uncertain failures wait for the normal
+          // resident interval and remain visibly failed rather than replaying work.
           await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
