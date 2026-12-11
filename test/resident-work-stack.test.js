@@ -194,3 +194,14 @@ test('durable intentions persist across bounded slices and can be updated or com
   assert.equal(final.intentions[0].status, 'completed');
   assert.equal(final.items.find(item => item.id === updatedWork.id).status, 'superseded');
 });
+
+test('dreaming is visible as a phase without waking the sleeping resident', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.setMode('resident-a', 'asleep', 'no worthwhile work');
+  const dreaming = await stack.setPhase('resident-a', 'dreaming', { reason: 'scheduled_dreaming' });
+  assert.equal(dreaming.mode, 'asleep');
+  assert.equal(dreaming.phase, 'dreaming');
+  const sleeping = await stack.setPhase('resident-a', 'asleep', { reason: 'dreaming_complete_no_desire' });
+  assert.equal(sleeping.mode, 'asleep');
+  assert.equal(sleeping.phase, 'asleep');
+});
