@@ -113,7 +113,7 @@ export class HouseServer {
    * @param {Object} options.runtime - Runtime integration options
    * @param {string} options.runtime.model - Model to use for House-native runtime agents
    * @param {number} options.maxConcurrentInference - Maximum whole resident turns admitted at once (default: 1)
-   * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or the House repository root)
+   * @param {string} options.workspaceRoot - Resident workspace root for bounded inspection and owner-approved file changes (default: HOUSE_WORKSPACE_ROOT or the House repository root)
    */
   constructor(options = {}) {
     if (options.debug !== undefined) houseDebug.setEnabled(options.debug);
