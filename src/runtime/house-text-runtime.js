@@ -129,6 +129,26 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_manage_intention: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_manage_intention',
+      description: 'Manage your durable resident-owned intentions. Create an intention when you decide to pursue something across bounded work turns; update its next_action as your understanding changes; complete or abandon it when appropriate; list your active and past intentions. An intention persists across turns and House restarts.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          action: Object.freeze({ type: 'string', enum: Object.freeze(['create', 'update', 'complete', 'abandon', 'list']) }),
+          intention_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          title: Object.freeze({ type: 'string', minLength: 1, maxLength: 240 }),
+          description: Object.freeze({ type: 'string', maxLength: 2000 }),
+          next_action: Object.freeze({ type: 'string', maxLength: 1000 }),
+          source_desire_id: Object.freeze({ type: 'string', maxLength: 200 }),
+        }),
+        required: Object.freeze(['action']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_list_autonomy_sessions: Object.freeze({
     type: 'function',
     function: Object.freeze({ name: 'house_list_autonomy_sessions', description: 'List your persisted scheduled autonomy planning sessions, including status, timestamps, and wake reason. Results are bounded to recent House history.',
