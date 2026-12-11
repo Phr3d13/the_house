@@ -154,6 +154,7 @@ export class HouseServer {
     this.activeRequests = 0;
     this.shuttingDown = false;
     this.shutdownIncomplete = false;
+    houseDebug.log('shutdown', 'completed', { failures: failures.length });
     this.signalHandlers = null;
     this.startPromise = null;
     this.shutdownRequested = false;
@@ -753,6 +754,7 @@ export class HouseServer {
   }
 
   async #stopServer() {
+    houseDebug.log('shutdown', 'started', { running: this.isRunning, initialized: this.isInitialized, active_requests: this.activeRequests });
     if (this.shuttingDown) {
       console.log('Shutdown already in progress');
       return;
@@ -774,9 +776,12 @@ export class HouseServer {
     const failures = [];
     const attempt = async (phase, operation) => {
       try {
+        houseDebug.log('shutdown', 'phase_started', { phase });
         await operation();
+        houseDebug.log('shutdown', 'phase_completed', { phase });
         return true;
       } catch (error) {
+        houseDebug.error('shutdown', 'phase_failed', error, { phase });
         failures.push(new Error(`${phase}: ${error.message}`, { cause: error }));
         console.error(`[House server] ${phase} failed during shutdown:`, error);
         return false;
