@@ -403,6 +403,7 @@ export class DatabaseStorage {
       last_status: null,
       last_error: null,
       last_dreamed_at: null,
+      last_dream_attempted_at: null,
       last_dream_status: null,
       last_dream_trigger: null,
       last_dream_error: null,
