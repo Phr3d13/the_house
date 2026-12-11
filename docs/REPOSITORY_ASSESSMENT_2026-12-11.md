@@ -12,10 +12,10 @@ It is not a claim that every possible defect has been found. No local checkout, 
 
 At the time of the inventory, the readiness branch contained 214 tracked files, including:
 
-- 63 JavaScript source files under `src/`.
-- 72 automated `*.test.js` files under `test/`.
+- 64 JavaScript source files under `src/`.
+- 73 automated `*.test.js` files under `test/`.
 - 16 manual/integration test scripts or records under `test/`.
-- 31 architecture, design, operational, and feature documents under `docs/`.
+- 32 architecture, design, operational, and feature documents under `docs/`.
 - Four standalone smoke-test/helper scripts under `scripts/`.
 - Two real-integration runner files under `test_integration/`.
 
@@ -98,6 +98,15 @@ The client repository currently contains five tracked files: the browser UI (`in
 
 **Patch:** Updated both documents to describe House-native as the default and Letta as an explicit compatibility profile.
 
+### 7. Owner sign-in had no failed-attempt throttling
+
+**Finding:** The owner API key comparison was constant-time and required a minimum 32-character configured key, but the login endpoint had no per-address failed-attempt limit.
+
+**Patch:**
+- Added an in-memory, bounded failed-login limiter (10 failures per address per 15 minutes, with a bounded address map).
+- The HTTP login route checks the limit before reading the credential body, returns 429 with `Retry-After`, records failed credentials, and clears the bucket after a successful login.
+- Added unit and HTTP-boundary tests.
+
 ## Controls reviewed with no defect confirmed in the inspected paths
 
 - **Owner HTTP boundary:** `/api/` routes require the owner API key or an ephemeral owner session. Browser login/logout and cookie-authenticated mutations validate Origin; the cookie is HttpOnly and SameSite=Strict. API responses are marked no-store.
@@ -117,7 +126,7 @@ These are not represented as fixed by this pass.
 1. **Run the tests locally.** The 72 automated test files were not executed here. Run the focused tests listed below, then the full `npm test` suite on the target Node/Arch environment.
 2. **Investigate CI failures.** The ten most recent visible workflow runs inspected for this branch were push-triggered and failed. The current workflow file is manual-dispatch-only. The latest failed job logs could not be retrieved, so the failure cause is unknown. Do not infer that these failures are code failures or billing failures without fresh logs.
 3. **Add a client test harness.** The client repository has no automated tests. Static path containment, proxy Origin handling, disconnect cleanup, and SSE forwarding should have isolated tests.
-4. **Add request/login rate limits.** The owner key requires at least 32 characters and is compared in constant time, but the HTTP layer has no application-level request or login throttling. Keep the server loopback-only unless a trusted transport boundary is present.
+4. **General API request throttling remains absent.** Owner login failures are now throttled per remote address, but authenticated API requests do not have a general rate limit. Keep the server loopback-only unless a trusted transport boundary is present.
 5. **Resident HTTP authentication remains unimplemented.** The public API is owner-only by design in the current POC. Do not expose resident credentials or treat route IDs as resident authentication.
 6. **Remote opt-in is plaintext.** Both bind overrides permit unencrypted HTTP. They are only for trusted isolated networks; use HTTPS termination for any untrusted network.
 7. **Workspace path race hardening.** The workspace tool checks symlinks and canonical containment before file operations, but it does not use descriptor-relative `openat` traversal. A concurrent local filesystem mutation between validation and read is a residual same-host TOCTOU risk.
