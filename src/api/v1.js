@@ -2149,7 +2149,7 @@ export class HouseAPI {
       let lifecycleImages = [];
       let lifecycleImageMessageId = null;
       if (!images?.length &&
-          ['continuation', 'intention'].includes(runtimeOptions.lifecycleWorkItem?.type) &&
+          ['owner_message', 'continuation', 'intention'].includes(runtimeOptions.lifecycleWorkItem?.type) &&
           runtimeOptions.lifecycleWorkItem?.payload) {
         const workPayload = runtimeOptions.lifecycleWorkItem.payload;
         const sourceTurn = typeof workPayload.turn_id === 'string'
