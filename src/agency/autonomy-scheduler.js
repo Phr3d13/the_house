@@ -283,6 +283,7 @@ export class AutonomyScheduler {
       // and wake them. DreamingCoordinator enforces its own interval/threshold.
       if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
         try {
+          await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
           await this.dreamingCoordinator.runIfDue(resident.id);
         } catch (dreamError) {
           console.error(`[Autonomy scheduler] Sleeping resident ${resident.id} dreaming failed: ${dreamError.message}`);
@@ -311,7 +312,11 @@ export class AutonomyScheduler {
               conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
               turn_id: ownerTurn.id,
               message_id: pendingOwner.payload.message_id || null,
+              assistant_message_id: ownerTurn.assistant_message_id || null,
               owner_message: pendingOwner.payload.content || null,
+              assistant_response: ownerTurn.assistant_message_id
+                ? (this.storage.getConversationMessage?.(ownerTurn.assistant_message_id)?.content || null)
+                : null,
               has_images: pendingOwner.payload.has_images === true,
             },
           });
