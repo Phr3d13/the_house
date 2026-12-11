@@ -192,6 +192,7 @@ export class AutonomyScheduler {
         clearTimeout(timeout);
       }
     }
+    houseDebug.log('shutdown', 'autonomy_stop_completed');
   }
 
   async #cancelActiveCycle(residentId) {
