@@ -977,7 +977,9 @@ export class HouseTextResidentRuntime {
                 }
               }
             } else if (event.type === 'content.delta') {
-              content += event.data.text;
+              // One-shot specialists provide task output to the assigned
+              // resident; their text is context, not a second user-facing answer.
+              if (!activeModelHandoff?.autoReturnAfterInvocation) content += event.data.text;
               invocationContent.push(event.data.text);
               if (typeof request.event_reporter === 'function') {
                 await reportEvent('assistant.content.delta', { text: event.data.text });
