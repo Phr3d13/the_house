@@ -139,6 +139,7 @@ export class AutonomyScheduler {
   }
 
   async #stop() {
+    houseDebug.log('shutdown', 'autonomy_stop_started', { active_residents: this.activeResidents.size, pending_wakes: this.pendingWakeResidents.size });
     // Stop future wakeups first. A tick already in progress remains owned by
     // this scheduler until its accepted cycle is cancelled or settles.
     this.isStopping = true;
