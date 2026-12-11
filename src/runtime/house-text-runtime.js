@@ -356,6 +356,9 @@ export class HouseTextResidentRuntime {
     this.supportsHouseCapabilities = true;
     this.activeSessions = new Map();
     this.activeTurns = new Map();
+    // Provider work whose cancellation could not be confirmed remains an
+    // unresolved ownership condition even after the House turn unwinds.
+    this.unconfirmedBackendTurns = new Map();
     this.isInitialized = false;
     this.stopped = false;
   }
@@ -1327,6 +1330,13 @@ export class HouseTextResidentRuntime {
       if (error?.code === 'inference_cancellation_unconfirmed' ||
           error?.cancellationConfirmed === false) {
         error.houseRuntimeOutcomeUncertain = true;
+        this.unconfirmedBackendTurns.set(turnId, Object.freeze({
+          turn_id: turnId,
+          resident_id: residentId,
+          model: activeModelHandoff?.model || assignedModel,
+          recorded_at: new Date().toISOString(),
+          reason: error.message,
+        }));
       }
       throw error;
     } finally {
@@ -1383,7 +1393,19 @@ export class HouseTextResidentRuntime {
     this.activeSessions.delete(residentId);
   }
 
+  assertShutdownReady() {
+    if (this.unconfirmedBackendTurns.size > 0) {
+      const unresolved = [...this.unconfirmedBackendTurns.values()]
+        .map(item => `${item.resident_id}/${item.turn_id} (${item.model?.model_id || 'unknown model'})`)
+        .join(', ');
+      throw new Error(
+        `House runtime cannot confirm backend termination for ${unresolved}. Runtime and storage ownership must remain available until this is resolved.`,
+      );
+    }
+  }
+
   async stop() {
+    this.assertShutdownReady();
     this.stopped = true;
     this.isInitialized = false;
     const activeTurns = [...this.activeTurns.values()];
