@@ -264,7 +264,7 @@ test('turn-start event renders its canonical user message before creating the li
 });
 test('browser shows each tool call from request through its terminal outcome', () => {
   assert.match(source, /Create a visible notice at the first lifecycle event/);
-  assert.match(source, /let notice = notices\\.find\\(item => item\\.callId === callId\\)/);
+  assert.match(source, /let notice = notices\.find\(item => item\.callId === callId\)/);
   for (const status of ['requested', 'awaiting_approval', 'executing', 'succeeded', 'failed', 'not_executed', 'uncertain']) {
     assert.ok(source.includes(`${status}:`), `expected a visible label for ${status}`);
   }
