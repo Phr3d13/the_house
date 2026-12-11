@@ -2465,7 +2465,7 @@ export class HouseAPI {
           error_code: runtimeError.code || null,
           retryable: runtimeError.retryable === true,
           safe_to_retry: runtimeError.retryable === true && runtimeError.houseRuntimeSideEffects !== true && runtimeError.houseRuntimeOutcomeUncertain !== true,
-          dispatch_state: 'not_dispatched',
+          dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
         },
         timestamp: new Date().toISOString(),
       });
