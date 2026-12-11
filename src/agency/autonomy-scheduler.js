@@ -7,8 +7,6 @@
  */
 import { ResidentWorkStack } from './resident-work-stack.js';
 
-const MAX_CONSECUTIVE_WORK_SLICES = 6;
-
 function readContinuationDirective(content) {
   const matches = [...String(content || '').matchAll(/^\s*HOUSE_NEXT:\s*(\{[^\r\n]*\})\s*$/gm)];
   if (!matches.length) return null;
@@ -48,6 +46,37 @@ export class AutonomyScheduler {
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
+    this.residencyBroker = options.residencyBroker || null;
+    this.resolveModelKey = options.resolveModelKey || null;
+  }
+
+  setResidencyBroker(broker, resolveModelKey) {
+    if (broker !== null && broker !== undefined &&
+        (typeof broker.setResidentAwake !== 'function' ||
+         typeof broker.setResidentAsleep !== 'function')) {
+      throw new TypeError('Residency broker must expose setResidentAwake() and setResidentAsleep()');
+    }
+    if (resolveModelKey !== null && resolveModelKey !== undefined &&
+        typeof resolveModelKey !== 'function') {
+      throw new TypeError('resolveModelKey must be a function');
+    }
+    this.residencyBroker = broker || null;
+    this.resolveModelKey = resolveModelKey || null;
+  }
+
+  async #retainResidentModel(residentId, reason = 'resident_awake') {
+    if (!this.residencyBroker || !this.resolveModelKey) return null;
+    const modelKey = await this.resolveModelKey(residentId);
+    if (typeof modelKey !== 'string' || !modelKey.includes('/')) return null;
+    const result = await this.residencyBroker.setResidentAwake({ residentId, modelKey, reason });
+    if (!result?.retained) {
+      console.warn(`[Autonomy scheduler] Could not retain resident model for ${residentId}: ${result?.reason || 'unknown'}`);
+    }
+    return result;
+  }
+
+  #releaseResidentModel(residentId) {
+    return this.residencyBroker?.setResidentAsleep?.(residentId) ?? false;
   }
 
   setDreamingCoordinator(coordinator) {
@@ -66,7 +95,10 @@ export class AutonomyScheduler {
     const transition = lifecycle.mode === 'asleep'
       ? this.workStack.setMode(residentId, 'awake', 'event_wake')
       : Promise.resolve();
-    void transition.then(() => {
+    void transition.then(async () => {
+      if (this.workStack.list(residentId).mode === 'awake') {
+        await this.#retainResidentModel(residentId, 'event_wake');
+      }
       if (!this.tickPromise) {
         queueMicrotask(() => {
           if (this.isRunning && !this.isStopping) {
@@ -267,6 +299,12 @@ export class AutonomyScheduler {
         };
       }
       let lifecycle = this.workStack.list(resident.id);
+      if (lifecycle.mode === 'awake') {
+        try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
+        catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
+      } else {
+        this.#releaseResidentModel(resident.id);
+      }
       const hasUnexpiredClaim = lifecycle.items.some(item =>
         item.status === 'claimed' && Date.parse(item.lease_expires_at || '') > nowMs,
       );
@@ -407,8 +445,7 @@ export class AutonomyScheduler {
           const continuationAlreadyQueued = this.workStack.list(resident.id).items.some(item =>
             item.type === 'continuation' && item.status === 'pending',
           );
-          if (directive?.continue && !continuationAlreadyQueued &&
-              sliceCount < MAX_CONSECUTIVE_WORK_SLICES) {
+          if (directive?.continue && !continuationAlreadyQueued) {
             await this.workStack.enqueue(resident.id, {
               id: `continuation:${workItem.id}:slice:${sliceCount}`,
               type: 'continuation',
@@ -463,6 +500,7 @@ export class AutonomyScheduler {
           });
         } else {
           await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
+          this.#releaseResidentModel(resident.id);
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
@@ -473,6 +511,8 @@ export class AutonomyScheduler {
         }
       } catch (error) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', { error: error.message }).catch(() => {});
+        await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure').catch(() => {});
+        try { await this.#retainResidentModel(resident.id, 'retry_after_failure'); } catch { /* retry policy remains durable */ }
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         this.storage.updateResidentAutonomySettings(resident.id, {
           ...latest,
