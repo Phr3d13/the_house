@@ -106,7 +106,7 @@ export function normalizeInferenceRequest(request) {
   }
   if (input.keep_alive !== undefined) {
     const value = input.keep_alive;
-    if (!(typeof value === 'string' && /^\d+(ms|s|m|h)$/.test(value)) &&
+    if (!(typeof value === 'string' && (value === '-1' || /^\d+(ms|s|m|h)$/.test(value))) &&
         !(typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
       throw new TypeError('Inference keep_alive must be a non-negative duration string or number');
     }
