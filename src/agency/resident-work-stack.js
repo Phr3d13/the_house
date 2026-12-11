@@ -9,6 +9,7 @@ const PRIORITY = Object.freeze({
   owner_message: 100,
   safety_event: 95,
   tool_result: 80,
+  memory_review: 78,
   resident_message: 70,
   continuation: 60,
   intention: 50,
@@ -191,6 +192,18 @@ export class ResidentWorkStack {
       state.reason = reason;
       this.#write(residentId, settings, state);
       return { success: true, state };
+    });
+  }
+
+  enqueueMemoryReview(residentId, { source_id, reason = 'new_experience', payload = null } = {}) {
+    if (typeof source_id !== 'string' || !source_id.trim()) {
+      throw new TypeError('A memory review requires a source_id');
+    }
+    return this.enqueue(residentId, {
+      id: `memory-review:${source_id}`,
+      type: 'memory_review',
+      source_id,
+      payload: { reason: cleanText(reason, 200), ...(payload === null ? {} : { event: payload }) },
     });
   }
 
