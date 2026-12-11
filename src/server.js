@@ -272,6 +272,17 @@ export class HouseServer {
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
+      this.autonomyScheduler.setResidencyBroker(this.runtime?.broker || null, residentId => {
+        const resident = this.storage.getResident(residentId);
+        const configured = resident?.model || resident?.model_config?.model ||
+          resident?.configuration?.model || this.runtime?.model;
+        if (typeof configured === 'string' && configured.includes('/')) return configured;
+        if (configured && typeof configured === 'object' &&
+            typeof configured.provider_id === 'string' && typeof configured.model_id === 'string') {
+          return `${configured.provider_id}/${configured.model_id}`;
+        }
+        return null;
+      });
       this.toolExecutor.setDreamingCoordinator(this.dreamingCoordinator);
       if (!this.dreamingCoordinator) {
         console.warn(`[House dreaming] Dreaming unavailable for runtime adapter: ${this.runtime?.adapterId || 'unknown'}`);
