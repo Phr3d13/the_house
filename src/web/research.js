@@ -316,7 +316,7 @@ function safeCodePoint(value) {
   return Number.isInteger(value) && value >= 0 && value <= 0x10ffff &&
     !(value >= 0xd800 && value <= 0xdfff)
     ? String.fromCodePoint(value)
-    : '\\uFFFD';
+    : '\uFFFD';
 }
 
 function decodeEntities(value) {
