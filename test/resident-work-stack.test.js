@@ -157,3 +157,40 @@ test('pending continuation requests coalesce to one next slice', async () => {
   assert.equal(pending[0].payload.reason, 'include the new owner question');
   assert.equal(pending[0].payload.previous_item_id, 'second');
 });
+
+test('durable intentions persist across bounded slices and can be updated or completed', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const created = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Understand the new autonomy lifecycle',
+    description: 'Trace the scheduler and runtime context end to end.',
+    next_action: 'Inspect the first autonomous continuation.',
+  });
+  assert.equal(created.intention.status, 'active');
+  assert.equal(stack.list('resident-a').phase, 'considering');
+
+  const first = await stack.claimNext('resident-a');
+  assert.equal(first.type, 'intention');
+  assert.equal(first.payload.intention_id, created.intention.id);
+  assert.equal(stack.list('resident-a').phase, 'acting');
+  await stack.settle('resident-a', first.id, first.lease_id, 'completed');
+  assert.equal(stack.list('resident-a').phase, 'reviewing');
+
+  await stack.manageIntention('resident-a', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Compare the next autonomous turn with the original owner interaction.',
+  });
+  const updatedWork = stack.list('resident-a').items.find(item =>
+    item.type === 'intention' && item.status === 'pending');
+  assert.equal(updatedWork.payload.next_action,
+    'Compare the next autonomous turn with the original owner interaction.');
+
+  await stack.manageIntention('resident-a', {
+    action: 'complete',
+    intention_id: created.intention.id,
+  });
+  const final = stack.list('resident-a');
+  assert.equal(final.intentions[0].status, 'completed');
+  assert.equal(final.items.find(item => item.id === updatedWork.id).status, 'superseded');
+});
