@@ -128,7 +128,7 @@ test('workspace capabilities execute only for the bound resident and return SDK-
     const storage = {
       getResident: id => id === 'resident-workspace' ? { id, name: 'Jarvis', status: 'active' } : null,
       isResidentCapabilityEnabled: (id, capability) =>
-        id === 'resident-workspace' && capability.startsWith('house_workspace_') && workspaceEnabled,
+        id === 'resident-workspace' && (capability.startsWith('house_workspace_') || capability === 'house_list_recent_changes') && workspaceEnabled,
       addAgencyActivity: () => {},
     };
     const executor = new ToolExecutor({
@@ -137,9 +137,13 @@ test('workspace capabilities execute only for the bound resident and return SDK-
     });
     const tools = executor.getSDKTools('resident-workspace');
     const names = tools.map(tool => tool.name);
-    for (const name of ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search']) {
+    for (const name of ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write']) {
       assert.ok(names.includes(name));
     }
+    const recent = tools.find(tool => tool.name === 'house_list_recent_changes');
+    const recentPayload = JSON.parse((await recent.execute('recent-changes', { since_hours: 24 })).content[0].text);
+    assert.equal(recentPayload.success, true);
+    assert.equal(recentPayload.data.read_only, true);
     const read = tools.find(tool => tool.name === 'house_workspace_read');
     const result = await read.execute('read-readme', { path: 'README.md' });
     const payload = JSON.parse(result.content[0].text);
