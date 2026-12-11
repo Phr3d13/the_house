@@ -378,7 +378,7 @@ export class ResidentWorkStack {
       if (existing) return { desire: existing, duplicate: true };
       const now = this.now();
       const item = {
-        id: desire.id || `desire:${now.getTime()}:${Math.random().toString(36).slice(2)}`,
+        id: desire.id || `desire:${randomUUID()}`,
         content: text,
         source_ids: sourceIds,
         status: 'active',
@@ -448,7 +448,7 @@ export class ResidentWorkStack {
           item.status === 'active' && item.title.toLowerCase() === title.toLowerCase());
         if (duplicate) return { intention: JSON.parse(JSON.stringify(duplicate)), duplicate: true };
         intention = {
-          id: `intention:${now.getTime()}:${Math.random().toString(36).slice(2)}`,
+          id: `intention:${randomUUID()}`,
           title,
           description: cleanText(input.description, 2000).trim(),
           next_action: cleanText(input.next_action, 1000).trim(),
