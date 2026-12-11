@@ -364,6 +364,11 @@ test('awake resident hold keeps a cold Ollama model indefinitely after its first
   assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
 
   await broker.execute(request());
+  assert.deepEqual(
+    broker.getResidencyStatus().active,
+    [],
+    'completed inference must leave no active-model residency entry before rest',
+  );
   assert.equal(bodies[0].keep_alive, '-1');
   assert.equal(retentionCalls.at(-1).keep_alive, '-1');
   assert.equal(broker.getResidencyStatus().resident_holds.length, 1);
