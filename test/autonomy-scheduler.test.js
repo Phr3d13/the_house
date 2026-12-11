@@ -339,6 +339,45 @@ test('agency-cycle cancellation preserves the shutdown reason through runtime an
   assert.equal(storedCancellationReason, 'House server shutdown');
 });
 
+test('agency-cycle cancellation refuses to report success when backend cancellation is uncertain', async () => {
+  let markedUncertain = null;
+  let cancelledDurably = false;
+  const turn = { id: 'turn-uncertain-shutdown', status: 'running' };
+  const storage = {
+    getConversationTurnByIdempotencyKey: () => turn,
+    markConversationTurnUncertain: (turnId, reason) => {
+      markedUncertain = { turnId, reason };
+      return { ...turn, status: 'uncertain', error: reason };
+    },
+    cancelConversationTurn: () => {
+      cancelledDurably = true;
+      return { ...turn, status: 'cancelled' };
+    },
+  };
+  const runtime = {
+    async cancelResidentTurn() {
+      return {
+        cancelled: true,
+        backend_confirmed: false,
+        outcome_uncertain: true,
+      };
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  api.agencyCyclesInFlight.add('resident-uncertain-shutdown');
+  api.activeAgencyCycleKeys.set('resident-uncertain-shutdown', 'uncertain-key');
+
+  const result = await api.cancelAgencyCycle('resident-uncertain-shutdown', {
+    reason: 'House server shutdown',
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED');
+  assert.equal(result.outcome_uncertain, true);
+  assert.equal(markedUncertain.turnId, turn.id);
+  assert.equal(cancelledDurably, false);
+});
+
 test('autonomy scheduler cancels an active cycle before draining on shutdown', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
