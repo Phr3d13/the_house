@@ -134,3 +134,26 @@ test('settling a desire records whether it was pursued, declined, or stalled', a
   assert.equal(desire.status, 'pursued');
   assert.ok(desire.settled_at);
 });
+
+test('pending continuation requests coalesce to one next slice', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-a', {
+    id: 'continuation-first',
+    type: 'continuation',
+    source_id: 'continuation:first',
+    payload: { reason: 'finish the research', previous_item_id: 'first' },
+  });
+  const merged = await stack.enqueue('resident-a', {
+    id: 'continuation-second',
+    type: 'continuation',
+    source_id: 'continuation:second',
+    payload: { reason: 'include the new owner question', previous_item_id: 'second' },
+  });
+  assert.equal(merged.coalesced, true);
+  const pending = stack.list('resident-a').items.filter(item =>
+    item.type === 'continuation' && item.status === 'pending',
+  );
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].payload.reason, 'include the new owner question');
+  assert.equal(pending[0].payload.previous_item_id, 'second');
+});
