@@ -30,3 +30,30 @@ test('defaults to the House-native runtime when no profile is configured', async
   assert.equal(runtime.model.provider_id, 'ollama');
   assert.equal(runtime.model.model_id, 'qwen3:0.6b');
 });
+
+
+test('native adapter honors the House-selected model when no native override is configured', async (t) => {
+  const previousRuntime = process.env.HOUSE_RUNTIME;
+  const previousNativeModel = process.env.HOUSE_NATIVE_MODEL;
+  delete process.env.HOUSE_RUNTIME;
+  delete process.env.HOUSE_NATIVE_MODEL;
+  t.after(() => {
+    if (previousRuntime === undefined) delete process.env.HOUSE_RUNTIME;
+    else process.env.HOUSE_RUNTIME = previousRuntime;
+    if (previousNativeModel === undefined) delete process.env.HOUSE_NATIVE_MODEL;
+    else process.env.HOUSE_NATIVE_MODEL = previousNativeModel;
+  });
+
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const runtime = await createDefaultRuntimeAdapter({
+    inferenceScheduler: scheduler,
+    model: 'ollama/qwen3:4b-instruct',
+  });
+  t.after(async () => {
+    await runtime.stop();
+    scheduler.close();
+  });
+
+  assert.equal(runtime.model.provider_id, 'ollama');
+  assert.equal(runtime.model.model_id, 'qwen3:4b-instruct');
+});
