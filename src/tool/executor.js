@@ -535,7 +535,12 @@ export class ToolExecutor {
           throw new Error('Web search query must contain 2 to 300 characters');
         }
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 10)) : 8;
-        data = await searchPublicWeb(args.query.trim(), { limit, signal });
+        data = await searchPublicWeb(args.query.trim(), {
+          limit, signal,
+          fetchImpl: this.webFetchImpl,
+          requestImpl: this.webRequestImpl,
+          dnsLookup: this.webDnsLookup || undefined,
+        });
       } else if (capability === 'house_web_read') {
         if (typeof args.url !== 'string' || !args.url.trim() || args.url.length > 4000) {
           throw new Error('Web read requires an HTTP or HTTPS URL no longer than 4000 characters');
@@ -543,7 +548,12 @@ export class ToolExecutor {
         const maxChars = Number.isInteger(args.max_chars)
           ? Math.max(1000, Math.min(args.max_chars, 30000))
           : 30000;
-        data = await readPublicWeb(args.url.trim(), { maxChars, signal });
+        data = await readPublicWeb(args.url.trim(), {
+          maxChars, signal,
+          fetchImpl: this.webFetchImpl,
+          requestImpl: this.webRequestImpl,
+          dnsLookup: this.webDnsLookup || undefined,
+        });
       } else if (capability === 'house_list_memories') {
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 50)) : 20;
         const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
