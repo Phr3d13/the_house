@@ -280,11 +280,12 @@ test('failed scheduled dreaming backs off briefly and retries instead of waiting
   assert.equal(partial.status, 'partial');
   assert.equal(provisionalWake, '2026-12-11T00:05:00.000Z');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_failure_count, 1);
+  const failedAttemptRequestCount = broker.requests.length;
 
   now = new Date('2026-12-11T00:04:00.000Z');
   const backoff = await coordinator.runIfDue('resident-a');
   assert.equal(backoff.reason, 'dream_failure_backoff');
-  assert.equal(broker.requests.length, 1);
+  assert.equal(broker.requests.length, failedAttemptRequestCount);
 
   now = new Date('2026-12-11T00:05:00.000Z');
   fail = false;
