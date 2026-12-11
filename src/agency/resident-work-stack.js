@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 /**
  * Durable resident work stack and lifecycle state.
@@ -33,7 +33,7 @@ function normalizeItem(input, now) {
   if (!Object.hasOwn(PRIORITY, type)) throw new TypeError(`Unsupported work item type: ${type}`);
   const id = typeof input.id === 'string' && input.id.trim()
     ? input.id.trim()
-    : `work:${now.getTime()}:${Math.random().toString(36).slice(2)}`;
+    : `work:${randomUUID()}`;
   if (id.length > 200) throw new Error('Work item ID must not exceed 200 characters');
   if (input.source_id !== undefined && input.source_id !== null &&
       (typeof input.source_id !== 'string' || input.source_id.length > 200)) {
@@ -240,7 +240,7 @@ export class ResidentWorkStack {
           .digest('hex');
         next.active_attempt_key = `lifecycle:${digest}`;
       }
-      next.lease_id = `lease:${nowMs}:${Math.random().toString(36).slice(2)}`;
+      next.lease_id = `lease:${randomUUID()}`;
       next.lease_expires_at = new Date(nowMs + leaseMs).toISOString();
       next.updated_at = now.toISOString();
       this.#write(residentId, settings, state);
