@@ -70,8 +70,23 @@ export class ScheduleRegistry {
         try {
           const filePath = path.join(schedulesDir, file);
           const content = await fs.readFile(filePath, 'utf8');
-          const schedule = JSON.parse(content);
-          validateSchedule(schedule); // Validate before adding
+          const rawSchedule = JSON.parse(content);
+          let schedule = validateSchedule(rawSchedule);
+          if (schedule.lastTriggerStatus === 'running') {
+            // A previous process exited after recording the trigger but before
+            // persisting its outcome. Never replay a possibly mutating action.
+            schedule = validateSchedule({
+              ...schedule,
+              lastTriggerStatus: 'uncertain',
+              lastTriggerError: 'House restarted before the action outcome could be confirmed',
+              updatedAt: new Date().toISOString(),
+            });
+            try {
+              await this.#saveSchedule(schedule);
+            } catch (error) {
+              console.warn(`Failed to persist uncertain schedule state ${schedule.id}: ${error.message}`);
+            }
+          }
           this.schedules.set(schedule.id, schedule);
         } catch (error) {
           console.warn(`Failed to load schedule ${file}: ${error.message}`);
@@ -190,6 +205,77 @@ export class ScheduleRegistry {
   }
 
   /**
+   * Persist a trigger lease before executing the action. This makes a crash
+   * distinguishable from a trigger that was never started.
+   */
+  async beginTrigger(scheduleId, triggerId) {
+    if (!this.isInitialized) throw new Error('Schedule registry not initialized');
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule) return { accepted: false, reason: 'schedule_not_found' };
+    if (['running', 'uncertain'].includes(schedule.lastTriggerStatus)) {
+      return { accepted: false, reason: 'schedule_outcome_uncertain' };
+    }
+    const now = new Date().toISOString();
+    const updated = validateSchedule({
+      ...schedule,
+      triggerCount: schedule.triggerCount + 1,
+      lastTriggeredAt: now,
+      lastTriggerId: triggerId,
+      lastTriggerStatus: 'running',
+      lastTriggerStartedAt: now,
+      lastTriggerError: null,
+      updatedAt: now,
+    });
+    await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
+    return { accepted: true, schedule: updated };
+  }
+
+  /**
+   * Persist the known outcome of the matching trigger lease.
+   */
+  async completeTrigger(scheduleId, triggerId, result) {
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule || schedule.lastTriggerId !== triggerId ||
+        schedule.lastTriggerStatus !== 'running') return null;
+    const now = new Date().toISOString();
+    const failed = result?.success === false;
+    const updated = validateSchedule({
+      ...schedule,
+      lastTriggeredAt: now,
+      lastTriggerStatus: failed ? 'failed' : 'completed',
+      lastTriggerError: failed
+        ? String(result?.error || 'Scheduled action reported failure').slice(0, 2000)
+        : null,
+      updatedAt: now,
+    });
+    await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
+    return updated;
+  }
+
+  /**
+   * Persist an action exception. If this write also fails, the durable
+   * 'running' state is converted to 'uncertain' on the next process start.
+   */
+  async failTrigger(scheduleId, triggerId, error) {
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule || schedule.lastTriggerId !== triggerId ||
+        schedule.lastTriggerStatus !== 'running') return null;
+    const now = new Date().toISOString();
+    const updated = validateSchedule({
+      ...schedule,
+      lastTriggeredAt: now,
+      lastTriggerStatus: 'failed',
+      lastTriggerError: String(error?.message || error || 'Scheduled action failed').slice(0, 2000),
+      updatedAt: now,
+    });
+    await this.#saveSchedule(updated);
+    this.schedules.set(scheduleId, updated);
+    return updated;
+  }
+
+  /**
    * Increment trigger count
    * @param {string} scheduleId - Schedule ID
    */
@@ -217,7 +303,8 @@ export class ScheduleRegistry {
    * @returns {boolean} True if schedule should trigger
    */
   isScheduleDue(schedule, now = new Date()) {
-    if (!schedule.enabled) {
+    if (!schedule.enabled ||
+        ['running', 'uncertain'].includes(schedule.lastTriggerStatus)) {
       return false;
     }
 
