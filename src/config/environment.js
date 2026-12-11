@@ -15,15 +15,13 @@ export function loadHouseEnvironment(options = {}) {
     options.configPath ?? env.HOUSE_CONFIG_FILE ?? join(homedir(), '.config', 'the-house', 'server.env'),
   );
 
-  let contents;
+  let fileStat;
   try {
-    contents = readFileSync(configPath, 'utf8');
+    fileStat = statSync(configPath);
   } catch (error) {
     if (error.code === 'ENOENT') return { loaded: false, configPath, reason: 'not-found' };
-    throw new Error(`Unable to read House environment file at ${configPath}: ${error.message}`, { cause: error });
+    throw new Error(`Unable to inspect House environment file at ${configPath}: ${error.message}`, { cause: error });
   }
-
-  const fileStat = statSync(configPath);
   if (process.platform !== 'win32' && (fileStat.mode & 0o077) !== 0) {
     // This file may contain the owner API key and provider credentials.
     // Repair permissive POSIX mode bits before loading any secrets.
@@ -36,6 +34,13 @@ export function loadHouseEnvironment(options = {}) {
     if ((securedStat.mode & 0o077) !== 0) {
       throw new Error(`House environment file remains accessible by group or others: ${configPath}`);
     }
+  }
+
+  let contents;
+  try {
+    contents = readFileSync(configPath, 'utf8');
+  } catch (error) {
+    throw new Error(`Unable to read House environment file at ${configPath}: ${error.message}`, { cause: error });
   }
 
   let loaded = 0;
