@@ -152,7 +152,8 @@ After pulling the House branch:
 node --test \
   test/default-adapter.test.js \
   test/server-runtime-injection.test.js \
-  test/server-auth-boundary.test.js
+  test/server-auth-boundary.test.js \
+  test/login-rate-limiter.test.js
 ```
 
 Then run the full isolated suite:
