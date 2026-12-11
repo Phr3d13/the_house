@@ -1997,7 +1997,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   
   // Enable before constructing the server so startup is observable.
   houseDebug.setEnabled(options.debug || process.env.HOUSE_DEBUG === '1' || process.env.HOUSE_DEBUG === 'true');
-  houseDebug.log('server', 'process_start', { node_version: process.version, platform: process.platform, args: args.filter(arg => !arg.startsWith('--runtime-model')) });
+  houseDebug.log('server', 'process_start', { node_version: process.version, platform: process.platform, debug_enabled: houseDebug.enabled });
   const server = new HouseServer(options);
   try {
     await server.start();
