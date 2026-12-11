@@ -227,11 +227,17 @@ export class HouseInferenceBroker {
     }
     try {
       const result = await adapter.retainModel(modelId, '-1');
-      if (!result?.retained) {
+      // A cold model is not a failed hold: the next inference will load it
+      // with keep_alive=-1, then the post-inference refresh will pin it.
+      if (!result?.retained && result?.reason !== 'model_not_loaded') {
         this.residencyManager.setResidentAsleep(residentId);
         return Object.freeze({ retained: false, reason: result?.reason || 'provider_retention_failed' });
       }
-      return Object.freeze({ retained: true, deferred: false, hold });
+      return Object.freeze({
+        retained: true,
+        deferred: result?.reason === 'model_not_loaded',
+        hold,
+      });
     } catch (error) {
       this.residencyManager.setResidentAsleep(residentId);
       return Object.freeze({ retained: false, reason: 'provider_retention_failed', detail: error.message });
