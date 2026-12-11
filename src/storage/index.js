@@ -219,6 +219,15 @@ export class DatabaseStorage {
     });
     if (process.platform !== 'win32' && this.databasePath !== ':memory:') {
       await fs.chmod(this.databasePath, 0o600);
+      // Existing WAL/journal sidecars can survive an unclean prior shutdown.
+      // Secure them before migrations or recovery code reads their contents.
+      for (const suffix of ['-wal', '-shm', '-journal']) {
+        try {
+          await fs.chmod(`${this.databasePath}${suffix}`, 0o600);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }
     }
     try {
       this.db.exec('PRAGMA foreign_keys = ON');
