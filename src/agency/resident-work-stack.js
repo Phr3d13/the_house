@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 /**
  * Durable resident work stack and lifecycle state.
@@ -187,6 +188,7 @@ export class ResidentWorkStack {
       state.current_action = null;
       state.reason = item.type === 'owner_message' ? 'owner_message' : 'work_enqueued';
       this.#write(residentId, settings, state);
+      houseDebug.log('work_stack', 'item_enqueued', { resident_id: residentId, work_item_id: item.id, type: item.type, priority: item.priority });
       return { item, duplicate: false, state };
     });
   }
@@ -244,6 +246,7 @@ export class ResidentWorkStack {
       next.lease_expires_at = new Date(nowMs + leaseMs).toISOString();
       next.updated_at = now.toISOString();
       this.#write(residentId, settings, state);
+      houseDebug.log('work_stack', 'item_claimed', { resident_id: residentId, work_item_id: next.id, type: next.type, attempt: next.attempts, lease_expires_at: next.lease_expires_at });
       return JSON.parse(JSON.stringify(next));
     });
   }
@@ -293,6 +296,7 @@ export class ResidentWorkStack {
         state.current_intention_id = intention?.status === 'active' ? intention.id : null;
       }
       this.#write(residentId, settings, state);
+      houseDebug.log('work_stack', 'item_settled', { resident_id: residentId, work_item_id: item.id, type: item.type, outcome });
       return { success: true, item: JSON.parse(JSON.stringify(item)) };
     });
   }
@@ -340,6 +344,7 @@ export class ResidentWorkStack {
       }
       state.reason = reason;
       this.#write(residentId, settings, state);
+      houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase, reason });
       return { success: true, state };
     });
   }
