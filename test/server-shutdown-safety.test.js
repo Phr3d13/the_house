@@ -39,13 +39,15 @@ test('server initialization failure does not release storage while runtime stop 
   };
   server.runtime = {
     contractVersion: 1,
+    adapterId: 'house-text-test',
+    runtimeId: 'house-init-cleanup-failure',
     isInitialized: false,
     async initialize() { throw new Error('runtime initialization failed'); },
     async stop() { throw new Error('runtime cleanup could not be confirmed'); },
-    createResident() {},
-    resumeResident() {},
-    generateResponse() {},
-    deleteResident() {},
+    async provisionResident() { return { association: {} }; },
+    async restoreResident() { return { association: {} }; },
+    async executeTurn() { return { content: 'unused' }; },
+    async deleteResident() {},
   };
   server.runtimeAdapter = server.runtime;
 
