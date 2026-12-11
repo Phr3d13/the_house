@@ -908,7 +908,7 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   assert.equal(settings.next_wake_at, null);
 });
 
-test('active durable intentions resume immediately and then permit rest without scheduler markers', async () => {
+test('active durable intentions resume beyond six slices and permit rest without scheduler markers', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
     enabled: true, interval_minutes: 60, timeout_ms: 60000,
@@ -934,7 +934,7 @@ test('active durable intentions resume immediately and then permit rest without 
           next_action: 'Check the source and confirm whether the lead is reliable.',
         });
         intentionId = created.intention.id;
-      } else {
+      } else if (calls.length === 8) {
         await stack.manageIntention('resident-continuous', {
           action: 'complete', intention_id: intentionId,
         });
@@ -953,10 +953,10 @@ test('active durable intentions resume immediately and then permit rest without 
   }
   await scheduler.stop();
 
-  assert.deepEqual(calls, ['self_directed', 'intention']);
+  assert.deepEqual(calls, ['self_directed', ...Array(7).fill('intention')]);
   assert.equal(stack.list('resident-continuous').mode, 'asleep');
   assert.equal(stack.list('resident-continuous').session_slices, 0);
-  assert.equal(stack.list('resident-continuous').last_session_slices, 2);
+  assert.equal(stack.list('resident-continuous').last_session_slices, 8);
 });
 test('scheduler holds the resident model while awake and releases it on sleep', async () => {
   const clock = fakeClock('2026-12-11T12:00:00.000Z');
