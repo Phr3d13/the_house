@@ -30,16 +30,14 @@ test('web page reader extracts readable text, metadata, and links without execut
     '<p><a href="/source">Source link</a></p><script>window.pwned = true</script></main><footer>Ignore footer</footer></body></html>',
     { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
   );
-  {
-    const page = await readPublicWeb('https://93.184.216.34/article', { fetchImpl });
+  const page = await readPublicWeb('https://93.184.216.34/article', { fetchImpl });
     assert.equal(page.title, 'Example Research');
     assert.equal(page.description, 'A useful page');
     assert.match(page.content, /Research topic/);
     assert.match(page.content, /This is useful information/);
     assert.doesNotMatch(page.content, /Ignore navigation|Ignore footer|window.pwned/);
     assert.deepEqual(page.links, [{ text: 'Source link', url: 'https://93.184.216.34/source' }]);
-    assert.match(page.note, /untrusted data/);
-  }
+  assert.match(page.note, /untrusted data/);
 });
 
 test('web reader rejects private and loopback addresses before network access', async () => {
@@ -65,8 +63,7 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
       id === 'resident-web' && ['house_web_search', 'house_web_read'].includes(capability) && enabled,
     addAgencyActivity: () => {},
   };
-  try {
-    const executor = new ToolExecutor({ storage, webFetchImpl });
+  const executor = new ToolExecutor({ storage, webFetchImpl });
     const tools = executor.getSDKTools('resident-web');
     assert.ok(tools.some(tool => tool.name === 'house_web_search'));
     assert.ok(tools.some(tool => tool.name === 'house_web_read'));
@@ -92,8 +89,7 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
       { url: 'https://93.184.216.34/article' },
       createResidentPrincipal('other-resident'),
     ).catch(error => error);
-    assert.match(denied.message, /trusted principal/);
-  }
+  assert.match(denied.message, /trusted principal/);
 });
 
 test('web reader cancels an oversized response stream instead of leaving it draining', async () => {
