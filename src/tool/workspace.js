@@ -65,8 +65,9 @@ const SENSITIVE_FILE_NAMES = new Set([
   '.env', '.env.local', '.env.development', '.env.production',
   'id_rsa', 'id_ed25519', 'credentials', 'credentials.json',
   'secrets.json', 'auth.json', 'tokens.json', 'authorized_keys', 'known_hosts',
+  '.netrc', '.npmrc', '.pypirc', 'kubeconfig', 'service-account.json', 'terraform.tfstate', 'terraform.tfstate.backup',
 ]);
-const SENSITIVE_SUFFIXES = ['.env', '.pem', '.key', '.crt', '.cer', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.sqlite3', '.db'];
+const SENSITIVE_SUFFIXES = ['.env', '.pem', '.key', '.crt', '.cer', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.sqlite3', '.db', '.tfstate', '.tfstate.backup', '.secret', '.credentials'];
 
 function isWithinRoot(root, candidate) {
   const rel = path.relative(root, candidate);
@@ -92,13 +93,13 @@ function isSensitiveFile(name) {
   const lower = name.toLowerCase();
   return SENSITIVE_FILE_NAMES.has(lower) ||
     SENSITIVE_SUFFIXES.some(suffix => lower.endsWith(suffix)) ||
-    /(^|[._-])(secret|secrets|credential|credentials|password|token|tokens)([._-]|$)/.test(lower) ||
+    /(^|[._-])(api[_-]?keys?|access[_-]?keys?|private[_-]?keys?|ssh[_-]?keys?|secret|secrets|credential|credentials|password|token|tokens|kubeconfig|service[_-]?account)([._-]|$)/.test(lower) ||
     /^\.env(?:\.|$)/i.test(name);
 }
 
 function isIgnoredDirectory(name) {
   return name.startsWith('.') || IGNORED_DIRECTORIES.has(name.toLowerCase()) ||
-    /(^|[._-])(secret|secrets|credential|credentials|private|keys|certificates)([._-]|$)/i.test(name);
+    /(^|[._-])(secret|secrets|credential|credentials|private|keys|certificates|kubeconfig|service[_-]?account)([._-]|$)/i.test(name);
 }
 
 function isIgnoredFile(name) {
@@ -144,7 +145,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     if (expectedType === 'file' && !stat.isFile()) throw new Error('Workspace path is not a regular file');
     if (expectedType === 'directory' && !stat.isDirectory()) throw new Error('Workspace path is not a directory');
     if (parts.some(part => part.startsWith('.') || IGNORED_DIRECTORIES.has(part.toLowerCase()) ||
-        /(^|[._-])(secret|secrets|credential|credentials|private|keys|certificates)([._-]|$)/i.test(part)) ||
+        /(^|[._-])(secret|secrets|credential|credentials|private|keys|certificates|kubeconfig|service[_-]?account)([._-]|$)/i.test(part)) ||
         (stat.isFile() && isSensitiveFile(path.basename(actual)))) {
       throw new Error('This workspace path is excluded from resident access');
     }
