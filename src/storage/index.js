@@ -217,7 +217,7 @@ export class DatabaseStorage {
         else resolve();
       });
     });
-    if (process.platform !== 'win32') {
+    if (process.platform !== 'win32' && this.databasePath !== ':memory:') {
       await fs.chmod(this.databasePath, 0o600);
     }
     try {
