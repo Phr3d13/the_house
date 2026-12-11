@@ -4,6 +4,7 @@
  */
 
 import {
+import { ResidentWorkStack } from '../agency/resident-work-stack.js';
   ResidentSchema,
   RoomSchema,
   MemorySchema,
@@ -34,6 +35,7 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
+    this.workStack = options.workStack || (storage?.getResidentAutonomySettings && storage?.updateResidentAutonomySettings ? new ResidentWorkStack({ storage }) : null);
     this.runtime = options.runtime || null;
     this.eventBus = options.eventBus || null;
     this.turnCoordinator = options.turnCoordinator || null;
@@ -1808,6 +1810,31 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
+    // Persist owner input in the resident-owned work stack before dispatch.
+    // The normal conversation turn remains the immediate response path; this
+    // durable event is also the priority boundary for later autonomous work.
+    let ownerWorkItem = null;
+    if (this.workStack && options.runtime_options?.agencyCycle !== true) {
+      try {
+        const autonomy = this.storage.getResidentAutonomySettings(residentId) || {};
+        const queued = await this.workStack.enqueue(residentId, {
+          id: `owner-message:${turn.id}`,
+          type: 'owner_message',
+          source_id: turn.id,
+          payload: {
+            conversation_id,
+            turn_id: turn.id,
+            message_id: userMessage.id,
+            content: String(content || '').slice(0, 8000),
+            has_images: Boolean(images?.length),
+          },
+        });
+        ownerWorkItem = queued.item;
+        if (queued.duplicate) ownerWorkItem = queued.item;
+      } catch (error) {
+        console.warn(`[House lifecycle] Could not enqueue owner message ${turn.id}: ${error.message}`);
+      }
+    }
     // Track the provider dispatch boundary separately from the durable House
     // message. A transcript entry is not proof that the resident runtime saw it.
     let runtimeDispatchState = 'not_reported';
@@ -2122,6 +2149,29 @@ export class HouseAPI {
         },
       });
 
+      if (ownerWorkItem && this.workStack) {
+        try {
+          await this.workStack.settle(residentId, ownerWorkItem.id, ownerWorkItem.lease_id, 'completed', {
+            turn_id: turn.id, assistant_message_id: completed.assistant_message?.id || null,
+          });
+        } catch (error) {
+          // A directly handled owner turn is still complete if lifecycle bookkeeping fails.
+          console.warn(`[House lifecycle] Could not settle owner message ${turn.id}: ${error.message}`);
+        }
+        const autonomy = this.storage.getResidentAutonomySettings(residentId) || {};
+        if (autonomy.enabled) {
+          try {
+            await this.workStack.enqueue(residentId, {
+              id: `continuation:owner-turn:${turn.id}`,
+              type: 'continuation',
+              source_id: `owner-turn:${turn.id}`,
+              payload: { reason: 'owner_turn_completed', conversation_id, turn_id: turn.id },
+            });
+          } catch (error) {
+            console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
+          }
+        }
+      }
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed');
       return ApiResponseSchema.parse({
         success: true,
