@@ -47,12 +47,9 @@ function validateStringArray(args, field) {
 }
 
 function toSDKToolResult(result) {
-  if (Array.isArray(result?.ephemeral_images) && result.ephemeral_images.length) {
-    result = {
-      success: false,
-      error: 'This runtime adapter cannot forward workspace images to model inference. Use the House-native vision runtime.',
-    };
-  }
+  // Image bytes are a House-runtime side channel, never SDK tool-result text.
+  // Keep the safe metadata/result visible to the resident while excluding the
+  // ephemeral payload from transcripts and SDK serialization.
   const { ephemeral_images: _ephemeralImages, ...safeResult } = result || {};
   return { content: [{ type: 'text', text: JSON.stringify(safeResult) }],
     ...(result?.success === false ? { isError: true } : {}) };
