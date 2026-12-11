@@ -191,14 +191,12 @@ export class AutonomyScheduler {
         this.deferredResidents.delete(resident.id);
         continue;
       }
-      const lifecycle = this.workStack.list(resident.id);
-      const pendingWork = lifecycle.items
+      let lifecycle = this.workStack.list(resident.id);
+      let pendingWork = lifecycle.items
         .filter(item => item.status === 'pending')
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
-      const hasPendingWork = pendingWork.length > 0;
-      // A just-persisted owner turn may not yet have entered the coordinator's
-      // admission queue. Keep its priority item pending until the direct turn
-      // reaches a terminal state instead of racing it with a recovery cycle.
+      // Reconcile a crash after the direct owner turn completed but before its
+      // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
       const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
       if (pendingOwner?.payload?.turn_id) {
         const ownerTurn = this.storage.getConversationTurn?.(pendingOwner.payload.turn_id);
@@ -206,7 +204,32 @@ export class AutonomyScheduler {
           this.deferredResidents.add(resident.id);
           continue;
         }
+        if (ownerTurn?.status === 'completed') {
+          await this.workStack.enqueue(resident.id, {
+            id: `continuation:owner-turn:${ownerTurn.id}`,
+            type: 'continuation',
+            source_id: `owner-turn:${ownerTurn.id}`,
+            payload: {
+              reason: 'owner_turn_completed',
+              conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
+              turn_id: ownerTurn.id,
+            },
+          });
+          await this.workStack.settlePending(resident.id, pendingOwner.id, 'completed', {
+            turn_id: ownerTurn.id,
+            recovered_after_restart: true,
+          });
+        } else if (ownerTurn && ['cancelled', 'superseded'].includes(ownerTurn.status)) {
+          await this.workStack.settlePending(resident.id, pendingOwner.id, 'cancelled', {
+            turn_id: ownerTurn.id,
+          });
+        }
+        lifecycle = this.workStack.list(resident.id);
+        pendingWork = lifecycle.items
+          .filter(item => item.status === 'pending')
+          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       }
+      const hasPendingWork = pendingWork.length > 0;
       const dueAt = Date.parse(settings.next_wake_at || '');
       const scheduledDue = Number.isFinite(dueAt) && dueAt <= nowMs;
       if (!hasPendingWork && !scheduledDue) continue;
