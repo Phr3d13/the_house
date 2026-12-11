@@ -889,7 +889,7 @@ export class HouseAPI {
       '- Do not create work merely to demonstrate activity. Waiting or declining an obsolete desire is valid.',
       '',
       'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose, what actually happened, and whether there is a concrete continuation worth queuing.',
-    ].join('\\n') : [
+    ].join('\n') : [
       ownerTriggered
         ? 'HOUSE-INITIATED PLANNING CYCLE: The House owner explicitly requested this bounded review.'
         : 'SCHEDULED AUTONOMY CYCLE: This opportunity was initiated by the House scheduler, not by a new user message.',
@@ -1846,7 +1846,6 @@ export class HouseAPI {
     let ownerWorkItem = null;
     if (this.workStack && options.runtime_options?.agencyCycle !== true) {
       try {
-        const autonomy = this.storage.getResidentAutonomySettings(residentId) || {};
         const queued = await this.workStack.enqueue(residentId, {
           id: `owner-message:${turn.id}`,
           type: 'owner_message',
