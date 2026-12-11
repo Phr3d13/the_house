@@ -122,7 +122,7 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
   });
 });
 
-test('workspace capabilities execute only for the bound resident and return SDK-safe read-only results', async () => {
+test('workspace capabilities are resident-bound and separate read-only inspection from guarded writes', async () => {
   await withWorkspace(async ({ root }) => {
     let workspaceEnabled = true;
     const storage = {
