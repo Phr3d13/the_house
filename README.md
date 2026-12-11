@@ -6,7 +6,7 @@ A local-first, self-hosted environment for independent AI residents.
 
 The House Core provides the foundation for *The House* vision: a persistent, server-hosted environment where AI residents maintain their own identity, memories, and relationships - independent of any specific AI runtime.
 
-The current implementation includes the persistent House core and resident-agency foundations. House owns resident identity and durable state; the House-native text runtime is the default cognition path, while Letta remains an optional compatibility adapter. The active autonomy-readiness work is tracked on the `resident-autonomy-readiness` branch.
+The current implementation includes the persistent House core and resident-agency foundations. House owns resident identity, durable state, cognition orchestration, and inference admission. The House-native text runtime is the only supported execution path.
 
 ## Features
 
@@ -36,7 +36,7 @@ The architecture follows a three-layer model:
               ↓
 ┌─────────────────────────────────────────┐
 │       Replaceable Runtime Adapter       │
-│   Default: House-native · Optional: Letta │
+│   House-native runtime · Ollama inference │
 └─────────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────────┐
@@ -286,7 +286,7 @@ Returns the latest canonical conversation messages together with House-owned pen
 npm test
 ```
 
-The default command runs the isolated Node test suite using temporary databases, mocked runtime sessions, and in-memory fixtures. It does not start a Letta app-server, connect to a live Ollama model, or use the running House installation. Older manual integration scripts that launch real runtime processes or bind fixed ports are intentionally excluded from the default test command and should be run only as a separately planned integration exercise.
+The default command runs the isolated Node test suite using temporary databases, mocked runtime sessions, and in-memory fixtures. It does not connect to a live Ollama model or use the running House installation. Older manual integration scripts that launch real runtime processes or bind fixed ports are intentionally excluded from the default test command and should be run only as a separately planned integration exercise.
 
 ## Configuration
 
@@ -338,7 +338,7 @@ The active implementation branch is `resident-autonomy-readiness`; it is not mer
 **Remaining readiness work:**
 
 - Rerun the isolated Node test suite locally after the latest shared-conversation synchronization changes (the previous local run passed 129/129).
-- Verify the real local Letta/Ollama streaming, cancellation, restart, and process-isolation paths.
+- Verify real local Ollama inference, streaming, cancellation, restart, and shutdown paths.
 - Expand runtime adapter conformance coverage.
 - Implement general owner pause/stop and capability revocation.
 - Define approval and sandbox boundaries before resident-authored executable tools.

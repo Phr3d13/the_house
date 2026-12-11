@@ -10,7 +10,7 @@ The test count reported by Node is the number of individual test cases, not the 
 
 Files ending in `.manual.js` are retained for historical or focused integration work. They are not part of `npm test` or Node's automatic `node --test` filename discovery. Every manual script imports an opt-in guard and refuses to run unless `HOUSE_RUN_MANUAL_TESTS=1` is set.
 
-The following scripts import the real `HouseServer` and can start real local Letta app-server processes:
+The following scripts import the real `HouseServer` and can connect to local Ollama inference:
 
 - `api.manual.js`
 - `failure-recovery.manual.js`
@@ -39,4 +39,4 @@ HOUSE_RUN_MANUAL_TESTS=1 node test/failure-recovery.manual.js
 
 ## Live runtime boundary
 
-Ordinary tests should inject a mock runtime adapter. Tests that start the real Letta app-server must be explicitly invoked, use a dedicated disposable data directory, and must not discover, abort, or terminate processes they cannot positively identify as their own.
+Ordinary tests should inject a mock runtime adapter. Tests that connect to real Ollama must be explicitly invoked and use a dedicated disposable data directory. They must not interfere with the user's running House installation.

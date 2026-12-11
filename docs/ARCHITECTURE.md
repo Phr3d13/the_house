@@ -69,6 +69,6 @@ These questions should be answered through documented design decisions and worki
 
 ## House-native cognitive runtime
 
-The long-term direction is for The House to own resident execution and inference orchestration, with Letta and Ollama retained as replaceable adapters during migration. This is a gradual transition, not an immediate rewrite or a requirement to implement neural-network inference from scratch.
+The House owns resident identity, history, memory, orchestration, tool authorization, autonomy, inference admission, and turn lifecycle. Its current native text runtime executes through the House inference broker and the Ollama provider adapter. No external agent framework is required or selectable.
 
 See [House-Native Cognitive Runtime](HOUSE_NATIVE_COGNITIVE_RUNTIME.md) for the ownership boundaries, target architecture, migration phases, and first implementation step.

@@ -140,7 +140,7 @@ export const DATABASE_MIGRATIONS = [
   {
     version: '1.2.0',
     up: `
-      -- Add runtime_info column to residents table for Letta runtime integration
+      -- Add runtime_info column to residents table for House runtime session metadata
       ALTER TABLE residents ADD COLUMN runtime_info TEXT CHECK(json_valid(runtime_info));
       
       -- Add server_instance table for cross-process server tracking
