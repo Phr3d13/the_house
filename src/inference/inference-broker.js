@@ -222,7 +222,7 @@ export class HouseInferenceBroker {
       const previousSeparator = previous.model.indexOf('/');
       const previousAdapter = this.adapters.get(previous.model.slice(0, previousSeparator));
       if (previousAdapter?.retainModel && !this.residencyManager.isModelActive(previous.model)) {
-        try { await previousAdapter.retainModel(previous.model.slice(previousSeparator + 1), '0'); }
+        try { await previousAdapter.retainModel(previous.model.slice(previousSeparator + 1), 0); }
         catch { /* the previous model may already have unloaded */ }
       } else if (this.residencyManager.isModelActive(previous.model)) {
         this.pendingResidencyReleases.add(previous.model);
