@@ -1698,13 +1698,16 @@ function renderLiveStream(stream) {
         const status = message.querySelector(".live-message-status");
         if (item.kind === "tool") {
             const capability = String(item.notice.capability || "unknown capability");
-            const label = item.notice.status === "succeeded"
-                ? `Jarvis used ${capability}.`
-                : item.notice.status === "failed"
-                    ? `Jarvis tried ${capability}, but it failed.`
-                    : item.notice.status === "uncertain"
-                        ? `Jarvis used ${capability}; the outcome is uncertain.`
-                        : `Jarvis did not execute ${capability}.`;
+            const labels = {
+                requested: `Jarvis requested ${capability}.`,
+                awaiting_approval: `Jarvis is waiting for approval to use ${capability}.`,
+                executing: `Jarvis is using ${capability}.`,
+                succeeded: `Jarvis used ${capability}.`,
+                failed: `Jarvis tried ${capability}, but it failed.`,
+                not_executed: `Jarvis did not execute ${capability}.`,
+                uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
+            };
+            const label = labels[item.notice.status] || `Jarvis requested ${capability}.`;
             if (content) content.textContent = label;
             if (status) status.hidden = true;
         } else {
@@ -2004,27 +2007,27 @@ function connectHouseEventStream() {
                 not_executed: "Tool was not executed…",
                 uncertain: "Tool outcome uncertain…",
             })[status] || "Working…";
-            // Show one compact notice per actual tool call, once its outcome is
-            // known. Later status events update the same notice by call ID.
-            if (["succeeded", "failed", "not_executed", "uncertain"].includes(status)) {
-                const callId = String(payload.data?.call_id || payload.data?.tool_call_id || payload.data?.capability || "unknown");
-                const notices = stream.toolNotices || (stream.toolNotices = []);
-                let notice = notices.find(item => item.callId === callId);
-                if (!notice) {
-                    notice = {
-                        callId,
-                        capability: payload.data?.capability || "unknown capability",
-                        afterSegmentIndex: Math.max(0, (stream.segments?.length || 1) - 1),
-                        status,
-                    };
-                    notices.push(notice);
-                } else {
-                    notice.status = status;
-                    notice.capability = payload.data?.capability || notice.capability;
-                }
+            // Create a visible notice at the first lifecycle event, then update
+            // that same notice through approval, execution, and its final outcome.
+            // This keeps pending calls visible and avoids duplicate bubbles.
+            const capability = payload.data?.capability || "unknown capability";
+            const callId = String(payload.data?.call_id || payload.data?.tool_call_id || `missing-call-id:${capability}`);
+            const notices = stream.toolNotices || (stream.toolNotices = []);
+            let notice = notices.find(item => item.callId === callId);
+            if (!notice) {
+                notice = {
+                    callId,
+                    capability,
+                    afterSegmentIndex: Math.max(0, (stream.segments?.length || 1) - 1),
+                    status,
+                };
+                notices.push(notice);
+            } else {
+                notice.status = status;
+                notice.capability = capability || notice.capability;
             }
-            // Defer the split until assistant text resumes. Multiple tool status
-            // events for one or more calls therefore create only one boundary.
+            // Defer the split until assistant text resumes, but never hide the
+            // individual call while it is waiting for approval or execution.
             if (stream.segments?.at(-1)) stream.pendingSegmentBreak = true;
             renderLiveStream(stream);
         }
