@@ -937,7 +937,7 @@ test('resident can choose an immediate continuation and then choose sleep', asyn
   const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
   scheduler.start();
   await scheduler.tick();
-  for (let attempt = 0; attempt < 20 && calls.length < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 20 && (calls.length < 2 || stack.list('resident-continuous').mode !== 'asleep'); attempt += 1) {
     await new Promise(resolve => setImmediate(resolve));
   }
   await scheduler.stop();
