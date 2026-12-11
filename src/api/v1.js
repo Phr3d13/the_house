@@ -2081,6 +2081,7 @@ export class HouseAPI {
             residentId,
             conversationId: conversation_id,
             currentMessageId: userMessage.id,
+            lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
           })
         : null;
       const executeAdmittedTurn = async (executionContext = {}) => {
@@ -2239,7 +2240,10 @@ export class HouseAPI {
               source_id: `owner-turn:${turn.id}`,
               payload: {
                 reason: 'owner_turn_completed', conversation_id, turn_id: turn.id,
-                message_id: userMessage.id, owner_message: String(content || '').slice(0, 6000),
+                message_id: userMessage.id,
+                assistant_message_id: completed.assistant_message?.id || null,
+                owner_message: String(content || '').slice(0, 6000),
+                assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
                 has_images: Boolean(images?.length),
               },
             });
