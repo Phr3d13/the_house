@@ -188,7 +188,7 @@ test('Ollama adapter preserves finish reason and token metadata for empty comple
   const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
   await assert.rejects(broker.execute(request()), error =>
     error.code === 'ollama_empty_response' &&
-    error.retryable === true &&
+    error.retryable === false &&
     /thinking output but no assistant content/.test(error.message) &&
     error.diagnostics?.done_reason === 'length' &&
     error.diagnostics?.prompt_eval_count === 2 &&
