@@ -62,9 +62,15 @@ test('diagnostic resident capabilities wait for one-shot approval before executi
   const executor = new ToolExecutor({ storage, approvalManager: manager, diagnostics });
   const principal = createResidentPrincipal(residentId);
 
+  const inventoryResult = await executor.executeResidentCapability(
+    residentId, 'house_model_inventory', { scope: 'test' }, principal,
+  );
+  assert.equal(inventoryResult.success, true);
+  assert.equal(executed.at(-1), 'house_model_inventory');
+  assert.equal(manager.listPending().length, 0, 'read-only model inventory does not require a separate approval');
+
   for (const capability of [
     'house_system_resources',
-    'house_model_inventory',
     'house_process_snapshot',
   ]) {
     const executedBeforeApproval = executed.length;
