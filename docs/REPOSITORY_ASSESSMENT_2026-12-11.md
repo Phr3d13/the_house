@@ -107,6 +107,15 @@ The client repository currently contains five tracked files: the browser UI (`in
 - The HTTP login route checks the limit before reading the credential body, returns 429 with `Retry-After`, records failed credentials, and clears the bucket after a successful login.
 - Added unit and HTTP-boundary tests.
 
+### 8. Client proxy could send owner cookies to a remote HTTP API
+
+**Finding:** The client accepted a non-loopback `HOUSE_API_URL` over plain HTTP and forwards browser cookies and authorization headers to that upstream.
+
+**Patch:**
+- Non-loopback HTTP upstreams now fail closed unless `CLIENT_ALLOW_INSECURE_API_HTTP=true` is explicitly set.
+- Exact browser origins for a trusted HTTPS reverse proxy can be configured through `CLIENT_ALLOWED_ORIGINS`; wildcard origins are not supported.
+- Client documentation now describes the remote proxy requirements.
+
 ## Controls reviewed with no defect confirmed in the inspected paths
 
 - **Owner HTTP boundary:** `/api/` routes require the owner API key or an ephemeral owner session. Browser login/logout and cookie-authenticated mutations validate Origin; the cookie is HttpOnly and SameSite=Strict. API responses are marked no-store.
