@@ -17,14 +17,21 @@ export function resolveResidentModelSelection(resident, fallback = null) {
   for (const candidate of candidates) {
     if (typeof candidate === 'string') {
       const value = candidate.trim();
-      if (value.includes('/') && value.indexOf('/') > 0 && value.indexOf('/') < value.length - 1) {
+      const separator = value.indexOf('/');
+      const providerId = separator > 0 ? value.slice(0, separator) : '';
+      const modelId = separator > 0 ? value.slice(separator + 1) : '';
+      if (value.length <= 512 &&
+          /^[a-z][a-z0-9_-]{0,63}$/i.test(providerId) &&
+          modelId.trim() && !/[\\u0000-\\u001f]/.test(modelId)) {
         return value;
       }
       continue;
     }
     if (candidate && typeof candidate === 'object' &&
-        typeof candidate.provider_id === 'string' && candidate.provider_id.trim() &&
-        typeof candidate.model_id === 'string' && candidate.model_id.trim()) {
+        typeof candidate.provider_id === 'string' &&
+        /^[a-z][a-z0-9_-]{0,63}$/i.test(candidate.provider_id.trim()) &&
+        typeof candidate.model_id === 'string' && candidate.model_id.trim().length <= 448 &&
+        !/[\\u0000-\\u001f]/.test(candidate.model_id)) {
       return `${candidate.provider_id.trim()}/${candidate.model_id.trim()}`;
     }
   }
