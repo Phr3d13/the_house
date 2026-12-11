@@ -62,7 +62,11 @@ export class AutonomyScheduler {
     this.pendingWakeResidents.add(residentId);
     // An explicit wake (owner input, tool result, new desire, or owner enabling
     // autonomy) transitions a sleeping resident back to awake before dispatch.
-    void this.workStack.setMode(residentId, 'awake', 'event_wake').then(() => {
+    const lifecycle = this.workStack.list(residentId);
+    const transition = lifecycle.mode === 'asleep'
+      ? this.workStack.setMode(residentId, 'awake', 'event_wake')
+      : Promise.resolve();
+    void transition.then(() => {
       if (!this.tickPromise) {
         queueMicrotask(() => {
           if (this.isRunning && !this.isStopping) {
