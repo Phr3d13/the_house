@@ -17,7 +17,18 @@ function createRegistry() {
       due = [];
       return result;
     },
-    async incrementTriggerCount(id) { calls.push(['incrementTriggerCount', id]); },
+    async beginTrigger(id, triggerId) {
+      calls.push(['beginTrigger', id, triggerId]);
+      return { accepted: true };
+    },
+    async completeTrigger(id, triggerId, result) {
+      calls.push(['completeTrigger', id, triggerId, result]);
+      return { id, lastTriggerStatus: result?.success === false ? 'failed' : 'completed' };
+    },
+    async failTrigger(id, triggerId, error) {
+      calls.push(['failTrigger', id, triggerId, error]);
+      return { id, lastTriggerStatus: 'failed' };
+    },
     async createSchedule(value) { calls.push(['createSchedule', value]); return value; },
     async updateSchedule(id, value) { calls.push(['updateSchedule', id, value]); return { id, ...value }; },
     async deleteSchedule(id) { calls.push(['deleteSchedule', id]); return true; },
@@ -48,7 +59,9 @@ test('scheduler uses its injected registry for scheduled triggers and management
   }
   await scheduler.stop();
 
-  assert.deepEqual(registry.calls, [['incrementTriggerCount', 'schedule-isolated']]);
+  assert.deepEqual(registry.calls.map(call => call[0]), ['beginTrigger', 'completeTrigger']);
+  assert.equal(registry.calls[0][1], 'schedule-isolated');
+  assert.equal(registry.calls[1][1], 'schedule-isolated');
   assert.deepEqual(await scheduler.createSchedule({ name: 'new' }), { name: 'new' });
   await scheduler.updateSchedule('s-1', { enabled: false });
   await scheduler.deleteSchedule('s-1');
@@ -293,11 +306,11 @@ test('manual and scheduled triggers cannot execute the same schedule concurrentl
   };
   // The unknown action path is fast, so hold the registry increment to keep
   // the first trigger inside the in-flight guard.
-  const originalIncrement = registry.incrementTriggerCount.bind(registry);
-  registry.incrementTriggerCount = async id => {
+  const originalComplete = registry.completeTrigger.bind(registry);
+  registry.completeTrigger = async (id, triggerId, result) => {
     executions += 1;
     await gate;
-    await originalIncrement(id);
+    return originalComplete(id, triggerId, result);
   };
   const first = scheduler.triggerSchedule(schedule);
   await Promise.resolve();
