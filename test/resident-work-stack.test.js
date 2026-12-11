@@ -209,6 +209,9 @@ test('dreaming is visible as a phase without waking the sleeping resident', asyn
   const dreaming = await stack.setPhase('resident-a', 'dreaming', { reason: 'scheduled_dreaming' });
   assert.equal(dreaming.mode, 'asleep');
   assert.equal(dreaming.phase, 'dreaming');
+  const saving = await stack.setPhase('resident-a', 'saving_memory', { reason: 'memory_checkpoint' });
+  assert.equal(saving.mode, 'awake');
+  assert.equal(saving.phase, 'saving_memory');
   const sleeping = await stack.setPhase('resident-a', 'asleep', { reason: 'dreaming_complete_no_desire' });
   assert.equal(sleeping.mode, 'asleep');
   assert.equal(sleeping.phase, 'asleep');
