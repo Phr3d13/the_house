@@ -1390,8 +1390,11 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     assert.match(requests[0].messages.find(message => message.role === 'system' && message.content.includes('RESIDENT-DIRECTED VISION MODE')).content, /required_capabilities/);
     const imageGrounding = requests[0].messages.find(message => message.role === 'system' && message.content.includes('CURRENT-TURN IMAGE REFERENCE'));
     assert.ok(imageGrounding, 'the current attachment receives explicit reference grounding');
-    assert.match(imageGrounding.content, /“this image”/);
-    assert.match(imageGrounding.content, /image payload\(s\) attached to the current user message/);
+    assert.match(imageGrounding.content, /“this” and “these” normally point to something immediate/);
+    assert.match(imageGrounding.content, /“that” and “those” normally point to something previously mentioned/);
+    assert.match(imageGrounding.content, /“that same sequence” refers to the earlier sequence while “this image” refers to the newly attached image/);
+    assert.match(imageGrounding.content, /explicit naming, pointing, or surrounding wording can override them/);
+    assert.match(imageGrounding.content, /Do not let conversation history or a familiar filename override a clear current-turn “this” reference/);
     assert.match(imageGrounding.content, /Do not substitute a workspace file/);
     assert.equal(requests[1].model.model_id, 'gemma3:4b');
     assert.deepEqual(requests[1].messages.filter(message => message.images?.length).flatMap(message => message.images), ['data:image/png;base64,aGVsbG8=']);
