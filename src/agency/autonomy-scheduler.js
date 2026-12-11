@@ -302,6 +302,9 @@ export class AutonomyScheduler {
               reason: 'owner_turn_completed',
               conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
               turn_id: ownerTurn.id,
+              message_id: pendingOwner.payload.message_id || null,
+              owner_message: pendingOwner.payload.content || null,
+              has_images: pendingOwner.payload.has_images === true,
             },
           });
           await this.workStack.settlePending(resident.id, pendingOwner.id, 'completed', {
