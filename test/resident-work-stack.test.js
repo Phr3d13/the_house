@@ -124,3 +124,13 @@ test('directly handled owner events can be settled without acquiring a worker le
   assert.deepEqual(settled.item.result, { turn_id: 'turn-1' });
   assert.equal(await stack.claimNext('resident-a'), null);
 });
+
+test('settling a desire records whether it was pursued, declined, or stalled', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const added = await stack.addDesire('resident-a', { content: 'Investigate a useful open question' });
+  const item = await stack.claimNext('resident-a');
+  await stack.settle('resident-a', item.id, item.lease_id, 'completed', { note: 'One useful step taken' });
+  const desire = stack.list('resident-a').desires.find(entry => entry.id === added.desire.id);
+  assert.equal(desire.status, 'pursued');
+  assert.ok(desire.settled_at);
+});
