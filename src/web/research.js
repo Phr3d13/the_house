@@ -255,26 +255,42 @@ function combineSignals(externalSignal, timeoutSignal) {
   return controller.signal;
 }
 
-async function fetchPublic(rawUrl, { signal, accept = 'text/html,application/xhtml+xml,text/plain' } = {}) {
-  let url = await assertPublicUrl(rawUrl);
+async function fetchPublic(rawUrl, {
+  signal,
+  accept = 'text/html,application/xhtml+xml,text/plain',
+  fetchImpl = null,
+  requestImpl = null,
+  dnsLookup = dns.lookup,
+} = {}) {
+  let target = await assertPublicUrl(rawUrl, { dnsLookup });
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const response = await fetch(url, {
-      redirect: 'manual',
-      headers: {
+    const requestSignal = combineSignals(signal, timeout);
+    const response = fetchImpl
+      ? await fetchImpl(target.url, {
+        redirect: 'manual',
+        headers: {
+          accept,
+          'user-agent': USER_AGENT,
+          'accept-language': 'en-US,en;q=0.8',
+        },
+        signal: requestSignal,
+      })
+      : await requestPinned(target.url, target.addresses, {
+        signal: requestSignal,
         accept,
-        'user-agent': USER_AGENT,
-        'accept-language': 'en-US,en;q=0.8',
-      },
-      signal: combineSignals(signal, timeout),
-    });
+        requestImpl,
+      });
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
-      if (redirect === MAX_REDIRECTS) throw new Error('Web request exceeded the redirect limit');
+      if (redirect === MAX_REDIRECTS) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('Web request exceeded the redirect limit');
+      }
       const location = response.headers.get('location');
       await response.body?.cancel().catch(() => {});
       if (!location) throw new Error('Web server returned a redirect without a location');
-      url = await assertPublicUrl(new URL(location, url).toString());
+      target = await assertPublicUrl(new URL(location, target.url).toString(), { dnsLookup });
       continue;
     }
 
@@ -282,7 +298,7 @@ async function fetchPublic(rawUrl, { signal, accept = 'text/html,application/xht
       await response.body?.cancel().catch(() => {});
       throw new Error(`Web server returned HTTP ${response.status}`);
     }
-    return { response, url };
+    return { response, url: target.url };
   }
   throw new Error('Web request failed');
 }
@@ -402,7 +418,7 @@ export function parseBing(html) {
   return results;
 }
 
-export async function searchPublicWeb(query, { limit = 8, signal } = {}) {
+export async function searchPublicWeb(query, { limit = 8, signal, fetchImpl = null, requestImpl = null, dnsLookup = dns.lookup } = {}) {
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
     throw new Error('Web search query must contain 2 to 300 characters');
   }
@@ -414,7 +430,7 @@ export async function searchPublicWeb(query, { limit = 8, signal } = {}) {
     ['bing', `https://www.bing.com/search?q=${encoded}`, parseBing],
   ]) {
     try {
-      const { response, url } = await fetchPublic(endpoint, { signal });
+      const { response, url } = await fetchPublic(endpoint, { signal, fetchImpl, requestImpl, dnsLookup });
       const html = await readBoundedBody(response);
       const results = parser(html).slice(0, safeLimit);
       if (results.length) {
@@ -434,9 +450,9 @@ export async function searchPublicWeb(query, { limit = 8, signal } = {}) {
   throw new Error(`Public web search failed: ${lastError?.message || 'no search provider returned usable results'}`);
 }
 
-export async function readPublicWeb(url, { maxChars = MAX_PAGE_CHARS, signal } = {}) {
+export async function readPublicWeb(url, { maxChars = MAX_PAGE_CHARS, signal, fetchImpl = null, requestImpl = null, dnsLookup = dns.lookup } = {}) {
   const safeMaxChars = Number.isInteger(maxChars) ? Math.max(1000, Math.min(maxChars, MAX_PAGE_CHARS)) : MAX_PAGE_CHARS;
-  const { response, url: finalUrl } = await fetchPublic(url, { signal });
+  const { response, url: finalUrl } = await fetchPublic(url, { signal, fetchImpl, requestImpl, dnsLookup });
   const contentType = response.headers.get('content-type') || '';
   if (!/(text\/html|application\/xhtml\+xml|text\/plain)/i.test(contentType)) {
     throw new Error(`Web page is not readable text/HTML (content-type: ${contentType || 'unknown'})`);
