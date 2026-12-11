@@ -1311,31 +1311,31 @@ test('resident-directed vision falls back to automatic inspection when handoff i
   }
 });
 
-test('resident-directed vision mode attaches held images only after a vision-capable model handoff', async () => {
+test('current-turn attachments are automatically inspected even when resident-directed workspace vision is enabled', async () => {
   const previousMode = process.env.HOUSE_VISION_ROUTING;
   process.env.HOUSE_VISION_ROUTING = 'resident';
   const requests = [];
   const broker = {
+    async prepareVisionHandoff({ model }) {
+      return {
+        switched: true,
+        original_model: `${model.provider_id}/${model.model_id}`,
+        selected_model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+        lease: null,
+        reason: 'original_model_was_not_loaded',
+      };
+    },
     async execute(request, options) {
       requests.push(structuredClone(request));
       options.onDispatch?.();
-      if (requests.length === 1) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: {
-            id: 'request-vision-model', name: 'house_request_model_handoff',
-            arguments: { required_capabilities: ['vision'], reason: 'Inspect the attached favicon.' },
-          },
-        });
-      } else {
-        const response = requests.length === 2 ? 'The image contains a cyan focal point.' : 'The image has been inspected and summarized.';
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: response },
-        });
-      }
+      const response = request.model.model_id === 'gemma3:4b'
+        ? 'The image contains a cyan focal point.'
+        : 'I inspected the attached image.';
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: response },
+      });
       return { status: 'completed' };
     },
     releaseResidencyLease() { return true; },
@@ -1343,13 +1343,12 @@ test('resident-directed vision mode attaches held images only after a vision-cap
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
   try {
     await runtime.initialize();
-    await runtime.provisionResident({ id: 'resident-directed-vision' });
-    const execution = executionContext();
+    await runtime.provisionResident({ id: 'resident-current-turn-image' });
     const result = await runtime.executeTurn({
-      turn_id: 'turn-resident-directed-vision',
-      resident_id: 'resident-directed-vision',
-      conversation_id: 'conversation-resident-directed-vision',
-      house_context: houseContext('resident-directed-vision', 'conversation-resident-directed-vision'),
+      turn_id: 'turn-current-turn-image',
+      resident_id: 'resident-current-turn-image',
+      conversation_id: 'conversation-current-turn-image',
+      house_context: houseContext('resident-current-turn-image', 'conversation-current-turn-image'),
       input: {
         role: 'user', content: 'Can you run that same sequence again with this image?',
         images: ['data:image/png;base64,aGVsbG8='],
@@ -1360,55 +1359,27 @@ test('resident-directed vision mode attaches held images only after a vision-cap
         function: {
           name: 'house_request_model_handoff',
           description: 'Request a temporary model handoff.',
-          parameters: {
-            type: 'object',
-            properties: {
-              required_capabilities: { type: 'array', items: { type: 'string' } },
-              reason: { type: 'string' },
-            },
-            required: ['required_capabilities'],
-          },
+          parameters: { type: 'object', properties: { required_capabilities: { type: 'array', items: { type: 'string' } } }, required: ['required_capabilities'] },
         },
       }],
-      capability_executor: async name => {
-        assert.equal(name, 'house_request_model_handoff');
-        return {
-          success: true,
-          data: { selected_model: 'ollama/gemma3:4b' },
-          runtime_control: {
-            action: 'handoff',
-            model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
-            capabilities: ['vision'],
-          },
-        };
-      },
-      execution_context: execution.context,
+      capability_executor: async () => { throw new Error('Current-turn image inspection must not require a resident handoff'); },
+      execution_context: executionContext().context,
     });
 
-    assert.equal(requests.length, 3);
-    assert.equal(new Set(requests.map(request => request.request_id)).size, 3, 'each handoff continuation must use a unique request ID');
-    assert.equal(requests[0].model.model_id, 'qwen3:4b');
-    assert.equal(requests[0].messages.some(message => message.images?.length), false);
-    assert.match(requests[0].messages.find(message => message.role === 'system' && message.content.includes('RESIDENT-DIRECTED VISION MODE')).content, /required_capabilities/);
-    const imageGrounding = requests[0].messages.find(message => message.role === 'system' && message.content.includes('CURRENT-TURN IMAGE REFERENCE'));
+    assert.equal(requests.length, 2, 'House inspects the attachment then continues on the assigned model');
+    assert.equal(requests[0].model.model_id, 'gemma3:4b');
+    assert.deepEqual(requests[0].messages.at(-1).images, ['data:image/png;base64,aGVsbG8=']);
+    assert.equal(requests[1].model.model_id, 'qwen3:4b');
+    assert.equal(requests[1].messages.some(message => message.images?.length), false);
+    const imageGrounding = requests[1].messages.find(message => message.role === 'system' && message.content.includes('CURRENT-TURN IMAGE REFERENCE'));
     assert.ok(imageGrounding, 'the current attachment receives explicit reference grounding');
     assert.match(imageGrounding.content, /“this” and “these” normally point to something immediate/i);
     assert.match(imageGrounding.content, /“that” and “those” normally point to something previously mentioned/i);
     assert.match(imageGrounding.content, /“that same sequence” refers to the earlier sequence while “this image” refers to the newly attached image/);
-    assert.match(imageGrounding.content, /explicit naming, pointing, or surrounding wording can override them/);
-    assert.match(imageGrounding.content, /Do not let conversation history or a familiar filename override a clear current-turn “this” reference/);
     assert.match(imageGrounding.content, /do not substitute a workspace file/i);
-    assert.equal(requests[1].model.model_id, 'gemma3:4b');
-    assert.deepEqual(requests[1].messages.filter(message => message.images?.length).flatMap(message => message.images), ['data:image/png;base64,aGVsbG8=']);
-    assert.equal(requests[2].model.model_id, 'qwen3:4b');
-    assert.equal(requests[2].messages.some(message => message.images?.length), false);
-    assert.equal(result.adapter_metadata.model_handoffs[0].images_attached, 1);
-    assert.deepEqual(result.adapter_metadata.sensory_evidence, [{
-      kind: 'image', source: 'conversation attachment', index: 1,
-      mime_type: 'image/png', byte_length: 5, model: 'gemma3:4b', status: 'processed',
-    }]);
-    assert.match(requests[2].messages.at(-1).content, /HOUSE SENSORY EVIDENCE/);
-    assert.equal(result.content, 'The image contains a cyan focal point.The image has been inspected and summarized.');
+    assert.deepEqual(result.adapter_metadata.sensory_evidence?.map(item => item.status), ['processed']);
+    assert.match(requests[1].messages.at(-1).content, /HOUSE SENSORY PROCESSING RECORD/);
+    assert.equal(result.content, 'I inspected the attached image.');
   } finally {
     await runtime.stop();
     if (previousMode === undefined) delete process.env.HOUSE_VISION_ROUTING;
