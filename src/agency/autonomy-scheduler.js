@@ -272,6 +272,7 @@ export class AutonomyScheduler {
       if (!resident) continue;
       if (resident.status !== 'active') {
         this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
         continue;
       }
       if (this.activeResidents.has(resident.id)) continue;
@@ -279,6 +280,7 @@ export class AutonomyScheduler {
       let settings = this.storage.getResidentAutonomySettings(resident.id);
       if (!settings?.enabled) {
         this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
         continue;
       }
       // Upgrade residents who already had autonomy enabled before the
