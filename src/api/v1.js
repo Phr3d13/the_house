@@ -1846,7 +1846,8 @@ export class HouseAPI {
     // The normal conversation turn remains the immediate response path; this
     // durable event is also the priority boundary for later autonomous work.
     let ownerWorkItem = null;
-    if (this.workStack && options.runtime_options?.agencyCycle !== true) {
+    if (this.workStack && options.runtime_options?.agencyCycle !== true &&
+        this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
       try {
         const queued = await this.workStack.enqueue(residentId, {
           id: `owner-message:${turn.id}`,
@@ -2120,7 +2121,8 @@ export class HouseAPI {
                 throw new Error('House rejected an invalid native tool journal record');
               }
               const recorded = this.storage.recordConversationTurnToolCall(step);
-              if (this.workStack && ['succeeded', 'failed'].includes(step.status)) {
+              if (this.workStack && this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true &&
+                  ['succeeded', 'failed'].includes(step.status)) {
                 try {
                   const resultText = step.result === null || step.result === undefined
                     ? null : JSON.stringify(step.result).slice(0, 6000);
