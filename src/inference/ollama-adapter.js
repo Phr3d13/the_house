@@ -307,7 +307,20 @@ export class OllamaInferenceAdapter {
                 message: sawThinking
                   ? 'Ollama completed with thinking output but no assistant content. For thinking models, consider disabling think mode or increasing the output budget.'
                   : 'Ollama completed without assistant content.',
-                retryable: false,
+                retryable: chunk.done_reason === 'length',
+                diagnostics: {
+                  model: request.model.model_id,
+                  done_reason: typeof chunk.done_reason === 'string' ? chunk.done_reason : null,
+                  prompt_eval_count: Number.isSafeInteger(chunk.prompt_eval_count) ? chunk.prompt_eval_count : null,
+                  eval_count: Number.isSafeInteger(chunk.eval_count) ? chunk.eval_count : null,
+                  total_duration: Number.isSafeInteger(chunk.total_duration) ? chunk.total_duration : null,
+                  load_duration: Number.isSafeInteger(chunk.load_duration) ? chunk.load_duration : null,
+                  prompt_eval_duration: Number.isSafeInteger(chunk.prompt_eval_duration) ? chunk.prompt_eval_duration : null,
+                  eval_duration: Number.isSafeInteger(chunk.eval_duration) ? chunk.eval_duration : null,
+                  saw_thinking: sawThinking,
+                  saw_content: sawContent,
+                  saw_tool_call: sawToolCall,
+                },
               });
               return;
             }
@@ -335,10 +348,19 @@ export class OllamaInferenceAdapter {
       } catch (error) {
         if (controller.signal.aborted) throw error;
         terminal = true;
+        const cause = error && typeof error.cause === 'object' ? error.cause : null;
         yield emit('failed', {
           code: 'ollama_transport_error',
           message: error instanceof Error ? error.message : String(error),
           retryable: true,
+          diagnostics: {
+            model: request.model.model_id,
+            error_name: typeof error?.name === 'string' ? error.name.slice(0, 100) : null,
+            error_code: typeof error?.code === 'string' ? error.code.slice(0, 100) : null,
+            cause_name: typeof cause?.name === 'string' ? cause.name.slice(0, 100) : null,
+            cause_code: typeof cause?.code === 'string' ? cause.code.slice(0, 100) : null,
+            cause_message: typeof cause?.message === 'string' ? cause.message.slice(0, 500) : null,
+          },
         });
       } finally {
         request.signal?.removeEventListener('abort', abortFromRequest);
