@@ -115,12 +115,13 @@ test('deactivated residents cannot receive new messages from the browser compose
   assert.match(source, /!isResidentActive\(selectedResidentId\)/);
 });
 
-test('uncertain running turns are labelled unresolved instead of offering an unsafe Stop action', () => {
+test('uncertain running turns show Stop requested without offering a duplicate cancellation', () => {
   assert.match(source, /let activeTurnOutcomeUncertain = false/);
   assert.match(source, /const unresolvedTurn = Boolean\(activeTurnId && activeTurnOutcomeUncertain\)/);
   assert.match(source, /stopBtn\.disabled = isCancellingTurn \|\| recoveryCancelling \|\| unresolvedTurn/);
-  assert.match(source, /stopBtn\.textContent = unresolvedTurn[\s\S]*?"Unresolved"/);
-  assert.match(source, /runtime cancellation was not confirmed\. Do not resend the message/);
+  assert.match(source, /stopBtn\.textContent = unresolvedTurn[\s\S]*?"Stop requested"/);
+  assert.match(source, /provider has not confirmed that backend generation stopped/);
+  assert.match(source, /Do not resend the message/);
 });
 
 test('remote clients receive failure and cancellation status without false terminal claims', () => {
