@@ -307,7 +307,7 @@ test('resident provisioning persists a namespaced adapter association without pr
     async initialize() { this.isInitialized = true; },
     async provisionResident(resident) {
       this.activeSessions.set(resident.id, { resident_id: resident.id });
-      return { association: { agent_id: 'opaque-agent-ref', conversation_id: 'opaque-conversation-ref' } };
+      return { association: { session_ref: 'opaque-runtime-ref' } };
     },
     async restoreResident(id) { this.activeSessions.set(id, { resident_id: id }); return { association: {} }; },
     async executeTurn() { return { content: 'ok' }; },
@@ -326,8 +326,7 @@ test('resident provisioning persists a namespaced adapter association without pr
   const resident = server.storage.getResident(created.data.id);
   assert.equal(resident.runtime_info.adapters['house-native-test'].runtime_id, 'runtime-house-native-test');
   assert.deepEqual(resident.runtime_info.adapters['house-native-test'].data, {
-    agent_id: 'opaque-agent-ref',
-    conversation_id: 'opaque-conversation-ref',
+    session_ref: 'opaque-runtime-ref',
   });
   assert.equal(resident.runtime_info.agentId, undefined, 'House-native adapters must not write provider-specific legacy fields');
   assert.equal(resident.runtime_info.conversationId, undefined);
