@@ -363,7 +363,24 @@ export class AutonomyScheduler {
           .filter(item => item.status === 'pending')
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       }
-      const hasPendingWork = pendingWork.length > 0;
+      let hasPendingWork = pendingWork.length > 0;
+      // An awake resident remains entitled to resume after a House restart.
+      // Do not rely on an old timer or a generated continuation token to
+      // reconstruct their next thought.
+      if (!hasPendingWork && lifecycle.mode === 'awake' &&
+          !['failed', 'deferred_busy'].includes(settings.last_status)) {
+        await this.workStack.enqueue(resident.id, {
+          id: `resume-awake:${resident.id}:${now.toISOString()}`,
+          type: 'self_directed',
+          source_id: `resume-awake:${resident.id}:${now.toISOString()}`,
+          payload: { reason: 'resume_awake_lifecycle' },
+        });
+        lifecycle = this.workStack.list(resident.id);
+        pendingWork = lifecycle.items
+          .filter(isRecoverable)
+          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+        hasPendingWork = pendingWork.length > 0;
+      }
       const dueAt = Date.parse(settings.next_wake_at || '');
       const scheduledDue = lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
       if (!hasPendingWork && !scheduledDue) continue;
