@@ -82,13 +82,18 @@ test('Ollama adapter translates HTTP errors into normalized failures', async () 
   );
 });
 
-test('Ollama adapter turns transport failures into retryable normalized failures', async () => {
-  const adapter = new OllamaInferenceAdapter({
-    fetchImpl: async () => { throw new Error('connection refused'); },
+test('Ollama adapter preserves underlying transport error diagnostics', async () => {
+  const root = new Error('fetch failed');
+  root.cause = Object.assign(new Error('socket hang up'), {
+    code: 'ECONNRESET', name: 'SocketError',
   });
+  const adapter = new OllamaInferenceAdapter({ fetchImpl: async () => { throw root; } });
   const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
   await assert.rejects(broker.execute(request()), error =>
-    error.code === 'ollama_transport_error' && error.retryable === true,
+    error.code === 'ollama_transport_error' &&
+    error.retryable === true &&
+    error.diagnostics?.cause_code === 'ECONNRESET' &&
+    error.diagnostics?.cause_message === 'socket hang up',
   );
 });
 
@@ -173,16 +178,23 @@ test('Ollama adapter can explicitly disable thinking for bounded text turns', as
   await handle.close();
 });
 
-test('Ollama adapter reports thinking-only completion as an empty assistant response', async () => {
+test('Ollama adapter preserves finish reason and token metadata for empty completions', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([
       { message: { role: 'assistant', thinking: 'Internal reasoning only.', content: '' }, done: false },
-      { done: true, done_reason: 'length', prompt_eval_count: 2, eval_count: 64 },
+      { done: true, done_reason: 'length', prompt_eval_count: 2, eval_count: 64, total_duration: 9000, load_duration: 1000 },
     ]),
   });
   const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
   await assert.rejects(broker.execute(request()), error =>
-    error.code === 'ollama_empty_response' && /thinking output but no assistant content/.test(error.message),
+    error.code === 'ollama_empty_response' &&
+    error.retryable === true &&
+    /thinking output but no assistant content/.test(error.message) &&
+    error.diagnostics?.done_reason === 'length' &&
+    error.diagnostics?.prompt_eval_count === 2 &&
+    error.diagnostics?.eval_count === 64 &&
+    error.diagnostics?.total_duration === 9000 &&
+    error.diagnostics?.model === 'qwen3:4b',
   );
 });
 
