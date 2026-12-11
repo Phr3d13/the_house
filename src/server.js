@@ -612,7 +612,7 @@ export class HouseServer {
         };
         res.writeHead(response.statusCode || 200, headers);
         const contentType = response.headers?.['Content-Type'] || 'application/json';
-        if (contentType.includes('text/html') || contentType.includes('javascript')) {
+        if (Buffer.isBuffer(response.body) || contentType.includes('text/html') || contentType.includes('javascript')) {
           res.end(response.body);
         } else {
           res.end(JSON.stringify(response.body));
@@ -1060,6 +1060,22 @@ export class HouseServer {
       } catch (error) {
         console.error('Failed to calculate UI client version:', error);
         return { statusCode: 500, body: { error: 'Could not determine UI version' } };
+      }
+    }
+
+    // Serve the small PNG favicon assets from the repository root.
+    const faviconAssets = new Set(['/favicon-16x16.png', '/favicon-32x32.png', '/favicon-96x96.png']);
+    if (method === 'GET' && faviconAssets.has(pathname)) {
+      try {
+        const favicon = await readFile(resolve(SERVER_SOURCE_DIR, '..', pathname.slice(1)));
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' },
+          body: favicon,
+        };
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return { statusCode: 404, body: { error: 'Favicon not found' } };
       }
     }
 
