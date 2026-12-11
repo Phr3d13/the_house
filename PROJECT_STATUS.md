@@ -4,7 +4,7 @@
 
 **Stage: Local resident POC / autonomy-readiness work in progress.**
 
-The House is a local-first, self-hosted environment for persistent AI residents. House-owned services are the source of truth for resident identity, canonical conversations, goals, tasks, projects, relationships, permissions, and activity. Letta is currently the cognition/runtime adapter; it is not the owner of House identity or durable history. Ollama remains the replaceable inference provider.
+The House is a local-first, self-hosted environment for persistent AI residents. House-owned services are the source of truth for resident identity, canonical conversations, goals, tasks, projects, relationships, permissions, and activity. The House-native text runtime is the default cognition path; Letta remains an explicit compatibility adapter, not the owner of House identity or durable history. Ollama remains the replaceable inference provider.
 
 The current readiness implementation is being developed on the `resident-autonomy-readiness` branch. It has **not** been merged to `main` and has not been installed into or tested against the user's live House instance.
 
@@ -19,7 +19,7 @@ The current readiness implementation is being developed on the `resident-autonom
 - SQLite instance lease with same-machine process identity checks and fail-closed behavior for a different machine.
 
 ### Runtime boundary
-- Letta remains the default runtime implementation behind House-owned runtime adapter contract v1.
+- The House-native text runtime is the default implementation behind House-owned runtime adapter contract v1; Letta remains an explicit compatibility profile.
 - HouseServer accepts an injected runtime adapter/factory for isolated testing and future runtime replacement.
 - Runtime process identity and data paths are scoped to each House instance.
 - Process discovery is diagnostic only; orphan discovery never kills a process. A runtime may stop only the app-server process handle it owns.
