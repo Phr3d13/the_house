@@ -19,6 +19,9 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
       memory_content: 'private memory text',
       image_data_url: 'data:image/png;base64,private',
       safe_count: 3,
+      memory_count: 4,
+      image_count: 2,
+      message_count: 5,
     });
     assert.equal(lines.length, 1);
     const record = JSON.parse(lines[0].replace(/^\[House debug\] /, ''));
@@ -28,6 +31,9 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
     assert.equal(record.memory_content, '[redacted]');
     assert.equal(record.image_data_url, '[redacted]');
     assert.equal(record.safe_count, 3);
+    assert.equal(record.memory_count, 4);
+    assert.equal(record.image_count, 2);
+    assert.equal(record.message_count, 5);
     assert.match(record.timestamp, /^\d{4}-\d\d-\d\dT/);
   } finally {
     houseDebug.setEnabled(false);
