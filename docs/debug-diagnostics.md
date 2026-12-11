@@ -32,7 +32,12 @@ Debug mode is off by default.
 - **work_stack** — durable work-item enqueue, claim, settlement, and lifecycle
   mode changes (IDs and types only; never work payloads).
 - **dreaming** — manual/scheduled run requests, selected model, experience/batch
-  counts, completion outcome, and failures.
+  counts, completion outcome, and failures. Each run has a `session_id`; inference
+  request IDs include it, and `stage_started`, `stage_completed`, and `stage_failed`
+  records report each reflection/consolidation/desire stage with duration and outcome.
+  The final `run_completed` or `run_failed` record includes the compact stage summary.
+  Filter by `"category":"dreaming"` and the session ID to isolate one run without
+  scheduler noise.
 - **memory** — memory/experience capability invocation start/end, resident,
   outcome, and duration; no memory text or search terms.
 - **tools** — other resident capability and tool invocation start/end, resident,
