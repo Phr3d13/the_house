@@ -10,6 +10,7 @@
  * persistence, memory retrieval, or autonomy.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 
@@ -403,6 +404,8 @@ export class HouseTextResidentRuntime {
     if (!this.isInitialized || this.stopped) throw new Error('House text runtime is not available');
     if (!request || typeof request !== 'object') throw new TypeError('House text runtime requires a turn request');
     const { turn_id: turnId, resident_id: residentId, input, execution_context: executionContext } = request;
+    const debugTurnStartedAt = Date.now();
+    houseDebug.log('runtime', 'turn_started', { turn_id: turnId, resident_id: residentId, has_images: Array.isArray(input?.images) && input.images.length > 0, image_count: input?.images?.length || 0 });
     if (typeof turnId !== 'string' || !turnId.trim() ||
         typeof residentId !== 'string' || !residentId.trim()) {
       throw new TypeError('House text runtime requires House turn and resident IDs');
@@ -447,6 +450,7 @@ export class HouseTextResidentRuntime {
       : this.model;
     let effectiveModel = assignedModel;
     let activeModelHandoff = null;
+    houseDebug.log('runtime', 'model_selected', { turn_id: turnId, resident_id: residentId, assigned_model: typeof assignedModel === 'string' ? assignedModel : `${assignedModel.provider_id}/${assignedModel.model_id}` });
     const modelHandoffHistory = [];
     let visionHandoff = null;
     const sensoryEvidence = [];
@@ -1107,7 +1111,8 @@ export class HouseTextResidentRuntime {
               delivery_truncated: invocationContent.join('').length > 16000,
             });
             if (activeModelHandoff.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
-            modelHandoffHistory.push({ action: 'automatic_return', model: assignedModel.model_id, at: new Date().toISOString() });
+            houseDebug.log('runtime', 'model_handoff_activated', { turn_id: turnId, resident_id: residentId, model: runtimeControl.model, lease_id: runtimeControl.lease_id || null });
+          modelHandoffHistory.push({ action: 'automatic_return', model: assignedModel.model_id, at: new Date().toISOString() });
             activeModelHandoff = null;
             await reportEvent('turn.progress', { status: 'resident_model_returned', phase: 'model_handoff', model: assignedModel.model_id });
             nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
@@ -1379,6 +1384,7 @@ export class HouseTextResidentRuntime {
       // Drop all retained image references at the end of this turn, including
       // cancellation and error paths. Nothing is written to persistent storage.
       retainedCurrentTurnImages.length = 0;
+      houseDebug.log('runtime', 'turn_cleanup', { turn_id: turnId, resident_id: residentId, elapsed_ms: Date.now() - debugTurnStartedAt });
       if (activeModelHandoff?.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
       if (visionHandoff?.lease?.id) {
         this.broker.releaseResidencyLease(visionHandoff.lease.id, residentId);
