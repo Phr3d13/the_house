@@ -249,7 +249,7 @@ export class ToolRegistry {
       // A newly authored definition is not implicitly shared with every
       // resident. Explicit null remains the deliberate all-residents value.
       allowedResidentIds: toolData.allowedResidentIds === undefined ? [] : toolData.allowedResidentIds,
-      id: `tool-${crypto.randomUUID()}`,
+      id: `tool-${randomUUID()}`,
       createdAt: now,
       updatedAt: now
     });
