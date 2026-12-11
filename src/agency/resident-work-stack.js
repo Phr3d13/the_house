@@ -361,7 +361,7 @@ export class ResidentWorkStack {
       if (phase === 'asleep') {
         state.mode = 'asleep';
         state.current_action = null;
-      } else {
+      } else if (phase !== 'dreaming') {
         state.mode = 'awake';
       }
       if (details && typeof details === 'object' &&
