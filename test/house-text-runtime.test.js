@@ -1393,7 +1393,7 @@ test('resident-directed vision mode attaches held images only after a vision-cap
     const imageGrounding = requests[0].messages.find(message => message.role === 'system' && message.content.includes('CURRENT-TURN IMAGE REFERENCE'));
     assert.ok(imageGrounding, 'the current attachment receives explicit reference grounding');
     assert.match(imageGrounding.content, /“this” and “these” normally point to something immediate/i);
-    assert.match(imageGrounding.content, /“that” and “those” normally point to something previously mentioned/);
+    assert.match(imageGrounding.content, /“that” and “those” normally point to something previously mentioned/i);
     assert.match(imageGrounding.content, /“that same sequence” refers to the earlier sequence while “this image” refers to the newly attached image/);
     assert.match(imageGrounding.content, /explicit naming, pointing, or surrounding wording can override them/);
     assert.match(imageGrounding.content, /Do not let conversation history or a familiar filename override a clear current-turn “this” reference/);
