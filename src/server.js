@@ -38,6 +38,7 @@ import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
+import { houseDebug } from './diagnostics/debug-logger.js';
 
 function isLoopbackBindHost(host) {
   const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
@@ -115,6 +116,8 @@ export class HouseServer {
    * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or the House repository root)
    */
   constructor(options = {}) {
+    if (options.debug !== undefined) houseDebug.setEnabled(options.debug);
+    houseDebug.log('server', 'constructed', { port: options.port ?? 8000, runtime_profile: options.runtimeProfile ?? 'house-text' });
     this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.allowInsecureRemote = options.allowInsecureRemote ??
@@ -219,6 +222,7 @@ export class HouseServer {
    * Initialize the server
    */
   async initialize() {
+    houseDebug.log('server', 'initialize_started', { data_dir: this.dataDir, runtime_profile: this.runtimeProfile });
     if (this.isInitialized) {
       console.log('Server is already initialized');
       return;
@@ -245,6 +249,7 @@ export class HouseServer {
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
+      houseDebug.log('server', 'storage_initialized', { data_dir: this.dataDir });
 
       // Set server instance reference for runtime access.
       this.storage.setServerInstance(this);
@@ -1967,10 +1972,12 @@ export const houseServer = new HouseServer();
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('src/server.js')) {
   // Parse command line arguments
   const args = process.argv.slice(2);
-  const options = { port: 8000 }; // Default port
+  const options = { port: 8000, debug: false }; // Default port
   
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--port' && args[i + 1]) {
+    if (args[i] === '--debug') {
+      options.debug = true;
+    } else if (args[i] === '--port' && args[i + 1]) {
       options.port = parseInt(args[i + 1], 10);
       i++;
     } else if (args[i] === '--data-dir' && args[i + 1]) {
@@ -1983,7 +1990,15 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     }
   }
   
-  // Create server with options and start it
+  // Enable before constructing the server so startup is observable.
+  houseDebug.setEnabled(options.debug || process.env.HOUSE_DEBUG === '1' || process.env.HOUSE_DEBUG === 'true');
+  houseDebug.log('server', 'process_start', { node_version: process.version, platform: process.platform, args: args.filter(arg => !arg.startsWith('--runtime-model')) });
   const server = new HouseServer(options);
-  await server.start();
+  try {
+    await server.start();
+    houseDebug.log('server', 'listening', { host: server.host, port: server.port });
+  } catch (error) {
+    houseDebug.error('server', 'startup_failed', error);
+    throw error;
+  }
 }
