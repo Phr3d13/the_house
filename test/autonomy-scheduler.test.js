@@ -247,6 +247,52 @@ test('autonomy scheduler retries only safe transient failures with a fresh idemp
   assert.equal(settings.last_status, 'completed');
 });
 
+test('autonomy scheduler preserves delayed retries while processing other pending work', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 120, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-delayed-work', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-delayed-work', { id: 'first-retry', type: 'continuation' });
+  await stack.enqueue('resident-delayed-work', { id: 'second-work', type: 'continuation' });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return calls === 1
+        ? { success: true, data: { status: 'failed', error: 'temporary transport failure',
+            retryable: true, safe_to_retry: true } }
+        : { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  for (let i = 0; i < 50 && calls < 2; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  assert.equal(calls, 2, 'the second pending item should run before the delayed retry');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:00:05.000Z'));
+  assert.equal(settings.last_status, 'work_waiting');
+  assert.equal(stack.list('resident-delayed-work').items.find(item => item.id === 'first-retry').status, 'pending');
+
+  clock.advance(5000);
+  await scheduler.tick();
+  for (let i = 0; i < 50 && calls < 3; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  await scheduler.stop();
+  assert.equal(calls, 3);
+  assert.equal(stack.list('resident-delayed-work').items.find(item => item.id === 'first-retry').status, 'completed');
+});
+
 test('autonomy scheduler does not replay work after a transient failure with possible side effects', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
