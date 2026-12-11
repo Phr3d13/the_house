@@ -374,7 +374,11 @@ export class AutonomyScheduler {
         if (cycleStatus === 'completed') {
           const sliceCount = await this.workStack.recordSlice(resident.id);
           const directive = readContinuationDirective(result?.data?.assistant_message?.content);
-          if (directive?.continue && sliceCount < MAX_CONSECUTIVE_WORK_SLICES) {
+          const continuationAlreadyQueued = this.workStack.list(resident.id).items.some(item =>
+            item.type === 'continuation' && item.status === 'pending',
+          );
+          if (directive?.continue && !continuationAlreadyQueued &&
+              sliceCount < MAX_CONSECUTIVE_WORK_SLICES) {
             await this.workStack.enqueue(resident.id, {
               id: `continuation:${workItem.id}:slice:${sliceCount}`,
               type: 'continuation',
