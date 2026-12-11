@@ -304,7 +304,7 @@ export class ScheduleRegistry {
    */
   isScheduleDue(schedule, now = new Date()) {
     if (!schedule.enabled ||
-        ['running', 'uncertain'].includes(schedule.lastTriggerStatus)) {
+        ['running', 'failed', 'uncertain'].includes(schedule.lastTriggerStatus)) {
       return false;
     }
 
