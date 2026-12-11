@@ -324,7 +324,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     }
     if (extensions !== undefined &&
         (!Array.isArray(extensions) || extensions.length > 20 ||
-         extensions.some(value => typeof value !== 'string' || !/^\\.[a-z0-9][a-z0-9._+-]{0,19}$/i.test(value)))) {
+         extensions.some(value => typeof value !== 'string' || !/^\.[a-z0-9][a-z0-9._+-]{0,19}$/i.test(value)))) {
       throw new Error('extensions must contain at most 20 file extensions beginning with a dot');
     }
     const start = await resolveEntry(relativePath, {});
@@ -364,6 +364,8 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
         let realPath;
         let stat;
         try {
+          const candidateStat = await fs.lstat(absolutePath);
+          if (candidateStat.isSymbolicLink() || !candidateStat.isFile()) continue;
           realPath = await fs.realpath(absolutePath);
           if (!isWithinRoot(start.root, realPath)) continue;
           stat = await fs.stat(realPath);
