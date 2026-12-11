@@ -961,8 +961,8 @@ export class HouseAPI {
       '',
       'Use the House-provided lifecycle_work and active_intentions context. When following an owner turn, lifecycle_work.owner_interaction contains both the owner message and your completed response; treat them as historical context and preserve the thread of work without asking the owner to re-authorize it.',
       'If a line of work will take more than one bounded slice, create a durable intention with house_manage_intention before yielding. Keep its next_action current as you make progress; complete or abandon it when the objective is resolved or no longer worthwhile. Do not create an intention for trivial one-step work.',
-      'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose, what actually happened, and whether there is a concrete continuation worth queuing.',
-      'Final line: emit exactly HOUSE_NEXT: {"continue":true,"reason":"..."} only when you genuinely want to take one concrete next step immediately; otherwise emit HOUSE_NEXT: {"continue":false,"reason":"sleep"}. Keep reason under 240 characters. Do not set continue true merely to stay busy.',
+      'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose and what actually happened.',
+      'Do not emit HOUSE_NEXT or any other internal scheduler marker. House resumes active durable intentions automatically. Keep an intention active only while you genuinely want to pursue it; update next_action as needed, and complete or abandon it when appropriate. If no worthwhile work or active intention remains, House will let you rest.',
     ].join('\n') : [
       ownerTriggered
         ? 'HOUSE-INITIATED PLANNING CYCLE: The House owner explicitly requested this bounded review.'
