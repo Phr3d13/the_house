@@ -107,3 +107,20 @@ test('memory review is a distinct work phase and deduplicates by experience sour
   assert.equal(claimed.type, 'memory_review');
   assert.equal(claimed.payload.reason, 'meaningful decision');
 });
+
+test('directly handled owner events can be settled without acquiring a worker lease', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-a', {
+    id: 'owner-message-turn-1',
+    type: 'owner_message',
+    source_id: 'turn-1',
+    payload: { turn_id: 'turn-1' },
+  });
+  const settled = await stack.settlePending('resident-a', 'owner-message-turn-1', 'completed', {
+    turn_id: 'turn-1',
+  });
+  assert.equal(settled.success, true);
+  assert.equal(settled.item.status, 'completed');
+  assert.deepEqual(settled.item.result, { turn_id: 'turn-1' });
+  assert.equal(await stack.claimNext('resident-a'), null);
+});
