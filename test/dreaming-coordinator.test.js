@@ -247,6 +247,53 @@ test('dreaming uses the canonical legacy model assignment when primary config is
   assert.ok(broker.requests.every(request => request.model.model_id === 'gemma3:4b'));
 });
 
+test('failed scheduled dreaming backs off briefly and retries instead of waiting a full day', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `dream-retry-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  let now = new Date('2026-12-11T00:00:00.000Z');
+  let fail = true;
+  const successfulBroker = responseBroker();
+  let provisionalWake = null;
+  const broker = {
+    requests: [],
+    async execute(request, options) {
+      this.requests.push(request);
+      if (provisionalWake === null) {
+        provisionalWake = storage.getResidentAutonomySettings('resident-a').last_dream_next_retry_at;
+      }
+      if (fail) throw new Error('temporary Ollama transport failure');
+      return successfulBroker.execute(request, options);
+    },
+  };
+  const coordinator = new DreamingCoordinator({
+    storage, broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date(now),
+    minExperiences: 5,
+  });
+
+  const partial = await coordinator.runIfDue('resident-a');
+  assert.equal(partial.status, 'partial');
+  assert.equal(provisionalWake, '2026-12-11T00:05:00.000Z');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_failure_count, 1);
+
+  now = new Date('2026-12-11T00:04:00.000Z');
+  const backoff = await coordinator.runIfDue('resident-a');
+  assert.equal(backoff.reason, 'dream_failure_backoff');
+  assert.equal(broker.requests.length, 1);
+
+  now = new Date('2026-12-11T00:05:00.000Z');
+  fail = false;
+  const recovered = await coordinator.runIfDue('resident-a');
+  assert.equal(recovered.status, 'completed');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_failure_count, 0);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_next_retry_at, null);
+});
+
 test('incremental dreaming treats SQLite timestamps as UTC and only reflects new experiences', async () => {
   const events = Array.from({ length: 6 }, (_, index) => ({
     id: `incremental-${index}`,
