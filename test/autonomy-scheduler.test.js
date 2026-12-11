@@ -868,6 +868,7 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   const capturedTurns = [];
   const runtime = {
     adapterId: 'house-text',
+    requiresHouseContext: true,
     isInitialized: true,
     activeSessions: new Map([['resident-legacy', { resident_id: 'resident-legacy' }]]),
     async executeTurn(request) {
@@ -887,12 +888,13 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   assert.equal(capturedTurns.length, 1);
   const recoveredTurn = capturedTurns[0];
   assert.equal(recoveredTurn.input.content, 'Can you reply normally now?');
-  assert.equal(recoveredTurn.options.isolatedConversation, true);
-  assert.equal(recoveredTurn.options.houseConversationId, conversation.id);
-  assert.match(recoveredTurn.options.conversationContext, /We were discussing the House roadmap/);
-  assert.match(recoveredTurn.options.conversationContext, /We were prioritizing reliable autonomy/);
-  assert.doesNotMatch(recoveredTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
-  assert.doesNotMatch(recoveredTurn.options.conversationContext, /DECISION: Waiting/);
+  assert.equal(recoveredTurn.house_context.conversation.id, conversation.id);
+  const recoveredHistory = recoveredTurn.house_context.conversation_history
+    .map(message => message.content).join('\n');
+  assert.match(recoveredHistory, /We were discussing the House roadmap/);
+  assert.match(recoveredHistory, /We were prioritizing reliable autonomy/);
+  assert.doesNotMatch(recoveredHistory, /SCHEDULED AUTONOMY CYCLE/);
+  assert.doesNotMatch(recoveredHistory, /DECISION: Waiting/);
 
   const second = await api.addConversationMessage(conversation.id, {
     role: 'user',
@@ -900,9 +902,12 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   });
   assert.equal(second.success, true);
   assert.equal(capturedTurns.length, 2);
-  assert.equal(capturedTurns[1].options.isolatedConversation, true);
-  assert.equal(capturedTurns[1].options.conversationContext, undefined,
-    'the historical context bootstrap must not be repeated after accepted dispatch');
+  assert.equal(capturedTurns[1].house_context.conversation.id, conversation.id);
+  const secondHistory = capturedTurns[1].house_context.conversation_history
+    .map(message => message.content).join('\n');
+  assert.match(secondHistory, /Can you reply normally now\?/);
+  assert.match(secondHistory, /I am here. What would you like to work on\?/);
+  assert.doesNotMatch(secondHistory, /SCHEDULED AUTONOMY CYCLE|DECISION: Waiting/);
 
   const third = await api.addConversationMessage(separateOwnerConversation.id, {
     role: 'user',
@@ -910,10 +915,9 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   });
   assert.equal(third.success, true);
   assert.equal(capturedTurns.length, 3);
-  assert.equal(capturedTurns[2].options.isolatedConversation, true,
-    'other owner chats must also avoid contaminated imported runtime context');
-  assert.ok(capturedTurns[2].options.conversationContext,
-    'each House chat receives its own bounded context bootstrap');
+  assert.equal(capturedTurns[2].house_context.conversation.id, separateOwnerConversation.id);
+  assert.deepEqual(capturedTurns[2].house_context.conversation_history, [],
+    'a separate owner chat must not inherit another conversation history');
 });
 
 
@@ -943,6 +947,7 @@ test('each clean House owner chat receives an isolated runtime context', async (
   const capturedTurns = [];
   const runtime = {
     adapterId: 'house-text',
+    requiresHouseContext: true,
     isInitialized: true,
     activeSessions: new Map([['resident-clean', { resident_id: 'resident-clean' }]]),
     async executeTurn(request) {
@@ -960,10 +965,12 @@ test('each clean House owner chat receives an isolated runtime context', async (
 
   assert.equal(result.success, true);
   assert.equal(capturedTurns.length, 1);
-  assert.equal(capturedTurns[0].options.isolatedConversation, true);
-  assert.equal(capturedTurns[0].options.houseConversationId, conversation.id);
-  assert.match(capturedTurns[0].options.conversationContext, /We were discussing the House architecture/);
-  assert.match(capturedTurns[0].options.conversationContext, /ordinary conversation with the House owner/);
+  assert.equal(capturedTurns[0].house_context.conversation.id, conversation.id);
+  assert.match(
+    capturedTurns[0].house_context.conversation_history.map(message => message.content).join('\n'),
+    /We were discussing the House architecture/,
+  );
+  assert.equal(capturedTurns[0].house_context.resident.id, 'resident-clean');
 });
 
 
