@@ -903,3 +903,47 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   assert.equal(stack.list('resident-dream-wake').desires[0].status, 'pursued');
   assert.equal(settings.next_wake_at, null);
 });
+
+test('resident can choose an immediate continuation and then choose sleep', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T12:00:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-continuous', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const calls = [];
+  const api = {
+    async runAgencyCycle(_id, _body, options) {
+      calls.push(options.work_item.type);
+      return {
+        success: true,
+        data: {
+          status: 'completed',
+          assistant_message: {
+            content: calls.length === 1
+              ? 'I found a useful lead.\\nHOUSE_NEXT: {"continue":true,"reason":"verify the lead"}'
+              : 'The follow-up is complete.\\nHOUSE_NEXT: {"continue":false,"reason":"sleep"}',
+          },
+        },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  for (let attempt = 0; attempt < 20 && calls.length < 2; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await scheduler.stop();
+
+  assert.deepEqual(calls, ['self_directed', 'continuation']);
+  assert.equal(stack.list('resident-continuous').mode, 'asleep');
+  assert.equal(stack.list('resident-continuous').session_slices, 0);
+  assert.equal(stack.list('resident-continuous').last_session_slices, 2);
+});
