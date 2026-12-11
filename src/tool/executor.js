@@ -686,6 +686,11 @@ export class ToolExecutor {
           throw new Error('Memory content is required and must be at most 12000 characters');
         }
         optionalText(args, 'reason', 2000);
+        if (args.source_experience_ids !== undefined &&
+            (!Array.isArray(args.source_experience_ids) || args.source_experience_ids.length > 20 ||
+              args.source_experience_ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 200))) {
+          throw new Error('source_experience_ids must contain at most 20 non-empty experience IDs');
+        }
         const memoryType = args.type ?? 'working_note';
         if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
           throw new Error('Memory type must be fact, preference, or working_note');
@@ -700,6 +705,8 @@ export class ToolExecutor {
             source: 'resident-directed',
             save_reason: args.reason?.trim() || 'Resident judged this worth remembering',
             captured_at: createdAt,
+            ...(Array.isArray(args.source_experience_ids) && args.source_experience_ids.length
+              ? { source_experience_ids: [...new Set(args.source_experience_ids)] } : {}),
             ...(typeof provenance.conversation_id === 'string' ? { conversation_id: provenance.conversation_id } : {}),
             ...(typeof provenance.turn_id === 'string' ? { turn_id: provenance.turn_id } : {}),
             ...(typeof provenance.source_message_id === 'string' ? { source_message_id: provenance.source_message_id } : {}),
