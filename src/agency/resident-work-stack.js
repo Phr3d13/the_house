@@ -87,7 +87,7 @@ export class ResidentWorkStack {
       state: {
         ...stored,
         mode: stored.mode === 'asleep' ? 'asleep' : 'awake',
-        phase: ['asleep', 'considering', 'acting', 'reviewing', 'dreaming'].includes(stored.phase)
+        phase: ['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(stored.phase)
           ? stored.phase : (stored.mode === 'asleep' ? 'asleep' : 'considering'),
         current_action: stored.current_action && typeof stored.current_action === 'object'
           ? stored.current_action : null,
@@ -108,7 +108,7 @@ export class ResidentWorkStack {
       lifecycle: {
         version: 1,
         mode: state.mode === 'asleep' ? 'asleep' : 'awake',
-        phase: ['asleep', 'considering', 'acting', 'reviewing', 'dreaming'].includes(state.phase)
+        phase: ['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(state.phase)
           ? state.phase : (state.mode === 'asleep' ? 'asleep' : 'considering'),
         current_action: state.current_action && typeof state.current_action === 'object'
           ? JSON.parse(JSON.stringify(state.current_action)) : null,
@@ -357,7 +357,7 @@ export class ResidentWorkStack {
 
 
   setPhase(residentId, phase, details = {}) {
-    if (!['asleep', 'considering', 'acting', 'reviewing', 'dreaming'].includes(phase)) {
+    if (!['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(phase)) {
       throw new TypeError('Unsupported resident lifecycle phase');
     }
     return this.#serialize(residentId, async () => {
