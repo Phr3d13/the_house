@@ -2,25 +2,10 @@
  * House-owned resident autonomy scheduler.
  *
  * This is deliberately separate from inference admission and action scheduling:
- * it decides when an enabled resident receives a bounded opportunity to assess
- * their own House work. It does not keep an LLM running between opportunities.
+ * it advances durable resident-owned work while preserving one inference at a
+ * time. Inference slices are bounded; a resident's waking period is not.
  */
 import { ResidentWorkStack } from './resident-work-stack.js';
-
-function readContinuationDirective(content) {
-  const matches = [...String(content || '').matchAll(/^\s*HOUSE_NEXT:\s*(\{[^\r\n]*\})\s*$/gm)];
-  if (!matches.length) return null;
-  try {
-    const value = JSON.parse(matches.at(-1)[1]);
-    if (typeof value.continue !== 'boolean') return null;
-    return {
-      continue: value.continue,
-      reason: typeof value.reason === 'string' ? value.reason.trim().slice(0, 240) : '',
-    };
-  } catch {
-    return null;
-  }
-}
 
 export class AutonomyScheduler {
   constructor(options = {}) {
@@ -441,23 +426,9 @@ export class AutonomyScheduler {
             cycleStatus === 'cancelled' ? 'cancelled' : 'failed',
           { turn_id: result?.data?.turn?.id || null, status: cycleStatus, error: cycleError },
         );
+        let sliceCount = null;
         if (cycleStatus === 'completed') {
-          const sliceCount = await this.workStack.recordSlice(resident.id);
-          const directive = readContinuationDirective(result?.data?.assistant_message?.content);
-          const continuationAlreadyQueued = this.workStack.list(resident.id).items.some(item =>
-            item.type === 'continuation' && item.status === 'pending',
-          );
-          if (directive?.continue && !continuationAlreadyQueued) {
-            await this.workStack.enqueue(resident.id, {
-              id: `continuation:${workItem.id}:slice:${sliceCount}`,
-              type: 'continuation',
-              source_id: `continuation:${workItem.id}:slice:${sliceCount}`,
-              payload: {
-                reason: directive.reason || 'resident_chose_to_continue',
-                previous_item_id: workItem.id,
-              },
-            });
-          }
+          sliceCount = await this.workStack.recordSlice(resident.id);
         }
         this.storage.updateResidentAutonomySettings(resident.id, {
           ...this.storage.getResidentAutonomySettings(resident.id),
@@ -479,7 +450,29 @@ export class AutonomyScheduler {
         }
 
         const afterDream = this.workStack.list(resident.id);
-        const moreWork = afterDream.items.some(item => item.status === 'pending');
+        let moreWork = afterDream.items.some(item => item.status === 'pending');
+        if (!moreWork && cycleStatus === 'completed') {
+          // An active durable intention is the resident's own declaration that
+          // there is still something worth pursuing. Resume it without asking
+          // the model to emit a private scheduler marker.
+          const intention = afterDream.intentions.find(item => item.status === 'active');
+          if (intention) {
+            const sequence = sliceCount ?? afterDream.session_slices ?? 0;
+            await this.workStack.enqueue(resident.id, {
+              id: `intention-resume:${intention.id}:slice:${sequence}`,
+              type: 'intention',
+              source_id: `intention-resume:${intention.id}:slice:${sequence}`,
+              payload: {
+                intention_id: intention.id,
+                title: intention.title,
+                description: intention.description,
+                next_action: intention.next_action,
+                ...(intention.source_context || {}),
+              },
+            });
+            moreWork = true;
+          }
+        }
         if (moreWork) {
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
