@@ -7,7 +7,10 @@
  * instructions.
  */
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 
 const MAX_REDIRECTS = 5;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -26,31 +29,33 @@ const BLOCKED_HOSTNAMES = new Set([
 function isPrivateIp(address) {
   const family = net.isIP(address);
   if (family === 4) {
-    const [a, b] = address.split('.').map(Number);
-    return a === 10 ||
-      a === 127 ||
+    const [a, b, c] = address.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      a === 0;
+      (a === 192 && (b === 168 || b === 0 && c === 0 || b === 0 && c === 2)) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a >= 224;
   }
   if (family === 6) {
-    const normalized = address.toLowerCase();
-    if (normalized === '::1' || normalized === '::' ||
-        normalized.startsWith('fc') || normalized.startsWith('fd') ||
-        normalized.startsWith('fe80:') || normalized.startsWith('ff')) {
-      return true;
-    }
-    // Reject IPv4-mapped IPv6 forms such as ::ffff:127.0.0.1 as well.
-    const mapped = normalized.match(/^::ffff:(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-    if (mapped) return isPrivateIp(mapped.slice(1).join('.'));
-    const hexMapped = normalized.match(/^::ffff:([0-9a-f]{4}):([0-9a-f]{4})$/);
-    if (hexMapped) {
-      const a = parseInt(hexMapped[1].slice(0, 2), 16);
-      const b = parseInt(hexMapped[1].slice(2), 16);
-      const c = parseInt(hexMapped[2].slice(0, 2), 16);
-      const d = parseInt(hexMapped[2].slice(2), 16);
+    const normalized = address.toLowerCase().split('%')[0];
+    const groups = expandIpv6(normalized);
+    if (!groups) return true;
+    if (groups.every(group => group === 0)) return true;
+    if (groups.slice(0, 7).every(group => group === 0) && groups[7] === 1) return true;
+    const first = groups[0];
+    if ((first & 0xfe00) === 0xfc00 || // unique-local
+        (first & 0xffc0) === 0xfe80 || // link-local
+        (first & 0xff00) === 0xff00) return true; // multicast
+    // IPv4-mapped and IPv4-compatible IPv6 addresses inherit the IPv4 policy.
+    if (groups.slice(0, 5).every(group => group === 0) &&
+        (groups[5] === 0xffff || groups[5] === 0)) {
+      const a = groups[6] >> 8;
+      const b = groups[6] & 0xff;
+      const c = groups[7] >> 8;
+      const d = groups[7] & 0xff;
       return isPrivateIp([a, b, c, d].join('.'));
     }
     return false;
@@ -58,7 +63,36 @@ function isPrivateIp(address) {
   return true;
 }
 
-async function assertPublicUrl(rawUrl) {
+function expandIpv6(address) {
+  let value = address;
+  if (value.includes('.')) {
+    const lastColon = value.lastIndexOf(':');
+    if (lastColon < 0) return null;
+    const ipv4 = value.slice(lastColon + 1);
+    if (net.isIP(ipv4) !== 4) return null;
+    const octets = ipv4.split('.').map(Number);
+    value = `${value.slice(0, lastColon)}:${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`;
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const parse = part => {
+    if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+    return parseInt(part, 16);
+  };
+  const leftGroups = left.map(parse);
+  const rightGroups = right.map(parse);
+  if (leftGroups.some(group => group === null) || rightGroups.some(group => group === null)) return null;
+  const missing = 8 - leftGroups.length - rightGroups.length;
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null;
+  return [...leftGroups, ...Array(missing).fill(0), ...rightGroups];
+}
+
+async function assertPublicUrl(rawUrl, { dnsLookup = dns.lookup } = {}) {
+  if (typeof rawUrl !== 'string' || rawUrl.length > 2048) {
+    throw new Error('Web URL must be a string no longer than 2048 characters');
+  }
   let url;
   try {
     url = new URL(rawUrl);
@@ -69,29 +103,107 @@ async function assertPublicUrl(rawUrl) {
     throw new Error('Only public HTTP and HTTPS URLs are allowed');
   }
   if (url.username || url.password) throw new Error('Web URLs may not contain credentials');
-  if (BLOCKED_HOSTNAMES.has(url.hostname.toLowerCase())) {
+  const hostname = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const normalizedHostname = hostname.replace(/\.$/, '');
+  if (BLOCKED_HOSTNAMES.has(normalizedHostname)) {
     throw new Error('Private or loopback web hosts are not accessible');
   }
-  if (net.isIP(url.hostname) && isPrivateIp(url.hostname)) {
+  if (net.isIP(hostname) && isPrivateIp(hostname)) {
     throw new Error('Private or loopback web addresses are not accessible');
   }
-  if (url.port && !['80', '443'].includes(url.port)) {
+  const expectedPort = url.protocol === 'https:' ? '443' : '80';
+  if (url.port && url.port !== expectedPort) {
     throw new Error('Only standard HTTP and HTTPS ports are allowed');
   }
 
-  // Resolve hostnames before every request/redirect. This blocks ordinary
-  // localhost/private-network targets and substantially reduces DNS-rebinding
-  // SSRF risk without giving the web service filesystem or shell access.
+  let addresses;
   try {
-    const addresses = await dns.lookup(url.hostname, { all: true, verbatim: true });
-    if (!addresses.length || addresses.some(item => isPrivateIp(item.address))) {
+    const family = net.isIP(hostname);
+    addresses = family
+      ? [{ address: hostname, family }]
+      : await dnsLookup(hostname, { all: true, verbatim: true });
+    if (!Array.isArray(addresses) || !addresses.length ||
+        addresses.some(item => isPrivateIp(item.address))) {
       throw new Error('Web host resolves to a private or loopback address');
     }
   } catch (error) {
     if (error.message.includes('private or loopback')) throw error;
     throw new Error(`Web host could not be resolved: ${error.message}`);
   }
-  return url;
+  return { url, addresses };
+}
+
+/**
+ * Connect using only the already-validated DNS answers. Passing a pinned
+ * lookup callback into Node's HTTP transport prevents a second resolver call
+ * from being redirected to a private address after validation (DNS rebinding).
+ */
+function requestPinned(url, addresses, { signal, accept, requestImpl = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const hostname = url.hostname.replace(/^\[|\]$/g, '');
+    const transport = url.protocol === 'https:' ? https : http;
+    const request = requestImpl || transport.request.bind(transport);
+    const pinnedAddresses = addresses.map(item => ({
+      address: item.address,
+      family: item.family || net.isIP(item.address),
+    }));
+    const lookup = (_requestedHostname, options, callback) => {
+      if (options?.all) callback(null, pinnedAddresses);
+      else callback(null, pinnedAddresses[0].address, pinnedAddresses[0].family);
+    };
+
+    let responseReceived = false;
+    const cleanup = () => signal?.removeEventListener('abort', abortHandler);
+    const abortHandler = () => {
+      const reason = signal?.reason;
+      req.destroy(reason instanceof Error ? reason : new Error('Web request cancelled'));
+    };
+    const req = request({
+      protocol: url.protocol,
+      hostname,
+      port: url.port ? Number(url.port) : undefined,
+      method: 'GET',
+      path: `${url.pathname}${url.search}`,
+      headers: {
+        Host: url.host,
+        accept,
+        'user-agent': USER_AGENT,
+        'accept-language': 'en-US,en;q=0.8',
+      },
+      agent: false,
+      lookup,
+      ...(url.protocol === 'https:' && !net.isIP(hostname) ? { servername: hostname } : {}),
+    }, incoming => {
+      responseReceived = true;
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(incoming.headers || {})) {
+        if (value === undefined) continue;
+        if (Array.isArray(value)) {
+          for (const item of value) headers.append(name, item);
+        } else {
+          headers.set(name, String(value));
+        }
+      }
+      const status = incoming.statusCode || 0;
+      const body = [204, 205, 304].includes(status) ? null : Readable.toWeb(incoming);
+      if (!body) incoming.resume();
+      incoming.once('end', cleanup);
+      incoming.once('close', cleanup);
+      incoming.once('error', cleanup);
+      resolve({ status, ok: status >= 200 && status < 300, headers, body });
+    });
+
+    if (signal) {
+      if (signal.aborted) abortHandler();
+      else signal.addEventListener('abort', abortHandler, { once: true });
+    }
+    req.once('error', error => {
+      cleanup();
+      if (!responseReceived) reject(error);
+    });
+    req.setTimeout?.(REQUEST_TIMEOUT_MS, () => req.destroy(new Error('Web request timed out')));
+    req.end();
+  });
 }
 
 async function readBoundedBody(response) {
