@@ -154,7 +154,7 @@ export class OllamaInferenceAdapter {
    */
   async retainModel(modelId, keepAlive) {
     if (typeof modelId !== 'string' || !modelId.trim()) throw new TypeError('Ollama model ID is required');
-    if (typeof keepAlive !== 'string' || !/^\d+(ms|s|m|h)$/.test(keepAlive)) {
+    if (typeof keepAlive !== 'string' || !/^(?:-1|\d+(ms|s|m|h))$/.test(keepAlive)) {
       throw new TypeError('Ollama residency keep-alive must be -1 or a duration');
     }
     const inventory = await this.fetch(`${this.baseUrl}/api/ps`, { headers: { accept: 'application/json' } });
