@@ -195,10 +195,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
   async function read({ path: relativePath } = {}) {
     if(typeof relativePath!=='string'||!relativePath)throw new Error('A workspace file path is required');
     const entry=await resolveEntry(relativePath,{expectedType:'file'});
-    const extension=path.extname(entry.absolutePath).toLowerCase();
-    const imageExtension=['.png','.jpg','.jpeg','.webp'].includes(extension);
-    if(entry.stat.size>MAX_IMAGE_BYTES&&imageExtension)throw new Error('Image exceeds the '+MAX_IMAGE_BYTES+'-byte workspace vision limit');
-    if(entry.stat.size>MAX_IMAGE_BYTES&&!imageExtension)throw new Error('File exceeds the '+MAX_READ_BYTES+'-byte read limit');
+    if(entry.stat.size>MAX_READ_BYTES)throw new Error('File exceeds the '+MAX_READ_BYTES+'-byte read limit');
     const buffer=await fs.readFile(entry.absolutePath);
     const image=imageDimensions(buffer);
     if(image) throw new Error('Image files are not supported by house_workspace_read; use house_workspace_read_image instead.');
