@@ -908,7 +908,7 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   assert.equal(settings.next_wake_at, null);
 });
 
-test('resident can choose an immediate continuation and then choose sleep', async () => {
+test('active durable intentions resume immediately and then permit rest without scheduler markers', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
     enabled: true, interval_minutes: 60, timeout_ms: 60000,
@@ -922,19 +922,26 @@ test('resident can choose an immediate continuation and then choose sleep', asyn
   const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
   const stack = new ResidentWorkStack({ storage, now: clock.now });
   const calls = [];
+  let intentionId = null;
   const api = {
     async runAgencyCycle(_id, _body, options) {
       calls.push(options.work_item.type);
+      if (calls.length === 1) {
+        const created = await stack.manageIntention('resident-continuous', {
+          action: 'create',
+          title: 'Verify the useful lead',
+          description: 'Follow up on the research lead from the previous work slice.',
+          next_action: 'Check the source and confirm whether the lead is reliable.',
+        });
+        intentionId = created.intention.id;
+      } else {
+        await stack.manageIntention('resident-continuous', {
+          action: 'complete', intention_id: intentionId,
+        });
+      }
       return {
         success: true,
-        data: {
-          status: 'completed',
-          assistant_message: {
-            content: calls.length === 1
-              ? 'I found a useful lead.\nHOUSE_NEXT: {"continue":true,"reason":"verify the lead"}'
-              : 'The follow-up is complete.\nHOUSE_NEXT: {"continue":false,"reason":"sleep"}',
-          },
-        },
+        data: { status: 'completed', assistant_message: { content: 'Work checkpoint complete.' } },
       };
     },
   };
@@ -946,13 +953,11 @@ test('resident can choose an immediate continuation and then choose sleep', asyn
   }
   await scheduler.stop();
 
-  assert.deepEqual(calls, ['self_directed', 'continuation']);
+  assert.deepEqual(calls, ['self_directed', 'intention']);
   assert.equal(stack.list('resident-continuous').mode, 'asleep');
   assert.equal(stack.list('resident-continuous').session_slices, 0);
   assert.equal(stack.list('resident-continuous').last_session_slices, 2);
 });
-
-
 test('scheduler holds the resident model while awake and releases it on sleep', async () => {
   const clock = fakeClock('2026-12-11T12:00:00.000Z');
   let settings = {
