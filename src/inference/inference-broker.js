@@ -424,6 +424,7 @@ export class HouseInferenceBroker {
         const error = new Error(terminal.data.message);
         error.code = terminal.data.code;
         error.retryable = terminal.data.retryable;
+        if (terminal.data.diagnostics) error.diagnostics = terminal.data.diagnostics;
         error.inferenceResult = Object.freeze({ status: 'failed', terminal, events: Object.freeze(emitted) });
         throw error;
       }
