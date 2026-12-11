@@ -885,7 +885,9 @@ export class HouseAPI {
                 ? 'You have no owner input or pending obligation. Look through your own recent experiences, unanswered questions, unfinished ideas, goals, and memories. Choose something you genuinely want to understand or develop. You may research a relevant topic with House web search/read tools, revisit a meaningful past conversation, investigate a project question, learn something worthwhile, or form and refine an opinion. Do not create tasks just to stay busy. If nothing genuinely interests you, choose to sleep.'
                 : workItem.type === 'intention'
                   ? 'Revisit this intention and decide the next bounded action. Check whether it is still relevant, take one useful step if appropriate, and update your understanding rather than blindly following an obsolete plan.'
-                  : 'Continue from the completed owner interaction or your own recent work. Inspect relevant goals, tasks, experiences, and memories; choose one genuinely useful next step, or decide there is nothing worthwhile right now.',
+                  : workItem.type === 'continuation'
+                    ? 'Continue the specific line of work represented by this item. Recheck the latest state before acting; do not repeat completed steps.'
+                    : 'Continue from the completed owner interaction or your own recent work. Inspect relevant goals, tasks, experiences, and memories; choose one genuinely useful next step, or decide there is nothing worthwhile right now.',
       '',
       'Boundaries:',
       '- Use only House tools exposed in this session. Web research is permitted only through House web tools when available.',
@@ -896,6 +898,7 @@ export class HouseAPI {
       '- Do not create work merely to demonstrate activity. Waiting or declining an obsolete desire is valid.',
       '',
       'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose, what actually happened, and whether there is a concrete continuation worth queuing.',
+      'Final line: emit exactly HOUSE_NEXT: {"continue":true,"reason":"..."} only when you genuinely want to take one concrete next step immediately; otherwise emit HOUSE_NEXT: {"continue":false,"reason":"sleep"}. Keep reason under 240 characters. Do not set continue true merely to stay busy.',
     ].join('\n') : [
       ownerTriggered
         ? 'HOUSE-INITIATED PLANNING CYCLE: The House owner explicitly requested this bounded review.'
