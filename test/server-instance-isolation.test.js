@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { HouseServer } from '../src/server.js';
 
 test('each HouseServer owns isolated tool, schedule, and executor services', () => {
-  const first = new HouseServer({ dataDir: '/tmp/house-instance-a' });
-  const second = new HouseServer({ dataDir: '/tmp/house-instance-b' });
+  const first = new HouseServer({ host: '127.0.0.1', dataDir: '/tmp/house-instance-a' });
+  const second = new HouseServer({ host: '127.0.0.1', dataDir: '/tmp/house-instance-b' });
 
   // Local-first deployments must not listen on every network interface unless
   // the operator explicitly opts in.
