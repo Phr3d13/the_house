@@ -133,7 +133,7 @@ test('native text runtime converts timeout_ms into an absolute inference deadlin
     conversation_id: 'conversation-timeout',
     house_context: houseContext('resident-timeout', 'conversation-timeout'),
     input: { role: 'user', content: 'Respond within the configured timeout.' },
-    runtime_options: { timeout: 5000 },
+    options: { timeout: 5000 },
     execution_context: execution.context,
   });
   const deadline = Date.parse(broker.calls[0].deadline_at);
