@@ -1121,6 +1121,12 @@ function renderMessage(message) {
             image.alt = "Image attached to this message";
             image.loading = "lazy";
             image.decoding = "async";
+            image.style.maxWidth = "100%";
+            image.style.maxHeight = "420px";
+            image.style.height = "auto";
+            image.style.objectFit = "contain";
+            image.style.display = "block";
+            image.style.marginTop = "8px";
             image.src = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
             gallery.appendChild(image);
         }
