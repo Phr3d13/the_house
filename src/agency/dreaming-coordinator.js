@@ -14,6 +14,8 @@ import { resolveResidentModelSelection } from '../inference/resident-model-selec
 
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
+const DEFAULT_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
+const MAX_FAILURE_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const MAX_EXPERIENCES = 60;
 const MAX_EVENT_CHARS = 2500;
 
@@ -93,6 +95,7 @@ export class DreamingCoordinator {
     workStack = null,
     batchSize = 20,
     concurrency = 1,
+    failureBackoffMs = DEFAULT_FAILURE_BACKOFF_MS,
   } = {}) {
     if (!storage || typeof storage.getResidentAutonomySettings !== 'function' ||
         typeof storage.updateResidentAutonomySettings !== 'function') {
@@ -110,6 +113,10 @@ export class DreamingCoordinator {
     if (!Number.isInteger(minExperiences) || minExperiences < 1 || minExperiences > MAX_EXPERIENCES) {
       throw new TypeError(`minExperiences must be between 1 and ${MAX_EXPERIENCES}`);
     }
+    if (!Number.isSafeInteger(failureBackoffMs) || failureBackoffMs < 1000 ||
+        failureBackoffMs > MAX_FAILURE_BACKOFF_MS) {
+      throw new TypeError(`failureBackoffMs must be between 1000 and ${MAX_FAILURE_BACKOFF_MS}`);
+    }
     this.storage = storage;
     this.workStack = workStack || new ResidentWorkStack({ storage, now });
     this.broker = broker;
@@ -120,6 +127,7 @@ export class DreamingCoordinator {
     this.maxRecords = maxRecords;
     this.batchSize = batchSize;
     this.concurrency = concurrency;
+    this.failureBackoffMs = failureBackoffMs;
     this.active = new Map();
   }
 
@@ -190,10 +198,21 @@ export class DreamingCoordinator {
 
     const now = this.now();
     const lastDreamed = settings?.last_dreamed_at ? timestampMs(settings.last_dreamed_at) : NaN;
-    const lastAttempted = settings?.last_dream_attempted_at
-      ? timestampMs(settings.last_dream_attempted_at) : lastDreamed;
-    if (trigger === 'scheduled' && Number.isFinite(lastAttempted) &&
-        now.getTime() - lastAttempted < this.minIntervalMs) {
+    const nextRetryAt = settings?.last_dream_next_retry_at
+      ? timestampMs(settings.last_dream_next_retry_at) : NaN;
+    if (trigger === 'scheduled' && Number.isFinite(nextRetryAt) &&
+        now.getTime() < nextRetryAt) {
+      return {
+        status: 'skipped',
+        reason: 'dream_failure_backoff',
+        next_retry_at: new Date(nextRetryAt).toISOString(),
+      };
+    }
+    // The normal interval is measured from the last completed reflection, not
+    // the last attempt. A failed provider call must not suppress dreaming for
+    // a full day.
+    if (trigger === 'scheduled' && Number.isFinite(lastDreamed) &&
+        now.getTime() - lastDreamed < this.minIntervalMs) {
       return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
     }
 
@@ -324,15 +343,26 @@ export class DreamingCoordinator {
       }
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const completedAt = this.now().toISOString();
+      const reflectionFailed = reflectionErrors.length > 0;
+      const failureCount = reflectionFailed
+        ? Math.min(30, (Number.isSafeInteger(latest.last_dream_failure_count)
+          ? latest.last_dream_failure_count : 0) + 1)
+        : 0;
+      const retryDelay = reflectionFailed
+        ? Math.min(MAX_FAILURE_BACKOFF_MS, this.failureBackoffMs * (2 ** Math.min(20, failureCount - 1)))
+        : null;
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
         last_dream_attempted_at: completedAt,
-        ...(reflectionErrors.length === 0 ? { last_dreamed_at: completedAt } : {}),
-        last_dream_status: reflectionErrors.length ? 'partial' : 'completed',
+        ...(reflectionFailed ? {} : { last_dreamed_at: completedAt }),
+        last_dream_status: reflectionFailed ? 'partial' : 'completed',
         last_dream_trigger: trigger,
-        last_dream_error: reflectionErrors.length
+        last_dream_error: reflectionFailed
           ? reflectionErrors.map(item => item.error).join('; ').slice(0, 2000)
           : null,
+        last_dream_failure_count: failureCount,
+        last_dream_next_retry_at: retryDelay
+          ? new Date(this.now().getTime() + retryDelay).toISOString() : null,
         last_dream_experience_count: result.source_count,
         last_dream_memory_count: result.memory_count,
         last_dream_desire_count: desires.length,
@@ -361,12 +391,21 @@ export class DreamingCoordinator {
     } catch (error) {
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
+      const failedAt = this.now();
+      const failureCount = Math.min(30,
+        (Number.isSafeInteger(latest.last_dream_failure_count) ? latest.last_dream_failure_count : 0) + 1);
+      const retryDelay = Math.min(
+        MAX_FAILURE_BACKOFF_MS,
+        this.failureBackoffMs * (2 ** Math.min(20, failureCount - 1)),
+      );
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
-        last_dream_attempted_at: this.now().toISOString(),
+        last_dream_attempted_at: failedAt.toISOString(),
         last_dream_status: failureStatus,
         last_dream_trigger: trigger,
         last_dream_error: error.message,
+        last_dream_failure_count: failureCount,
+        last_dream_next_retry_at: new Date(failedAt.getTime() + retryDelay).toISOString(),
       });
       recordActivity(
         failureStatus,
