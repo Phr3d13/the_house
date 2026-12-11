@@ -27,6 +27,7 @@ export class AutonomyScheduler {
     this.activeResidents = new Set();
     this.deferredResidents = new Set();
     this.pendingWakeResidents = new Set();
+    this.lastServedResidentId = null;
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
@@ -202,8 +203,12 @@ export class AutonomyScheduler {
     this.pendingWakeResidents.clear();
     const now = this.now();
     const nowMs = now.getTime();
+    const lastIndex = residents.findIndex(resident => resident?.id === this.lastServedResidentId);
+    const roundRobinResidents = lastIndex >= 0
+      ? [...residents.slice(lastIndex + 1), ...residents.slice(0, lastIndex + 1)]
+      : residents;
 
-    for (const resident of residents) {
+    for (const resident of roundRobinResidents) {
       if (!this.isRunning || this.isStopping) break;
       if (!resident) continue;
       if (resident.status !== 'active') {
@@ -392,6 +397,7 @@ export class AutonomyScheduler {
         console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
       } finally {
         this.activeResidents.delete(resident.id);
+        this.lastServedResidentId = resident.id;
       }
     }
   }
