@@ -64,8 +64,8 @@ export class AutonomyScheduler {
         console.error(`[Autonomy scheduler] Tick failed: ${error.message}`);
       });
     }, this.intervalMs);
-    // Startup only checks already-enabled residents whose durable wake time
-    // has arrived. Enabling autonomy always schedules the first wake in future.
+    // Startup checks enabled residents for due awake work and due sleeping
+    // dreams. Event arrivals bypass this safety-net timer through wakeResident().
     void this.tick().catch(error => {
       console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
     });
@@ -409,6 +409,8 @@ export class AutonomyScheduler {
       tick_active: Boolean(this.tickPromise),
       active_residents: [...this.activeResidents],
       deferred_busy_residents: [...this.deferredResidents],
+      pending_wake_residents: [...this.pendingWakeResidents],
+      last_served_resident_id: this.lastServedResidentId,
       interval_ms: this.intervalMs,
     };
   }
