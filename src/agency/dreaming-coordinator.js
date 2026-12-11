@@ -393,6 +393,7 @@ export class DreamingCoordinator {
         reflected_at: completedAt,
         reflection_errors: reflectionErrors,
       });
+      houseDebug.log('dreaming', 'run_completed', { resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, status: reflectionErrors.length ? 'partial' : 'completed', experience_count: result.source_count, memory_count: result.memory_count, desire_count: desires.length, reflection_error_count: reflectionErrors.length });
       return {
         status: reflectionErrors.length ? 'partial' : 'completed',
         session_id: sessionId,
@@ -405,6 +406,7 @@ export class DreamingCoordinator {
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
+      houseDebug.error('dreaming', 'run_failed', error, { resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt });
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
       const failedAt = this.now();
