@@ -20,15 +20,7 @@ The following scripts import the real `HouseServer` and can connect to local Oll
 - `shutdown.manual.js`
 - `simple-server.manual.js`
 
-The runtime-live integration and failure-recovery scripts use Ollama. Failure recovery simulates a crash only through its retained ChildProcess handle, after verifying the process identity and start time.
-
 `restart-integration.manual.js` uses the mock adapter and intentionally preserves its test database for inspection. Other manual scripts use mock adapters, storage-only code, or isolated HTTP behavior, but remain legacy utilities; review their ports, data paths, and cleanup behavior before running them. Do not run manual scripts concurrently or use a broad shell glob.
-
-To deliberately run a live integration:
-
-```sh
-HOUSE_RUN_MANUAL_TESTS=1 node test/runtime-live-integration.manual.js
-```
 
 For the explicit crash-recovery integration:
 
