@@ -503,7 +503,10 @@ export class AutonomyScheduler {
           .map(item => Date.parse(item.available_at))
           .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
           .sort((a, b) => a - b)[0] ?? null;
-        if (!moreWork && cycleStatus === 'completed') {
+        const pendingIntentionWork = afterDream.items.some(item =>
+          item.type === 'intention' && item.status === 'pending'
+        );
+        if (!moreWork && !pendingIntentionWork && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
           // the model to emit a private scheduler marker.
