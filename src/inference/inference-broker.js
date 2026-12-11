@@ -249,6 +249,7 @@ export class HouseInferenceBroker {
     const hold = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const released = this.residencyManager.setResidentAsleep(residentId);
     if (!released || !hold) return released;
+    if (this.residencyManager.getResidentHolds?.().some(item => item.model === hold.model)) return released;
     if (this.residencyManager.isModelActive(hold.model)) {
       this.pendingResidencyReleases.add(hold.model);
       return released;
