@@ -242,6 +242,7 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
       content: 'The owner prefers concise, direct technical instructions.',
       type: 'preference',
       reason: 'The resident judged this stable preference useful for future conversations.',
+      source_experience_ids: ['experience-owner-preference-1', 'experience-project-decision-2'],
     },
     createResidentPrincipal(resident.id),
     null,
@@ -257,6 +258,7 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
   assert.equal(result.data.metadata.conversation_id, 'conversation-source');
   assert.equal(result.data.metadata.turn_id, 'turn-source');
   assert.equal(result.data.metadata.source_message_id, 'message-source');
+  assert.deepEqual(result.data.metadata.source_experience_ids, ['experience-owner-preference-1', 'experience-project-decision-2']);
   assert.equal(storage.listMemories(resident.id, {}).length, 1);
   assert.equal(storage.listAgencyActivity(resident.id, {}).some(item =>
     item.activity_type === 'note' && item.details.event_type === 'memory_saved' && item.details.memory_id === result.data.id
