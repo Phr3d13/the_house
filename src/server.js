@@ -275,6 +275,7 @@ export class HouseServer {
       this.runtime = runtime;
       await this.runtime.initialize();
       assertRuntimeAdapter(this.runtime, { initialized: true });
+      houseDebug.log('server', 'runtime_initialized', { runtime_profile: this.runtimeProfile, runtime_type: this.runtime.constructor?.name || 'unknown' });
 
       // Only reconcile durable pending/running turns after this House has
       // successfully established its runtime. A stale House-owned House-native runtime
@@ -725,6 +726,7 @@ export class HouseServer {
     // Start only after storage/runtime initialization and the HTTP listener.
     // The scheduler is inert unless a resident has owner-enabled autonomy.
     this.autonomyScheduler.start();
+    houseDebug.log('server', 'autonomy_scheduler_started');
 
     // Signal handlers were installed before initialization so Ctrl+C is also
     // graceful while House is starting.
