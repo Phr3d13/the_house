@@ -312,6 +312,13 @@ async function fetchPublic(rawUrl, {
   throw new Error('Web request failed');
 }
 
+function safeCodePoint(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 0x10ffff &&
+    !(value >= 0xd800 && value <= 0xdfff)
+    ? String.fromCodePoint(value)
+    : '\\uFFFD';
+}
+
 function decodeEntities(value) {
   return value
     .replace(/&nbsp;/gi, ' ')
@@ -320,8 +327,8 @@ function decodeEntities(value) {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)));
+    .replace(/&#(\d+);/g, (_, code) => safeCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => safeCodePoint(parseInt(code, 16)));
 }
 
 function stripHtml(value) {
