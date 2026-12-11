@@ -449,25 +449,29 @@ export class ResidentWorkStack {
             throw new TypeError('An intention title cannot be empty');
           }
           intention.updated_at = now.toISOString();
-          const alreadyQueued = state.items.some(item =>
+          const queuedIntention = state.items.find(item =>
             item.type === 'intention' && item.payload?.intention_id === intention.id &&
             item.status === 'pending');
-          if (!alreadyQueued) {
+          const updatedPayload = {
+            intention_id: intention.id,
+            title: intention.title,
+            description: intention.description,
+            next_action: intention.next_action,
+            ...(intention.source_context || {}),
+          };
+          if (queuedIntention) {
+            queuedIntention.payload = updatedPayload;
+            queuedIntention.updated_at = now.toISOString();
+          } else {
             state.items.push(normalizeItem({
               id: `intention-update:${intention.id}:${now.getTime()}`,
               type: 'intention',
               source_id: `intention-update:${intention.id}:${now.getTime()}`,
-              payload: {
-                intention_id: intention.id,
-                title: intention.title,
-                description: intention.description,
-                next_action: intention.next_action,
-                ...(intention.source_context || {}),
-              },
+              payload: updatedPayload,
             }, now));
-            state.mode = 'awake';
-            state.phase = 'considering';
           }
+          state.mode = 'awake';
+          state.phase = 'considering';
         } else {
           intention.status = action === 'complete' ? 'completed' : 'abandoned';
           intention.completed_at = now.toISOString();
