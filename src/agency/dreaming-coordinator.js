@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { buildResidentExperienceTimeline } from './experience-timeline.js';
 import { runDreaming } from './dreaming.js';
 import { ResidentWorkStack } from './resident-work-stack.js';
+import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
@@ -39,21 +40,14 @@ function extractJsonArray(text) {
 }
 
 function residentModel(resident, fallback) {
-  const configured = resident?.state?.configuration?.model;
-  if (configured && typeof configured === 'object' &&
-      typeof configured.provider_id === 'string' && typeof configured.model_id === 'string') {
-    return { provider_id: configured.provider_id, model_id: configured.model_id };
-  }
-  if (typeof configured === 'string') {
-    const separator = configured.indexOf('/');
-    if (separator > 0 && separator < configured.length - 1) {
-      return {
-        provider_id: configured.slice(0, separator),
-        model_id: configured.slice(separator + 1),
-      };
-    }
-  }
-  return fallback;
+  const selected = resolveResidentModelSelection(resident, fallback);
+  if (typeof selected !== 'string') return fallback;
+  const separator = selected.indexOf('/');
+  if (separator <= 0 || separator === selected.length - 1) return fallback;
+  return {
+    provider_id: selected.slice(0, separator),
+    model_id: selected.slice(separator + 1),
+  };
 }
 
 function timestampMs(value) {
