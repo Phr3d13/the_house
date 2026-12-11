@@ -231,12 +231,12 @@ test('a full work stack never evicts pending work and prunes terminal history fi
   for (let index = 0; index < 500; index += 1) {
     await stack.enqueue('resident-capacity', {
       id: `pending-${index}`,
-      type: 'continuation',
+      type: 'owner_message',
       payload: { index },
     });
   }
   await assert.rejects(
-    stack.enqueue('resident-capacity', { id: 'must-not-evict', type: 'continuation' }),
+    stack.enqueue('resident-capacity', { id: 'must-not-evict', type: 'owner_message' }),
     /will not discard pending or claimed work/,
   );
   assert.equal(stack.list('resident-capacity').items.length, 500);
@@ -244,7 +244,7 @@ test('a full work stack never evicts pending work and prunes terminal history fi
 
   const first = await stack.claimNext('resident-capacity');
   await stack.settle('resident-capacity', first.id, first.lease_id, 'completed');
-  await stack.enqueue('resident-capacity', { id: 'new-work', type: 'continuation' });
+  await stack.enqueue('resident-capacity', { id: 'new-work', type: 'owner_message' });
   const afterPrune = stack.list('resident-capacity').items;
   assert.equal(afterPrune.length, 500);
   assert.ok(!afterPrune.some(item => item.id === 'pending-0'));
