@@ -1015,6 +1015,11 @@ export class HouseTextResidentRuntime {
           const runtimeControl = capabilityResult?.runtime_control;
           if (runtimeControl?.action === 'handoff') {
             if (!runtimeControl.model?.provider_id || !runtimeControl.model?.model_id) throw new Error('House returned an invalid model handoff selection');
+            // A new specialist takes over from the prior one. Its request should
+            // receive derived conversation context, not stale binary payloads.
+            if (residentVisionRouting && activeModelHandoff) {
+              for (const message of messages) delete message.images;
+            }
             // The residency manager renews an existing lease for the same
             // assigned model/resident pair. Do not release that same lease ID
             // when chaining from one specialist model to another.
@@ -1060,6 +1065,15 @@ export class HouseTextResidentRuntime {
             await reportEvent('turn.progress', { status: 'resident_model_handoff', phase: 'model_handoff',
               model: activeModelHandoff.model.model_id, returning_to: assignedModel.model_id });
           } else if (runtimeControl?.action === 'return_to_assigned_model') {
+            if (residentVisionRouting) {
+              for (const message of messages) delete message.images;
+              if (sensoryEvidence.length) {
+                messages.push({
+                  role: 'system',
+                  content: 'HOUSE SENSORY EVIDENCE (successful resident-directed image inspection):\n' + JSON.stringify(sensoryEvidence),
+                });
+              }
+            }
             if (activeModelHandoff?.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
             if (activeModelHandoff) {
               modelHandoffHistory.push({ action: 'returned', model: assignedModel.model_id, at: new Date().toISOString() });
