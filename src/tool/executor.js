@@ -803,6 +803,12 @@ export class ToolExecutor {
         const suppliedCapabilities = Array.isArray(provenance.available_capabilities)
           ? new Set(provenance.available_capabilities)
           : null;
+        const handoffEnabled = this.storage.isResidentCapabilityEnabled(residentId, 'house_request_model_handoff');
+        const handoffExposed = suppliedCapabilities
+          ? suppliedCapabilities.has('house_request_model_handoff')
+          : handoffEnabled && provenance.house_native_runtime === true;
+        const residentVisionHandoffRequired = process.env.HOUSE_VISION_ROUTING === 'resident' &&
+          provenance.house_native_runtime === true && handoffEnabled && handoffExposed;
         data = [
           ...RESIDENT_CAPABILITIES.map(registeredCapability => {
             const enabled = this.storage.isResidentCapabilityEnabled(residentId, registeredCapability);
@@ -822,7 +828,9 @@ export class ToolExecutor {
               requires_owner_approval: DIAGNOSTIC_CAPABILITIES.has(registeredCapability),
               ...(registeredCapability === 'house_workspace_read' ? {
                 supports_images: true,
-                image_handling: 'House routes supported image files through its vision pipeline automatically; image bytes are not returned as base64 tool text.',
+                image_handling: residentVisionHandoffRequired
+                  ? 'Workspace images are held by House until you invoke house_request_model_handoff with required_capabilities ["vision"]; image bytes are not returned as base64 tool text.'
+                  : 'House automatically routes supported workspace images through its vision pipeline; image bytes are not returned as base64 tool text.',
               } : {}),
             };
           }),
@@ -832,11 +840,17 @@ export class ToolExecutor {
             registered: false,
             enabled: provenance.house_native_runtime === true,
             exposed_to_session: false,
-            availability: provenance.house_native_runtime === true
-              ? 'automatic_when_supported_image_input_is_present'
-              : 'requires_house_text_runtime',
-            request_via: 'Attach an image to the conversation or invoke house_workspace_read on a supported image file.',
-            notes: 'In the House-native runtime, House selects and invokes an installed vision-capable specialist when needed, then returns text observations to the assigned resident model. No separate vision tool or model-selection call is required.',
+            availability: provenance.house_native_runtime !== true
+              ? 'requires_house_text_runtime'
+              : residentVisionHandoffRequired
+                ? 'resident_initiated_vision_handoff_required'
+                : 'automatic_when_supported_image_input_is_present',
+            request_via: residentVisionHandoffRequired
+              ? 'For an attached image, request house_request_model_handoff with required_capabilities ["vision"]; do not try to read the attachment through house_workspace_read.'
+              : 'Attach an image to the conversation or invoke house_workspace_read on a supported image file.',
+            notes: residentVisionHandoffRequired
+              ? 'The resident-directed vision experiment is active and the handoff capability is exposed in this turn. House holds image bytes until the resident requests a vision-capable model handoff.'
+              : 'House automatically selects and invokes an installed vision-capable specialist when supported image input is present, then returns text observations to the assigned resident model. No separate vision tool or model-selection call is required.',
           },
           {
             capability: 'resident_model_selection',
