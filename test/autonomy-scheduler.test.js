@@ -1,11 +1,24 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
-import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+import { AutonomyScheduler as BaseAutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+
+// Keep scheduler intervals from leaking when an assertion fails before a test's
+// explicit stop(). A leaked interval otherwise makes node --test appear hung.
+const schedulers = new Set();
+class AutonomyScheduler extends BaseAutonomyScheduler {
+  constructor(options) {
+    super(options);
+    schedulers.add(this);
+  }
+}
+after(async () => {
+  await Promise.allSettled([...schedulers].map(scheduler => scheduler.stop()));
+});
 
 test('resident autonomy settings are owner-controlled, durable, bounded, and OFF by default', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-settings-'));
