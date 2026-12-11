@@ -30,7 +30,7 @@ export function resolveResidentModelSelection(resident, fallback = null) {
     if (candidate && typeof candidate === 'object' &&
         typeof candidate.provider_id === 'string' &&
         /^[a-z][a-z0-9_-]{0,63}$/i.test(candidate.provider_id.trim()) &&
-        typeof candidate.model_id === 'string' && candidate.model_id.trim().length <= 448 &&
+        typeof candidate.model_id === 'string' && candidate.model_id.trim().length > 0 && candidate.model_id.trim().length <= 448 &&
         !/[\u0000-\u001f]/.test(candidate.model_id)) {
       return `${candidate.provider_id.trim()}/${candidate.model_id.trim()}`;
     }
