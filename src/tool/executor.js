@@ -4,6 +4,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
@@ -225,6 +226,7 @@ export class ToolExecutor {
    */
   async executeTool(toolId, args = {}, residentId = null) {
     const startTime = Date.now();
+    houseDebug.log('tools', 'invocation_started', { tool_id: toolId, resident_id: residentId });
 
     // A resident-bound invocation must resolve to an active canonical
     // House resident, including built-ins reached through scheduled actions.
