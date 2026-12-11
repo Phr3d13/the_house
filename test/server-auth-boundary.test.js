@@ -521,19 +521,20 @@ test('owner-triggered agency route forwards idempotency keys into canonical turn
   let runtimeCalls = 0;
   server.api.runtime = {
     isInitialized: true,
+    adapterId: 'house-text',
     activeSessions: new Map(),
     runtimeId: 'http-agency-runtime',
-    async createResident() {
-      return {
-        agentId: 'http-agency-agent',
-        runtimeId: 'http-agency-runtime',
-        conversationId: 'http-agency-runtime-conversation',
-      };
-    },
-    async generateResponse() {
+    async provisionResident() { return { association: {} }; },
+    async restoreResident() { return { association: {} }; },
+    async executeTurn(request) {
       runtimeCalls += 1;
-      return { content: 'I reviewed my work and chose to wait.', runtimeMessageIds: [] };
+      request.options.onRuntimeDispatchStarted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.options.onRuntimeDispatchAccepted?.({ turnId: request.turn_id, residentId: request.resident_id });
+      request.execution_context?.markDispatched?.();
+      return { content: 'I reviewed my work and chose to wait.' };
     },
+    async deleteResident() {},
+    async stop() {},
   };
 
   const endpoint = `${baseUrl}/api/v1/residents/${residentId}/agency/cycle`;
