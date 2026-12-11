@@ -295,7 +295,7 @@ test('deactivation removes runtime mapping and blocks all new resident turns', a
 });
 
 
-test('resident runtime recovery resumes the House-recorded agent instead of creating a duplicate', async (t) => {
+test('resident runtime recovery restores the House-recorded adapter association', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-runtime-resume-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
@@ -412,7 +412,7 @@ test('deactivation waits for an in-flight runtime start and cleans up its late s
   assert.equal(storage.getResident('resident-start-race').status, 'deactivated');
   assert.equal(activeSessions.has('resident-start-race'), false);
   assert.equal(deleteCalls, 1);
-  assert.equal(storage.getResident('resident-start-race').runtime_info?.agentId, undefined);
+  assert.equal(storage.getResident('resident-start-race').runtime_info?.adapters?.['house-text'], undefined);
 });
 
 
