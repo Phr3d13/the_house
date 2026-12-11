@@ -29,6 +29,7 @@ import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
 import { DreamingCoordinator } from './agency/dreaming-coordinator.js';
 import { InferenceScheduler } from './inference/inference-scheduler.js';
+import { resolveResidentModelSelection } from './inference/resident-model-selection.js';
 import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
@@ -281,15 +282,7 @@ export class HouseServer {
         // Resident capability execution treats state.configuration.model as
         // the authoritative assignment. Resolve residency from that same
         // source before falling back to legacy/top-level runtime settings.
-        const configured = resident?.state?.configuration?.model ||
-          resident?.model || resident?.model_config?.model ||
-          resident?.configuration?.model || this.runtime?.model;
-        if (typeof configured === 'string' && configured.includes('/')) return configured;
-        if (configured && typeof configured === 'object' &&
-            typeof configured.provider_id === 'string' && typeof configured.model_id === 'string') {
-          return `${configured.provider_id}/${configured.model_id}`;
-        }
-        return null;
+        return resolveResidentModelSelection(resident, this.runtime?.model);
       });
       this.toolExecutor.setDreamingCoordinator(this.dreamingCoordinator);
       if (!this.dreamingCoordinator) {
