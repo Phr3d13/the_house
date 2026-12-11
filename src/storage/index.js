@@ -213,13 +213,16 @@ export class DatabaseStorage {
     try {
       this.db.exec('PRAGMA foreign_keys = ON');
       this.db.exec('PRAGMA busy_timeout = 5000');
+      // The installation lease must be the first schema mutation. If
+      // schema_version were created before the lease, two simultaneous first
+      // starts could both mutate the database before exclusive ownership.
+      await this.#acquireInstanceLease();
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS schema_version (
           version TEXT PRIMARY KEY,
           applied_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
       `);
-      await this.#acquireInstanceLease();
       this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
       await this.#runMigrations();
 
