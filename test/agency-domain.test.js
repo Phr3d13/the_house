@@ -521,8 +521,8 @@ test('agency cycle timeout is bounded and validated before runtime work', async 
   }, {
     runtime: {
       isInitialized: true,
-      async createResident() { runtimeCalls += 1; },
-      async generateResponse() { runtimeCalls += 1; },
+      async provisionResident() { runtimeCalls += 1; },
+      async executeTurn() { runtimeCalls += 1; },
     },
   });
   const result = await api.runAgencyCycle('resident-timeout', { timeout: 999999 });
