@@ -4,6 +4,7 @@
  */
 
 import fs from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { validateTool, validateToolProposal, CreateToolProposalInputSchema } from './schemas.js';
@@ -253,8 +254,8 @@ export class ToolRegistry {
       updatedAt: now
     });
 
-    this.tools.set(tool.id, tool);
     await this.#saveTool(tool);
+    this.tools.set(tool.id, tool);
 
     return tool;
   }
@@ -286,8 +287,8 @@ export class ToolRegistry {
       updatedAt: new Date().toISOString()
     });
 
-    this.tools.set(toolId, updated);
     await this.#saveTool(updated);
+    this.tools.set(toolId, updated);
 
     return updated;
   }
@@ -306,8 +307,8 @@ export class ToolRegistry {
       return false;
     }
 
-    this.tools.delete(toolId);
     await this.#deleteToolFile(toolId);
+    this.tools.delete(toolId);
 
     return true;
   }
@@ -357,8 +358,14 @@ export class ToolRegistry {
 
     const toolsDir = path.join(this.dataDir, 'tools');
     const filePath = path.join(toolsDir, `${tool.id}.json`);
-
-    await fs.writeFile(filePath, JSON.stringify(tool, null, 2), { mode: 0o600 });
+    const temporary = `${filePath}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(tool, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, filePath);
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   /**
@@ -375,9 +382,7 @@ export class ToolRegistry {
     try {
       await fs.unlink(filePath);
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.warn(`Failed to delete tool file ${toolId}: ${error.message}`);
-      }
+      if (error.code !== 'ENOENT') throw error;
     }
   }
 
