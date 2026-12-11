@@ -5,6 +5,14 @@ import { readFile } from 'node:fs/promises';
 const serverSource = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
 const clientSource = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
 
+test('server serves all linked favicon PNGs as raw image bytes', () => {
+  assert.match(serverSource, /favicon-16x16\\.png/);
+  assert.match(serverSource, /favicon-32x32\\.png/);
+  assert.match(serverSource, /favicon-96x96\\.png/);
+  assert.match(serverSource, /'Content-Type': 'image\\/png'/);
+  assert.match(serverSource, /Buffer\\.isBuffer\\(response\\.body\\)/);
+});
+
 test('server serves HTML and browser modules from the installed source tree, not the writable data directory', () => {
   assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, '\.\.', 'index\.html'\)/);
   assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, 'ui\/client\.js'\)/);
