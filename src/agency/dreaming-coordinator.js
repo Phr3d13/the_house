@@ -132,10 +132,13 @@ export class DreamingCoordinator {
     this.active = new Map();
   }
 
-  async #infer(residentId, purpose, payload, signal, model) {
-    const requestId = `dreaming:${residentId}:${purpose}:${randomUUID()}`;
+  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults) {
+    const requestId = `dreaming:${residentId}:${sessionId}:${purpose}:${randomUUID()}`;
+    const startedAt = Date.now();
     let content = '';
-    await this.broker.execute({
+    houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
+    try {
+      await this.broker.execute({
       request_id: requestId,
       turn_id: requestId,
       resident_id: residentId,
@@ -159,13 +162,25 @@ export class DreamingCoordinator {
       tools: [],
       deadline_at: new Date(this.now().getTime() + 120_000).toISOString(),
       signal,
-    }, {
-      onEvent: event => {
-        if (event.type === 'content.delta') content += event.data.text;
-      },
-    });
-    try { return extractJsonArray(content); }
-    catch (error) { throw new Error(`Dreaming ${purpose} returned invalid structured JSON: ${error.message}`, { cause: error }); }
+      }, {
+        onEvent: event => {
+          if (event.type === 'content.delta') content += event.data.text;
+        },
+      });
+      const items = extractJsonArray(content);
+      const stage = { stage: purpose, request_id: requestId, status: 'completed', elapsed_ms: Date.now() - startedAt, item_count: items.length };
+      stageResults.push(stage);
+      houseDebug.log('dreaming', 'stage_completed', { session_id: sessionId, resident_id: residentId, ...stage });
+      return items;
+    } catch (cause) {
+      const error = cause instanceof SyntaxError
+        ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
+        : cause;
+      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
+      stageResults.push(stage);
+      houseDebug.error('dreaming', 'stage_failed', error, { session_id: sessionId, resident_id: residentId, ...stage });
+      throw error;
+    }
   }
 
   async runIfDue(residentId) {
@@ -245,6 +260,8 @@ export class DreamingCoordinator {
       };
     }
 
+    const sessionId = randomUUID();
+    const stageResults = [];
     const controller = new AbortController();
     const abortFromCaller = () => controller.abort(
       signal?.reason instanceof Error ? signal.reason : new Error('Dreaming was cancelled with the resident turn'),
@@ -252,7 +269,6 @@ export class DreamingCoordinator {
     signal?.addEventListener('abort', abortFromCaller, { once: true });
     if (signal?.aborted) abortFromCaller();
     this.active.set(residentId, controller);
-    const sessionId = randomUUID();
     const recordActivity = (status, summary, details = {}) => {
       try {
         this.storage.addAgencyActivity?.({
@@ -303,7 +319,7 @@ export class DreamingCoordinator {
             return await this.#infer(residentId, 'reflect_batch', {
               batch_index: batchIndex, experiences: batch,
               instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
-            }, controller.signal, model);
+            }, controller.signal, model, sessionId, stageResults);
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
@@ -316,7 +332,7 @@ export class DreamingCoordinator {
             return await this.#infer(residentId, 'consolidate_reflections', {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
               instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
-            }, controller.signal, model);
+            }, controller.signal, model, sessionId, stageResults);
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
@@ -393,7 +409,7 @@ export class DreamingCoordinator {
         reflected_at: completedAt,
         reflection_errors: reflectionErrors,
       });
-      houseDebug.log('dreaming', 'run_completed', { resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, status: reflectionErrors.length ? 'partial' : 'completed', experience_count: result.source_count, memory_count: result.memory_count, desire_count: desires.length, reflection_error_count: reflectionErrors.length });
+      houseDebug.log('dreaming', 'run_completed', { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, status: reflectionErrors.length ? 'partial' : 'completed', experience_count: result.source_count, memory_count: result.memory_count, desire_count: desires.length, reflection_error_count: reflectionErrors.length, stages: stageResults });
       return {
         status: reflectionErrors.length ? 'partial' : 'completed',
         session_id: sessionId,
@@ -406,7 +422,7 @@ export class DreamingCoordinator {
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
-      houseDebug.error('dreaming', 'run_failed', error, { resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt });
+      houseDebug.error('dreaming', 'run_failed', error, { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, stages: stageResults });
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
       const failedAt = this.now();
