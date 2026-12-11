@@ -689,6 +689,7 @@ export class HouseAPI {
     const currentIntention = (state.intentions || []).find(item =>
       item.id === state.current_intention_id && item.status === 'active') || null;
     const stats = this.autonomyScheduler?.getStats?.() || null;
+    const turnStats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
     return {
       success: true,
       data: {
@@ -720,7 +721,12 @@ export class HouseAPI {
           active: stats.active_residents.includes(residentId),
           deferred_busy: stats.deferred_busy_residents.includes(residentId),
           pending_wake: stats.pending_wake_residents.includes(residentId),
-        } : null,
+          inference_active: turnStats?.active || 0,
+          inference_queued: turnStats?.queued || 0,
+        } : (turnStats ? {
+          inference_active: turnStats.active || 0,
+          inference_queued: turnStats.queued || 0,
+        } : null),
       },
       timestamp: new Date().toISOString(),
     };
