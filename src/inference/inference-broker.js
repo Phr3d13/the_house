@@ -57,6 +57,7 @@ export class HouseInferenceBroker {
     this.residencyManager = residencyManager;
     this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
+    this.pendingResidencyReleases = new Set();
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
   }
@@ -248,17 +249,17 @@ export class HouseInferenceBroker {
     const hold = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const released = this.residencyManager.setResidentAsleep(residentId);
     if (!released || !hold) return released;
+    if (this.residencyManager.isModelActive(hold.model)) {
+      this.pendingResidencyReleases.add(hold.model);
+      return released;
+    }
     const separator = hold.model.indexOf('/');
     const adapter = this.adapters.get(hold.model.slice(0, separator));
     if (!adapter || typeof adapter.retainModel !== 'function') return released;
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
-    // If the model has already unloaded, retainModel reports model_not_loaded.
-    try {
-      const result = await adapter.retainModel(hold.model.slice(separator + 1), '0');
-      return result?.retained === true || result?.reason === 'model_not_loaded' ? released : released;
-    } catch {
-      return released;
-    }
+    try { await adapter.retainModel(hold.model.slice(separator + 1), '0'); }
+    catch { /* the model may already have unloaded or the provider may be stopping */ }
+    return released;
   }
 
   releaseResidencyLease(leaseId, residentId) {
@@ -450,17 +451,23 @@ export class HouseInferenceBroker {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
       }
       this.residencyManager.endInference(normalized.request_id);
-      const awakeHold = this.residencyManager.getResidentHolds?.().find(hold => hold.model === modelKey);
-      if (awakeHold) {
+      const awakeHolds = this.residencyManager.getResidentHolds?.().filter(hold => hold.model === modelKey) || [];
+      if (awakeHolds.length) {
         // A resident may have become awake while this inference was already
         // dispatched with a shorter keep-alive hint. Refresh the provider hold
         // after the active request has fully closed.
         try {
           const retained = await adapter.retainModel?.(normalized.model.model_id, '-1');
-          if (!retained?.retained) this.residencyManager.setResidentAsleep(awakeHold.resident_id);
+          if (!retained?.retained && retained?.reason !== 'model_not_loaded') {
+            for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
+          }
         } catch {
-          this.residencyManager.setResidentAsleep(awakeHold.resident_id);
+          for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
         }
+        this.pendingResidencyReleases.delete(modelKey);
+      } else if (this.pendingResidencyReleases.delete(modelKey)) {
+        try { await adapter.retainModel?.(normalized.model.model_id, '0'); }
+        catch { /* the model may already have unloaded */ }
       } else {
         const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
         if (deferredLeases.length) {
