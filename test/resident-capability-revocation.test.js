@@ -45,7 +45,7 @@ test('owner capability revocation persists and disables already-issued resident 
 
   const defaults = api.listResidentCapabilities(residentId);
   assert.equal(defaults.success, true);
-  assert.equal(defaults.data.length, 46);
+  assert.equal(defaults.data.length, 47);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
   assert.equal(defaults.data.find(item => item.capability === 'house_dream').enabled, true);
   assert.ok(dreamTool, 'resident session should receive manual dreaming');
@@ -62,7 +62,7 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(manualDreamCalls, 1, 'revoked dreaming must not reach the coordinator');
   for (const capability of [
     'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
-    'house_workspace_list', 'house_workspace_read', 'house_workspace_search',
+    'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search',
   ]) {
     assert.equal(defaults.data.find(item => item.capability === capability).enabled, false);
     assert.equal(storage.isResidentCapabilityEnabled(residentId, capability), false);
@@ -72,9 +72,9 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.ok(inventoryTool, 'resident session should receive the inventory tool');
   const initialInventory = parseSDKToolResult(await inventoryTool.execute('inventory-initial', {}));
   assert.equal(initialInventory.success, true);
-  assert.equal(initialInventory.data.length, 48);
+  assert.equal(initialInventory.data.length, 49);
   const residentTools = initialInventory.data.filter(item => item.access_layer === 'resident_tool');
-  assert.equal(residentTools.length, 46);
+  assert.equal(residentTools.length, 47);
   assert.ok(residentTools.every(item => item.registered));
   assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').exposed_to_session, true);
   assert.equal(initialInventory.data.find(item => item.capability === 'house_model_inventory').exposed_to_session, false);
@@ -82,7 +82,7 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(imageInspection.access_layer, 'house_managed');
   assert.equal(imageInspection.exposed_to_session, false);
   assert.equal(imageInspection.availability, 'requires_house_text_runtime');
-  assert.match(imageInspection.request_via, /house_workspace_read/);
+  assert.match(imageInspection.request_via, /house_workspace_read_image/);
   const modelSelection = initialInventory.data.find(item => item.capability === 'resident_model_selection');
   assert.equal(modelSelection.availability, 'not_implemented');
   assert.equal(initialInventory.data.find(item => item.capability === 'house_request_model_handoff').exposed_to_session, false,
