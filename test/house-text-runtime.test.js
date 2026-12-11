@@ -1240,13 +1240,12 @@ test('native runtime directs residents to House-managed vision routing instead o
     message.role === 'system' && message.content.includes('HOUSE TOOL-USE CONTRACT')
   );
   assert.ok(toolGuidance);
-  assert.match(toolGuidance.content, /House automatically routes image input/);
+  assert.match(toolGuidance.content, /House automatically inspects current-turn image attachments/);
   assert.match(toolGuidance.content, /house_workspace_read_image/);
   assert.match(toolGuidance.content, /use house_workspace_read for UTF-8 text files/);
-  assert.match(toolGuidance.content, /Do not call house_request_model_residency for image inspection/);
-  assert.match(toolGuidance.content, /independently requesting a different model for other tasks or for a deliberate model handoff/);
+  assert.match(toolGuidance.content, /You may request another vision-capable model for a second opinion/);
   assert.match(toolGuidance.content, /house_request_model_handoff/);
-  assert.doesNotMatch(toolGuidance.content, /invoke house_request_model_residency before beginning/);
+  assert.doesNotMatch(toolGuidance.content, /Images are held by House until you request a model handoff/);
   await runtime.stop();
 });
 
