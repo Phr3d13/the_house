@@ -63,7 +63,10 @@ test('initial resident provisioning is joined by deletion and late runtime is cl
   };
   const runtime = {
     runtimeId: 'mock-runtime',
-    async createResident() { return provisioned; },
+    async provisionResident() {
+      await provisioned;
+      return { association: { resident_ref: 'late-runtime-resident' } };
+    },
     async deleteResident(id) { deletedRuntimeResidents.push(id); },
   };
   const api = new HouseAPI(storage, { runtime });
