@@ -1046,6 +1046,30 @@ export class DatabaseStorage {
    * @param {string} id - Message ID
    * @returns {Object|null} Message or null if not found
    */
+  listConversationMessageAttachments(messageId) {
+    return this.db.prepare(`
+      SELECT id, message_id, mime_type, byte_size, datetime(created_at) as created_at
+      FROM conversation_message_attachments
+      WHERE message_id = :message_id
+      ORDER BY created_at ASC, rowid ASC
+    `).all({ ':message_id': messageId });
+  }
+
+  getConversationAttachment(conversationId, messageId, attachmentId) {
+    return this.db.prepare(`
+      SELECT a.id, a.message_id, a.mime_type, a.byte_size, a.data
+      FROM conversation_message_attachments a
+      JOIN conversation_messages m ON m.id = a.message_id
+      WHERE a.id = :attachment_id
+        AND a.message_id = :message_id
+        AND m.conversation_id = :conversation_id
+    `).get({
+      ':attachment_id': attachmentId,
+      ':message_id': messageId,
+      ':conversation_id': conversationId,
+    }) || null;
+  }
+
   getConversationMessage(id) {
     const row = this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
@@ -1057,6 +1081,7 @@ export class DatabaseStorage {
     return {
       ...row,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
+      attachments: this.listConversationMessageAttachments(id),
     };
   }
 
@@ -1082,6 +1107,7 @@ export class DatabaseStorage {
     }).map(row => ({
       ...row,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
+      attachments: this.listConversationMessageAttachments(row.id),
     }));
   }
 
@@ -1152,7 +1178,7 @@ export class DatabaseStorage {
    * Repeated idempotency keys return the original turn and never create a
    * second user message. Reusing a key for different content is rejected.
    */
-  createConversationTurn({ resident_id, conversation_id, idempotency_key, user_message }) {
+  createConversationTurn({ resident_id, conversation_id, idempotency_key, user_message, attachments = [] }) {
     if (!resident_id || !conversation_id || !idempotency_key || !user_message?.id) {
       throw new TypeError('A resident, conversation, idempotency key, and user message ID are required');
     }
@@ -1189,6 +1215,23 @@ export class DatabaseStorage {
           ? (typeof user_message.metadata === 'string' ? user_message.metadata : JSON.stringify(user_message.metadata))
           : null,
       });
+
+      if (attachments.length) {
+        const insertAttachment = this.db.prepare(`
+          INSERT INTO conversation_message_attachments
+            (id, message_id, mime_type, byte_size, data)
+          VALUES (:id, :message_id, :mime_type, :byte_size, :data)
+        `);
+        for (const attachment of attachments) {
+          insertAttachment.run({
+            ':id': attachment.id || createId(),
+            ':message_id': user_message.id,
+            ':mime_type': attachment.mime_type,
+            ':byte_size': attachment.data.length,
+            ':data': attachment.data,
+          });
+        }
+      }
 
       this.db.prepare(`
         INSERT INTO conversation_turns
