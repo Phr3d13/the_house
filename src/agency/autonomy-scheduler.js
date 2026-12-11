@@ -192,7 +192,21 @@ export class AutonomyScheduler {
         continue;
       }
       const lifecycle = this.workStack.list(resident.id);
-      const hasPendingWork = lifecycle.items.some(item => item.status === 'pending');
+      const pendingWork = lifecycle.items
+        .filter(item => item.status === 'pending')
+        .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      const hasPendingWork = pendingWork.length > 0;
+      // A just-persisted owner turn may not yet have entered the coordinator's
+      // admission queue. Keep its priority item pending until the direct turn
+      // reaches a terminal state instead of racing it with a recovery cycle.
+      const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
+      if (pendingOwner?.payload?.turn_id) {
+        const ownerTurn = this.storage.getConversationTurn?.(pendingOwner.payload.turn_id);
+        if (ownerTurn?.status === 'running') {
+          this.deferredResidents.add(resident.id);
+          continue;
+        }
+      }
       const dueAt = Date.parse(settings.next_wake_at || '');
       const scheduledDue = Number.isFinite(dueAt) && dueAt <= nowMs;
       if (!hasPendingWork && !scheduledDue) continue;
@@ -242,7 +256,7 @@ export class AutonomyScheduler {
           {
             idempotency_key: idempotencyKey,
             source: 'autonomy',
-            wake_reason: `work:${workItem.type}`,
+            wake_reason: workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
             work_item: workItem,
           },
         );
@@ -290,8 +304,8 @@ export class AutonomyScheduler {
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
             next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
-            last_status: 'asleep',
-            last_error: null,
+            last_status: cycleStatus,
+            last_error: cycleError,
           });
         }
       } catch (error) {
