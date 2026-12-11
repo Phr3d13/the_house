@@ -18,7 +18,7 @@ const PRIORITY = Object.freeze({
   desire: 30,
   self_directed: 10,
 });
-const TERMINAL = new Set(['completed', 'cancelled', 'superseded']);
+const TERMINAL = new Set(['completed', 'cancelled', 'failed', 'superseded']);
 const MAX_ITEMS = 500;
 const MAX_PAYLOAD_CHARS = 16000;
 
