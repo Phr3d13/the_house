@@ -992,7 +992,7 @@ test('scheduler holds the resident model while awake and releases it on sleep', 
         success: true,
         data: {
           status: 'completed',
-          assistant_message: { content: 'Nothing else to pursue. HOUSE_NEXT: {"continue":false,"reason":"sleep"}' },
+          assistant_message: { content: 'Nothing else worthwhile remains; I am resting.' },
         },
       };
     },
