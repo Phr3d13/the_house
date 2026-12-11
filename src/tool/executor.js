@@ -1121,6 +1121,7 @@ export class ToolExecutor {
           reason: { type: 'string', minLength: 1, maxLength: 500 },
           expected_return_ms: { type: 'integer', minimum: 1000, maximum: 90000 },
         },
+        not: { required: ['model', 'required_capabilities'] },
       }],
       ['house_return_to_assigned_model', 'Return this turn to your assigned model after a temporary model handoff. Your assigned model never changed.', {
         type: 'object', properties: {},
