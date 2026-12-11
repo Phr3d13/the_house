@@ -32,6 +32,17 @@ async function startIsolatedServer(t) {
   return { server, baseUrl };
 }
 
+test('House refuses non-loopback HTTP binds unless the operator explicitly accepts the risk', () => {
+  assert.throws(
+    () => new HouseServer({ host: '0.0.0.0' }),
+    /HOUSE_ALLOW_INSECURE_REMOTE=true/
+  );
+  assert.throws(
+    () => new HouseServer({ host: '192.168.1.20' }),
+    /unencrypted/
+  );
+});
+
 test('House HTTP API fails closed without a valid owner credential', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
 
