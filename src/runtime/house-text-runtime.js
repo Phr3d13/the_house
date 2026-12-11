@@ -1111,7 +1111,6 @@ export class HouseTextResidentRuntime {
               delivery_truncated: invocationContent.join('').length > 16000,
             });
             if (activeModelHandoff.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
-            houseDebug.log('runtime', 'model_handoff_activated', { turn_id: turnId, resident_id: residentId, model: runtimeControl.model, lease_id: runtimeControl.lease_id || null });
           modelHandoffHistory.push({ action: 'automatic_return', model: assignedModel.model_id, at: new Date().toISOString() });
             activeModelHandoff = null;
             await reportEvent('turn.progress', { status: 'resident_model_returned', phase: 'model_handoff', model: assignedModel.model_id });
@@ -1168,6 +1167,7 @@ export class HouseTextResidentRuntime {
               lease_id: runtimeControl.lease_id || null, expires_at: runtimeControl.expires_at || null,
               supportsTools: capabilities.includes('tools'), autoReturnAfterInvocation: !capabilities.includes('tools'),
             };
+            houseDebug.log('runtime', 'model_handoff_activated', { turn_id: turnId, resident_id: residentId, model: `${runtimeControl.model.provider_id}/${runtimeControl.model.model_id}`, capabilities, lease_id: runtimeControl.lease_id || null });
             let attachedVisionImages = 0;
             if (capabilities.includes('vision') && retainedCurrentTurnImages.length) {
               invocationVisionMessages.push({
