@@ -7,7 +7,7 @@ import fs from 'fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { validateSchedule, createSchedule } from './schemas.js';
+import { validateSchedule, createSchedule, UpdateScheduleInputSchema } from './schemas.js';
 import { cronMatchesDate } from './cron.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -144,10 +144,13 @@ export class ScheduleRegistry {
       return null;
     }
 
+    const safeUpdates = UpdateScheduleInputSchema.parse(updates);
     const updated = validateSchedule({
       ...existing,
-      ...updates,
-      updatedAt: new Date().toISOString()
+      ...safeUpdates,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
     });
 
     await this.#saveSchedule(updated);
