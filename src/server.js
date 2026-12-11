@@ -36,6 +36,7 @@ import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { createOwnerPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
+import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
 
 function isLoopbackBindHost(host) {
@@ -130,6 +131,7 @@ export class HouseServer {
     this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.ownerSessions = new OwnerSessionStore();
+    this.loginRateLimiter = new LoginRateLimiter();
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
@@ -498,6 +500,22 @@ export class HouseServer {
 
         const requestPath = new URL(req.url, 'http://localhost').pathname;
 
+        // Apply a bounded per-address failed-login window before accepting a
+        // credential body. This protects the owner key exchange from guessing
+        // and avoids repeatedly parsing attacker-supplied login payloads.
+        const loginAddress = req.socket.remoteAddress || 'unknown';
+        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+          const loginStatus = this.loginRateLimiter.getStatus(loginAddress);
+          if (!loginStatus.allowed) {
+            res.writeHead(429, {
+              'Content-Type': 'application/json',
+              'Retry-After': String(Math.max(1, Math.ceil(loginStatus.retry_after_ms / 1000))),
+            });
+            res.end(JSON.stringify({ success: false, error: 'Too many unsuccessful sign-in attempts. Try again later.' }));
+            return;
+          }
+        }
+
         // Login needs its credential body before authentication. Read it once;
         // all other request bodies are read after the authentication boundary.
         let body = null;
@@ -523,10 +541,12 @@ export class HouseServer {
           }
           const authentication = ownerApiAuthentication(this.ownerApiKey, body?.api_key);
           if (!authentication.authenticated) {
+            if (authentication.statusCode === 401) this.loginRateLimiter.recordFailure(loginAddress);
             res.writeHead(authentication.statusCode, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: false, error: authentication.error }));
             return;
           }
+          this.loginRateLimiter.reset(loginAddress);
           const token = this.ownerSessions.create();
           res.writeHead(200, {
             'Content-Type': 'application/json',
