@@ -40,6 +40,7 @@ export function buildHouseResidentContext({
   residentId,
   conversationId,
   currentMessageId,
+  lifecycleWorkItem = null,
   limits = {},
 } = {}) {
   if (!storage || typeof storage.getResident !== 'function' ||
@@ -113,6 +114,58 @@ export function buildHouseResidentContext({
       }))
     : [];
 
+  // An autonomous work item may refer back to an owner-facing turn.
+  // Resolve those references through House storage and enforce resident and
+  // conversation ownership before exposing the exchange to the runtime.
+  let ownerInteraction = null;
+  const workPayload = lifecycleWorkItem?.payload && typeof lifecycleWorkItem.payload === 'object'
+    ? lifecycleWorkItem.payload : {};
+  let sourceTurn = typeof workPayload.turn_id === 'string' &&
+      typeof storage.getConversationTurn === 'function'
+    ? storage.getConversationTurn(workPayload.turn_id) : null;
+  if (sourceTurn?.resident_id !== residentId) sourceTurn = null;
+  const sourceConversationId = workPayload.conversation_id || sourceTurn?.conversation_id || null;
+  const sourceConversation = sourceConversationId
+    ? storage.getConversation(sourceConversationId) : null;
+  if (sourceConversation?.resident_id === residentId) {
+    const userMessageId = workPayload.message_id || sourceTurn?.user_message_id || null;
+    const assistantMessageId = workPayload.assistant_message_id || sourceTurn?.assistant_message_id || null;
+    const userMessage = userMessageId ? storage.getConversationMessage(userMessageId) : null;
+    const assistantMessage = assistantMessageId ? storage.getConversationMessage(assistantMessageId) : null;
+    ownerInteraction = {
+      conversation_id: sourceConversation.id,
+      turn_id: sourceTurn?.id || workPayload.turn_id || null,
+      user_message: userMessage?.conversation_id === sourceConversation.id && userMessage.role === 'user'
+        ? boundedText(userMessage.content, 6000) : boundedText(workPayload.owner_message, 6000),
+      assistant_response: assistantMessage?.conversation_id === sourceConversation.id && assistantMessage.role === 'assistant'
+        ? boundedText(assistantMessage.content, 6000)
+        : boundedText(workPayload.assistant_response, 6000),
+      assistant_message_id: assistantMessage?.id || workPayload.assistant_message_id || null,
+      has_images: workPayload.has_images === true,
+    };
+  }
+  const autonomySettings = typeof storage.getResidentAutonomySettings === 'function'
+    ? storage.getResidentAutonomySettings(residentId) || {} : {};
+  const lifecycle = autonomySettings.lifecycle && typeof autonomySettings.lifecycle === 'object'
+    ? autonomySettings.lifecycle : {};
+  const activeIntentions = (Array.isArray(lifecycle.intentions) ? lifecycle.intentions : [])
+    .filter(item => item?.status === 'active')
+    .slice(-12)
+    .map(item => ({
+      id: item.id,
+      title: boundedText(item.title, 240),
+      description: boundedText(item.description, 1000),
+      next_action: boundedText(item.next_action, 500),
+      created_at: item.created_at || null,
+    }));
+  const lifecycleWork = lifecycleWorkItem ? {
+    id: boundedText(lifecycleWorkItem.id, 200),
+    type: boundedText(lifecycleWorkItem.type, 80),
+    source_id: boundedText(lifecycleWorkItem.source_id, 200),
+    payload: workPayload,
+    owner_interaction: ownerInteraction,
+  } : null;
+
   return Object.freeze({
     version: 1,
     resident: Object.freeze({
@@ -131,6 +184,8 @@ export function buildHouseResidentContext({
     conversation_history: freezeRows(history),
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
+    lifecycle_work: lifecycleWork,
+    active_intentions: freezeRows(activeIntentions),
     included: Object.freeze({
       history_messages: history.length,
       goals: goals.length,
