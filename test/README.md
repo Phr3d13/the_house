@@ -2,9 +2,9 @@
 
 ## Default test suite
 
-Run `npm test` to execute the maintained, explicitly allowlisted Node test suite. The allowlist in `package.json` includes every maintained `test/*.test.js` file (58 files at the time of this update). Tests run serially and use isolated test data and injected runtime adapters where appropriate.
+Run `npm test` to execute every maintained `*.test.js` file found recursively under `test/`. `scripts/run-tests.js` discovers these files automatically and runs them serially. Tests should use isolated test data and injected House runtime adapters; they must not connect to the user's running House instance or local Ollama unless explicitly designated as manual integration tests.
 
-The test count reported by Node is the number of individual test cases, not the number of test files. Keep the allowlist synchronized when adding or retiring a `.test.js` file.
+The test count reported by Node is the number of individual test cases, not the number of test files. No separate allowlist needs maintenance.
 
 ## Manual integration scripts
 
