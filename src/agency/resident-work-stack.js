@@ -405,6 +405,16 @@ export class ResidentWorkStack {
           description: cleanText(input.description, 2000).trim(),
           next_action: cleanText(input.next_action, 1000).trim(),
           source_desire_id: typeof input.source_desire_id === 'string' ? input.source_desire_id : null,
+          source_context: input.source_context && typeof input.source_context === 'object'
+            ? {
+                turn_id: cleanText(input.source_context.turn_id, 200) || null,
+                conversation_id: cleanText(input.source_context.conversation_id, 200) || null,
+                message_id: cleanText(input.source_context.message_id, 200) || null,
+                assistant_message_id: cleanText(input.source_context.assistant_message_id, 200) || null,
+                owner_message: cleanText(input.source_context.owner_message, 6000) || null,
+                assistant_response: cleanText(input.source_context.assistant_response, 6000) || null,
+                has_images: input.source_context.has_images === true,
+              } : null,
           status: 'active',
           created_at: now.toISOString(),
           updated_at: now.toISOString(),
@@ -424,6 +434,7 @@ export class ResidentWorkStack {
             title: intention.title,
             description: intention.description,
             next_action: intention.next_action,
+            ...(intention.source_context || {}),
           },
         }, now));
       } else {
