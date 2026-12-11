@@ -141,7 +141,7 @@ export function buildHouseResidentContext({
         ? boundedText(assistantMessage.content, 6000)
         : boundedText(workPayload.assistant_response, 6000),
       assistant_message_id: assistantMessage?.id || workPayload.assistant_message_id || null,
-      has_images: workPayload.has_images === true,
+      has_images: workPayload.has_images === true || Boolean(userMessage?.attachments?.length),
     };
   }
   const autonomySettings = typeof storage.getResidentAutonomySettings === 'function'
