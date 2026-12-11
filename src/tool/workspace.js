@@ -3,7 +3,8 @@
  *
  * Paths are relative to the configured root. Hidden paths, common dependency
  * and build directories, symlinks, and likely credential/database files are
- * excluded. Reads and listings never write; the separately invoked write method\n * only creates, updates, or deletes regular text files after House approval.
+ * excluded. Reads and listings never write; the separately invoked write method
+ * only creates, updates, or deletes regular text files after House approval.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
