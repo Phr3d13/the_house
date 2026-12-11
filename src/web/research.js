@@ -48,10 +48,17 @@ function isPrivateIp(address) {
     const first = groups[0];
     if ((first & 0xfe00) === 0xfc00 || // unique-local
         (first & 0xffc0) === 0xfe80 || // link-local
-        (first & 0xff00) === 0xff00) return true; // multicast
+        (first & 0xffc0) === 0xfec0 || // deprecated site-local
+        (first & 0xff00) === 0xff00 || // multicast
+        (first === 0x2001 && groups[1] === 0x0000) || // Teredo
+        first === 0x2002 || // 6to4
+        (first === 0x2001 && groups[1] === 0x0db8)) return true; // documentation
     // IPv4-mapped and IPv4-compatible IPv6 addresses inherit the IPv4 policy.
-    if (groups.slice(0, 5).every(group => group === 0) &&
-        (groups[5] === 0xffff || groups[5] === 0)) {
+    if (groups.slice(0, 5).every(group => group === 0) && groups[5] === 0) {
+      // IPv4-compatible IPv6 is deprecated and should not be a public fetch target.
+      return true;
+    }
+    if (groups.slice(0, 5).every(group => group === 0) && groups[5] === 0xffff) {
       const a = groups[6] >> 8;
       const b = groups[6] & 0xff;
       const c = groups[7] >> 8;
