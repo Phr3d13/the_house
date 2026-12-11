@@ -96,7 +96,29 @@ function expandIpv6(address) {
   return [...leftGroups, ...Array(missing).fill(0), ...rightGroups];
 }
 
-async function assertPublicUrl(rawUrl, { dnsLookup = dns.lookup } = {}) {
+function awaitWithAbort(promise, signal) {
+  if (!signal) return Promise.resolve(promise);
+  if (signal.aborted) {
+    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Web request cancelled'));
+  }
+  return new Promise((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason instanceof Error ? signal.reason : new Error('Web request cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(value => {
+      cleanup();
+      resolve(value);
+    }, error => {
+      cleanup();
+      reject(error);
+    });
+  });
+}
+
+async function assertPublicUrl(rawUrl, { dnsLookup = dns.lookup, signal = null } = {}) {
   if (typeof rawUrl !== 'string' || rawUrl.length > 2048) {
     throw new Error('Web URL must be a string no longer than 2048 characters');
   }
@@ -128,12 +150,13 @@ async function assertPublicUrl(rawUrl, { dnsLookup = dns.lookup } = {}) {
     const family = net.isIP(hostname);
     addresses = family
       ? [{ address: hostname, family }]
-      : await dnsLookup(hostname, { all: true, verbatim: true });
+      : await awaitWithAbort(dnsLookup(hostname, { all: true, verbatim: true }), signal);
     if (!Array.isArray(addresses) || !addresses.length ||
         addresses.some(item => isPrivateIp(item.address))) {
       throw new Error('Web host resolves to a private or loopback address');
     }
   } catch (error) {
+    if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error('Web request cancelled'));
     if (error.message.includes('private or loopback')) throw error;
     throw new Error(`Web host could not be resolved: ${error.message}`);
   }
@@ -269,11 +292,11 @@ async function fetchPublic(rawUrl, {
   requestImpl = null,
   dnsLookup = dns.lookup,
 } = {}) {
-  let target = await assertPublicUrl(rawUrl, { dnsLookup });
-  // One timeout covers DNS-pinned redirects and body reads for the entire
-  // logical request; redirects cannot reset the total time budget.
+  // One timeout covers DNS resolution, redirects, and body reads for the
+  // entire logical request; redirects cannot reset the total time budget.
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const requestSignal = combineSignals(signal, timeout);
+  let target = await assertPublicUrl(rawUrl, { dnsLookup, signal: requestSignal });
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     const response = fetchImpl
       ? await fetchImpl(target.url, {
@@ -299,7 +322,7 @@ async function fetchPublic(rawUrl, {
       const location = response.headers.get('location');
       await response.body?.cancel().catch(() => {});
       if (!location) throw new Error('Web server returned a redirect without a location');
-      target = await assertPublicUrl(new URL(location, target.url).toString(), { dnsLookup });
+      target = await assertPublicUrl(new URL(location, target.url).toString(), { dnsLookup, signal: requestSignal });
       continue;
     }
 
