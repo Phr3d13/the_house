@@ -233,12 +233,6 @@ export class DreamingCoordinator {
     signal?.addEventListener('abort', abortFromCaller, { once: true });
     if (signal?.aborted) abortFromCaller();
     this.active.set(residentId, controller);
-    if (trigger === 'scheduled') {
-      this.storage.updateResidentAutonomySettings(residentId, {
-        ...this.storage.getResidentAutonomySettings(residentId),
-        last_dream_attempted_at: now.toISOString(),
-      });
-    }
     const sessionId = randomUUID();
     const recordActivity = (status, summary, details = {}) => {
       try {
@@ -258,6 +252,12 @@ export class DreamingCoordinator {
     });
 
     try {
+      if (trigger === 'scheduled') {
+        this.storage.updateResidentAutonomySettings(residentId, {
+          ...this.storage.getResidentAutonomySettings(residentId),
+          last_dream_attempted_at: now.toISOString(),
+        });
+      }
       const reflectionErrors = [];
       const result = await runDreaming({
         residentId,
