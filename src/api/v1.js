@@ -2147,7 +2147,9 @@ export class HouseAPI {
       // accept arbitrary attachment IDs from model-generated content.
       let lifecycleImages = [];
       let lifecycleImageMessageId = null;
-      if (!images?.length && runtimeOptions.lifecycleWorkItem?.payload) {
+      if (!images?.length &&
+          ['continuation', 'intention'].includes(runtimeOptions.lifecycleWorkItem?.type) &&
+          runtimeOptions.lifecycleWorkItem?.payload) {
         const workPayload = runtimeOptions.lifecycleWorkItem.payload;
         const sourceTurn = typeof workPayload.turn_id === 'string'
           ? this.storage.getConversationTurn?.(workPayload.turn_id) : null;
