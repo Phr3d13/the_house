@@ -1064,6 +1064,8 @@ export class HouseServer {
         chunks.length = 0;
         const error = new Error('Request body was aborted by the client');
         error.code = 'request_body_aborted';
+        error.statusCode = 400;
+        error.publicMessage = error.message;
         reject(error);
       });
 
