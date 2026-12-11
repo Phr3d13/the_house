@@ -711,7 +711,7 @@ export class HouseTextResidentRuntime {
             } catch { /* best-effort progress notification */ }
           }
         }
-        if (turnHasImages && !residentVisionRouting) {
+        if (turnHasImages && !residentVisionRouting && !activeModelHandoff) {
           // Vision must inspect only the actual image-bearing message. Passing prior
           // conversation history here can prime a specialist to describe an older
           // screenshot instead of the newly attached image.
