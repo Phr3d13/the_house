@@ -184,7 +184,7 @@ export class ResidentWorkStack {
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
       if (mode === 'asleep' && state.items.some(item =>
-        ['pending', 'claimed'].includes(item.status) && item.type !== 'desire')) {
+        ['pending', 'claimed'].includes(item.status))) {
         return { success: false, code: 'WORK_REMAINS_PENDING', state };
       }
       state.mode = mode;
