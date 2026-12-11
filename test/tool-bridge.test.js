@@ -25,7 +25,7 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   const tools = executor.getSDKTools('resident-alpha');
 
   assert.deepEqual(tools.map((tool) => tool.name), [
-    'house_datetime', 'house_system_info', 'house_request_model_residency', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
+    'house_datetime', 'house_system_info', 'house_request_model_residency', 'house_request_model_handoff', 'house_return_to_assigned_model', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
     'house_workspace_list', 'house_workspace_read', 'house_workspace_search', 'house_list_capabilities', 'house_list_goals',
     'house_create_goal', 'house_list_tasks', 'house_create_task', 'house_update_task',
     'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint', 'house_web_search', 'house_web_read', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_save_memory',
