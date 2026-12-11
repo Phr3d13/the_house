@@ -42,6 +42,15 @@ test('web page reader extracts readable text, metadata, and links without execut
   assert.match(page.note, /untrusted data/);
 });
 
+test('web reader safely replaces malformed numeric HTML entities', async () => {
+  const fetchImpl = async () => new Response(
+    '<html><body><main><p>Safe &#999999999; and &#xD800; text.</p></main></body></html>',
+    { status: 200, headers: { 'content-type': 'text/html' } }
+  );
+  const page = await readPublicWeb('https://93.184.216.34/entities', { fetchImpl });
+  assert.match(page.content, /Safe � and � text/);
+});
+
 test('web reader rejects private and loopback addresses before network access', async () => {
   await assert.rejects(
     readPublicWeb('http://127.0.0.1:8000/'),
