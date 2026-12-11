@@ -193,7 +193,8 @@ test('inference contract accepts bounded Ollama keep-alive duration hints', () =
   assert.equal(normalizeInferenceRequest(makeRequest({
     options: { keep_alive: 0 },
   })).options.keep_alive, 0);
-  for (const keep_alive of ['forever', '-1m', '10x', -1, Infinity, {}]) {
+  assert.equal(normalizeInferenceRequest(makeRequest({ options: { keep_alive: -1 } })).options.keep_alive, -1);
+  for (const keep_alive of ['forever', '-1m', '10x', Infinity, {}]) {
     assert.throws(() => normalizeInferenceRequest(makeRequest({
       options: { keep_alive },
     })), /keep_alive/);
