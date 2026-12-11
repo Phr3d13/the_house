@@ -589,7 +589,28 @@ export class ToolExecutor {
         if (!['create', 'update', 'complete', 'abandon', 'list'].includes(args.action)) {
           throw new Error('Intention action must be create, update, complete, abandon, or list');
         }
-        data = await this.workStack.manageIntention(residentId, args);
+        const sourceWorkPayload = provenance.lifecycle_work_item?.payload &&
+          typeof provenance.lifecycle_work_item.payload === 'object'
+          ? provenance.lifecycle_work_item.payload : null;
+        const sourceContext = sourceWorkPayload
+          ? {
+              turn_id: sourceWorkPayload.turn_id || null,
+              conversation_id: sourceWorkPayload.conversation_id || null,
+              message_id: sourceWorkPayload.message_id || null,
+              assistant_message_id: sourceWorkPayload.assistant_message_id || null,
+              owner_message: sourceWorkPayload.owner_message || null,
+              assistant_response: sourceWorkPayload.assistant_response || null,
+              has_images: sourceWorkPayload.has_images === true,
+            }
+          : (!provenance.agency_cycle ? {
+              turn_id: provenance.turn_id || null,
+              conversation_id: provenance.conversation_id || null,
+              message_id: provenance.source_message_id || null,
+            } : null);
+        data = await this.workStack.manageIntention(residentId, {
+          ...args,
+          ...(sourceContext ? { source_context: sourceContext } : {}),
+        });
         recordActivity('decision', 'succeeded', 'Resident managed a durable intention', {
           action: args.action,
           intention_id: data?.intention?.id || args.intention_id || null,
