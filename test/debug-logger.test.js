@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { houseDebug } from '../src/diagnostics/debug-logger.js';
+
+test('House debug logger is opt-in and redacts sensitive fields', () => {
+  const originalInfo = console.info;
+  const lines = [];
+  try {
+    console.info = line => lines.push(String(line));
+    houseDebug.setEnabled(false);
+    houseDebug.log('test', 'disabled', { resident_id: 'resident-a' });
+    assert.equal(lines.length, 0);
+
+    houseDebug.setEnabled(true);
+    houseDebug.log('test', 'redaction', {
+      resident_id: 'resident-a',
+      model: 'ollama/gemma3:4b',
+      prompt: 'private prompt text',
+      memory_content: 'private memory text',
+      image_data_url: 'data:image/png;base64,private',
+      safe_count: 3,
+    });
+    assert.equal(lines.length, 1);
+    const record = JSON.parse(lines[0].replace(/^\[House debug\] /, ''));
+    assert.equal(record.resident_id, 'resident-a');
+    assert.equal(record.model, 'ollama/gemma3:4b');
+    assert.equal(record.prompt, '[redacted]');
+    assert.equal(record.memory_content, '[redacted]');
+    assert.equal(record.image_data_url, '[redacted]');
+    assert.equal(record.safe_count, 3);
+    assert.match(record.timestamp, /^\d{4}-\d\d-\d\dT/);
+  } finally {
+    houseDebug.setEnabled(false);
+    console.info = originalInfo;
+  }
+});
