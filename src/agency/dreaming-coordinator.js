@@ -355,7 +355,7 @@ export class DreamingCoordinator {
             'Each desire must be grounded in one or more exact supplied experience IDs and state what is interesting or unresolved, not prescribe a rigid plan.',
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
           ].join(' '),
-        }, controller.signal, model);
+        }, controller.signal, model, sessionId, stageResults);
         const allowedSources = new Set(experiences.map(event => event.id));
         for (const proposal of proposals.slice(0, 3)) {
           if (!proposal || typeof proposal.content !== 'string' || !proposal.content.trim()) continue;
