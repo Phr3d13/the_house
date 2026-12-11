@@ -1242,3 +1242,95 @@ test('native runtime directs residents to House-managed vision routing instead o
   assert.doesNotMatch(toolGuidance.content, /invoke house_request_model_residency before beginning/);
   await runtime.stop();
 });
+
+
+test('resident-directed vision mode attaches held images only after a vision-capable model handoff', async () => {
+  const previousMode = process.env.HOUSE_VISION_ROUTING;
+  process.env.HOUSE_VISION_ROUTING = 'resident';
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'request-vision-model', name: 'house_request_model_handoff',
+            arguments: { required_capabilities: ['vision'], reason: 'Inspect the attached favicon.' },
+          },
+        });
+      } else {
+        const response = requests.length === 2 ? 'The image contains a cyan focal point.' : 'The image has been inspected and summarized.';
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: response },
+        });
+      }
+      return { status: 'completed' };
+    },
+    releaseResidencyLease() { return true; },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  try {
+    await runtime.initialize();
+    await runtime.provisionResident({ id: 'resident-directed-vision' });
+    const execution = executionContext();
+    const result = await runtime.executeTurn({
+      turn_id: 'turn-resident-directed-vision',
+      resident_id: 'resident-directed-vision',
+      conversation_id: 'conversation-resident-directed-vision',
+      house_context: houseContext('resident-directed-vision', 'conversation-resident-directed-vision'),
+      input: {
+        role: 'user', content: 'Inspect this favicon.',
+        images: ['data:image/png;base64,aGVsbG8='],
+      },
+      available_capabilities: ['house_request_model_handoff', 'house_return_to_assigned_model'],
+      capability_tools: [{
+        type: 'function',
+        function: {
+          name: 'house_request_model_handoff',
+          description: 'Request a temporary model handoff.',
+          parameters: {
+            type: 'object',
+            properties: {
+              required_capabilities: { type: 'array', items: { type: 'string' } },
+              reason: { type: 'string' },
+            },
+            required: ['required_capabilities'],
+          },
+        },
+      }],
+      capability_executor: async name => {
+        assert.equal(name, 'house_request_model_handoff');
+        return {
+          success: true,
+          data: { selected_model: 'ollama/gemma3:4b' },
+          runtime_control: {
+            action: 'handoff',
+            model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+            capabilities: ['vision'],
+          },
+        };
+      },
+      execution_context: execution.context,
+    });
+
+    assert.equal(requests.length, 3);
+    assert.equal(requests[0].model.model_id, 'qwen3:4b');
+    assert.equal(requests[0].messages.some(message => message.images?.length), false);
+    assert.match(requests[0].messages.find(message => message.role === 'system' && message.content.includes('RESIDENT-DIRECTED VISION MODE')).content, /required_capabilities/);
+    assert.equal(requests[1].model.model_id, 'gemma3:4b');
+    assert.deepEqual(requests[1].messages.filter(message => message.images?.length).flatMap(message => message.images), ['data:image/png;base64,aGVsbG8=']);
+    assert.equal(requests[2].model.model_id, 'qwen3:4b');
+    assert.equal(requests[2].messages.some(message => message.images?.length), false);
+    assert.equal(result.adapter_metadata.model_handoffs[0].images_attached, 1);
+    assert.equal(result.content, 'The image contains a cyan focal point.The image has been inspected and summarized.');
+  } finally {
+    await runtime.stop();
+    if (previousMode === undefined) delete process.env.HOUSE_VISION_ROUTING;
+    else process.env.HOUSE_VISION_ROUTING = previousMode;
+  }
+});
