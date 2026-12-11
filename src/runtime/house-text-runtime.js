@@ -698,6 +698,8 @@ export class HouseTextResidentRuntime {
                 assigned_model: assignedModel.model_id,
                 specialist_model: visionHandoff.selected_model.model_id,
                 specialist_provider: visionHandoff.selected_model.provider_id,
+                specialist_system_prompt: imageSystem.content,
+                image_message_text: task.message.content,
                 switched_model: visionHandoff.switched === true,
               });
               const isolatedMessages = [
