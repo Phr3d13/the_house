@@ -96,10 +96,16 @@ async function assertPublicUrl(rawUrl) {
 
 async function readBoundedBody(response) {
   if (!response.body) return '';
+  const declaredLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+    await response.body.cancel().catch(() => {});
+    throw new Error('Web response exceeds the 2 MiB safety limit');
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let total = 0;
   let text = '';
+  let completed = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -109,8 +115,16 @@ async function readBoundedBody(response) {
       text += decoder.decode(value, { stream: true });
     }
     text += decoder.decode();
+    completed = true;
     return text;
   } finally {
+    // Releasing a reader lock does not cancel the underlying response stream.
+    // Cancel incomplete/oversized bodies so redirects and rejected pages do
+    // not leave sockets or provider-side response streams draining in the
+    // background.
+    if (!completed) {
+      try { await reader.cancel(); } catch { /* preserve the primary outcome */ }
+    }
     try { reader.releaseLock(); } catch { /* already released */ }
   }
 }
@@ -146,12 +160,14 @@ async function fetchPublic(rawUrl, { signal, accept = 'text/html,application/xht
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       if (redirect === MAX_REDIRECTS) throw new Error('Web request exceeded the redirect limit');
       const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => {});
       if (!location) throw new Error('Web server returned a redirect without a location');
       url = await assertPublicUrl(new URL(location, url).toString());
       continue;
     }
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       throw new Error(`Web server returned HTTP ${response.status}`);
     }
     return { response, url };
