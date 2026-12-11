@@ -69,6 +69,30 @@ test('House HTTP API fails closed without a valid owner credential', async (t) =
   assert.equal(unconfigured.status, 503);
 });
 
+test('owner login endpoint rate-limits failed credentials and clears the bucket after success', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const login = async apiKey => fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: apiKey }),
+  });
+
+  for (let attempt = 0; attempt < 9; attempt += 1) {
+    const response = await login('incorrect-owner-key');
+    assert.equal(response.status, 401);
+  }
+  const successfulLogin = await login(TEST_OWNER_API_KEY);
+  assert.equal(successfulLogin.status, 200);
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const response = await login('incorrect-owner-key');
+    assert.equal(response.status, 401);
+  }
+  const limited = await login('incorrect-owner-key');
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) >= 1);
+});
+
 test('browser owner sessions reject cross-origin login, mutations, and logout', async (t) => {
   const { baseUrl } = await startIsolatedServer(t);
   const attackerOrigin = 'https://attacker.example';
