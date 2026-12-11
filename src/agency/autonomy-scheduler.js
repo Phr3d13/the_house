@@ -26,6 +26,7 @@ export class AutonomyScheduler {
     this.tickPromise = null;
     this.activeResidents = new Set();
     this.deferredResidents = new Set();
+    this.pendingWakeResidents = new Set();
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
@@ -36,6 +37,21 @@ export class AutonomyScheduler {
       throw new TypeError('Dreaming coordinator must expose runIfDue()');
     }
     this.dreamingCoordinator = coordinator;
+  }
+
+  wakeResident(residentId) {
+    if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
+    this.pendingWakeResidents.add(residentId);
+    if (!this.tickPromise) {
+      queueMicrotask(() => {
+        if (this.isRunning && !this.isStopping) {
+          void this.tick().catch(error => {
+            console.error(`[Autonomy scheduler] Event-driven wake failed: ${error.message}`);
+          });
+        }
+      });
+    }
+    return true;
   }
 
   start() {
@@ -168,12 +184,22 @@ export class AutonomyScheduler {
       return await operation;
     } finally {
       if (this.tickPromise === operation) this.tickPromise = null;
+      if (this.pendingWakeResidents.size && this.isRunning && !this.isStopping) {
+        queueMicrotask(() => {
+          if (this.isRunning && !this.isStopping) {
+            void this.tick().catch(error => {
+              console.error(`[Autonomy scheduler] Follow-up lifecycle tick failed: ${error.message}`);
+            });
+          }
+        });
+      }
     }
   }
 
   async #runDueResidents() {
     const listed = this.storage.listResidents({ perPage: 1000 });
     const residents = Array.isArray(listed) ? listed : (listed?.data || []);
+    this.pendingWakeResidents.clear();
     const now = this.now();
     const nowMs = now.getTime();
 
@@ -321,6 +347,7 @@ export class AutonomyScheduler {
             last_status: 'work_pending',
             last_error: null,
           });
+          this.wakeResident(resident.id);
         } else {
           await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
           const current = this.storage.getResidentAutonomySettings(resident.id);
