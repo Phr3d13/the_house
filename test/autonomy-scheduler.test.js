@@ -842,7 +842,7 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
 
   const capturedTurns = [];
   const runtime = {
-    adapterId: 'letta',
+    adapterId: 'house-text',
     isInitialized: true,
     activeSessions: new Map([['resident-legacy', { agentId: 'agent-legacy' }]]),
     async executeTurn(request) {
@@ -925,7 +925,7 @@ test('every clean Letta owner chat gets its own provider conversation', async (t
 
   const capturedTurns = [];
   const runtime = {
-    adapterId: 'letta',
+    adapterId: 'house-text',
     isInitialized: true,
     activeSessions: new Map([['resident-clean', { agentId: 'agent-clean' }]]),
     async executeTurn(request) {
