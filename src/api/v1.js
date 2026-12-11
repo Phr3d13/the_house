@@ -4,7 +4,6 @@
  */
 
 import {
-import { ResidentWorkStack } from '../agency/resident-work-stack.js';
   ResidentSchema,
   RoomSchema,
   MemorySchema,
@@ -12,6 +11,7 @@ import { ResidentWorkStack } from '../agency/resident-work-stack.js';
   getCurrentTimestamp,
   createId,
 } from '../types/index.js';
+import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createResidentPrincipal } from '../security/authorization.js';
