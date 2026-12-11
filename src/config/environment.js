@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -24,8 +24,18 @@ export function loadHouseEnvironment(options = {}) {
   }
 
   const fileStat = statSync(configPath);
-  if ((fileStat.mode & 0o077) !== 0) {
-    console.warn(`[House config] Warning: ${configPath} is accessible by group or others; use chmod 600 to protect secrets.`);
+  if (process.platform !== 'win32' && (fileStat.mode & 0o077) !== 0) {
+    // This file may contain the owner API key and provider credentials.
+    // Repair permissive POSIX mode bits before loading any secrets.
+    try {
+      chmodSync(configPath, 0o600);
+    } catch (error) {
+      throw new Error(`House environment file permissions could not be secured at ${configPath}: ${error.message}`, { cause: error });
+    }
+    const securedStat = statSync(configPath);
+    if ((securedStat.mode & 0o077) !== 0) {
+      throw new Error(`House environment file remains accessible by group or others: ${configPath}`);
+    }
   }
 
   let loaded = 0;
