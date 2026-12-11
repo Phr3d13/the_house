@@ -72,7 +72,7 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
   ];
   const settings = new Map([
     ['due', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:59:00.000Z' }],
-    ['future', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T12:01:00.000Z' }],
+    ['future', { enabled: true, interval_minutes: 60, timeout_ms: 60000, last_wake_at: '2026-12-09T10:00:00.000Z', next_wake_at: '2026-12-09T12:01:00.000Z' }],
     ['disabled', { enabled: false, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
     ['inactive', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
   ]);
@@ -781,6 +781,7 @@ test('autonomy scheduler immediately resumes pending resident work before the sc
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
     enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    last_wake_at: '2026-12-09T10:00:00.000Z',
     next_wake_at: '2026-12-09T18:00:00.000Z',
   };
   const storage = {
