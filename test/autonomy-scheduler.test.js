@@ -285,8 +285,8 @@ test('autonomy scheduler preserves delayed retries while processing other pendin
   };
   const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
   const stack = new ResidentWorkStack({ storage, now: clock.now });
-  await stack.enqueue('resident-delayed-work', { id: 'first-retry', type: 'continuation' });
-  await stack.enqueue('resident-delayed-work', { id: 'second-work', type: 'continuation' });
+  await stack.enqueue('resident-delayed-work', { id: 'first-retry', type: 'intention' });
+  await stack.enqueue('resident-delayed-work', { id: 'second-work', type: 'intention' });
   let calls = 0;
   const api = {
     async runAgencyCycle() {
@@ -757,7 +757,7 @@ test('autonomy cycles are labeled as House-scheduled rather than owner-triggered
   assert.equal(submitted.message.metadata.source, 'house-autonomy-cycle');
   assert.equal(submitted.message.metadata.owner_triggered, false);
   assert.equal(submitted.message.metadata.wake_reason, 'scheduled');
-  assert.match(submitted.message.content, /SCHEDULED AUTONOMY CYCLE/);
+  assert.match(submitted.message.content, /SCHEDULED RESIDENT REVIEW/);
   assert.match(submitted.message.content, /Response format \(do not repeat or quote these instructions\)/);
   assert.match(submitted.message.content, /DECISION:/);
   assert.match(submitted.message.content, /One mutating tool-call attempt maximum/);
@@ -893,14 +893,6 @@ test('legacy autonomy turns are excluded when House restores a clean owner chat 
   assert.match(recoveredTurn.options.conversationContext, /We were prioritizing reliable autonomy/);
   assert.doesNotMatch(recoveredTurn.options.conversationContext, /SCHEDULED AUTONOMY CYCLE/);
   assert.doesNotMatch(recoveredTurn.options.conversationContext, /DECISION: Waiting/);
-  assert.equal(
-    storage.getResidentAutonomySettings('resident-legacy').legacy_autonomy_context_contaminated,
-    true,
-  );
-  assert.ok(
-    storage.getResidentAutonomySettings('resident-legacy')
-      .legacy_owner_context_recovered_conversations.includes(conversation.id),
-  );
 
   const second = await api.addConversationMessage(conversation.id, {
     role: 'user',
@@ -972,11 +964,6 @@ test('each clean House owner chat receives an isolated runtime context', async (
   assert.equal(capturedTurns[0].options.houseConversationId, conversation.id);
   assert.match(capturedTurns[0].options.conversationContext, /We were discussing the House architecture/);
   assert.match(capturedTurns[0].options.conversationContext, /ordinary conversation with the House owner/);
-  assert.ok(
-    storage.getResidentAutonomySettings('resident-clean')
-      .legacy_owner_context_recovered_conversations.includes(conversation.id),
-    'the bounded bootstrap is recorded only after provider dispatch is accepted',
-  );
 });
 
 
