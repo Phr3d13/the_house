@@ -77,7 +77,16 @@ export const ActionScheduleSchema = z.object({
    * When the schedule was last triggered (ISO timestamp)
    */
   lastTriggeredAt: z.string().optional(),
-  
+
+  /**
+   * Durable execution state. A process restart while running is converted
+   * to uncertain and is never replayed automatically.
+   */
+  lastTriggerId: z.string().optional(),
+  lastTriggerStatus: z.enum(['running', 'completed', 'failed', 'uncertain']).optional(),
+  lastTriggerStartedAt: z.string().optional(),
+  lastTriggerError: z.string().max(2000).nullable().optional(),
+
   /**
    * Number of times the schedule has been triggered
    */
