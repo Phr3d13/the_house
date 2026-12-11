@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.13.0';
+export const SCHEMA_VERSION = '1.14.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -600,6 +600,28 @@ export const DATABASE_MIGRATIONS = [
     down: `
       -- Keep the expanded activity history intact; SQLite cannot remove one
       -- CHECK enum value without another destructive table rebuild.
+    `,
+  },
+  {
+    version: '1.14.0',
+    up: `
+      -- Original user image attachments are durable conversation records.
+      -- Keep bytes in SQLite so backups, moves, and restarts preserve context.
+      CREATE TABLE conversation_message_attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        message_id TEXT NOT NULL,
+        mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+        byte_size INTEGER NOT NULL CHECK(byte_size > 0 AND byte_size <= 6291456),
+        data BLOB NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_conversation_attachments_message
+        ON conversation_message_attachments(message_id, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_conversation_attachments_message;
+      DROP TABLE IF EXISTS conversation_message_attachments;
     `,
   },
 ]; 
