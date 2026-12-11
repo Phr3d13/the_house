@@ -2179,15 +2179,10 @@ export class HouseAPI {
       });
 
       if (ownerWorkItem && this.workStack) {
-        try {
-          await this.workStack.settlePending(residentId, ownerWorkItem.id, 'completed', {
-            turn_id: turn.id, assistant_message_id: completed.assistant_message?.id || null,
-          });
-        } catch (error) {
-          // A directly handled owner turn is still complete if lifecycle bookkeeping fails.
-          console.warn(`[House lifecycle] Could not settle owner message ${turn.id}: ${error.message}`);
-        }
         const autonomy = this.storage.getResidentAutonomySettings(residentId) || {};
+        // Queue the continuation first. If the process stops between these
+        // writes, the pending owner event lets startup reconciliation recreate
+        // the same idempotent continuation rather than losing the wake.
         if (autonomy.enabled) {
           try {
             await this.workStack.enqueue(residentId, {
@@ -2199,6 +2194,14 @@ export class HouseAPI {
           } catch (error) {
             console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
           }
+        }
+        try {
+          await this.workStack.settlePending(residentId, ownerWorkItem.id, 'completed', {
+            turn_id: turn.id, assistant_message_id: completed.assistant_message?.id || null,
+          });
+        } catch (error) {
+          // A directly handled owner turn is still complete if lifecycle bookkeeping fails.
+          console.warn(`[House lifecycle] Could not settle owner message ${turn.id}: ${error.message}`);
         }
       }
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed');
