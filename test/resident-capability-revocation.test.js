@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { RESIDENT_CAPABILITIES } from '../src/security/resident-capabilities.js';
 
 function parseSDKToolResult(result) {
   assert.ok(result && Array.isArray(result.content), 'SDK tools must return AgentToolResult.content');
@@ -45,7 +46,7 @@ test('owner capability revocation persists and disables already-issued resident 
 
   const defaults = api.listResidentCapabilities(residentId);
   assert.equal(defaults.success, true);
-  assert.equal(defaults.data.length, 48);
+  assert.equal(defaults.data.length, RESIDENT_CAPABILITIES.length);
   assert.equal(defaults.data.find(item => item.capability === 'house_create_goal').enabled, true);
   assert.equal(defaults.data.find(item => item.capability === 'house_dream').enabled, true);
   assert.ok(dreamTool, 'resident session should receive manual dreaming');
