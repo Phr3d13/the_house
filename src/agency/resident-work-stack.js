@@ -200,8 +200,11 @@ export class ResidentWorkStack {
         }
       }
       const next = state.items
-        .filter(item => item.status === 'pending' &&
-          (!item.available_at || Date.parse(item.available_at) <= nowMs))
+        .filter(item => {
+          if (item.status !== 'pending' || !item.available_at) return item.status === 'pending';
+          const availableAt = Date.parse(item.available_at);
+          return !Number.isFinite(availableAt) || availableAt <= nowMs;
+        })
         .sort((a, b) => b.priority - a.priority ||
           Date.parse(a.created_at) - Date.parse(b.created_at))[0];
       if (!next) {
