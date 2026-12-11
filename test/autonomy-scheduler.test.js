@@ -293,6 +293,44 @@ test('autonomy scheduler preserves delayed retries while processing other pendin
   assert.equal(stack.list('resident-delayed-work').items.find(item => item.id === 'first-retry').status, 'completed');
 });
 
+test('autonomy scheduler reconstructs a missing wake from durable delayed work', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 120, timeout_ms: 60000,
+    next_wake_at: null,
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-recovered-wake', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-recovered-wake', { id: 'delayed-after-crash', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-recovered-wake');
+  await stack.settle('resident-recovered-wake', claimed.id, claimed.lease_id, 'pending', {
+    retry_after_at: '2026-12-09T12:00:05.000Z',
+  });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls, 0, 'future work must not be claimed early');
+  assert.equal(Date.parse(settings.next_wake_at), Date.parse('2026-12-09T12:00:05.000Z'));
+
+  clock.advance(5000);
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.equal(calls, 1);
+  assert.equal(stack.list('resident-recovered-wake').items.find(item => item.id === 'delayed-after-crash').status, 'completed');
+});
+
 test('autonomy scheduler does not replay work after a transient failure with possible side effects', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
