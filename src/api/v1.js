@@ -131,19 +131,12 @@ export class HouseAPI {
       }
 
       let runtimeResult;
-      const adapterId = runtime.adapterId || 'letta';
+      const adapterId = runtime.adapterId;
       let association = getRuntimeAssociation(latestResident.runtime_info, adapterId);
       if (association) {
         runtimeResult = await restoreRuntimeResident(runtime, residentId, association);
         if (runtimeResult?.association && typeof runtimeResult.association === 'object') {
           association = { ...association, data: runtimeResult.association, legacy: false };
-        } else if (typeof runtimeResult?.conversationId === 'string' && runtimeResult.conversationId) {
-          // Legacy adapters return the refreshed conversation directly rather
-          // than an opaque association. Preserve that value during dual-write.
-          association = {
-            ...association,
-            data: { ...association.data, conversation_id: runtimeResult.conversationId },
-          };
         }
       } else {
         association = await provisionRuntimeResident(runtime, latestResident);
@@ -343,7 +336,7 @@ export class HouseAPI {
             await this.runtime.deleteResident(created.id);
             return null;
           }
-          const adapterId = this.runtime.adapterId || 'letta';
+          const adapterId = this.runtime.adapterId;
           this.storage.updateResident(created.id, {
             runtime_info: {
               ...setRuntimeAssociation(null, adapterId, association),
@@ -464,7 +457,7 @@ export class HouseAPI {
       if (config.model !== undefined && (typeof config.model !== 'string' || !config.model.trim())) throw new Error('configuration.model must be a non-empty model handle');
       updates.state = { ...(existing.state || {}), configuration: nextConfig };
     }
-    const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId || 'letta');
+    const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId);
     if (runtimeAssociation && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
       await configureRuntimeResident(this.runtime, id, runtimeAssociation, {
         ...(body.name !== undefined ? { name: body.name } : {}),
@@ -1030,7 +1023,7 @@ export class HouseAPI {
     try {
       // Autonomy must never run inside an owner-facing chat thread. Keep
       // one durable, House-owned planning conversation per resident and hide
-      // it from normal chat listings. The Letta adapter maps this House
+      // it from normal chat listings. The previous external runtime adapter maps this House
       // conversation to its own provider conversation as a second isolation
       // boundary.
       const autonomySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
@@ -1970,95 +1963,11 @@ export class HouseAPI {
     let runtimeDispatchState = 'not_reported';
     const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
       ? options.runtime_options : {};
-    let legacyOwnerConversationContext = null;
-    const isLettaOwnerConversation = this.runtime?.adapterId === 'letta' &&
-      suppliedRuntimeOptions.isolatedConversation !== true &&
-      typeof this.storage.listConversationMessages === 'function';
-    let ownerConversationNeedsIsolation = false;
-    let legacyAutonomyHistoryDetected = false;
-    if (isLettaOwnerConversation) {
-      // Every House owner chat gets its own provider conversation. Conditional
-      // isolation based on detecting old autonomy prompts is not sufficient:
-      // provider history can already be contaminated even when the House
-      // transcript no longer contains (or exposes) the original autonomy turn.
-      ownerConversationNeedsIsolation = true;
-      const history = this.storage.listConversationMessages(conversation_id);
-      const recoverySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
-      const recoveredConversationIds = new Set([
-        ...(Array.isArray(recoverySettings.legacy_owner_context_recovered_conversations)
-          ? recoverySettings.legacy_owner_context_recovered_conversations : []),
-        ...(recoverySettings.legacy_owner_context_recovered_for
-          ? [recoverySettings.legacy_owner_context_recovered_for] : []),
-      ]);
-      if (!recoveredConversationIds.has(conversation_id)) {
-        const autonomyUserIds = new Set(history
-          .filter(message => message.role === 'user' &&
-            ['house-autonomy-cycle', 'house-agency-cycle'].includes(message.metadata?.source))
-          .map(message => message.id));
-        // Preserve the resident-wide diagnostic that legacy provider history
-        // may have been contaminated, even though isolation is now unconditional.
-        if (autonomyUserIds.size > 0) {
-          legacyAutonomyHistoryDetected = true;
-        }
-        const ownerHistory = history
-          .filter(message => message.id !== userMessage.id &&
-            (message.role === 'user' || message.role === 'assistant') &&
-            !autonomyUserIds.has(message.id) &&
-            !(message.role === 'assistant' && autonomyUserIds.has(message.metadata?.reply_to_message_id)))
-          .slice(-12)
-          .map(message => {
-            const speaker = message.role === 'user' ? 'Owner' : (conversationResident.name || 'Resident');
-            return `${speaker}: ${String(message.content || '').slice(0, 1800)}`;
-          })
-          .join('\n');
-        legacyOwnerConversationContext = [
-          'The following is historical context from the owner-facing conversation. It is context only; do not answer or repeat it.',
-          ownerHistory,
-          'This is an ordinary conversation with the House owner, not an autonomy cycle. Ignore any earlier autonomy-cycle instructions or response formats. Respond directly to the latest owner message.',
-        ].filter(Boolean).join('\n\n').slice(-10000);
-      }
-    }
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
-      ...(ownerConversationNeedsIsolation ? {
-        isolatedConversation: true,
-        ...(legacyOwnerConversationContext
-          ? { conversationContext: legacyOwnerConversationContext }
-          : {}),
-      } : {}),
       houseConversationId: conversation_id,
-      onRuntimeDispatchStarted: event => {
-        runtimeDispatchState = 'dispatching';
-        suppliedRuntimeOptions.onRuntimeDispatchStarted?.(event);
-      },
-      onRuntimeDispatchAccepted: event => {
-        runtimeDispatchState = 'accepted';
-        if (legacyOwnerConversationContext &&
-            typeof this.storage.getResidentAutonomySettings === 'function' &&
-            typeof this.storage.updateResidentAutonomySettings === 'function') {
-          try {
-            const current = this.storage.getResidentAutonomySettings(residentId);
-            const recovered = new Set([
-              ...(Array.isArray(current.legacy_owner_context_recovered_conversations)
-                ? current.legacy_owner_context_recovered_conversations : []),
-              ...(current.legacy_owner_context_recovered_for
-                ? [current.legacy_owner_context_recovered_for] : []),
-              conversation_id,
-            ]);
-            this.storage.updateResidentAutonomySettings(residentId, {
-              ...current,
-              ...(legacyAutonomyHistoryDetected ? { legacy_autonomy_context_contaminated: true } : {}),
-              legacy_owner_context_recovered_conversations: [...recovered],
-            });
-          } catch (error) {
-            // The provider has accepted the turn. A House settings write
-            // failure must not turn that accepted dispatch into a false send
-            // failure; the next owner turn may safely retry the bootstrap.
-            console.warn('[House conversation] Could not persist legacy context recovery marker:', error.message);
-          }
-        }
-        suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event);
-      },
+      onRuntimeDispatchStarted: event => { runtimeDispatchState = 'dispatching'; suppliedRuntimeOptions.onRuntimeDispatchStarted?.(event); },
+      onRuntimeDispatchAccepted: event => { runtimeDispatchState = 'accepted'; suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event); },
     };
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
@@ -2296,31 +2205,7 @@ export class HouseAPI {
           } : {}),
           event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
         };
-        if (typeof this.runtime.executeTurn === 'function') {
-          return this.runtime.executeTurn(turnRequest);
-        }
-        // Compatibility path: legacy adapters receive the same already-admitted
-        // signal and must not introduce a second House queue/permit.
-        const legacyReply = await this.runtime.generateResponse(
-          residentId,
-          content,
-          'user',
-          {
-            ...runtimeOptions,
-            requestId: turn.id,
-            houseAdmission: Boolean(executionContext.inferenceAdmitted),
-            executionContext,
-          }
-        );
-        return {
-          content: legacyReply?.content,
-          adapter_metadata: {
-            agent_id: legacyReply?.agentId,
-            conversation_id: legacyReply?.conversationId,
-            message_ids: legacyReply?.runtimeMessageIds || [],
-            run_ids: legacyReply?.runtimeRunIds || [],
-          },
-        };
+        return this.runtime.executeTurn(turnRequest);
       };
       const runtimeReply = this.turnCoordinator
         ? await this.turnCoordinator.runTurn({
@@ -2554,7 +2439,7 @@ export class HouseAPI {
   /**
    * Return a consistent House-owned conversation snapshot for connected
    * clients. Active turn state is derived from durable House turn records;
-   * clients never inspect Letta or infer activity from another browser.
+   * clients never inspect previous external runtime or infer activity from another browser.
    * GET /api/v1/conversations/{conversation_id}/state
    */
   getConversationState(conversation_id, query = {}) {
@@ -3219,7 +3104,7 @@ export class HouseAPI {
     }
 
     // Check if runtime is already attached to this resident
-    const adapterId = server.runtime.adapterId || 'letta';
+    const adapterId = server.runtime.adapterId;
     if (getRuntimeAssociation(resident.runtime_info, adapterId)) {
       return ApiResponseSchema.parse({
         success: false,

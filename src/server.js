@@ -110,7 +110,7 @@ export class HouseServer {
    * @param {string} options.dataDir - Data directory for database
    * @param {string} options.databasePath - Full path to database file (overrides dataDir)
    * @param {Object} options.runtime - Runtime integration options
-   * @param {string} options.runtime.model - Model to use for Letta agents
+   * @param {string} options.runtime.model - Model to use for House-native runtime agents
    * @param {number} options.maxConcurrentInference - Maximum whole resident turns admitted at once (default: 1)
    * @param {string} options.workspaceRoot - Read-only resident workspace root (default: HOUSE_WORKSPACE_ROOT or the House repository root)
    */
@@ -156,13 +156,13 @@ export class HouseServer {
     this.shutdownRequested = false;
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
-    // Runtime integration (Letta)
+    // Runtime integration (House-native runtime)
     this.runtimeAdapter = options.runtimeAdapter || null;
     // A supplied adapter is not considered an owned runtime until its
     // House contract has been validated during initialize().
     this.runtime = null;
     this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
-    this.runtimeProfile = options.runtimeProfile ?? process.env.HOUSE_RUNTIME ?? 'house-text';
+    this.runtimeProfile = options.runtimeProfile ?? 'house-text';
     // An explicit native-model override wins; otherwise the persisted House default model is authoritative.
     // Leave this null so createDefaultRuntimeAdapter can fall back to runtimeModel.
     this.nativeModel = options.nativeModel ?? process.env.HOUSE_NATIVE_MODEL ?? null;
@@ -272,7 +272,7 @@ export class HouseServer {
       assertRuntimeAdapter(this.runtime, { initialized: true });
 
       // Only reconcile durable pending/running turns after this House has
-      // successfully established its runtime. A stale House-owned Letta
+      // successfully established its runtime. A stale House-owned House-native runtime
       // process makes runtime initialization fail closed; in that case the
       // previous turn records must remain untouched and visibly unresolved.
       const interruptedTurns = this.storage.recoverInterruptedConversationTurns();
@@ -346,7 +346,7 @@ export class HouseServer {
       } else {
         // Keep the database lease and storage connection alive when runtime
         // cleanup is ambiguous. Closing storage here could let another House
-        // instance claim the installation while its Letta process is active.
+        // instance claim the installation while its House-native runtime process is active.
         console.error('[House server] Storage lease retained because runtime cleanup could not be confirmed');
       }
       throw error;
@@ -367,7 +367,7 @@ export class HouseServer {
       // runtime sessions resumed automatically.
       if (resident.status && resident.status !== 'active') continue;
 
-      const adapterId = this.runtime?.adapterId || 'letta';
+      const adapterId = this.runtime.adapterId;
       const association = getRuntimeAssociation(resident.runtime_info, adapterId);
       if (association) {
         try {
@@ -1270,7 +1270,7 @@ export class HouseServer {
       }
 
       // Owner-controlled recovery for a runtime operation that predates
-      // the attempted House turn. These are House resident IDs only; Letta
+      // the attempted House turn. These are House resident IDs only; House-native runtime
       // identifiers remain private to the runtime adapter.
       {
         const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel))?$/);

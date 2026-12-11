@@ -1,17 +1,3 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-
-const source = new URL('../src/', import.meta.url);
-
-test('House Core selects its default runtime through the House adapter factory', async () => {
-  const server = await readFile(new URL('server.js', source), 'utf8');
-  const factory = await readFile(new URL('runtime/default-adapter.js', source), 'utf8');
-  const implementation = await readFile(new URL('runtime/index.js', source), 'utf8');
-
-  assert.match(server, /createDefaultRuntimeAdapter/);
-  assert.doesNotMatch(server, /LettaRuntime|@letta-ai/);
-  assert.match(factory, /import\(['"]\.\/index\.js['"]\)/);
-  assert.doesNotMatch(factory, /^\s*import .*runtime\/index\.js/m);
-  assert.match(implementation, /from ['"]@letta-ai\/letta-agent-sdk['"]/);
-});
+import test from 'node:test'; import assert from 'node:assert/strict'; import { readFile } from 'node:fs/promises';
+const src=new URL('../src/',import.meta.url);
+test('House Core uses its native runtime and no external agent framework',async()=>{const server=await readFile(new URL('server.js',src),'utf8'),factory=await readFile(new URL('runtime/default-adapter.js',src),'utf8'),runtime=await readFile(new URL('runtime/house-text-runtime.js',src),'utf8');assert.match(server,/createDefaultRuntimeAdapter/);assert.doesNotMatch(server+factory+runtime,/@letta-ai|LettaRuntime|letta server/i);assert.match(factory,/HouseTextResidentRuntime/);assert.match(runtime,/adapterId = ['"]house-text['"]/);await assert.rejects(readFile(new URL('runtime/index.js',src)),{code:'ENOENT'});await assert.rejects(readFile(new URL('runtime/processManager.js',src)),{code:'ENOENT'});});
