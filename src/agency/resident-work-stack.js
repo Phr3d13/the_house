@@ -43,6 +43,7 @@ function normalizeItem(input, now) {
     created_at: now.toISOString(),
     updated_at: now.toISOString(),
     attempts: 0,
+    available_at: null,
     lease_id: null,
     lease_expires_at: null,
     source_id: input.source_id || null,
@@ -180,7 +181,8 @@ export class ResidentWorkStack {
         }
       }
       const next = state.items
-        .filter(item => item.status === 'pending')
+        .filter(item => item.status === 'pending' &&
+          (!item.available_at || Date.parse(item.available_at) <= nowMs))
         .sort((a, b) => b.priority - a.priority ||
           Date.parse(a.created_at) - Date.parse(b.created_at))[0];
       if (!next) {
@@ -188,6 +190,7 @@ export class ResidentWorkStack {
         return null;
       }
       next.status = 'claimed';
+      next.available_at = null;
       state.mode = 'awake';
       state.phase = 'acting';
       state.current_action = {
@@ -220,6 +223,8 @@ export class ResidentWorkStack {
         return { success: false, code: 'STALE_WORK_LEASE' };
       }
       item.status = outcome;
+      item.available_at = outcome === 'pending' && typeof details?.retry_after_at === 'string'
+        ? details.retry_after_at : null;
       if (item.type === 'desire' && item.payload?.desire_id) {
         const desire = state.desires.find(entry => entry.id === item.payload.desire_id);
         if (desire) {
