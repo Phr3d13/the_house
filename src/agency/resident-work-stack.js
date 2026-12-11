@@ -193,7 +193,9 @@ export class ResidentWorkStack {
       state.current_action = {
         work_item_id: next.id,
         type: next.type,
-        summary: cleanText(next.payload?.title || next.payload?.content || next.payload?.capability || next.type, 500),
+        summary: cleanText(next.payload?.next_action || next.payload?.title ||
+          next.payload?.content || next.payload?.capability || next.type, 500),
+        intention_id: typeof next.payload?.intention_id === 'string' ? next.payload.intention_id : null,
         started_at: now.toISOString(),
       };
       state.current_intention_id = typeof next.payload?.intention_id === 'string'
