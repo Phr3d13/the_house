@@ -180,6 +180,29 @@ export class ResidentWorkStack {
     });
   }
 
+  settlePending(residentId, itemId, outcome = 'completed', details = {}) {
+    if (!['completed', 'cancelled', 'superseded', 'failed'].includes(outcome)) {
+      throw new TypeError('Unsupported pending work item outcome');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = state.items.find(entry => entry.id === itemId);
+      if (!item || !['pending', 'claimed'].includes(item.status)) {
+        return { success: false, code: 'WORK_ITEM_NOT_SETTLEABLE' };
+      }
+      item.status = outcome;
+      const serialized = JSON.stringify(details ?? null);
+      item.result = serialized.length <= MAX_PAYLOAD_CHARS
+        ? JSON.parse(serialized)
+        : { truncated: true, preview: serialized.slice(0, MAX_PAYLOAD_CHARS - 100) };
+      item.updated_at = this.now().toISOString();
+      item.lease_id = null;
+      item.lease_expires_at = null;
+      this.#write(residentId, settings, state);
+      return { success: true, item: JSON.parse(JSON.stringify(item)) };
+    });
+  }
+
   setMode(residentId, mode, reason = mode) {
     if (!['awake', 'asleep'].includes(mode)) throw new TypeError('Lifecycle mode must be awake or asleep');
     return this.#serialize(residentId, async () => {
