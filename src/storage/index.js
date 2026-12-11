@@ -1195,12 +1195,27 @@ export class DatabaseStorage {
       const existing = this.getConversationTurnByIdempotencyKey(resident_id, idempotency_key);
       if (existing) {
         const originalMessage = this.getConversationMessage(existing.user_message_id);
+        const existingAttachments = this.db.prepare(`
+          SELECT mime_type, byte_size, data
+          FROM conversation_message_attachments
+          WHERE message_id = :message_id
+          ORDER BY created_at ASC, rowid ASC
+        `).all({ ':message_id': existing.user_message_id });
+        const incomingAttachments = Array.isArray(attachments) ? attachments : [];
+        const sameAttachments = existingAttachments.length === incomingAttachments.length &&
+          existingAttachments.every((stored, index) => {
+            const incoming = incomingAttachments[index];
+            if (!incoming || stored.mime_type !== incoming.mime_type ||
+                stored.byte_size !== incoming.data?.length) return false;
+            return Buffer.compare(Buffer.from(stored.data), Buffer.from(incoming.data)) === 0;
+          });
         if (
           existing.conversation_id !== conversation_id ||
           !originalMessage ||
-          originalMessage.content !== user_message.content
+          originalMessage.content !== user_message.content ||
+          !sameAttachments
         ) {
-          throw new Error('Idempotency key was already used for a different conversation turn');
+          throw new Error('Idempotency key was already used for a different conversation turn or attachment set');
         }
         this.db.exec('COMMIT');
         return { created: false, turn: existing, user_message: originalMessage };
