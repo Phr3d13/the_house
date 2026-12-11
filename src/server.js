@@ -185,6 +185,7 @@ export class HouseServer {
       api: this.api,
       turnCoordinator: this.turnCoordinator,
     });
+    this.api.autonomyScheduler = this.autonomyScheduler;
     
   }
 
