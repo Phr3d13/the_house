@@ -1169,18 +1169,15 @@ test('evidence-only work preserves resident rest while external requests may int
 test('admission priority ignores delayed work and respects owner pause', async () => {
   let now = new Date('2026-12-11T20:00:00.000Z');
   const stack = new ResidentWorkStack({ storage: createStorage(), now: () => now });
-  await stack.enqueue('resident-priority', {
-    id: 'delayed-owner-request', type: 'owner_message',
-  });
-  await stack.settlePending('resident-priority', 'delayed-owner-request', 'cancelled');
-  await stack.enqueue('resident-priority', {
-    id: 'routine-continuation', type: 'continuation',
-  });
   const delayed = await stack.enqueue('resident-priority', {
     id: 'delayed-safety-event', type: 'safety_event',
   });
-  await stack.settlePending('resident-priority', delayed.item.id, 'pending', {
+  const claim = await stack.claimNext('resident-priority');
+  await stack.settle('resident-priority', claim.id, claim.lease_id, 'pending', {
     retry_after_at: '2026-12-11T20:05:00.000Z',
+  });
+  await stack.enqueue('resident-priority', {
+    id: 'routine-continuation', type: 'continuation',
   });
   assert.equal(stack.getAdmissionPriority('resident-priority'), 60);
   await stack.setOwnerPaused('resident-priority', true, 'maintenance');
