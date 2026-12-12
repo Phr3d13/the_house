@@ -2921,6 +2921,9 @@ export class HouseAPI {
           user_message_id: turn.user_message_id,
           call_id: call.call_id,
           capability: call.capability,
+          display_target: ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search'].includes(call.capability)
+            ? String(call.arguments?.path || call.arguments?.directory || call.arguments?.relative_path || call.arguments?.query || '').slice(0, 180)
+            : null,
           status: call.awaiting_approval ? 'awaiting_approval' : call.status,
           error: call.error || null,
           created_at: call.created_at,
