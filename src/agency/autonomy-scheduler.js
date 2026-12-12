@@ -191,7 +191,12 @@ export class AutonomyScheduler {
       lifecycle = this.workStack.list(residentId);
       const activeIntention = lifecycle.intentions.find(item =>
         item.status === 'active' && item.source_context?.work_run_id === run.id);
-      if (previousTurn?.status === 'completed' && !activeIntention) {
+      // A pending owner interjection is durable work in its own right. Do not
+      // close the run merely because the preceding slice completed; recreate
+      // a bounded continuation so the normal claim path can attach the
+      // interjection to the next slice.
+      const pendingInterjections = this.storage.listPendingWorkRunInterjections?.(run.id) || [];
+      if (previousTurn?.status === 'completed' && !activeIntention && pendingInterjections.length === 0) {
         this.storage.updateWorkRun(run.id, { status: 'completed', error: null });
         continue;
       }

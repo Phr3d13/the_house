@@ -2137,3 +2137,84 @@ test('slice settlement never overwrites a concurrent owner work run cancellation
     item => item.id === `${run.id}:slice:1`,
   ).status, 'completed');
 });
+
+
+test('restart reconciliation keeps a work run open when an owner interjection is pending', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-interjection-restart-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const resident = storage.createResident({
+    id: 'interjection-restart-resident',
+    name: 'Interjection Restart Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'interjection-restart-conversation',
+    resident_id: resident.id,
+  });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Continue after owner guidance',
+    objective: 'Preserve and deliver pending owner guidance after restart.',
+    max_duration_ms: 2 * 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, { status: 'running' });
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'interjection-restart-completed-turn',
+    user_message: { id: 'interjection-restart-user', content: 'Previous bounded slice.' },
+  }).turn;
+  storage.startConversationTurn(turn.id);
+  storage.completeConversationTurn(turn.id, {
+    id: 'interjection-restart-assistant',
+    content: 'The previous slice completed before restart.',
+  });
+  storage.updateWorkRun(run.id, { last_turn_id: turn.id, completed_slices: 1 });
+
+  const api = new HouseAPI(storage);
+  const accepted = await api.interjectResidentWorkRun(resident.id, run.id, {
+    content: 'Before finishing, verify the recovery behavior and report what changed.',
+  });
+  assert.equal(accepted.success, true);
+  const [pending] = storage.listPendingWorkRunInterjections(run.id);
+  assert.ok(pending);
+
+  const dispatched = [];
+  const stack = new ResidentWorkStack({ storage });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options.work_item);
+        return {
+          success: true,
+          data: { status: 'completed', turn: { id: 'interjection-restart-next-turn' } },
+        };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1, 'restart recovery must dispatch a continuation slice');
+  assert.equal(dispatched[0].payload.work_run_id, run.id);
+  assert.ok(
+    dispatched[0].payload.owner_interjections.some(item => item.id === pending.id),
+    'the pending owner interjection must be attached to the resumed slice',
+  );
+  assert.notEqual(storage.getWorkRun(run.id).status, 'completed',
+    'the old completed turn must not finish the run before the interjection is processed');
+  assert.equal(storage.listPendingWorkRunInterjections(run.id)[0].id, pending.id,
+    'the scheduler must not consume the interjection before the turn dispatch path handles it');
+});
