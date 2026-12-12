@@ -1,0 +1,197 @@
+# Resident Autonomy: Implementation Plan
+
+Status: active engineering plan  
+Runtime authority: House-native `house-text`  
+Scope: resident continuity, bounded autonomy, meaningful decisions, recovery, and owner control.
+
+This document is the implementation contract for the autonomy hardening work. It does not authorize replacing House-owned identity, storage, scheduling, inference, or capability systems with an external agent framework.
+
+## Goals
+
+A resident must remain recognizably the same resident across owner conversations, autonomous work, and dreaming. House must own durable lifecycle state and enforce resource and permission boundaries. The resident participates in deciding what is worth doing; the scheduler must not manufacture endless work or misrepresent a decision.
+
+The target lifecycle is:
+
+`WAKE -> ORIENT -> DECIDE -> ACT -> REVIEW -> CHECKPOINT -> REST`
+
+A resident may decline work, change their mind, or rest. A bounded session ending is a normal lifecycle outcome, not a failure.
+
+## Existing House foundation
+
+The current implementation already provides:
+
+- House-owned resident records and system prompts.
+- Separate owner and autonomy conversations.
+- House-assembled, permission-scoped turn context.
+- Durable resident intentions, desires, and work items in autonomy settings.
+- A scheduler that admits one resident work slice at a time.
+- Work leases, retry timestamps, idempotency keys, and expired-lease recovery.
+- Experience history and explicit memory tools.
+- Dreaming with stage-level diagnostics and partial-result preservation.
+- Capability grants, owner approvals, revocation, and tool-call journaling.
+- Model residency holds while awake and release when sleeping.
+
+These systems are to be extended, not replaced.
+
+## Verified gaps and constraints
+
+1. The runtime's identity guidance previously asserted that the owner was speaking on every turn, including autonomous work turns. The runtime now distinguishes autonomous turns using `options.agencyCycle`; this is the first implementation change in this plan.
+2. The scheduler tracks `session_slices`, but does not currently enforce a maximum consecutive slice count or total awake-session duration.
+3. The work stack distinguishes desires and intentions, but a successfully completed desire work item is currently recorded as `pursued`; that does not necessarily mean the resident explicitly chose to pursue it.
+4. Owner-turn continuations and tool-result events can both create durable work. Deduplication/coalescing exists, but event relevance and duplicate follow-up behavior need a full call-path audit before changing policy.
+5. The current inference event contract does not yet provide a consistently persisted, normalized per-session token/cost budget. A hard inference expenditure budget must not be fabricated from elapsed time or slice count. First add reliable usage accounting; then enforce a budget using that accounting.
+6. Work items and leases are durable, but a coherent session checkpoint should summarize intent, completed work, findings, unresolved questions, next action, and replay safety.
+7. Existing documentation includes historical descriptions that may no longer match the House-native architecture. Update it only after the new lifecycle contract is implemented and verified.
+
+## Design invariants
+
+### Identity and context
+
+- Resident identity is House-owned and independent of any one conversation.
+- Current speaker/initiator must be stated accurately: owner conversation, House-initiated autonomy, dreaming, or another explicit source.
+- Historical owner messages embedded in autonomous work are quoted source context, not current instructions.
+- Owner and autonomy conversation histories remain separate.
+- Shared continuity must be concise, resident-scoped, permission-safe, and provenance-bearing.
+- Do not inject the full memory archive into every prompt. Retrieve relevant memories on demand.
+- Do not let an LLM silently overwrite stable identity. Identity/continuity updates need provenance, timestamps, and explicit update semantics.
+
+### Autonomy and session bounds
+
+- Every wake has a recorded reason and durable session identity.
+- Every session has enforceable limits for consecutive work slices and wall-clock duration.
+- Session limits are House policy, not model suggestions.
+- When a limit is reached: stop admitting new slices, settle or safely cancel in-flight work, checkpoint, preserve pending work, transition to rest, and release model residency.
+- A later wake resumes from durable state; it does not pretend the previous session never happened.
+- Failures and uncertain side effects must not be automatically replayed as if they were safe.
+- Token/inference budgets are added only after normalized usage data is available from providers and persisted against the session.
+
+### Decisions and work semantics
+
+Keep these concepts distinct:
+
+- **Event:** something happened.
+- **Desire:** something the resident is interested in.
+- **Intention:** something the resident has chosen to pursue.
+- **Goal:** an outcome the resident wants to reach.
+- **Task/work item:** a bounded unit of execution.
+- **Decision:** the resident's choice about what to do, including declining or deferring.
+
+A desire becoming a work item is not proof that the resident chose to pursue it. Record explicit decisions separately from execution outcomes. Declining one task must not automatically erase the underlying interest unless the resident chooses that.
+
+### Recovery and checkpoints
+
+- A checkpoint is an authoritative House record, not merely model-generated prose in conversation history.
+- Checkpoints identify the goal/intention, completed steps, findings, unresolved questions, next action, source events, and timestamp.
+- External side effects need idempotency or an explicit uncertain outcome.
+- Recovery must preserve the existing work lease and active-attempt-key safety guarantees.
+- Replay is diagnostic unless the action is known to be safe; do not replay arbitrary tool calls just to reproduce a conversation.
+
+### Permissions and privacy
+
+- Capability availability, owner grant, task-level authorization, and environment-level enforcement are separate checks.
+- House remains the authorization authority.
+- Historical context does not grant permission.
+- Cross-resident data remains excluded unless explicit visibility rules authorize it.
+- Read-only and mutating capabilities retain different approval policies.
+
+## Implementation sequence
+
+### Milestone 1 — Identity and continuity
+
+1. Correct speaker/initiator grounding for owner, autonomous, and dreaming contexts.
+2. Trace every context assembly path and verify that historical owner interaction is labeled as historical.
+3. Define a compact resident continuity record using existing House storage where possible; do not introduce a new database or framework without evidence it is needed.
+4. Define provenance, freshness, conflict, and update rules before adding automatic continuity writes.
+5. Add tests proving owner messages, autonomous work, and dreams receive the correct role grounding and do not leak private conversation history.
+
+Acceptance criteria:
+- No autonomous turn claims a human is currently speaking.
+- Owner conversation turns still correctly identify the owner as speaker.
+- Historical owner text is clearly historical in autonomous context.
+- Resident identity remains stable across conversation types.
+- Continuity is resident-scoped and does not expose other residents' private data.
+
+### Milestone 2 — Bounded wake/work/rest
+
+1. Add durable session start/end metadata to lifecycle state.
+2. Enforce configurable, bounded defaults for maximum consecutive slices and awake duration.
+3. Ensure a session limit is checked before admitting the next slice, not after unbounded work has already begun.
+4. Preserve pending work and write a checkpoint before resting.
+5. Release model residency only after in-flight work has settled or cancellation is confirmed.
+6. Resume pending work on a later explicit/scheduled wake without resetting the previous session record.
+
+Acceptance criteria:
+- A resident cannot exceed the configured slice or duration limit.
+- Hitting a limit is a normal, inspectable rest reason.
+- Pending work survives the transition to rest and process restart.
+- Model residency is released after a confirmed rest transition.
+- A failed or unconfirmed cancellation does not falsely mark the resident asleep.
+
+### Milestone 3 — Meaningful decisions and work classification
+
+1. Audit all enqueue sites for owner messages, continuations, tool results, desires, memory reviews, and intentions.
+2. Classify which events require action, which are evidence for an existing task, and which are informational only.
+3. Avoid creating separate work for every routine tool result when the parent task already owns that result.
+4. Make desire decisions explicit: considered, accepted/pursued, declined, deferred, completed, or stale, with clear transition rules.
+5. Keep intention lifecycle resident-directed and auditable.
+6. Prevent automatic intention continuation from overriding an explicit rest/decline decision.
+
+Acceptance criteria:
+- A multi-tool owner turn does not create redundant autonomous assignments.
+- A desire is not marked pursued merely because an automatically created work item completed.
+- A resident can decline/defer without corrupting the desire or intention history.
+- Every state transition has a source and timestamp.
+
+### Milestone 4 — Checkpoint and recovery reliability
+
+1. Define a structured checkpoint record and version it.
+2. Connect work completion, intention updates, and session rest to checkpoint creation.
+3. Audit restart recovery, retry policy, lease expiry, idempotency, cancellation, and shutdown.
+4. Add failure-injection tests around every persistence boundary.
+5. Add structured lifecycle traces that correlate wake/session/work/turn/checkpoint IDs.
+
+Acceptance criteria:
+- Restart at each tested boundary produces one coherent recoverable state.
+- No completed side effect is blindly repeated.
+- Uncertain operations remain visibly uncertain.
+- Checkpoints explain what remains to be done without requiring the original model context.
+
+### Milestone 5 — Policy and lifecycle verification
+
+1. Verify capability checks at the tool boundary and execution boundary.
+2. Verify approvals are durable, scoped, revocable, and independent of model claims.
+3. Add full simulated lifecycle tests covering owner interaction, conflicting events, decline, limits, cancellation, restart, recovery, and rest.
+4. Update `docs/resident-autonomy.md` and `docs/RESIDENT_AUTONOMY_READINESS.md` to match the final implementation.
+5. Keep Jarvis and other live residents out of validation until all deterministic tests pass.
+
+Acceptance criteria:
+- End-to-end simulated lifecycles pass without a live model.
+- All relevant existing tests pass.
+- No Letta runtime or external agent orchestration dependency is introduced.
+- Documentation and diagnostics describe actual behavior.
+
+## Research inspirations
+
+Use ideas, not frameworks:
+
+- Chandra: separation of identity, episodic/semantic memory, and intent.
+- OMA: durable execution, checkpoints, leases, and approvals.
+- Intendant: persistent agenda, memory provenance, and layered autonomy policy.
+- AGNT: goal lifecycle, evaluation, and replanning.
+- OpenMuse: external policy enforcement and auditable approvals.
+- OpenWOP: durable interruption and replay semantics, treated as design inspiration rather than a production dependency.
+- OpenShell: security enforcement outside model reasoning.
+- OpenWorld: explicit shared-conversation membership and identity boundaries.
+- Letta: on-demand archival retrieval and background consolidation only; no runtime dependency.
+
+## Current implementation status
+
+- [x] Research comparison and House architecture review.
+- [x] Correct autonomous-turn speaker grounding in the native runtime.
+- [x] Add regression coverage for autonomous speaker grounding.
+- [ ] Complete Milestone 1 continuity record and context tests.
+- [ ] Enforce session slice and duration limits.
+- [ ] Correct desire decision semantics and event classification.
+- [ ] Add structured session checkpoints and recovery verification.
+- [ ] Complete end-to-end simulated lifecycle suite.
+- [ ] Reconcile older autonomy documentation.
