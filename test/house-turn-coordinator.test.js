@@ -233,3 +233,46 @@ test('House turn coordinator reports resident and inference queue phases in orde
   assert.equal(coordinator.getStats().active, 0);
   assert.equal(scheduler.getStats().active, 0);
 });
+
+test('House turn coordinator expires a queued turn at its absolute deadline', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const gate = deferred();
+  const first = coordinator.runTurn(
+    { turnId: 'deadline-blocker', residentId: 'resident-a' },
+    () => gate.promise,
+  );
+  await new Promise(resolve => setImmediate(resolve));
+
+  let dispatched = false;
+  const queued = coordinator.runTurn({
+    turnId: 'deadline-queued',
+    residentId: 'resident-a',
+    deadline_at: new Date(Date.now() + 25).toISOString(),
+  }, () => { dispatched = true; });
+
+  await assert.rejects(queued, error =>
+    error.code === 'house_turn_timeout' &&
+    error.houseRuntimeDeadlineExceeded === true &&
+    error.houseRuntimeCancelled !== true,
+  );
+  assert.equal(dispatched, false);
+  gate.resolve();
+  await first;
+  assert.equal(coordinator.getStats().queued, 0);
+  scheduler.close();
+});
+
+test('House turn coordinator rejects malformed absolute deadlines', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  await assert.rejects(
+    coordinator.runTurn({
+      turnId: 'bad-deadline',
+      residentId: 'resident-a',
+      deadline_at: 'not-a-date',
+    }, async () => 'unreachable'),
+    /deadline_at must be a valid date\/time string/,
+  );
+  scheduler.close();
+});
