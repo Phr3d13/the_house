@@ -9,6 +9,22 @@ import { randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
+function workRunIdFor(item) {
+  return typeof item?.payload?.work_run_id === 'string' && item.payload.work_run_id
+    ? item.payload.work_run_id
+    : item?.type === 'work_run' && typeof item.source_id === 'string'
+      ? item.source_id : null;
+}
+
+function isWorkRunWorkItem(item) {
+  return Boolean(workRunIdFor(item));
+}
+
+function isUnsafeInterruptedToolCall(call) {
+  return call?.awaiting_approval === true ||
+    ['awaiting_approval', 'executing', 'uncertain', 'failed'].includes(call?.status);
+}
+
 export class AutonomyScheduler {
   constructor(options = {}) {
     if (!options.storage || !options.api) {
@@ -52,6 +68,126 @@ export class AutonomyScheduler {
     }
     if (!Number.isSafeInteger(this.sessionRestMs) || this.sessionRestMs < 1000 || this.sessionRestMs > 24 * 60 * 60_000) {
       throw new TypeError('sessionRestMs must be between 1000ms and 24 hours');
+    }
+  }
+
+  async #reconcileWorkRuns(residentId) {
+    if (typeof this.storage.listWorkRuns !== 'function' ||
+        typeof this.storage.getWorkRun !== 'function') return;
+    const now = this.now();
+    let lifecycle = this.workStack.list(residentId);
+    const runs = this.storage.listWorkRuns(residentId, { limit: 200 });
+    for (const run of runs) {
+      if (!['queued', 'running'].includes(run.status)) continue;
+      const deadlineMs = Date.parse(run.deadline_at || '');
+      const related = lifecycle.items.filter(item => workRunIdFor(item) === run.id);
+      const outstanding = related.filter(item =>
+        item.status === 'pending' ||
+        (item.status === 'claimed' &&
+          Number.isFinite(Date.parse(item.lease_expires_at || '')) &&
+          Date.parse(item.lease_expires_at) > now.getTime()),
+      );
+      if (outstanding.length) continue;
+
+      // An expired claim belongs to a prior worker. The House database lease
+      // ensures there is only one server owner; the previous process cannot
+      // still be legitimately executing in this instance.
+      for (const stale of related.filter(item => item.status === 'claimed')) {
+        await this.workStack.settlePending(residentId, stale.id, 'failed', {
+          reason: 'worker_lease_expired_during_work_run_recovery',
+          work_run_id: run.id,
+        });
+      }
+      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
+        for (const item of this.workStack.list(residentId).items.filter(entry =>
+          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
+          await this.workStack.settlePending(residentId, item.id, 'failed', {
+            reason: 'work_run_deadline_expired', work_run_id: run.id,
+          });
+        }
+        this.storage.updateWorkRun(run.id, {
+          status: 'expired',
+          error: 'The approved work run reached its total time budget.',
+        });
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
+
+      let previousTurn = run.last_turn_id
+        ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
+      if (previousTurn?.status === 'running') {
+        // A running record without an admitted House turn is not enough proof
+        // that the old provider operation stopped. Never overlap it.
+        const stats = this.turnCoordinator?.getResidentStats?.(residentId);
+        if (stats?.active || stats?.queued) continue;
+        this.storage.updateWorkRun(run.id, {
+          status: 'blocked_uncertain',
+          error: 'The last work slice is still recorded as running, so House cannot prove it is safe to continue.',
+        });
+        continue;
+      }
+      if (previousTurn && ['interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
+        const calls = this.storage.listConversationTurnToolCalls?.(previousTurn.id) || [];
+        const unsafeCalls = calls.filter(isUnsafeInterruptedToolCall);
+        const backendOutcomeUncertain =
+          /cancellation could not be confirmed|outcome is uncertain|inference_cancellation_unconfirmed/i
+            .test(String(previousTurn.error || ''));
+        if (unsafeCalls.length || backendOutcomeUncertain) {
+          this.storage.updateWorkRun(run.id, {
+            status: 'blocked_uncertain',
+            error: unsafeCalls.length
+              ? `The previous slice has ${unsafeCalls.length} tool operation(s) requiring owner reconciliation.`
+              : 'The previous provider operation may still be running; House cannot safely dispatch another slice.',
+          });
+          continue;
+        }
+      }
+
+      lifecycle = this.workStack.list(residentId);
+      const activeIntention = lifecycle.intentions.find(item =>
+        item.status === 'active' && item.source_context?.work_run_id === run.id);
+      if (previousTurn?.status === 'completed' && !activeIntention) {
+        this.storage.updateWorkRun(run.id, { status: 'completed', error: null });
+        continue;
+      }
+
+      // Recreate only the next bounded slice, never the previous provider
+      // request or its tool calls. The stable run objective plus the resident's
+      // durable intention/checkpoint supplies the continuation context.
+      const sequence = Math.max(1, Number(run.completed_slices || 0) + 1);
+      const itemId = `${run.id}:resume:${sequence}:${Date.parse(run.updated_at || '') || now.getTime()}`;
+      const payload = activeIntention
+        ? {
+            work_run_id: run.id,
+            intention_id: activeIntention.id,
+            title: activeIntention.title,
+            description: activeIntention.description,
+            next_action: activeIntention.next_action || run.next_action,
+            objective: run.objective,
+            deadline_at: run.deadline_at,
+            max_duration_ms: run.max_duration_ms,
+            slice_timeout_ms: run.slice_timeout_ms,
+            resume_from_turn_id: previousTurn?.id || null,
+          }
+        : {
+            work_run_id: run.id,
+            title: run.title,
+            objective: run.objective,
+            next_action: run.next_action || 'Resume by inspecting the objective and current House state.',
+            deadline_at: run.deadline_at,
+            max_duration_ms: run.max_duration_ms,
+            slice_timeout_ms: run.slice_timeout_ms,
+            resume_from_turn_id: previousTurn?.id || null,
+          };
+      await this.workStack.enqueue(residentId, {
+        id: itemId,
+        type: activeIntention ? 'intention' : 'work_run',
+        source_id: run.id,
+        priority: 85,
+        payload,
+      });
+      this.storage.updateWorkRun(run.id, { status: 'running', error: null });
+      lifecycle = this.workStack.list(residentId);
     }
   }
 
