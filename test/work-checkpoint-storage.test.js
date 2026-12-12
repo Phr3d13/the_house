@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 
 test('work checkpoints persist work-attempt and source-event provenance across restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-provenance-'));
@@ -74,3 +75,103 @@ test('work checkpoints persist work-attempt and source-event provenance across r
   assert.equal(reopened.status, 'interrupted');
   assert.deepEqual(reopened.source_event_ids, ['event-1', 'event-2', 'event-3']);
 });
+
+test('simulated resident lifecycle preserves checkpoint continuity through intention, rest, and restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-lifecycle-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'lifecycle-resident',
+    name: 'Lifecycle Resident',
+    system_prompt: 'Deterministic lifecycle test resident',
+    state: {},
+  });
+  let stack = new ResidentWorkStack({ storage });
+
+  await stack.enqueue('lifecycle-resident', {
+    id: 'owner-event-1',
+    type: 'owner_message',
+    source_id: 'owner-turn-1',
+    payload: { turn_id: 'owner-turn-1', content: 'Please investigate a durable question.' },
+  });
+  const ownerWork = await stack.claimNext('lifecycle-resident');
+  const ownerCheckpoint = storage.getWorkCheckpointByAttempt(
+    'lifecycle-resident', ownerWork.id, ownerWork.active_attempt_key,
+  );
+  assert.ok(ownerCheckpoint);
+  assert.deepEqual(ownerCheckpoint.source_event_ids, ['owner-turn-1']);
+  await stack.settle('lifecycle-resident', ownerWork.id, ownerWork.lease_id, 'completed', {
+    turn_id: 'owner-turn-1',
+  });
+  assert.equal(storage.getWorkCheckpoint(ownerCheckpoint.id).status, 'completed');
+  assert.ok(storage.getWorkCheckpoint(ownerCheckpoint.id).source_event_ids.includes('owner-turn-1'));
+
+  const desire = await stack.addDesire('lifecycle-resident', {
+    content: 'Understand durable resident work recovery',
+    source_ids: ['experience:lifecycle-1'],
+  });
+  const desireWork = await stack.claimNext('lifecycle-resident');
+  await stack.settle('lifecycle-resident', desireWork.id, desireWork.lease_id, 'completed');
+  assert.equal(stack.list('lifecycle-resident').desires.find(item =>
+    item.id === desire.desire.id).status, 'considered');
+
+  const intention = await stack.manageIntention('lifecycle-resident', {
+    action: 'create',
+    title: 'Verify durable work recovery',
+    source_desire_id: desire.desire.id,
+    next_action: 'Check the checkpoint after a restart.',
+  });
+  const intentionWork = await stack.claimNext('lifecycle-resident');
+  const intentionCheckpoint = storage.getWorkCheckpointByAttempt(
+    'lifecycle-resident', intentionWork.id, intentionWork.active_attempt_key,
+  );
+  assert.ok(intentionCheckpoint);
+  assert.equal(intentionCheckpoint.intent, 'Verify durable work recovery');
+  assert.equal(stack.list('lifecycle-resident').desires.find(item =>
+    item.id === desire.desire.id).status, 'pursued');
+
+  await stack.manageIntention('lifecycle-resident', {
+    action: 'update',
+    intention_id: intention.intention.id,
+    next_action: 'Confirm the updated action survives recovery.',
+  });
+  assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).next_action,
+    'Confirm the updated action survives recovery.');
+
+  await stack.enqueue('lifecycle-resident', {
+    id: 'rest-work-1',
+    type: 'continuation',
+    source_id: 'rest-source-1',
+    payload: { title: 'Work retained for the next session' },
+  });
+  const restWork = await stack.claimNext('lifecycle-resident');
+  const restCheckpoint = storage.getWorkCheckpointByAttempt(
+    'lifecycle-resident', restWork.id, restWork.active_attempt_key,
+  );
+  const sessionId = stack.list('lifecycle-resident').session_id;
+  await stack.setMode('lifecycle-resident', 'asleep', 'simulated_session_rest', {
+    allowPending: true,
+    restUntil: '2026-12-11T09:05:00.000Z',
+  });
+  assert.equal(storage.getWorkCheckpoint(restCheckpoint.id).status, 'interrupted');
+  assert.equal(stack.list('lifecycle-resident').last_session_id, sessionId);
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  stack = new ResidentWorkStack({ storage });
+  await stack.reconcileCheckpoints('lifecycle-resident');
+
+  const restored = stack.list('lifecycle-resident');
+  assert.equal(restored.mode, 'asleep');
+  assert.equal(restored.items.find(item => item.id === 'rest-work-1').status, 'claimed');
+  assert.equal(storage.getWorkCheckpoint(restCheckpoint.id).status, 'interrupted');
+  assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).status, 'active');
+  assert.equal(storage.listWorkCheckpoints('lifecycle-resident', { limit: 100 }).length, 3);
+});
+
