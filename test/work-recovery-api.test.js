@@ -160,8 +160,8 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
     interrupted.checkpoint.id,
     { owner_note: 'A duplicate request must not enqueue a second continuation.' },
   );
-  assert.equal(repeated.success, false);
-  assert.equal(repeated.code, 'WORK_RECOVERY_BLOCKED');
+  assert.equal(repeated.success, true);
+  assert.equal(repeated.data.duplicate, true);
   assert.equal(
     harness.workStack.list(harness.resident.id).items.filter(item =>
       item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length,
