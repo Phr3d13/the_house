@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadHouseEnvironment } from '../src/config/environment.js';
+import { loadHouseEnvironment, ensureHouseConfiguration, loadHouseConfiguration } from '../src/config/environment.js';
 
 test('loads House environment values without overriding explicit process values', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-config-'));
@@ -57,4 +57,47 @@ test('repairs permissive House environment file permissions before loading secre
   assert.equal(result.loaded, true);
   assert.equal(env.HOUSE_OWNER_API_KEY, 'private-secret');
   assert.equal(fileStat.mode & 0o777, 0o600);
+});
+
+test('creates separate private server and settings files once and preserves them on later startup', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-first-run-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'config', 'server.env');
+  const firstEnv = {};
+  const first = loadHouseConfiguration({ env: firstEnv, configPath });
+  assert.equal(firstEnv.HOUSE_OWNER_API_KEY.length > 30, true);
+  assert.equal(first.settings.conversation_turn_timeout_ms, 1800000);
+  const key = firstEnv.HOUSE_OWNER_API_KEY;
+  const settingsBefore = await (await import('node:fs/promises')).readFile(first.settingsPath, 'utf8');
+  assert.match(settingsBefore, /HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000/);
+  assert.doesNotMatch(settingsBefore, /HOUSE_OWNER_API_KEY/);
+  const secondEnv = {};
+  const second = loadHouseConfiguration({ env: secondEnv, configPath });
+  assert.equal(secondEnv.HOUSE_OWNER_API_KEY, key);
+  assert.equal(await (await import('node:fs/promises')).readFile(second.settingsPath, 'utf8'), settingsBefore);
+  if (process.platform !== 'win32') {
+    const fs = await import('node:fs/promises');
+    assert.equal((await fs.stat(dirname(configPath))).mode & 0o777, 0o700);
+    assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
+    assert.equal((await fs.stat(second.settingsPath)).mode & 0o777, 0o600);
+  }
+});
+
+test('persists allowlisted operational settings without touching the owner key', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-settings-persist-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'server.env');
+  const env = {};
+  const configuration = loadHouseConfiguration({ env, configPath });
+  const key = env.HOUSE_OWNER_API_KEY;
+  const updated = configuration.settingsStore.update({
+    conversation_turn_timeout_ms: 7200000,
+    inference_idle_timeout_ms: 3600000,
+    max_concurrent_inference: 2,
+  });
+  assert.equal(updated.conversation_turn_timeout_ms, 7200000);
+  assert.equal(updated.inference_idle_timeout_ms, 3600000);
+  assert.equal(updated.max_concurrent_inference, 2);
+  assert.equal(env.HOUSE_OWNER_API_KEY, key);
+  assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.conversation_turn_timeout_ms, 7200000);
 });
