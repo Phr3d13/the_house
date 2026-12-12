@@ -59,10 +59,10 @@ export class HouseInferenceBroker {
     this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
     this.pendingResidencyReleases = new Set();
-    // A cold-model result remains valid until House starts a new inference or
-    // establishes a new resident hold for that model. This coalesces startup
-    // rest reconciliation across residents assigned to the same model.
-    this.knownUnloadedModels = new Set();
+    // Briefly cache cold-model results so startup rest reconciliation can be
+    // shared by residents assigned to the same model without suppressing later
+    // checks if a provider loads that model outside House.
+    this.knownUnloadedModels = new Map();
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
   }
@@ -286,7 +286,9 @@ export class HouseInferenceBroker {
       console.info(`[Inference broker] Resident model ${model} release deferred; inference remains active`);
       return released;
     }
-    if (this.knownUnloadedModels.has(model)) return released;
+    const knownUnloadedUntil = this.knownUnloadedModels.get(model) || 0;
+    if (knownUnloadedUntil > Date.now()) return released;
+    if (knownUnloadedUntil) this.knownUnloadedModels.delete(model);
     const separator = model.indexOf('/');
     const providerId = model.slice(0, separator);
     const adapter = this.adapters.get(providerId);
@@ -298,7 +300,7 @@ export class HouseInferenceBroker {
     try {
       const result = await adapter.retainModel(model.slice(separator + 1), 0);
       if (result?.reason === 'model_not_loaded') {
-        this.knownUnloadedModels.add(model);
+        this.knownUnloadedModels.set(model, Date.now() + 30_000);
         return released;
       }
       if (result?.retained === false) {
