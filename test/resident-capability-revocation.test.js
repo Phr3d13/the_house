@@ -166,6 +166,8 @@ test('capability revocation during the journal transition blocks the operation',
   );
   assert.equal(result.success, false);
   assert.match(result.error, /revoked/);
+  assert.equal(result.not_executed, true,
+    'a revocation caught before the operation boundary must be recorded as not executed');
   assert.equal(mutations, 0);
 });
 
