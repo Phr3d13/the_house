@@ -16,17 +16,11 @@ import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { RESIDENT_MUTATING_CAPABILITIES } from '../security/resident-capabilities.js';
 
-// Opt-in, structured diagnostics for tracing image perception end to end.
-// Never log image bytes. The raw specialist text is included only when explicitly enabled.
+// Vision diagnostics use the central category-filtered logger. Keep these
+// records metadata-only: image-derived observations and user image text belong
+// in the resident turn, not in diagnostic traces or console output.
 function logVisionDebug(event, details = {}) {
-  if (process.env.HOUSE_VISION_DEBUG !== '1') return;
-  try {
-    console.info('[HOUSE_VISION_DEBUG] ' + JSON.stringify({
-      timestamp: new Date().toISOString(), event, ...details,
-    }));
-  } catch (error) {
-    console.warn('[HOUSE_VISION_DEBUG] Could not serialize vision diagnostic:', error.message);
-  }
+  houseDebug.log('vision', event, details);
 }
 
 function normalizeModel(model) {
@@ -948,8 +942,6 @@ export class HouseTextResidentRuntime {
                 assigned_model: assignedModel.model_id,
                 specialist_model: visionHandoff.selected_model.model_id,
                 specialist_provider: visionHandoff.selected_model.provider_id,
-                specialist_system_prompt: imageSystem.content,
-                image_message_text: task.message.content,
                 switched_model: visionHandoff.switched === true,
               });
               const isolatedMessages = [
@@ -1000,8 +992,6 @@ export class HouseTextResidentRuntime {
                   inference_status: visionResult.status,
                   elapsed_ms: Date.now() - visionStartedAt,
                   response_characters: imageObservations.length,
-                  // This is the exact text emitted by the specialist, before Jarvis sees it.
-                  raw_observations: imageObservations.slice(0, 16000),
                   response_truncated: imageObservations.length > 16000,
                 });
                 if (visionResult.status !== 'completed' || !imageObservations.trim()) {
@@ -1021,9 +1011,8 @@ export class HouseTextResidentRuntime {
                   turn_id: turnId, resident_id: residentId, request_id: visionRequestId,
                   specialist_model: visionHandoff.selected_model.model_id,
                   elapsed_ms: Date.now() - visionStartedAt,
-                  error_code: failureCode, error_message: String(error?.message || error).slice(0, 2000),
+                  error_code: failureCode,
                   partial_response_characters: imageObservations.length,
-                  partial_raw_observations: imageObservations.slice(0, 16000),
                 });
                 sensoryEvidence.push(Object.freeze({
                   kind: 'image', source: task.source, index: task.imageIndex + 1,
@@ -1074,7 +1063,6 @@ export class HouseTextResidentRuntime {
           logVisionDebug('observations_delivered_to_resident', {
             turn_id: turnId, resident_id: residentId,
             evidence: sensoryEvidence,
-            delivered_observations: visionObservations.slice(0, 20000),
             delivery_truncated: visionObservations.length > 20000,
           });
           messages.push({
@@ -1186,7 +1174,6 @@ export class HouseTextResidentRuntime {
             turn_id: turnId, resident_id: residentId, request_id: nextRequestId,
             specialist_model: effectiveModel.model_id,
             response_characters: invocationContent.join('').length,
-            raw_observations: invocationContent.join('').slice(0, 16000),
             response_truncated: invocationContent.join('').length > 16000,
           });
           sensoryEvidence.push(...pendingResidentVisionEvidence.map(item => Object.freeze({ ...item })));
@@ -1210,7 +1197,6 @@ export class HouseTextResidentRuntime {
               assigned_model: assignedModel.model_id,
               specialist_model: activeModelHandoff.model.model_id,
               evidence: sensoryEvidence,
-              delivered_observations: invocationContent.join('').slice(0, 16000),
               delivery_truncated: invocationContent.join('').length > 16000,
             });
             if (activeModelHandoff.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);

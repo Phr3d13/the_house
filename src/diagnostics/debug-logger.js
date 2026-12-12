@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * provider requests to this logger. The sanitizer is a final safety net, not
  * permission to log private content.
  */
-const SECRET_KEY = /(prompt|content|memory($|_(text|content|body|value))|image($|_(bytes|payload|data|url))|token|secret|password|credential|authorization|cookie|api.?key|data.?url|payload|body|error_message|^message$|message_(text|body|content))/i;
+const SECRET_KEY = /(prompt|content|memory($|_(text|content|body|value))|image($|_(bytes|payload|data|url))|observation|token|secret|password|credential|authorization|cookie|api.?key|data.?url|payload|body|error_message|^message$|message_(text|body|content))/i;
 
 function clean(value, key = '', depth = 0) {
   if (SECRET_KEY.test(key)) return '[redacted]';

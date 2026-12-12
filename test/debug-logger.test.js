@@ -23,6 +23,8 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
         prompt: 'private prompt text',
         memory_content: 'private memory text',
         image_data_url: 'data:image/png;base64,private',
+        raw_observations: 'private visual description',
+        delivered_observations: 'private visual description',
         safe_count: 3,
         memory_count: 4,
         image_count: 2,
@@ -36,6 +38,8 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
     assert.equal(record.prompt, '[redacted]');
     assert.equal(record.memory_content, '[redacted]');
     assert.equal(record.image_data_url, '[redacted]');
+    assert.equal(record.raw_observations, '[redacted]');
+    assert.equal(record.delivered_observations, '[redacted]');
     assert.equal(record.safe_count, 3);
     assert.equal(record.memory_count, 4);
     assert.equal(record.image_count, 2);
