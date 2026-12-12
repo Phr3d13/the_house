@@ -196,11 +196,14 @@ export class ResidentWorkStack {
       next_action: nextAction,
     };
     if (existing) return this.storage.updateWorkCheckpoint(existing.id, provenance);
+    const conversationId = typeof item.payload?.conversation_id === 'string' &&
+      typeof this.storage.getConversation === 'function' &&
+      this.storage.getConversation(item.payload.conversation_id)?.resident_id === residentId
+      ? item.payload.conversation_id : null;
     return this.storage.createWorkCheckpoint({
       resident_id: residentId,
       intent,
-      conversation_id: typeof item.payload?.conversation_id === 'string'
-        ? item.payload.conversation_id : null,
+      conversation_id: conversationId,
       work_item_id: item.id,
       active_attempt_key: item.active_attempt_key,
       ...provenance,
@@ -414,6 +417,11 @@ export class ResidentWorkStack {
       item.lease_id = null;
       item.lease_expires_at = null;
       this.#write(residentId, settings, state);
+      if (item.active_attempt_key) {
+        const checkpointStatus = outcome === 'completed' ? 'completed'
+          : outcome === 'superseded' ? 'abandoned' : 'interrupted';
+        this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
+      }
       return { success: true, item: JSON.parse(JSON.stringify(item)) };
     });
   }
