@@ -8,29 +8,28 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
  * provider conversation history: owner messages, tool results, intentions and
  * wake signals survive process restarts without being injected into every prompt.
  */
-const PRIORITY = Object.freeze({
-  owner_message: 100,
-  safety_event: 95,
-  tool_result: 80,
-  memory_review: 78,
-  resident_message: 70,
-  continuation: 60,
-  intention: 50,
-  desire: 30,
-  self_directed: 10,
+const WORK_ITEM_POLICY = Object.freeze({
+  owner_message: Object.freeze({ priority: 100, classification: 'external_request', wake: 'interrupt_rest' }),
+  safety_event: Object.freeze({ priority: 95, classification: 'external_signal', wake: 'interrupt_rest' }),
+  tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
+  memory_review: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
+  resident_message: Object.freeze({ priority: 70, classification: 'external_request', wake: 'interrupt_rest' }),
+  continuation: Object.freeze({ priority: 60, classification: 'continuation', wake: 'preserve_rest' }),
+  intention: Object.freeze({ priority: 50, classification: 'resident_intention', wake: 'preserve_rest' }),
+  desire: Object.freeze({ priority: 30, classification: 'desire_review', wake: 'preserve_rest' }),
+  self_directed: Object.freeze({ priority: 10, classification: 'resident_initiated', wake: 'preserve_rest' }),
 });
+const PRIORITY = Object.freeze(Object.fromEntries(
+  Object.entries(WORK_ITEM_POLICY).map(([type, policy]) => [type, policy.priority]),
+));
 const TERMINAL = new Set(['completed', 'cancelled', 'failed', 'superseded']);
-const CLASSIFICATION = Object.freeze({
-  owner_message: 'external_request',
-  safety_event: 'external_signal',
-  resident_message: 'external_request',
-  continuation: 'continuation',
-  intention: 'resident_intention',
-  desire: 'desire_review',
-  memory_review: 'evidence_review',
-  tool_result: 'evidence_only',
-  self_directed: 'resident_initiated',
-});
+const CLASSIFICATION = Object.freeze(Object.fromEntries(
+  Object.entries(WORK_ITEM_POLICY).map(([type, policy]) => [type, policy.classification]),
+));
+
+export function getWorkItemPolicy(type) {
+  return WORK_ITEM_POLICY[type] || null;
+}
 
 const MAX_ITEMS = 500;
 const MAX_PAYLOAD_CHARS = 16000;
@@ -294,6 +293,10 @@ export class ResidentWorkStack {
           (existing.source_id === item.source_id || existing.payload?.source_ids?.includes(item.source_id))),
       );
       if (duplicate) return { item: duplicate, duplicate: true, state };
+      const policy = getWorkItemPolicy(item.type);
+      const mayInterruptRest = policy?.wake === 'interrupt_rest';
+      const shouldWake = !wasAsleep || mayInterruptRest;
+
       if (item.type === 'continuation') {
         const queuedContinuation = state.items.find(existing =>
           existing.type === 'continuation' && existing.status === 'pending',
@@ -317,12 +320,12 @@ export class ResidentWorkStack {
           // merged provenance lives in payload.source_ids.
           queuedContinuation.source_id = queuedContinuation.source_id || item.source_id;
           queuedContinuation.updated_at = this.now().toISOString();
-          if (wasAsleep && !restEcho) {
+          if (wasAsleep && shouldWake && !restEcho) {
             state.session_slices = 0;
             state.session_started_at = null;
             state.session_id = null;
           }
-          if (!restEcho && !ownerPaused) {
+          if (!restEcho && !ownerPaused && shouldWake) {
             state.rest_until = null;
             state.rest_kind = null;
             state.rest_source_turn_id = null;
@@ -337,7 +340,7 @@ export class ResidentWorkStack {
       }
       state.items.push(item);
       const hasActiveClaim = !wasAsleep && state.items.some(existing => existing.status === 'claimed');
-      if ((wasAsleep && !restEcho) || (item.type === 'owner_message' && !hasActiveClaim && !restEcho)) {
+      if ((wasAsleep && shouldWake && !restEcho) || (item.type === 'owner_message' && !hasActiveClaim && !restEcho)) {
         state.session_slices = 0;
         state.session_started_at = null;
         state.session_id = null;
@@ -352,7 +355,7 @@ export class ResidentWorkStack {
         state.phase = 'asleep';
         state.current_action = null;
         state.reason = 'resident_rest';
-      } else {
+      } else if (shouldWake) {
         state.rest_until = null;
         state.rest_kind = null;
         state.rest_source_turn_id = null;
