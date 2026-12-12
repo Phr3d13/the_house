@@ -49,6 +49,7 @@ export class AutonomyScheduler {
     this.tickPromise = null;
     this.activeResidents = new Set();
     this.deferredResidents = new Set();
+    this.idleWaitResidents = new Set();
     this.pendingWakeResidents = new Set();
     this.reconciledRestingResidents = new Set();
     this.lastServedResidentId = null;
@@ -285,6 +286,35 @@ export class AutonomyScheduler {
       console.error(`[Autonomy scheduler] Could not wake resident ${residentId}: ${error.message}`);
     });
     return true;
+  }
+
+  #watchResidentIdle(residentId) {
+    if (typeof this.turnCoordinator?.waitForResidentIdle !== 'function' ||
+        this.idleWaitResidents.has(residentId)) return;
+    this.idleWaitResidents.add(residentId);
+    // Owner-facing turns share the resident's admission lane with lifecycle
+    // work. A periodic poll is only a fallback: resume as soon as the final
+    // active/queued turn releases its lane.
+    void Promise.resolve()
+      .then(() => this.turnCoordinator.waitForResidentIdle(residentId))
+      .then(() => {
+        this.idleWaitResidents.delete(residentId);
+        if (!this.isRunning || this.isStopping) return;
+        this.pendingWakeResidents.add(residentId);
+        if (!this.tickPromise) {
+          queueMicrotask(() => {
+            if (this.isRunning && !this.isStopping) {
+              void this.tick().catch(error => {
+                console.error(`[Autonomy scheduler] Deferred resident wake failed: ${error.message}`);
+              });
+            }
+          });
+        }
+      })
+      .catch(error => {
+        this.idleWaitResidents.delete(residentId);
+        console.warn(`[Autonomy scheduler] Could not observe resident ${residentId} becoming idle: ${error.message}`);
+      });
   }
 
   start() {
@@ -745,6 +775,7 @@ export class AutonomyScheduler {
       const turnStats = this.turnCoordinator?.getResidentStats?.(resident.id);
       if (turnStats && (turnStats.active > 0 || turnStats.queued > 0)) {
         this.deferredResidents.add(resident.id);
+        this.#watchResidentIdle(resident.id);
         if (settings.last_status !== 'deferred_busy') {
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...settings, last_status: 'deferred_busy', last_error: null,

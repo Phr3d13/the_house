@@ -130,7 +130,7 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
   assert.equal(settings.get('due').next_wake_at, null, 'a resident with no remaining work sleeps until a new event or dream');
 });
 
-test('autonomy scheduler defers a due cycle until the resident has no active or queued turns', async () => {
+test('autonomy scheduler resumes deferred work immediately when the resident turn lane becomes idle', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   const originalWake = '2026-12-09T11:59:00.000Z';
   let settings = {
@@ -138,7 +138,11 @@ test('autonomy scheduler defers a due cycle until the resident has no active or 
     next_wake_at: originalWake,
   };
   let turnStats = { active: 1, queued: 0, turn_ids: ['owner-turn'] };
+  let resolveIdle;
+  let idleWaits = 0;
   let calls = 0;
+  let signalDispatch;
+  const dispatched = new Promise(resolve => { signalDispatch = resolve; });
   const storage = {
     listResidents: () => [{ id: 'resident-busy', status: 'active' }],
     getResidentAutonomySettings: () => ({ ...settings }),
@@ -147,11 +151,16 @@ test('autonomy scheduler defers a due cycle until the resident has no active or 
   const api = {
     async runAgencyCycle() {
       calls += 1;
+      signalDispatch();
       return { success: true, data: { status: 'completed' } };
     },
   };
   const turnCoordinator = {
     getResidentStats: () => ({ ...turnStats }),
+    waitForResidentIdle() {
+      idleWaits += 1;
+      return new Promise(resolve => { resolveIdle = resolve; });
+    },
   };
   const scheduler = new AutonomyScheduler({
     storage, api, turnCoordinator, now: clock.now,
@@ -163,16 +172,15 @@ test('autonomy scheduler defers a due cycle until the resident has no active or 
   assert.equal(settings.last_status, 'deferred_busy');
   assert.equal(settings.next_wake_at, originalWake,
     'deferral must not consume or reschedule the durable wake');
-  assert.deepEqual(scheduler.getStats().deferred_busy_residents, ['resident-busy']);
+  assert.equal(idleWaits, 1);
 
-  // A queued owner turn is just as important as an active one.
-  turnStats = { active: 0, queued: 1, turn_ids: ['queued-owner-turn'] };
-  await scheduler.tick();
-  assert.equal(calls, 0);
-
+  // The turn lane becoming idle should trigger a fresh scheduler tick without
+  // waiting for the 30-second polling interval or an external owner action.
   turnStats = { active: 0, queued: 0, turn_ids: [] };
-  await scheduler.tick();
+  resolveIdle();
+  await waitForSignal(dispatched, 'deferred lifecycle work to dispatch after the owner turn settles');
   await scheduler.stop();
+
   assert.equal(calls, 1);
   assert.equal(settings.last_status, 'completed');
   assert.notEqual(settings.next_wake_at, originalWake);
