@@ -418,7 +418,12 @@ export class DatabaseStorage {
     return {
       enabled: false,
       interval_minutes: 360,
-      timeout_ms: 60000,
+      // Legacy 60s was too short for multi-step local-model turns. Treat
+      // the former default as a legacy default; explicit non-default values
+      // remain resident-configurable.
+      timeout_ms: stored.timeout_ms === 60000 && stored.timeout_policy_version !== 2
+        ? 180000 : (stored.timeout_ms ?? 180000),
+      timeout_policy_version: 2,
       last_wake_at: null,
       next_wake_at: null,
       last_status: null,
