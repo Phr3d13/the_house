@@ -5,6 +5,7 @@
  * it advances durable resident-owned work while preserving one inference at a
  * time. Inference slices are bounded; a resident's waking period is not.
  */
+import { randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
@@ -14,7 +15,12 @@ export class AutonomyScheduler {
       throw new TypeError('AutonomyScheduler requires House storage and API instances');
     }
     this.storage = options.storage;
-    this.workStack = options.workStack || new ResidentWorkStack({ storage: options.storage, now: options.now || (() => new Date()) });
+    this.eventBus = options.eventBus || null;
+    this.workStack = options.workStack || new ResidentWorkStack({
+      storage: options.storage,
+      now: options.now || (() => new Date()),
+      onChange: (residentId, lifecycle) => this.#publishLifecycleChanged(residentId, lifecycle),
+    });
     this.api = options.api;
     this.turnCoordinator = options.turnCoordinator || null;
     this.intervalMs = options.intervalMs ?? 30_000;
@@ -808,6 +814,50 @@ export class AutonomyScheduler {
         this.lastServedResidentId = resident.id;
       }
     }
+  }
+
+  #publishLifecycleChanged(residentId, lifecycle) {
+    if (!this.eventBus || typeof this.eventBus.publish !== 'function') return;
+    const pending = Array.isArray(lifecycle.items)
+      ? lifecycle.items.filter(item => item.status === 'pending').length : 0;
+    const claimed = Array.isArray(lifecycle.items)
+      ? lifecycle.items.find(item => item.status === 'claimed') || null : null;
+    const event = {
+      schema_version: 1,
+      event_id: `resident-lifecycle:${residentId}:${randomUUID()}`,
+      turn_id: null,
+      resident_id: residentId,
+      type: 'resident.lifecycle.changed',
+      occurred_at: lifecycle.changed_at || this.now().toISOString(),
+      source: { kind: 'house', adapter_id: 'resident-work-stack' },
+      data: {
+        lifecycle: {
+          mode: lifecycle.mode,
+          phase: lifecycle.phase,
+          reason: lifecycle.reason || null,
+          rest_kind: lifecycle.rest_kind || null,
+          rest_until: lifecycle.rest_until || null,
+          owner_paused: lifecycle.owner_paused === true,
+          owner_pause_reason: lifecycle.owner_pause_reason || null,
+          current_action: lifecycle.current_action || (claimed ? {
+            work_item_id: claimed.id,
+            type: claimed.type,
+            summary: claimed.payload?.next_action || claimed.payload?.title || claimed.payload?.content || claimed.type,
+            started_at: claimed.updated_at || null,
+          } : null),
+          current_intention_id: lifecycle.current_intention_id || null,
+          pending_work_count: pending,
+          session_slices: lifecycle.session_slices || 0,
+          session_id: lifecycle.session_id || null,
+          changed_at: lifecycle.changed_at || null,
+        },
+      },
+    };
+    void this.eventBus.publish(event).catch(error => {
+      houseDebug.log('autonomy_scheduler', 'lifecycle_event_publish_failed', {
+        resident_id: residentId, error: error.message,
+      });
+    });
   }
 
   getStats() {
