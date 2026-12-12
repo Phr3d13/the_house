@@ -2347,11 +2347,21 @@ export class HouseAPI {
       onRuntimeDispatchAccepted: event => { runtimeDispatchState = 'accepted'; suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event); },
     };
     // Every House-owned conversation turn gets one absolute deadline that
-    // includes resident preparation, inference admission, provider startup,
-    // tool execution, and any inference continuations. Explicit caller or
-    // autonomy deadlines/timeouts remain authoritative.
-    if (dispatchRuntimeOptions.timeout == null && dispatchRuntimeOptions.deadline_at == null) {
-      dispatchRuntimeOptions.deadline_at = new Date(Date.now() + this.conversationTurnTimeoutMs).toISOString();
+    // includes resident preparation, FIFO admission, provider startup, tool
+    // execution, and inference continuations. A caller-supplied timeout becomes
+    // an end-to-end budget; an explicit deadline remains authoritative.
+    const deadlineStartedAt = Date.now();
+    const suppliedTimeout = dispatchRuntimeOptions.timeout;
+    const validSuppliedTimeout = Number.isSafeInteger(suppliedTimeout) &&
+      suppliedTimeout >= 1 && suppliedTimeout <= 600000;
+    const timeoutBudget = validSuppliedTimeout ? suppliedTimeout : this.conversationTurnTimeoutMs;
+    if (dispatchRuntimeOptions.deadline_at == null) {
+      dispatchRuntimeOptions.deadline_at = new Date(deadlineStartedAt + timeoutBudget).toISOString();
+    } else if (validSuppliedTimeout && Number.isFinite(Date.parse(dispatchRuntimeOptions.deadline_at))) {
+      dispatchRuntimeOptions.deadline_at = new Date(Math.min(
+        Date.parse(dispatchRuntimeOptions.deadline_at),
+        deadlineStartedAt + suppliedTimeout,
+      )).toISOString();
     }
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
