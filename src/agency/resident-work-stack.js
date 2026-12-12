@@ -799,7 +799,10 @@ export class ResidentWorkStack {
         state.intentions.push(intention);
         if (intention.source_desire_id) {
           const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
-          if (['active', 'considered', 'deferred'].includes(sourceDesire.status)) {
+          if (['active', 'considered', 'deferred', 'pursued'].includes(sourceDesire.status)) {
+            if (sourceDesire.intention_id && sourceDesire.intention_id !== intention.id) {
+              sourceDesire.last_intention_id = sourceDesire.intention_id;
+            }
             sourceDesire.status = 'pursued';
             sourceDesire.intention_id = intention.id;
             sourceDesire.pursued_at = now.toISOString();
