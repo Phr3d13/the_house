@@ -247,7 +247,7 @@ test('database-backed scheduler rests at its slice limit without losing queued c
   });
   await stack.enqueue('scheduler-checkpoint-resident', {
     id: 'scheduler-slice-2',
-    type: 'continuation',
+    type: 'self_directed',
     payload: { title: 'Preserve the next bounded slice' },
   });
   const dispatched = [];
