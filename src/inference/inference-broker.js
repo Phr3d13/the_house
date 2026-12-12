@@ -41,7 +41,7 @@ function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
  * manage resident sessions, or authorize tools.
  */
 export class HouseInferenceBroker {
-  constructor({ scheduler, adapters = [], idleTimeoutMs = 10 * 60 * 1000, residencyManager = new ModelResidencyManager() } = {}) {
+  constructor({ scheduler, adapters = [], idleTimeoutMs = 30 * 60 * 1000, residencyManager = new ModelResidencyManager() } = {}) {
     if (!scheduler || typeof scheduler.acquire !== 'function') {
       throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
     }
