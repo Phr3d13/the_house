@@ -785,6 +785,24 @@ export class ResidentWorkStack {
           reconciled += 1;
         }
       }
+      // A terminal work item can eventually be pruned from the bounded JSON
+      // queue. If its checkpoint is still active, its exact outcome can no
+      // longer be proven; preserve that uncertainty as interrupted.
+      if (typeof this.storage.listWorkCheckpoints === 'function' &&
+          typeof this.storage.updateWorkCheckpoint === 'function') {
+        const retainedAttempts = new Set(state.items.flatMap(item => {
+          const key = item.active_attempt_key || item.last_attempt_key;
+          return key ? [`${item.id}\\0${key}`] : [];
+        }));
+        for (const checkpoint of this.storage.listWorkCheckpoints(residentId, {
+          status: 'active', limit: 500,
+        })) {
+          if (!checkpoint.work_item_id || !checkpoint.active_attempt_key) continue;
+          if (retainedAttempts.has(`${checkpoint.work_item_id}\\0${checkpoint.active_attempt_key}`)) continue;
+          this.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
+          reconciled += 1;
+        }
+      }
       return reconciled;
     });
   }
