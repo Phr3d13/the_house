@@ -671,10 +671,12 @@ export class ToolExecutor {
             ? { source_desire_id: sourceWorkPayload.desire_id } : {}),
           ...(sourceContext ? { source_context: sourceContext } : {}),
         });
-        recordActivity('decision', 'succeeded', 'Resident managed a durable intention', {
-          action: args.action,
-          intention_id: data?.intention?.id || args.intention_id || null,
-        });
+        if (args.action !== 'list') {
+          recordActivity('decision', 'succeeded', 'Resident managed a durable intention', {
+            action: args.action,
+            intention_id: data?.intention?.id || args.intention_id || null,
+          });
+        }
       } else if (capability === 'house_list_autonomy_sessions') {
         const conversations = this.storage.listConversations(residentId, {
           includeAutonomy: true, limit: 200, offset: 0,
