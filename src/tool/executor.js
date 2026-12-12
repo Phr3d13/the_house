@@ -632,6 +632,7 @@ export class ToolExecutor {
           ? args.reason.trim().slice(0, 500) : 'Resident chose to rest';
         data = await this.workStack.setMode(residentId, 'asleep', 'resident_rest', {
           allowPending: true, residentChoice: true,
+          restSourceTurnId: typeof provenance.turn_id === 'string' ? provenance.turn_id : null,
         });
         if (!data?.success) throw new Error('House could not record the resident rest decision');
         recordActivity('decision', 'succeeded', 'Resident chose to rest', { reason });
