@@ -206,6 +206,7 @@ export class ResidentWorkStack {
       completedSteps.push(completionNote);
     }
     const provenance = {
+      intent,
       session_id: state.session_id || state.last_session_id || null,
       attempt_number: item.attempts,
       checkpoint_version: 1,
@@ -215,7 +216,8 @@ export class ResidentWorkStack {
       next_action: nextAction,
     };
     if (existing) {
-      const unchanged = existing.status === provenance.status &&
+      const unchanged = existing.intent === provenance.intent &&
+        existing.status === provenance.status &&
         existing.session_id === provenance.session_id &&
         existing.attempt_number === provenance.attempt_number &&
         existing.next_action === provenance.next_action &&
@@ -479,13 +481,6 @@ export class ResidentWorkStack {
         state.last_session_started_at = state.session_started_at;
         state.last_session_ended_at = this.now().toISOString();
         state.last_session_id = state.session_id;
-        if (state.session_id && typeof this.storage.listWorkCheckpoints === 'function') {
-          for (const checkpoint of this.storage.listWorkCheckpoints(residentId, { status: 'active', limit: 500 })) {
-            if (checkpoint.session_id === state.session_id) {
-              this.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
-            }
-          }
-        }
         state.session_id = null;
         state.session_slices = 0;
         state.session_started_at = null;
@@ -507,7 +502,18 @@ export class ResidentWorkStack {
         state.current_intention_id = null;
       }
       state.reason = reason;
+      // Commit the lifecycle transition first. If checkpoint updates fail,
+      // scheduler reconciliation can finish them from the durable asleep state.
       this.#write(residentId, settings, state);
+      if (mode === 'asleep' && state.last_session_id &&
+          typeof this.storage.listWorkCheckpoints === 'function' &&
+          typeof this.storage.updateWorkCheckpoint === 'function') {
+        for (const checkpoint of this.storage.listWorkCheckpoints(residentId, { status: 'active', limit: 500 })) {
+          if (checkpoint.session_id === state.last_session_id) {
+            this.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
+          }
+        }
+      }
       houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase, rest_until: state.rest_until });
       return { success: true, state };
     });
@@ -732,6 +738,10 @@ export class ResidentWorkStack {
           }
         }
       }
+      // Persist the authoritative intention/work state before mirroring it
+      // into checkpoints. A failed checkpoint write is then recoverable from
+      // this durable state by reconcileCheckpoints().
+      this.#write(residentId, settings, state);
       if (action !== 'create' && typeof this.storage.getLatestWorkCheckpointForWorkItem === 'function' &&
           typeof this.storage.updateWorkCheckpoint === 'function') {
         const relatedItems = state.items.filter(item =>
@@ -753,7 +763,6 @@ export class ResidentWorkStack {
           }
         }
       }
-      this.#write(residentId, settings, state);
       return { intention: JSON.parse(JSON.stringify(intention)), duplicate: false };
     });
   }
@@ -774,6 +783,7 @@ export class ResidentWorkStack {
           checkpoint,
         ]));
       const retainedAttempts = new Set();
+      let lifecycleChanged = false;
 
       for (const item of state.items) {
         const attemptKey = item.active_attempt_key || item.last_attempt_key;
@@ -796,6 +806,7 @@ export class ResidentWorkStack {
 
         const prior = existing ? {
           status: existing.status,
+          intent: existing.intent,
           session_id: existing.session_id,
           attempt_number: existing.attempt_number,
           next_action: existing.next_action,
@@ -803,8 +814,13 @@ export class ResidentWorkStack {
           completed_steps: existing.completed_steps || [],
         } : null;
         const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, status, existing);
+        if (checkpoint && item.checkpoint_id !== checkpoint.id) {
+          item.checkpoint_id = checkpoint.id;
+          lifecycleChanged = true;
+        }
         if (checkpoint && (!prior ||
             prior.status !== checkpoint.status ||
+            prior.intent !== checkpoint.intent ||
             prior.session_id !== checkpoint.session_id ||
             prior.attempt_number !== checkpoint.attempt_number ||
             prior.next_action !== checkpoint.next_action ||
@@ -827,6 +843,7 @@ export class ResidentWorkStack {
           reconciled += 1;
         }
       }
+      if (lifecycleChanged) this.#write(residentId, this.#read(residentId).settings, state);
       return reconciled;
     });
   }
