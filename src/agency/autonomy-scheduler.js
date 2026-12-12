@@ -781,7 +781,7 @@ export class AutonomyScheduler {
       });
       if (!workItem) continue;
       const claimedRunId = workRunIdFor(workItem);
-      workRun = claimedRunId ? this.storage.getWorkRun?.(claimedRunId) : null;
+      const workRun = claimedRunId ? this.storage.getWorkRun?.(claimedRunId) : null;
       if (claimedRunId && (!workRun || !['queued', 'running'].includes(workRun.status))) {
         if (workRun?.status === 'paused' || workRun?.status === 'blocked_uncertain') {
           // The owner may pause/cancel while this item is crossing the claim
