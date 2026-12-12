@@ -38,3 +38,18 @@ test('interrupted work is tucked behind an accessible neutral control and classi
   assert.match(client, /Continue from checkpoint/);
   assert.match(client, /panel.addEventListener\("click", event => event.stopPropagation\(\)\)/);
 });
+
+
+test('House owner UI lists and controls long-running work runs without exposing run mutation in the standalone client', () => {
+  assert.match(client, /refreshResidentWorkRuns/);
+  assert.match(client, /appendResidentWorkRunControls/);
+  assert.match(client, /controlResidentWorkRun/);
+  assert.match(client, /work-runs/);
+  assert.match(client, /blocked_uncertain/);
+  assert.match(client, /Resume this run from its latest durable checkpoint/);
+  assert.match(client, /Finish the current bounded slice, then pause this work run/);
+  assert.match(server, /residents.*work-runs/);
+  assert.match(api, /listResidentWorkRuns/);
+  assert.match(api, /controlResidentWorkRun/);
+  assert.match(api, /WORK_RUN_BLOCKED_UNCERTAIN/);
+});
