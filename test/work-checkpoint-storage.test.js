@@ -580,7 +580,12 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
       ON house_work_runs(resident_id)
       WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
-    DELETE FROM schema_version WHERE version = '1.19.0';
+    -- Rewind migration bookkeeping to 1.18.0 so initialization actually
+    -- replays the 1.19 table rebuild (and then reapplies the 1.20 interjection
+    -- migration). Removing only 1.19 leaves 1.20 as the latest version, so
+    -- the migration runner correctly skips 1.19.
+    DROP TABLE IF EXISTS house_work_run_interjections;
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
