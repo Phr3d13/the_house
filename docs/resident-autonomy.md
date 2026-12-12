@@ -193,3 +193,12 @@ The project owner subsequently reported the full suite passing in both repositor
 
 Remaining product/design work includes broader failure-injection and end-to-end recovery coverage, and normalized provider usage accounting before any usage-based inference budget. Cloud-provider accounting remains deferred while local models are the primary target. Do not infer a token budget from elapsed time or slice count.
 
+## Live resident activity and working state
+
+Resident work state is House-owned and distinct from participation status, online presence, and model/runtime health.
+
+The lifecycle API remains the canonical snapshot. It reports the resident's mode and phase, current action, rest and owner-pause state, queued work, and scheduler/inference counts. The House event stream additionally publishes `resident.lifecycle.changed` after durable work-stack writes. This event is turn-independent: House does not fabricate a conversation ID for a lifecycle transition.
+
+Both the server WebUI and standalone client consume lifecycle events and update resident cards immediately. Runtime turn events also update every resident card—not only the currently selected conversation—with thinking, responding, tool-use, approval-wait, and inference-slot-wait states. Cards distinguish queued work, active work, resident rest, and owner pause. The live event stream is an optimization, not the source of truth; reconnects trigger a fresh lifecycle snapshot, and periodic refresh remains a fallback.
+
+Lifecycle notifications are observational. A disconnected client or failed event subscriber cannot fail or roll back a durable resident work-stack write. The lifecycle record and durable turn ledger remain authoritative, and this pass requires no new database table or migration.
