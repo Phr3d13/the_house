@@ -3010,7 +3010,9 @@ export class HouseAPI {
           user_message_id: turn.user_message_id,
           call_id: call.call_id,
           capability: call.capability,
-          display_target: getToolCallDisplayTarget(call.capability, call.arguments) || null,
+          ...(getToolCallDisplayTarget(call.capability, call.arguments)
+            ? { display_target: getToolCallDisplayTarget(call.capability, call.arguments) }
+            : {}),
           status: call.awaiting_approval ? 'awaiting_approval' : call.status,
           error: call.error || null,
           created_at: call.created_at,
