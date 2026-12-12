@@ -2712,6 +2712,31 @@ export class HouseAPI {
       });
     }
 
+    // Close the claim-to-dispatch race for owner-controlled long-running runs.
+    // A pause/cancel/block that lands after a work item is claimed but before
+    // this turn is dispatched must prevent this new turn from starting.
+    if (typeof dispatchRuntimeOptions.work_run_id === 'string') {
+      const run = this.storage.getWorkRun?.(dispatchRuntimeOptions.work_run_id);
+      if (!run || run.resident_id !== residentId ||
+          !['queued', 'running'].includes(run.status)) {
+        const cancelled = this.storage.cancelConversationTurn(
+          turn.id,
+          'The associated House work run was no longer runnable before provider dispatch.',
+        );
+        return ApiResponseSchema.parse({
+          success: true,
+          data: {
+            turn: cancelled,
+            user_message: userMessage,
+            assistant_message: null,
+            status: cancelled?.status || 'cancelled',
+            work_run_not_runnable: true,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
     if (!this.runtime) {
       const emit = this.#createTurnEventEmitter({
         turnId: turn.id,
