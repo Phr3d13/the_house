@@ -1,0 +1,513 @@
+import { Agent } from 'undici';
+import { INFERENCE_ADAPTER_CONTRACT_VERSION } from './contract.js';
+
+const DEFAULT_HEADERS_TIMEOUT_MS = 30 * 60 * 1000;
+
+function normalizeTimeout(value) {
+  const timeout = Number(value ?? DEFAULT_HEADERS_TIMEOUT_MS);
+  if (!Number.isSafeInteger(timeout) || timeout < 1000 || timeout > 2 * 60 * 60 * 1000) {
+    throw new TypeError('Ollama headersTimeoutMs must be an integer between 1000 and 7200000');
+  }
+  return timeout;
+}
+
+const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
+
+function normalizeBaseUrl(value) {
+  const url = new URL(value ?? DEFAULT_BASE_URL);
+  const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+  if (url.protocol !== 'http:' || !localHosts.has(url.hostname)) {
+    throw new TypeError('Ollama adapter only permits a local HTTP endpoint (127.0.0.1, localhost, or ::1)');
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
+function event(requestId, sequence, type, data) {
+  return {
+    schema_version: 1,
+    request_id: requestId,
+    sequence,
+    type,
+    occurred_at: new Date().toISOString(),
+    data,
+  };
+}
+
+function readNonNegativeSafeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function ollamaGenerationMetrics(chunk) {
+  const metrics = {
+    prompt_eval_count: readNonNegativeSafeInteger(chunk.prompt_eval_count),
+    eval_count: readNonNegativeSafeInteger(chunk.eval_count),
+    total_duration_ns: readNonNegativeSafeInteger(chunk.total_duration),
+    load_duration_ns: readNonNegativeSafeInteger(chunk.load_duration),
+    prompt_eval_duration_ns: readNonNegativeSafeInteger(chunk.prompt_eval_duration),
+    eval_duration_ns: readNonNegativeSafeInteger(chunk.eval_duration),
+  };
+  metrics.generation_tps = metrics.eval_count !== null && metrics.eval_duration_ns > 0
+    ? Number((metrics.eval_count / (metrics.eval_duration_ns / 1e9)).toFixed(2))
+    : null;
+  return metrics;
+}
+
+function mapOptions(options = {}) {
+  const mapped = {};
+  if (options.temperature !== undefined) mapped.temperature = options.temperature;
+  if (options.top_p !== undefined) mapped.top_p = options.top_p;
+  if (options.max_output_tokens !== undefined) mapped.num_predict = options.max_output_tokens;
+  if (options.stop !== undefined) mapped.stop = options.stop;
+  return mapped;
+}
+
+async function* readNdjson(response, signal, onChunk = null) {
+  if (!response.body) throw new Error('Ollama response did not include a streaming body');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      if (signal.aborted) throw signal.reason ?? new Error('Ollama inference cancelled');
+      const { value, done } = await reader.read();
+      if (done) break;
+      onChunk?.(value?.byteLength ?? 0);
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) yield JSON.parse(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) yield JSON.parse(buffer.trim());
+  } finally {
+    try { await reader.cancel(); } catch { /* stream may already be closed */ }
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Direct local Ollama /api/chat adapter.
+ *
+ * The adapter performs one bounded inference request and normalizes text and
+ * function-call output. It never executes tools. House Core remains responsible
+ * for capability authorization and execution. Aborting the HTTP stream does
+ * not provide backend-confirmed cancellation.
+ */
+export class OllamaInferenceAdapter {
+  constructor({ baseUrl = DEFAULT_BASE_URL, think, headersTimeoutMs = process.env.HOUSE_OLLAMA_HEADERS_TIMEOUT_MS, fetchImpl = globalThis.fetch, dispatcher = null } = {}) {
+    if (typeof fetchImpl !== 'function') throw new TypeError('Ollama adapter requires fetch');
+    if (think !== undefined && typeof think !== 'boolean') {
+      throw new TypeError('Ollama think option must be a boolean when provided');
+    }
+    this.providerId = 'ollama';
+    this.contractVersion = INFERENCE_ADAPTER_CONTRACT_VERSION;
+    this.baseUrl = normalizeBaseUrl(baseUrl);
+    this.think = think;
+    this.fetch = fetchImpl;
+    this.headersTimeoutMs = normalizeTimeout(headersTimeoutMs);
+    this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
+    this.visionCapabilityCache = new Map();
+  }
+
+  async #assertVisionCapable(modelId) {
+    const cached = this.visionCapabilityCache.get(modelId);
+    if (cached && Date.now() - cached.checkedAt < 5 * 60 * 1000) {
+      if (!cached.vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
+      return;
+    }
+    const response = await this.fetch(`${this.baseUrl}/api/show`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ model: modelId, verbose: false }),
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) throw new Error(`Could not verify vision capability for Ollama model ${modelId} (HTTP ${response.status})`);
+    const metadata = await response.json();
+    const vision = Array.isArray(metadata.capabilities) && metadata.capabilities.includes('vision');
+    this.visionCapabilityCache.set(modelId, { vision, capabilities: Array.isArray(metadata.capabilities) ? metadata.capabilities : [], checkedAt: Date.now() });
+    if (!vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
+  }
+
+  /** Discover installed models and provider-declared capabilities without loading them. */
+  async listModels() {
+    const [tagsResponse, runningResponse] = await Promise.all([
+      this.fetch(this.baseUrl + '/api/tags', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) }),
+      this.fetch(this.baseUrl + '/api/ps', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) }).catch(() => null),
+    ]);
+    if (!tagsResponse.ok) throw new Error('Ollama model inventory returned HTTP ' + tagsResponse.status);
+    const tags = await tagsResponse.json();
+    const running = runningResponse?.ok ? await runningResponse.json() : { models: [] };
+    if (!Array.isArray(tags.models)) throw new Error('Ollama model inventory returned an invalid installed-model list');
+    const loaded = new Set((Array.isArray(running.models) ? running.models : []).flatMap(model => [model?.name, model?.model]).filter(Boolean));
+    const profiles = [];
+    const installed = tags.models.slice(0, 200);
+    for (let offset = 0; offset < installed.length; offset += 4) {
+      const batch = await Promise.all(installed.slice(offset, offset + 4).map(async model => {
+        const modelId = model?.name;
+        if (typeof modelId !== 'string' || !modelId.trim()) return null;
+        try {
+          const cached = this.visionCapabilityCache.get(modelId);
+          let capabilities = cached && Date.now() - cached.checkedAt < 5 * 60 * 1000 ? cached.capabilities || [] : null;
+          if (!capabilities) {
+            const response = await this.fetch(this.baseUrl + '/api/show', {
+              method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({ model: modelId, verbose: false }), signal: AbortSignal.timeout(5000),
+            });
+            if (!response.ok) throw new Error('Ollama model inspection returned HTTP ' + response.status);
+            const metadata = await response.json();
+            capabilities = Array.isArray(metadata.capabilities) ? metadata.capabilities : [];
+            this.visionCapabilityCache.set(modelId, { vision: capabilities.includes('vision'), capabilities, checkedAt: Date.now() });
+          }
+          return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
+            loaded: loaded.has(modelId), capabilities: [...capabilities] };
+        } catch (error) {
+          return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
+            loaded: loaded.has(modelId), capabilities: [], inspection_error: error.message };
+        }
+      }));
+      profiles.push(...batch.filter(Boolean));
+    }
+    return profiles.sort((left, right) => Number(right.loaded) - Number(left.loaded) ||
+      (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
+      left.model_id.localeCompare(right.model_id));
+  }
+
+  /** Discover installed models whose provider-declared capabilities include vision. */
+  async listModelsWithCapabilities() {
+    return (await this.listModels()).filter(model => model.capabilities.includes('vision'));
+  }
+
+  /**
+   * Extend the residency of a model that is already loaded. Ollama documents
+   * an empty /api/generate prompt as a load/keep-alive operation. We first
+   * inspect /api/ps so a lease never cold-loads a second model merely to warm it.
+   */
+  async retainModel(modelId, keepAlive) {
+    if (typeof modelId !== 'string' || !modelId.trim()) throw new TypeError('Ollama model ID is required');
+    const validDuration = typeof keepAlive === 'string' && /^(?:\d+(ms|s|m|h))$/.test(keepAlive);
+    const validSentinel = typeof keepAlive === 'number' && (keepAlive === -1 || keepAlive === 0);
+    if (!validDuration && !validSentinel) {
+      throw new TypeError('Ollama residency keep-alive must be numeric -1/0 or a duration string');
+    }
+    const inventory = await this.fetch(`${this.baseUrl}/api/ps`, { headers: { accept: 'application/json' } });
+    if (!inventory.ok) throw new Error(`Ollama model inventory returned HTTP ${inventory.status}`);
+    const snapshot = await inventory.json();
+    const loaded = Array.isArray(snapshot.models) && snapshot.models.some(model =>
+      model?.name === modelId || model?.model === modelId
+    );
+    if (!loaded) return { retained: false, reason: 'model_not_loaded' };
+    const response = await this.fetch(`${this.baseUrl}/api/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ model: modelId, prompt: '', stream: false, keep_alive: keepAlive }),
+    });
+    if (!response.ok) throw new Error(`Ollama model retention returned HTTP ${response.status}`);
+    return { retained: true, model: modelId, keep_alive: keepAlive };
+  }
+
+  async startInference(request, { onLifecycle } = {}) {
+    if (onLifecycle !== undefined && typeof onLifecycle !== 'function') {
+      throw new TypeError('Ollama lifecycle observer must be a function');
+    }
+    if (request.model.provider_id !== this.providerId) {
+      throw new TypeError('Ollama adapter received a request for another provider');
+    }
+    if (request.messages.some(message => Array.isArray(message.images) && message.images.length)) {
+      await this.#assertVisionCapable(request.model.model_id);
+    }
+    const controller = new AbortController();
+    const abortFromRequest = () => controller.abort(
+      request.signal.reason ?? new Error('Inference cancelled by House'),
+    );
+    if (request.signal?.aborted) abortFromRequest();
+    else request.signal?.addEventListener('abort', abortFromRequest, { once: true });
+
+    let closed = false;
+    let terminal = false;
+    let streamStarted = false;
+    let settleStream;
+    const requestStartedAt = Date.now();
+    let lastChunkAt = requestStartedAt;
+    let chunkCount = 0;
+    let transportClosedReported = false;
+    const reportLifecycle = (phase, details = {}) => {
+      try {
+        onLifecycle?.(phase, Object.freeze({
+          provider_id: this.providerId,
+          model_id: request.model.model_id,
+          ...details,
+        }));
+      } catch { /* diagnostics must never change inference outcomes */ }
+    };
+    const reportTransportClosed = () => {
+      if (transportClosedReported) return;
+      transportClosedReported = true;
+      reportLifecycle('closed', {
+        elapsed_ms: Date.now() - requestStartedAt,
+        response_headers_received: responseHeadersReceived,
+        stream_chunks: chunkCount,
+      });
+    };
+    let responseHeadersReceived = false;
+    const streamSettled = new Promise(resolve => { settleStream = resolve; });
+    // Start the HTTP request at startInference(), which is the broker's
+    // explicit dispatch boundary. The async event stream consumes this promise.
+    const messages = request.messages.map(message => {
+      if (message.role === 'assistant' && message.tool_calls) {
+        return {
+          role: 'assistant',
+          content: message.content,
+          tool_calls: message.tool_calls.map(call => ({
+            function: { name: call.name, arguments: call.arguments },
+          })),
+        };
+      }
+      if (message.role === 'tool') {
+        return { role: 'tool', content: message.content, tool_name: message.name };
+      }
+      return {
+        role: message.role,
+        content: message.content,
+        ...(message.images ? {
+          images: message.images.map(image => image.slice(image.indexOf(',') + 1)),
+        } : {}),
+      };
+    });
+    const body = {
+      model: request.model.model_id,
+      messages,
+      stream: true,
+      options: mapOptions(request.options),
+      ...(request.options.keep_alive !== undefined ? { keep_alive: request.options.keep_alive } : {}),
+    };
+    if (request.tools?.length) body.tools = request.tools;
+    if (request.response_format !== undefined) body.format = request.response_format;
+    if (this.think !== undefined) body.think = this.think;
+    reportLifecycle('request_started', { keep_alive: request.options.keep_alive ?? null });
+    const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+      signal: controller.signal,
+      dispatcher: this.dispatcher,
+      body: JSON.stringify(body),
+    });
+    // The stream below will observe and normalize any rejection.
+    responsePromise.catch(() => {});
+    const events = (async function* () {
+      streamStarted = true;
+      let sequence = 1;
+      let sawThinking = false;
+      let sawContent = false;
+      let sawToolCall = false;
+      let toolCallIndex = 0;
+      const emit = (type, data) => event(request.request_id, sequence++, type, data);
+      try {
+        const response = await responsePromise;
+        responseHeadersReceived = true;
+        reportLifecycle('response_headers', {
+          status: response.status,
+          content_type: response.headers?.get?.('content-type') || null,
+          elapsed_ms: Date.now() - requestStartedAt,
+        });
+
+        if (!response.ok) {
+          let detail = `Ollama returned HTTP ${response.status}`;
+          try {
+            const body = await response.json();
+            if (typeof body.error === 'string') detail = body.error;
+          } catch { /* keep status-derived detail */ }
+          terminal = true;
+          yield emit('failed', {
+            code: `ollama_http_${response.status}`,
+            message: detail,
+            retryable: response.status === 429 || response.status >= 500,
+          });
+          return;
+        }
+
+        for await (const chunk of readNdjson(response, controller.signal, byteCount => {
+          const now = Date.now();
+          chunkCount += 1;
+          reportLifecycle('stream_chunk', {
+            chunk_index: chunkCount,
+            byte_count: byteCount,
+            gap_ms: now - lastChunkAt,
+            elapsed_ms: now - requestStartedAt,
+          });
+          lastChunkAt = now;
+        })) {
+          if (typeof chunk.error === 'string') {
+            terminal = true;
+            yield emit('failed', { code: 'ollama_stream_error', message: chunk.error, retryable: false });
+            return;
+          }
+          if (typeof chunk.message?.thinking === 'string' && chunk.message.thinking.length) {
+            sawThinking = true;
+            // Signal activity without forwarding private reasoning text.
+            yield emit('activity', { kind: 'thinking' });
+          }
+          const text = chunk.message?.content;
+          if (typeof text === 'string' && text.length) {
+            if (!sawContent) {
+              reportLifecycle('first_content', {
+                elapsed_ms: Date.now() - requestStartedAt,
+                chunk_index: chunkCount,
+              });
+            }
+            sawContent = true;
+            yield emit('content.delta', { text });
+          }
+          const toolCalls = chunk.message?.tool_calls;
+          if (Array.isArray(toolCalls)) {
+            for (const call of toolCalls) {
+              const name = call?.function?.name;
+              const args = call?.function?.arguments ?? {};
+              if (typeof name !== 'string' || !name.trim() ||
+                  !args || typeof args !== 'object' || Array.isArray(args)) {
+                terminal = true;
+                yield emit('failed', {
+                  code: 'ollama_invalid_tool_call',
+                  message: 'Ollama returned a malformed function call.',
+                  retryable: false,
+                });
+                return;
+              }
+              sawToolCall = true;
+              yield emit('tool.call', {
+                id: typeof call.id === 'string' && call.id.trim()
+                  ? call.id
+                  : `ollama-${request.request_id}-tool-${toolCallIndex}`,
+                name,
+                arguments: args,
+              });
+              toolCallIndex += 1;
+            }
+          }
+          if (chunk.done === true) {
+            if (!sawContent && !sawToolCall) {
+              terminal = true;
+              yield emit('failed', {
+                code: 'ollama_empty_response',
+                message: sawThinking
+                  ? 'Ollama completed with thinking output but no assistant content. For thinking models, consider disabling think mode or increasing the output budget.'
+                  : 'Ollama completed without assistant content.',
+                retryable: false,
+                diagnostics: {
+                  model: request.model.model_id,
+                  done_reason: typeof chunk.done_reason === 'string' ? chunk.done_reason : null,
+                  prompt_eval_count: Number.isSafeInteger(chunk.prompt_eval_count) ? chunk.prompt_eval_count : null,
+                  eval_count: Number.isSafeInteger(chunk.eval_count) ? chunk.eval_count : null,
+                  total_duration: Number.isSafeInteger(chunk.total_duration) ? chunk.total_duration : null,
+                  load_duration: Number.isSafeInteger(chunk.load_duration) ? chunk.load_duration : null,
+                  prompt_eval_duration: Number.isSafeInteger(chunk.prompt_eval_duration) ? chunk.prompt_eval_duration : null,
+                  eval_duration: Number.isSafeInteger(chunk.eval_duration) ? chunk.eval_duration : null,
+                  saw_thinking: sawThinking,
+                  saw_content: sawContent,
+                  saw_tool_call: sawToolCall,
+                },
+              });
+              return;
+            }
+            const generationMetrics = ollamaGenerationMetrics(chunk);
+            if (Object.values(generationMetrics).some(value => value !== null)) {
+              // Operational telemetry only; never expose raw provider frames.
+              reportLifecycle('generation_metrics', generationMetrics);
+            }
+            const usage = {};
+            if (generationMetrics.prompt_eval_count !== null) usage.input_tokens = generationMetrics.prompt_eval_count;
+            if (generationMetrics.eval_count !== null) usage.output_tokens = generationMetrics.eval_count;
+            if (usage.input_tokens !== undefined && usage.output_tokens !== undefined) {
+              usage.total_tokens = usage.input_tokens + usage.output_tokens;
+            }
+            if (Object.keys(usage).length) yield emit('usage', usage);
+            terminal = true;
+            yield emit('completed', { finish_reason: typeof chunk.done_reason === 'string' ? chunk.done_reason : 'stop' });
+            return;
+          }
+        }
+
+        if (!terminal) {
+          terminal = true;
+          yield emit('failed', {
+            code: 'ollama_stream_ended',
+            message: 'Ollama stream ended without a terminal completion event',
+            retryable: true,
+          });
+        }
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        const cause = error && typeof error.cause === 'object' ? error.cause : null;
+        reportLifecycle('failed', {
+          error_name: typeof error?.name === 'string' ? error.name.slice(0, 100) : null,
+          error_code: typeof error?.code === 'string' ? error.code.slice(0, 100) : null,
+          cause_name: typeof cause?.name === 'string' ? cause.name.slice(0, 100) : null,
+          cause_code: typeof cause?.code === 'string' ? cause.code.slice(0, 100) : null,
+          elapsed_ms: Date.now() - requestStartedAt,
+          response_headers_received: responseHeadersReceived,
+          stream_chunks: chunkCount,
+        });
+        terminal = true;
+        yield emit('failed', {
+          code: 'ollama_transport_error',
+          message: error instanceof Error ? error.message : String(error),
+          retryable: true,
+          diagnostics: {
+            model: request.model.model_id,
+            error_name: typeof error?.name === 'string' ? error.name.slice(0, 100) : null,
+            error_code: typeof error?.code === 'string' ? error.code.slice(0, 100) : null,
+            cause_name: typeof cause?.name === 'string' ? cause.name.slice(0, 100) : null,
+            cause_code: typeof cause?.code === 'string' ? cause.code.slice(0, 100) : null,
+            cause_message: typeof cause?.message === 'string' ? cause.message.slice(0, 500) : null,
+          },
+        });
+      } finally {
+        request.signal?.removeEventListener('abort', abortFromRequest);
+        reportTransportClosed();
+        settleStream();
+      }
+    })();
+
+    const waitForTransportClose = async () => {
+      if (streamStarted) {
+        // The generator's finally block runs only after fetch/body consumption
+        // has unwound. Do not let the broker release its admission permit sooner.
+        await streamSettled;
+        reportTransportClosed();
+        return;
+      }
+      // A handle can be closed before its event iterator is first consumed.
+      // In that case, wait for fetch to reject or cancel the unconsumed body.
+      try {
+        const response = await responsePromise;
+        await response.body?.cancel();
+      } catch {
+        // An aborted fetch normally rejects here; that is a closed transport.
+      }
+      reportTransportClosed();
+    };
+
+    return {
+      events,
+      async cancel() {
+        if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
+        await waitForTransportClose();
+        // The local HTTP transport is now closed, but Ollama exposes no
+        // backend cancellation acknowledgement. Never claim backend certainty.
+        return false;
+      },
+      async close() {
+        if (closed) return false;
+        closed = true;
+        if (!terminal && !controller.signal.aborted) controller.abort(new Error('Ollama stream closed'));
+        await waitForTransportClose();
+        request.signal?.removeEventListener('abort', abortFromRequest);
+        return true;
+      },
+    };
+  }
+}
+
+export { mapOptions as mapOllamaInferenceOptions };

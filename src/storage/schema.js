@@ -1,0 +1,879 @@
+/**
+ * SQLite Schema for House Core
+ * Defines the database structure for resident identity and persistence
+ */
+
+export const SCHEMA_VERSION = '1.21.0';
+
+export const DATABASE_MIGRATIONS = [
+  {
+    version: '1.0.0',
+    up: `
+      -- Create residents table
+      CREATE TABLE IF NOT EXISTS residents (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        system_prompt TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(json_valid(state)),
+        status TEXT DEFAULT 'active' CHECK(status IN ('active', 'deactivated')),
+        status_reason TEXT,
+        status_updated_at TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      -- Create rooms table
+      CREATE TABLE IF NOT EXISTS rooms (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        type TEXT NOT NULL CHECK(type IN ('private', 'shared', 'commons', 'library')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      -- Create room_members table
+      CREATE TABLE IF NOT EXISTS room_members (
+        room_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT DEFAULT 'member' CHECK(role IN ('member', 'admin')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, resident_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+
+      -- Create memories table
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry')),
+        content TEXT NOT NULL,
+        metadata TEXT NOT NULL CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+
+      -- Create conversations table
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        room_id TEXT,
+        summary TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE SET NULL
+      );
+
+      -- Create conversation_messages table
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        id TEXT PRIMARY KEY NOT NULL,
+        conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system', 'tool')),
+        content TEXT NOT NULL,
+        metadata TEXT CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+
+      -- Create indexes for performance
+      CREATE INDEX IF NOT EXISTS idx_memories_resident_id ON memories(resident_id);
+      CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(type);
+      CREATE INDEX IF NOT EXISTS idx_conversations_resident_id ON conversations(resident_id);
+      CREATE INDEX IF NOT EXISTS idx_room_members_resident_id ON room_members(resident_id);
+      CREATE INDEX IF NOT EXISTS idx_room_members_room_id ON room_members(room_id);
+
+      -- Create version tracking table
+      CREATE TABLE IF NOT EXISTS schema_version (
+        version TEXT PRIMARY KEY,
+        applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_messages;
+      DROP TABLE IF EXISTS conversations;
+      DROP TABLE IF EXISTS memories;
+      DROP TABLE IF EXISTS room_members;
+      DROP TABLE IF EXISTS rooms;
+      DROP TABLE IF EXISTS residents;
+      DROP TABLE IF EXISTS schema_version;
+    `,
+  },
+  {
+    version: '1.1.0',
+    up: `
+      -- Add crash resilience fields to residents table
+      -- Note: SQLite ALTER TABLE doesn't support IF NOT EXISTS for columns
+      -- We add the columns unconditionally (safe in migrations since they only run once per version)
+      -- shutdown_lock: When set, system should NOT shut down (residents are busy)
+      ALTER TABLE residents ADD COLUMN shutdown_lock INTEGER DEFAULT 0;
+      
+      -- shutdown_ready: When true, resident has finished work and is safe to shutdown
+      ALTER TABLE residents ADD COLUMN shutdown_ready INTEGER DEFAULT 0;
+      
+      -- shutdown_at: When shutdown was initiated
+      ALTER TABLE residents ADD COLUMN shutdown_at TEXT;
+      
+      -- last_heartbeat: For detecting hung residents
+      ALTER TABLE residents ADD COLUMN last_heartbeat TEXT;
+      
+      -- crash_recovery: Marks if resident needs recovery on startup
+      ALTER TABLE residents ADD COLUMN crash_recovery INTEGER DEFAULT 0;
+      
+      -- Create shutdown_state table for system-wide shutdown coordination
+      CREATE TABLE IF NOT EXISTS shutdown_state (
+        id TEXT PRIMARY KEY DEFAULT 'main',
+        shutdown_initiated_at TEXT,
+        all_residents_ready_at TEXT,
+        storage_closed_at TEXT,
+        fully_shutdown_at TEXT
+      );
+      
+      -- Insert initial shutdown state if not exists
+      INSERT OR IGNORE INTO shutdown_state (id) VALUES ('main');
+    `,
+    down: `
+      -- SQLite does not support dropping columns
+      -- We skip downgrade for v1.1.0
+    `,
+  },
+  {
+    version: '1.2.0',
+    up: `
+      -- Add runtime_info column to residents table for House runtime session metadata
+      ALTER TABLE residents ADD COLUMN runtime_info TEXT CHECK(json_valid(runtime_info));
+      
+      -- Add server_instance table for cross-process server tracking
+      CREATE TABLE IF NOT EXISTS server_instance (
+        id TEXT PRIMARY KEY DEFAULT 'main',
+        pid INTEGER,
+        started_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        last_heartbeat TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+      
+      -- Insert initial server instance if not exists
+      INSERT OR IGNORE INTO server_instance (id) VALUES ('main');
+    `,
+    down: `
+      -- SQLite does not support dropping columns
+      -- We skip downgrade for v1.2.0
+    `,
+  },
+  {
+    version: '1.3.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS house_goals (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','completed','cancelled')),
+        priority INTEGER NOT NULL DEFAULT 3 CHECK(priority BETWEEN 1 AND 5),
+        rationale TEXT,
+        review_at TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_goals_resident_status ON house_goals(resident_id, status);
+
+      CREATE TABLE IF NOT EXISTS house_tasks (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','blocked','completed','cancelled')),
+        priority INTEGER NOT NULL DEFAULT 3 CHECK(priority BETWEEN 1 AND 5),
+        due_at TEXT,
+        next_action TEXT,
+        provenance TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(provenance)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_tasks_resident_status ON house_tasks(resident_id, status);
+      CREATE INDEX IF NOT EXISTS idx_house_tasks_goal ON house_tasks(goal_id);
+
+      CREATE TABLE IF NOT EXISTS house_projects (
+        id TEXT PRIMARY KEY NOT NULL,
+        owner_resident_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','completed','archived')),
+        shared_context TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(shared_context)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (owner_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_project_members (
+        project_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (project_id, resident_id),
+        FOREIGN KEY (project_id) REFERENCES house_projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS house_agency_activity (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        activity_type TEXT NOT NULL CHECK(activity_type IN ('decision','checkpoint','tool_invocation','tool_result','note')),
+        status TEXT NOT NULL DEFAULT 'recorded',
+        summary TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_activity_resident_created ON house_agency_activity(resident_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS house_work_checkpoints (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        conversation_id TEXT,
+        intent TEXT NOT NULL,
+        completed_steps TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(completed_steps)),
+        findings TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(findings)),
+        unresolved_questions TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(unresolved_questions)),
+        next_action TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','interrupted','completed','abandoned')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_checkpoints_resident_status ON house_work_checkpoints(resident_id, status);
+
+      CREATE TABLE IF NOT EXISTS house_relationships (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_a_id TEXT NOT NULL,
+        resident_b_id TEXT NOT NULL,
+        relationship_type TEXT NOT NULL DEFAULT 'acquaintance',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','ended')),
+        context TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(context)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        CHECK(resident_a_id < resident_b_id),
+        UNIQUE(resident_a_id, resident_b_id),
+        FOREIGN KEY (resident_a_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_b_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_relationships_a ON house_relationships(resident_a_id);
+      CREATE INDEX IF NOT EXISTS idx_house_relationships_b ON house_relationships(resident_b_id);
+
+      CREATE TABLE IF NOT EXISTS house_shared_conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        created_by_resident_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_shared_conversation_members (
+        conversation_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),
+        joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (conversation_id, resident_id),
+        FOREIGN KEY (conversation_id) REFERENCES house_shared_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS house_shared_messages (
+        id TEXT PRIMARY KEY NOT NULL,
+        conversation_id TEXT NOT NULL,
+        sender_resident_id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        metadata TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES house_shared_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (sender_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_house_shared_messages_conversation ON house_shared_messages(conversation_id, created_at);
+
+
+    `,
+    down: `
+      DROP TABLE IF EXISTS house_shared_messages;
+      DROP TABLE IF EXISTS house_shared_conversation_members;
+      DROP TABLE IF EXISTS house_shared_conversations;
+      DROP TABLE IF EXISTS house_relationships;
+      DROP TABLE IF EXISTS house_work_checkpoints;
+      DROP TABLE IF EXISTS house_agency_activity;
+      DROP TABLE IF EXISTS house_project_members;
+      DROP TABLE IF EXISTS house_projects;
+      DROP TABLE IF EXISTS house_tasks;
+      DROP TABLE IF EXISTS house_goals;
+    `,
+  },
+
+  {
+    version: '1.4.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS conversation_turns (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','completed','failed','interrupted')),
+        error TEXT,
+        assistant_message_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(resident_id, idempotency_key),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (assistant_message_id) REFERENCES conversation_messages(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_turns_resident_status
+        ON conversation_turns(resident_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_turns_conversation
+        ON conversation_turns(conversation_id, created_at);
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turns;
+    `,
+  },
+  {
+    version: '1.5.0',
+    up: `
+      -- A single local House server owns a database at a time. The owner
+      -- identity is tied to host, boot, PID, and Linux process start ticks.
+      CREATE TABLE IF NOT EXISTS house_instance_lease (
+        id TEXT PRIMARY KEY NOT NULL DEFAULT 'primary' CHECK(id = 'primary'),
+        owner_id TEXT NOT NULL,
+        hostname TEXT NOT NULL,
+        boot_id TEXT NOT NULL,
+        pid INTEGER NOT NULL,
+        process_start_ticks TEXT NOT NULL,
+        acquired_at TEXT NOT NULL
+      );
+    `,
+    down: `
+      DROP TABLE IF EXISTS house_instance_lease;
+    `,
+  },
+  {
+    version: '1.6.0',
+    up: `
+      CREATE TABLE IF NOT EXISTS resident_capability_controls (
+        resident_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (resident_id, capability),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_resident_capability_controls_resident
+        ON resident_capability_controls(resident_id);
+    `,
+    down: `
+      DROP TABLE IF EXISTS resident_capability_controls;
+    `,
+  },
+  {
+    version: '1.7.0',
+    up: `
+      -- Owner-cancelled turns are a distinct terminal House outcome.
+      CREATE TABLE conversation_turns_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','completed','failed','interrupted','cancelled')),
+        error TEXT,
+        assistant_message_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(resident_id, idempotency_key),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (assistant_message_id) REFERENCES conversation_messages(id) ON DELETE SET NULL
+      );
+      INSERT INTO conversation_turns_new
+        (id, resident_id, conversation_id, user_message_id, idempotency_key,
+         status, error, assistant_message_id, created_at, started_at, finished_at, updated_at)
+      SELECT id, resident_id, conversation_id, user_message_id, idempotency_key,
+             status, error, assistant_message_id, created_at, started_at, finished_at, updated_at
+      FROM conversation_turns;
+      DROP TABLE conversation_turns;
+      ALTER TABLE conversation_turns_new RENAME TO conversation_turns;
+      CREATE INDEX idx_conversation_turns_resident_status
+        ON conversation_turns(resident_id, status, created_at);
+      CREATE INDEX idx_conversation_turns_conversation
+        ON conversation_turns(conversation_id, created_at);
+    `,
+    down: `
+      UPDATE conversation_turns SET status = 'failed',
+        error = COALESCE(error, 'Cancelled turn converted during schema downgrade')
+        WHERE status = 'cancelled';
+      CREATE TABLE conversation_turns_old (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','completed','failed','interrupted')),
+        error TEXT,
+        assistant_message_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(resident_id, idempotency_key),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (assistant_message_id) REFERENCES conversation_messages(id) ON DELETE SET NULL
+      );
+      INSERT INTO conversation_turns_old
+        (id, resident_id, conversation_id, user_message_id, idempotency_key,
+         status, error, assistant_message_id, created_at, started_at, finished_at, updated_at)
+      SELECT id, resident_id, conversation_id, user_message_id, idempotency_key,
+             status, error, assistant_message_id, created_at, started_at, finished_at, updated_at
+      FROM conversation_turns;
+      DROP TABLE conversation_turns;
+      ALTER TABLE conversation_turns_old RENAME TO conversation_turns;
+      CREATE INDEX idx_conversation_turns_resident_status
+        ON conversation_turns(resident_id, status, created_at);
+      CREATE INDEX idx_conversation_turns_conversation
+        ON conversation_turns(conversation_id, created_at);
+    `,
+  },
+
+  {
+    version: '1.8.0',
+    up: `
+      -- Journal native capability calls before execution. An interrupted
+      -- executing row is uncertain and must never be automatically replayed.
+      CREATE TABLE conversation_turn_tool_calls (
+        id TEXT PRIMARY KEY NOT NULL,
+        turn_id TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        arguments TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(arguments)),
+        status TEXT NOT NULL CHECK(status IN ('requested','executing','succeeded','failed','not_executed','uncertain')),
+        result TEXT CHECK(result IS NULL OR json_valid(result)),
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(turn_id, call_id),
+        FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_conversation_turn_tool_calls_turn
+        ON conversation_turn_tool_calls(turn_id, created_at);
+      CREATE INDEX idx_conversation_turn_tool_calls_status
+        ON conversation_turn_tool_calls(status, updated_at);
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turn_tool_calls;
+    `,
+  },
+  {
+    version: '1.9.0',
+    up: `
+      -- Owner reconciliation is an append-only assertion, not a journal-state
+      -- transition and never an instruction to replay a capability.
+      CREATE TABLE conversation_turn_tool_call_reviews (
+        id TEXT PRIMARY KEY NOT NULL,
+        turn_id TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN (
+          'confirmed_applied', 'confirmed_not_applied',
+          'unable_to_determine', 'deferred'
+        )),
+        evidence_note TEXT NOT NULL CHECK(length(trim(evidence_note)) BETWEEN 1 AND 4000),
+        external_reference TEXT CHECK(external_reference IS NULL OR length(external_reference) <= 1000),
+        reviewed_by TEXT NOT NULL DEFAULT 'owner' CHECK(reviewed_by = 'owner'),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (turn_id, call_id)
+          REFERENCES conversation_turn_tool_calls(turn_id, call_id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_tool_call_reviews_turn_call
+        ON conversation_turn_tool_call_reviews(turn_id, call_id, created_at);
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turn_tool_call_reviews;
+    `,
+  },
+  {
+    version: '1.10.0',
+    up: `
+      -- Internal autonomy turns have their own durable House conversation.
+      -- They are excluded from normal resident chat listings by default.
+      ALTER TABLE conversations
+        ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'
+        CHECK(kind IN ('chat', 'autonomy'));
+      CREATE INDEX idx_conversations_resident_kind_created
+        ON conversations(resident_id, kind, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
+    `,
+  },
+  {
+    version: '1.11.0',
+    up: `
+      -- Preserve the requested/executing execution boundary while exposing
+      -- whether a diagnostic invocation is currently waiting for owner approval.
+      ALTER TABLE conversation_turn_tool_calls
+        ADD COLUMN awaiting_approval INTEGER NOT NULL DEFAULT 0
+        CHECK(awaiting_approval IN (0, 1));
+    `,
+    down: `
+      -- SQLite cannot drop this column on all supported builds; down migration
+      -- is intentionally a no-op. Forward migrations remain authoritative.
+    `,
+  },
+  {
+    version: '1.12.0',
+    up: `
+      -- Persist assistant output as it streams so a browser refresh or server
+      -- reconnect can restore the exact text already generated for a turn.
+      ALTER TABLE conversation_turns
+        ADD COLUMN stream_content TEXT NOT NULL DEFAULT '';
+      ALTER TABLE conversation_turns
+        ADD COLUMN stream_sequence INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX idx_conversation_turns_partial_stream
+        ON conversation_turns(conversation_id, status, updated_at);
+    `,
+    down: `
+      -- SQLite column removal is not portable across supported builds.
+      DROP INDEX IF EXISTS idx_conversation_turns_partial_stream;
+    `,
+  },
+
+  {
+    version: '1.13.0',
+    up: `
+      -- Model residency requests are first-class agency activity. Rebuild the
+      -- constrained table so existing activity history is preserved.
+      CREATE TABLE house_agency_activity_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        activity_type TEXT NOT NULL CHECK(activity_type IN (
+          'decision','checkpoint','tool_invocation','tool_result','note',
+          'model_residency_request'
+        )),
+        status TEXT NOT NULL DEFAULT 'recorded',
+        summary TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL
+      );
+      INSERT INTO house_agency_activity_new
+        (id, resident_id, goal_id, task_id, activity_type, status, summary, details, created_at)
+      SELECT id, resident_id, goal_id, task_id, activity_type, status, summary, details, created_at
+      FROM house_agency_activity;
+      DROP TABLE house_agency_activity;
+      ALTER TABLE house_agency_activity_new RENAME TO house_agency_activity;
+      CREATE INDEX idx_house_activity_resident_created
+        ON house_agency_activity(resident_id, created_at);
+    `,
+    down: `
+      -- Keep the expanded activity history intact; SQLite cannot remove one
+      -- CHECK enum value without another destructive table rebuild.
+    `,
+  },
+  {
+    version: '1.14.0',
+    up: `
+      -- Original user image attachments are durable conversation records.
+      -- Keep bytes in SQLite so backups, moves, and restarts preserve context.
+      CREATE TABLE conversation_message_attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        message_id TEXT NOT NULL,
+        mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+        byte_size INTEGER NOT NULL CHECK(byte_size > 0 AND byte_size <= 6291456),
+        data BLOB NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_conversation_attachments_message
+        ON conversation_message_attachments(message_id, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_conversation_attachments_message;
+      DROP TABLE IF EXISTS conversation_message_attachments;
+    `,
+  },
+
+  {
+    version: '1.15.0',
+    up: `
+      -- Resident-initiated model handoffs are durable agency activity too.
+      -- Rebuild the constrained table while preserving all existing activity.
+      CREATE TABLE house_agency_activity_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        activity_type TEXT NOT NULL CHECK(activity_type IN (
+          'decision','checkpoint','tool_invocation','tool_result','note',
+          'model_residency_request','model_handoff_request'
+        )),
+        status TEXT NOT NULL DEFAULT 'recorded',
+        summary TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL
+      );
+      INSERT INTO house_agency_activity_new
+        (id, resident_id, goal_id, task_id, activity_type, status, summary, details, created_at)
+      SELECT id, resident_id, goal_id, task_id, activity_type, status, summary, details, created_at
+      FROM house_agency_activity;
+      DROP TABLE house_agency_activity;
+      ALTER TABLE house_agency_activity_new RENAME TO house_agency_activity;
+      CREATE INDEX idx_house_activity_resident_created
+        ON house_agency_activity(resident_id, created_at);
+    `,
+    down: `
+      -- Preserve handoff history; removing the activity type requires a
+      -- destructive table rebuild and is intentionally unsupported.
+    `,
+  },
+
+  {
+    version: '1.16.0',
+    up: `
+      -- Link durable work checkpoints to the exact House work item attempt and
+      -- bounded autonomy session that produced them. Existing resident-created
+      -- checkpoints remain valid and retain NULL provenance.
+      ALTER TABLE house_work_checkpoints ADD COLUMN work_item_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN active_attempt_key TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN session_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN attempt_number INTEGER;
+      ALTER TABLE house_work_checkpoints ADD COLUMN checkpoint_version INTEGER NOT NULL DEFAULT 1
+        CHECK(checkpoint_version >= 1);
+      ALTER TABLE house_work_checkpoints ADD COLUMN source_event_ids TEXT NOT NULL DEFAULT '[]'
+        CHECK(json_valid(source_event_ids));
+      CREATE UNIQUE INDEX idx_house_checkpoint_work_attempt
+        ON house_work_checkpoints(resident_id, work_item_id, active_attempt_key)
+        WHERE work_item_id IS NOT NULL AND active_attempt_key IS NOT NULL;
+      CREATE INDEX idx_house_checkpoint_work_item
+        ON house_work_checkpoints(resident_id, work_item_id, updated_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoint_work_item;
+      DROP INDEX IF EXISTS idx_house_checkpoint_work_attempt;
+      -- SQLite column removal is not portable across supported builds.
+    `,
+  },
+
+  {
+    version: '1.17.0',
+    up: `
+      -- First-class owner-approved long-running work runs. A run owns a
+      -- bounded multi-slice objective independently of resident autonomy.
+      CREATE TABLE house_work_runs (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT,
+        source_turn_id TEXT,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 240),
+        objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 6000),
+        status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN (
+          'queued','running','paused','completed','failed','cancelled','expired','blocked_uncertain'
+        )),
+        max_duration_ms INTEGER NOT NULL CHECK(max_duration_ms BETWEEN 3600000 AND 86400000),
+        slice_timeout_ms INTEGER NOT NULL CHECK(slice_timeout_ms BETWEEN 1000 AND 600000),
+        started_at TEXT,
+        deadline_at TEXT NOT NULL,
+        completed_slices INTEGER NOT NULL DEFAULT 0 CHECK(completed_slices >= 0),
+        next_action TEXT,
+        last_turn_id TEXT,
+        last_checkpoint_id TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TEXT,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+        FOREIGN KEY (last_checkpoint_id) REFERENCES house_work_checkpoints(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_work_runs_resident_status
+        ON house_work_runs(resident_id, status, created_at);
+      CREATE INDEX idx_house_work_runs_deadline
+        ON house_work_runs(status, deadline_at);
+
+      ALTER TABLE house_work_checkpoints ADD COLUMN work_run_id TEXT
+        REFERENCES house_work_runs(id) ON DELETE SET NULL;
+      CREATE INDEX idx_house_checkpoint_work_run
+        ON house_work_checkpoints(resident_id, work_run_id, updated_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoint_work_run;
+      DROP INDEX IF EXISTS idx_house_work_runs_deadline;
+      DROP INDEX IF EXISTS idx_house_work_runs_resident_status;
+      -- Checkpoint column removal is intentionally unsupported across builds.
+      DROP TABLE IF EXISTS house_work_runs;
+    `,
+  },
+
+  {
+    version: '1.18.0',
+    up: `
+      -- A resident may own only one unfinished long-running objective. Paused
+      -- and uncertain runs also reserve this slot until explicitly resolved.
+      CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+        ON house_work_runs(resident_id)
+        WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_runs_one_active_per_resident;
+    `,
+  },
+  {
+    version: '1.19.0',
+    requiresForeignKeysOff: true,
+    up: `
+      -- Give every bounded long-running work slice a 30-minute ceiling.
+      -- Rebuild the parent table so existing checkpoint references remain intact.
+      CREATE TABLE house_work_runs_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT,
+        source_turn_id TEXT,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 240),
+        objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 6000),
+        status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN (
+          'queued','running','paused','completed','failed','cancelled','expired','blocked_uncertain'
+        )),
+        max_duration_ms INTEGER NOT NULL CHECK(max_duration_ms BETWEEN 3600000 AND 86400000),
+        slice_timeout_ms INTEGER NOT NULL CHECK(slice_timeout_ms BETWEEN 1000 AND 1800000),
+        started_at TEXT,
+        deadline_at TEXT NOT NULL,
+        completed_slices INTEGER NOT NULL DEFAULT 0 CHECK(completed_slices >= 0),
+        next_action TEXT,
+        last_turn_id TEXT,
+        last_checkpoint_id TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TEXT,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+        FOREIGN KEY (last_checkpoint_id) REFERENCES house_work_checkpoints(id) ON DELETE SET NULL
+      );
+      INSERT INTO house_work_runs_new (
+        id, resident_id, conversation_id, source_turn_id, title, objective, status,
+        max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+        next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+      )
+      SELECT
+        id, resident_id, conversation_id, source_turn_id, title, objective, status,
+        max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+        next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+      FROM house_work_runs;
+      DROP TABLE house_work_runs;
+      ALTER TABLE house_work_runs_new RENAME TO house_work_runs;
+
+      CREATE INDEX idx_house_work_runs_resident_status
+        ON house_work_runs(resident_id, status, created_at);
+      CREATE INDEX idx_house_work_runs_deadline
+        ON house_work_runs(status, deadline_at);
+      CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+        ON house_work_runs(resident_id)
+        WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
+
+      -- Upgrade only the previous default. Preserve explicitly shorter budgets.
+      UPDATE house_work_runs
+      SET slice_timeout_ms = 1800000
+      WHERE status IN ('queued', 'running', 'paused')
+        AND slice_timeout_ms = 600000;
+    `,
+    down: `
+      -- Downgrade is intentionally unsupported because older builds cannot
+      -- represent the new slice budget without truncating persisted work.
+    `,
+  },
+  {
+    version: '1.20.0',
+    up: `
+      -- Owner interjections are durable notes delivered at the next work-run slice boundary.
+      CREATE TABLE house_work_run_interjections (
+        id TEXT PRIMARY KEY NOT NULL,
+        run_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        content TEXT NOT NULL CHECK(length(trim(content)) BETWEEN 1 AND 2000),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'delivered')),
+        delivered_turn_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        delivered_at TEXT,
+        FOREIGN KEY (run_id) REFERENCES house_work_runs(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_work_run_interjections_pending
+        ON house_work_run_interjections(run_id, status, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_run_interjections_pending;
+      DROP TABLE IF EXISTS house_work_run_interjections;
+    `,
+  },
+  {
+    version: '1.21.0',
+    up: `
+      -- Make checkpoint authorship and exact source-turn provenance explicit.
+      -- Resident-authored checkpoints may be associated with an active work
+      -- attempt without colliding with the House-owned attempt checkpoint.
+      ALTER TABLE house_work_checkpoints ADD COLUMN origin TEXT NOT NULL DEFAULT 'resident_tool'
+        CHECK(origin IN ('house_work_stack','resident_tool','owner_api','recovery'));
+      ALTER TABLE house_work_checkpoints ADD COLUMN created_by TEXT NOT NULL DEFAULT 'resident'
+        CHECK(created_by IN ('house','resident','owner'));
+      ALTER TABLE house_work_checkpoints ADD COLUMN source_turn_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN associated_attempt_key TEXT;
+      UPDATE house_work_checkpoints
+      SET origin = 'house_work_stack', created_by = 'house',
+          associated_attempt_key = active_attempt_key
+      WHERE work_item_id IS NOT NULL;
+      CREATE INDEX idx_house_checkpoints_source_turn
+        ON house_work_checkpoints(resident_id, source_turn_id);
+      CREATE INDEX idx_house_checkpoints_associated_attempt
+        ON house_work_checkpoints(resident_id, work_item_id, associated_attempt_key);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoints_associated_attempt;
+      DROP INDEX IF EXISTS idx_house_checkpoints_source_turn;
+      -- SQLite column removal is intentionally unsupported across builds.
+    `,
+  }
+]; 
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.12.0',
+    },
+  },
+];
