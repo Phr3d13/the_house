@@ -914,8 +914,8 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
     source_desire_id: added.desire.id, next_action: 'Find a starting point',
   });
   assert.equal(stack.list('resident-decisions').desires[0].status, 'pursued');
-  assert.equal(stack.list('resident-decisions').desires[0].decisions.at(-1).action, 'defer',
-    'creating an intention must not rewrite the prior explicit deferral decision');
+  assert.equal(stack.list('resident-decisions').desires[0].decisions.at(-1).action, 'pursue');
+  assert.equal(stack.list('resident-decisions').desires[0].decisions.at(-1).intention_id, intention.intention.id);
   assert.equal(intention.intention.decisions.at(-1).source, 'resident');
   await assert.rejects(
     stack.manageDesire('resident-decisions', { action: 'decline', desire_id: added.desire.id }),
@@ -929,6 +929,7 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
   assert.equal(desire.status, 'considered');
   assert.equal(desire.intention_id, null);
   assert.equal(desire.last_intention_id, intention.intention.id);
+  assert.equal(desire.decisions.at(-1).action, 'pursuit_abandoned');
 
   const declined = await stack.manageDesire('resident-decisions', {
     action: 'decline', desire_id: added.desire.id, note: 'No longer interested',
