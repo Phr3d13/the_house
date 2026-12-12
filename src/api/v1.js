@@ -2594,6 +2594,7 @@ export class HouseAPI {
         ? await this.turnCoordinator.runTurn({
             turnId: turn.id,
             residentId,
+            deadline_at: runtimeOptions.deadline_at || null,
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
