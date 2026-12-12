@@ -622,4 +622,8 @@ test('House rejects an invalid configured conversation deadline', () => {
     () => createApi(null, { conversationTurnTimeoutMs: 0 }),
     /between 1 and 86400000 milliseconds/,
   );
+  assert.throws(
+    () => createApi(null, { conversationTurnTimeoutMs: 24 * 60 * 60 * 1000 + 1 }),
+    /between 1 and 86400000 milliseconds/,
+  );
 });
