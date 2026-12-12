@@ -2682,7 +2682,6 @@ export class HouseAPI {
           return response({ assistant_message: debugMessage(report), debug_command: 'context', context: { included, history_characters: historyCharacters, lifecycle_work: Boolean(context.lifecycle_work), work_run: Boolean(context.work_run), intentions: context.active_intentions.length, checkpoints: context.recent_checkpoints.length } });
         }
         if (command.type === 'trace') {
-          const traceId = createId();
           const traced = await houseDebug.runWithContext(
             { diagnostics_force: true },
             () => this.addConversationMessage(conversation_id, { ...body, content: command.message }, { ...options, internalDebugTrace: true }),
