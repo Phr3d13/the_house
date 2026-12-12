@@ -435,3 +435,30 @@ test('broker exposes provider-neutral lifecycle timings for Ollama transport pha
   assert.ok(lifecycle.every(event => event.request_id === 'ollama-1'));
   assert.ok(lifecycle.every(event => Number.isFinite(event.elapsed_ms)));
 });
+
+test('transport lifecycle identifies header failures before any response or stream bytes', async () => {
+  const root = new Error('fetch failed');
+  root.cause = Object.assign(new Error('Headers Timeout Error'), {
+    code: 'UND_ERR_HEADERS_TIMEOUT',
+    name: 'HeadersTimeoutError',
+  });
+  const lifecycle = [];
+  const adapter = new OllamaInferenceAdapter({ fetchImpl: async () => { throw root; } });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  await assert.rejects(
+    broker.execute(request(), { onLifecycle: event => lifecycle.push(event) }),
+    error => error.code === 'ollama_transport_error' &&
+      error.diagnostics?.cause_code === 'UND_ERR_HEADERS_TIMEOUT',
+  );
+  const failure = lifecycle.find(event => event.phase === 'transport.failed');
+  assert.equal(failure.cause_code, 'UND_ERR_HEADERS_TIMEOUT');
+  assert.equal(failure.response_headers_received, false);
+  assert.equal(failure.stream_chunks, 0);
+  assert.ok(lifecycle.some(event =>
+    event.phase === 'transport.closed' &&
+    event.response_headers_received === false
+  ));
+});
