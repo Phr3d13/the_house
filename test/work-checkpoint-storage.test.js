@@ -498,3 +498,49 @@ test('work run storage enforces resident ownership and bounded duration settings
     { work_run_id: run.id },
   ), /does not belong to this resident/);
 });
+
+
+test('only one unfinished work run can exist per resident, including paused and uncertain runs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-single-active-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'one-run-resident', name: 'One Run', system_prompt: 'Test', state: {} });
+  const first = storage.createWorkRun({
+    resident_id: 'one-run-resident',
+    title: 'First run',
+    objective: 'The first unfinished objective.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  assert.throws(() => storage.createWorkRun({
+    resident_id: 'one-run-resident',
+    title: 'Second run',
+    objective: 'A second objective must wait.',
+    max_duration_ms: 60 * 60 * 1000,
+  }));
+  storage.updateWorkRun(first.id, { status: 'paused' });
+  assert.throws(() => storage.createWorkRun({
+    resident_id: 'one-run-resident',
+    title: 'Third run',
+    objective: 'Paused runs still reserve the work slot.',
+    max_duration_ms: 60 * 60 * 1000,
+  }));
+  storage.updateWorkRun(first.id, { status: 'blocked_uncertain' });
+  assert.throws(() => storage.createWorkRun({
+    resident_id: 'one-run-resident',
+    title: 'Fourth run',
+    objective: 'Uncertain runs reserve the work slot too.',
+    max_duration_ms: 60 * 60 * 1000,
+  }));
+  storage.updateWorkRun(first.id, { status: 'completed' });
+  const next = storage.createWorkRun({
+    resident_id: 'one-run-resident',
+    title: 'Next run',
+    objective: 'A new run is allowed after terminal completion.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  assert.equal(next.status, 'queued');
+});
