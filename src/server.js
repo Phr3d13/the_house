@@ -1436,6 +1436,22 @@ export class HouseServer {
         }
       }
 
+      // Owner-only interrupted-work review and checkpoint continuation.
+      {
+        let match = path.match(/^residents\/([^/]+)\/work-recovery$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.listResidentWorkRecovery(match[1], {
+            limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 500),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          }) };
+        }
+        match = path.match(/^residents\/([^/]+)\/checkpoints\/([^/]+)\/continue$/);
+        if (match && method === 'POST') {
+          const result = await this.api.continueResidentWorkFromCheckpoint(match[1], match[2], body || {});
+          return { statusCode: result.success ? 202 : result.code === 'WORK_RECOVERY_BLOCKED' ? 409 : 400, body: result };
+        }
+      }
+
       // Durable resident work checkpoints
       {
         let match = path.match(/^residents\/([^/]+)\/checkpoints$/);
