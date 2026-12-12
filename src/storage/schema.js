@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.16.0';
+export const SCHEMA_VERSION = '1.17.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -686,6 +686,56 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_checkpoint_work_item;
       DROP INDEX IF EXISTS idx_house_checkpoint_work_attempt;
       -- SQLite column removal is not portable across supported builds.
+    `,
+  },
+
+  {
+    version: '1.17.0',
+    up: `
+      -- First-class owner-approved long-running work runs. A run owns a
+      -- bounded multi-slice objective independently of resident autonomy.
+      CREATE TABLE house_work_runs (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT,
+        source_turn_id TEXT,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 240),
+        objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 6000),
+        status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN (
+          'queued','running','paused','completed','failed','cancelled','expired','blocked_uncertain'
+        )),
+        max_duration_ms INTEGER NOT NULL CHECK(max_duration_ms BETWEEN 3600000 AND 86400000),
+        slice_timeout_ms INTEGER NOT NULL CHECK(slice_timeout_ms BETWEEN 1000 AND 600000),
+        started_at TEXT,
+        deadline_at TEXT NOT NULL,
+        completed_slices INTEGER NOT NULL DEFAULT 0 CHECK(completed_slices >= 0),
+        next_action TEXT,
+        last_turn_id TEXT,
+        last_checkpoint_id TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TEXT,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+        FOREIGN KEY (last_checkpoint_id) REFERENCES house_work_checkpoints(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_work_runs_resident_status
+        ON house_work_runs(resident_id, status, created_at);
+      CREATE INDEX idx_house_work_runs_deadline
+        ON house_work_runs(status, deadline_at);
+
+      ALTER TABLE house_work_checkpoints ADD COLUMN work_run_id TEXT
+        REFERENCES house_work_runs(id) ON DELETE SET NULL;
+      CREATE INDEX idx_house_checkpoint_work_run
+        ON house_work_checkpoints(resident_id, work_run_id, updated_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoint_work_run;
+      DROP INDEX IF EXISTS idx_house_work_runs_deadline;
+      DROP INDEX IF EXISTS idx_house_work_runs_resident_status;
+      -- Checkpoint column removal is intentionally unsupported across builds.
+      DROP TABLE IF EXISTS house_work_runs;
     `,
   },
 ]; 
