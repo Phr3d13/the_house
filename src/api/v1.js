@@ -985,10 +985,16 @@ export class HouseAPI {
   #assessWorkRecovery(residentId, checkpoint, lifecycle) {
     const item = (lifecycle.items || []).find(entry =>
       entry.id === checkpoint.work_item_id) || null;
-    const turnId = item?.result?.turn_id ||
+    let turnId = item?.result?.turn_id ||
       (checkpoint.source_event_ids || []).find(sourceId =>
         typeof sourceId === 'string' && this.storage.getConversationTurn?.(sourceId));
-    const turn = turnId ? this.storage.getConversationTurn?.(turnId) || null : null;
+    let turn = turnId ? this.storage.getConversationTurn?.(turnId) || null : null;
+    if (!turn && checkpoint.conversation_id &&
+        typeof this.storage.listConversationTurns === 'function') {
+      turn = this.storage.listConversationTurns(checkpoint.conversation_id, { limit: 50 })
+        .find(candidate => Date.parse(candidate.created_at) >= Date.parse(checkpoint.created_at)) || null;
+      turnId = turn?.id || null;
+    }
     const calls = turn && typeof this.storage.listConversationTurnToolCalls === 'function'
       ? this.storage.listConversationTurnToolCalls(turn.id) : [];
     const reviewedCalls = calls.map(call => {
@@ -1355,6 +1361,15 @@ export class HouseAPI {
         }
       }
 
+      if (workItem?.checkpoint_id && typeof this.storage.getWorkCheckpoint === 'function') {
+        const checkpoint = this.storage.getWorkCheckpoint(workItem.checkpoint_id);
+        if (checkpoint?.resident_id === residentId) {
+          // Link before turn creation so a process crash at any later point lets
+          // startup recovery interrupt this exact checkpoint by conversation.
+          this.storage.updateWorkCheckpoint(checkpoint.id, { conversation_id: conversation.id });
+        }
+      }
+
       const result = await this.addConversationMessage(
         conversation.id,
         { role: 'user', content: prompt, metadata },
@@ -1370,6 +1385,17 @@ export class HouseAPI {
         },
       );
       const turn = result.data?.turn;
+      if (workItem?.checkpoint_id && turn?.id && typeof this.storage.getWorkCheckpoint === 'function') {
+        const checkpoint = this.storage.getWorkCheckpoint(workItem.checkpoint_id);
+        if (checkpoint?.resident_id === residentId) {
+          const sourceEventIds = [...new Set([...(checkpoint.source_event_ids || []), turn.id])].slice(-20);
+          try {
+            this.storage.updateWorkCheckpoint(checkpoint.id, { source_event_ids: sourceEventIds });
+          } catch (error) {
+            console.warn(`[House recovery] Could not attach turn ${turn.id} to checkpoint ${checkpoint.id}: ${error.message}`);
+          }
+        }
+      }
       const completed = result.success && result.data?.status === 'completed';
       const cancelled = result.data?.status === 'cancelled';
       const shutdownCancellation = cancelled &&
