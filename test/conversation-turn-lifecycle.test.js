@@ -726,3 +726,31 @@ test('conversation state includes durable tool-use records for the matching turn
   assert.equal(state.data.tool_calls[0].arguments, undefined);
   assert.equal(state.data.tool_calls[0].result, undefined);
 });
+
+
+test('House refuses to dispatch a claimed work-run turn after the owner pauses it', async t => {
+  const storage = await createFixture(t);
+  const run = storage.createWorkRun({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    title: 'Paused before dispatch',
+    objective: 'This slice must not reach the runtime after an owner pause.',
+    max_duration_ms: 60 * 60 * 1000,
+    slice_timeout_ms: 600000,
+  });
+  storage.updateWorkRun(run.id, { status: 'paused' });
+  const api = new HouseAPI(storage);
+  const result = await api.addConversationMessage(
+    'conversation-turn-test',
+    { role: 'user', content: 'Begin a slice that was paused before dispatch.' },
+    {
+      idempotency_key: 'paused-work-run-before-dispatch',
+      runtime_options: { work_run_id: run.id },
+    },
+  );
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(result.data.work_run_not_runnable, true);
+  assert.equal(storage.getWorkRun(run.id).status, 'paused');
+  assert.equal(storage.getConversationTurn(result.data.turn.id).status, 'cancelled');
+});
