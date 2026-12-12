@@ -25,7 +25,8 @@ The current implementation already provides:
 - House-assembled, permission-scoped turn context.
 - Durable resident intentions, desires, and work items in autonomy settings.
 - A scheduler that admits one resident work slice at a time.
-- Work leases, retry timestamps, idempotency keys, and expired-lease recovery.
+- Work leases, retry timestamps, idempotency keys, and expired-lease recovery (including malformed/missing lease-expiry recovery).
+- Structured resident-owned work checkpoints (intent, completed steps, findings, unresolved questions, next action, status, and timestamps), exposed as bounded shared continuity.
 - Experience history and explicit memory tools.
 - Dreaming with stage-level diagnostics and partial-result preservation.
 - Capability grants, owner approvals, revocation, and tool-call journaling.
@@ -40,7 +41,7 @@ These systems are to be extended, not replaced.
 3. The work stack distinguishes desires and intentions, but a successfully completed desire work item is currently recorded as `pursued`; that does not necessarily mean the resident explicitly chose to pursue it.
 4. Owner-turn continuations and tool-result events can both create durable work. Deduplication/coalescing exists, but event relevance and duplicate follow-up behavior need a full call-path audit before changing policy.
 5. The current inference event contract does not yet provide a consistently persisted, normalized per-session token/cost budget. A hard inference expenditure budget must not be fabricated from elapsed time or slice count. First add reliable usage accounting; then enforce a budget using that accounting.
-6. Work items and leases are durable, but a coherent session checkpoint should summarize intent, completed work, findings, unresolved questions, next action, and replay safety.
+6. Structured work checkpoints already exist and are available in resident context. They are not yet linked to a specific work item/attempt or automatically maintained at every slice boundary; recovery must make interrupted checkpoints explicit and preserve replay safety.
 7. Existing documentation includes historical descriptions that may no longer match the House-native architecture. Update it only after the new lifecycle contract is implemented and verified.
 
 ## Design invariants
@@ -84,6 +85,8 @@ A desire becoming a work item is not proof that the resident chose to pursue it.
 - Checkpoints identify the goal/intention, completed steps, findings, unresolved questions, next action, source events, and timestamp.
 - External side effects need idempotency or an explicit uncertain outcome.
 - Recovery must preserve the existing work lease and active-attempt-key safety guarantees.
+- A conversation restart that interrupts work must atomically mark its active checkpoints interrupted; checkpoints for unrelated conversations must remain unchanged.
+- Missing or malformed lease-expiry data cannot be treated as a live lease; it must be recoverable without changing the active attempt idempotency key.
 - Replay is diagnostic unless the action is known to be safe; do not replay arbitrary tool calls just to reproduce a conversation.
 
 ### Permissions and privacy
@@ -149,8 +152,8 @@ Acceptance criteria:
 1. Define a structured checkpoint record and version it.
 2. Connect work completion, intention updates, and session rest to checkpoint creation.
 3. Audit restart recovery, retry policy, lease expiry, idempotency, cancellation, and shutdown.
-4. Add failure-injection tests around every persistence boundary.
-5. Add structured lifecycle traces that correlate wake/session/work/turn/checkpoint IDs.
+5. Add failure-injection tests around every persistence boundary.
+6. Add structured lifecycle traces that correlate wake/session/work/turn/checkpoint IDs.
 
 Acceptance criteria:
 - Restart at each tested boundary produces one coherent recoverable state.
@@ -202,6 +205,9 @@ Use ideas, not frameworks:
 - [x] Separate desire consideration from pursuit: completing a review marks it considered; a resident-created intention linked by source_desire_id records explicit pursuit.
 - [x] Ensure House cancellation/shutdown does not mark a desire declined; cancelled attempts remain active and recoverable.
 - [ ] Add a dedicated explicit decline/defer control and audit event classification/coalescing.
-- [ ] Add structured session checkpoints and recovery verification.
+- [x] Audit existing checkpoint schema, storage, resident tool access, context projection, and conversation/work recovery paths; do not introduce a duplicate checkpoint model.
+- [x] Atomically mark active checkpoints interrupted when restart recovery interrupts a turn in their conversation; preserve unrelated checkpoints.
+- [x] Recover claimed work whose lease expiry is missing or malformed while preserving its active attempt idempotency key.
+- [ ] Connect checkpoint creation/update to work-item, intention, and session boundaries; add source-event/attempt provenance and full failure-injection coverage.
 - [ ] Complete end-to-end simulated lifecycle suite.
 - [ ] Reconcile older autonomy documentation.
