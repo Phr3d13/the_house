@@ -766,6 +766,9 @@ export class ResidentWorkStack {
             sourceDesire.intention_id = intention.id;
             sourceDesire.pursued_at = now.toISOString();
             sourceDesire.updated_at = now.toISOString();
+            sourceDesire.decisions = [...(Array.isArray(sourceDesire.decisions) ? sourceDesire.decisions : []), {
+              action: 'pursue', source: 'resident', at: now.toISOString(), intention_id: intention.id,
+            }].slice(-20);
             for (const workItem of state.items) {
               if (workItem.type === 'desire' && workItem.payload?.desire_id === sourceDesire.id &&
                   workItem.status === 'pending') {
@@ -863,6 +866,10 @@ export class ResidentWorkStack {
                 sourceDesire.status = 'considered';
                 sourceDesire.pursuit_ended_at = now.toISOString();
               }
+              sourceDesire.decisions = [...(Array.isArray(sourceDesire.decisions) ? sourceDesire.decisions : []), {
+                action: action === 'complete' ? 'pursuit_completed' : 'pursuit_abandoned',
+                source: 'resident', at: now.toISOString(), intention_id: intention.id,
+              }].slice(-20);
             }
           }
           if (state.current_intention_id === intention.id) state.current_intention_id = null;
