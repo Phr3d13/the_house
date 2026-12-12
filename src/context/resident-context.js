@@ -184,6 +184,11 @@ export function buildHouseResidentContext({
         id: boundedText(item.id, 200),
         status: boundedText(item.status, 40),
         intent: boundedText(item.intent, 500),
+        ...(item.work_item_id ? { work_item_id: boundedText(item.work_item_id, 200) } : {}),
+        ...(item.session_id ? { session_id: boundedText(item.session_id, 200) } : {}),
+        ...(Number.isInteger(item.attempt_number) ? { attempt_number: item.attempt_number } : {}),
+        source_event_ids: (Array.isArray(item.source_event_ids) ? item.source_event_ids : [])
+          .slice(-10).map(sourceId => boundedText(sourceId, 200)),
         completed_steps: (Array.isArray(item.completed_steps) ? item.completed_steps : [])
           .slice(-4).map(step => boundedText(typeof step === 'string' ? step : step?.description || step?.content || JSON.stringify(step), 300)),
         findings: (Array.isArray(item.findings) ? item.findings : [])
