@@ -111,6 +111,8 @@ test('House API persists multi-turn conversations through the native runtime and
   assert.equal(first.data.status, 'completed');
   assert.equal(first.data.assistant_message.content, 'I received: My favorite color is green.');
   assert.equal(storage.getConversationTurn(first.data.turn.id).status, 'completed');
+  assert.equal(inferenceAdapter.requests[0].deadline_at ?? null, null,
+    'ordinary owner turns should not receive an automatic whole-turn deadline');
 
   const second = await api.addConversationMessage(conversation.id, {
     role: 'user',
@@ -162,6 +164,14 @@ test('House API persists multi-turn conversations through the native runtime and
     queued: 0,
     residents: 0,
   });
+
+  const explicitLimit = await api.addConversationMessage(conversation.id, {
+    role: 'user', content: 'This turn has an explicit five-second deadline.',
+  }, { idempotency_key: 'native-api-explicit-timeout', timeout: 5000 });
+  assert.equal(explicitLimit.success, true);
+  const explicitDeadline = Date.parse(inferenceAdapter.requests[2].deadline_at);
+  assert.ok(Number.isFinite(explicitDeadline));
+  assert.ok(explicitDeadline > Date.now() && explicitDeadline <= Date.now() + 5000);
 });
 
 
