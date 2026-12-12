@@ -169,6 +169,10 @@ export class ResidentWorkStack {
   }
 
   #syncWorkCheckpoint(residentId, item, state, status = 'active') {
+    const intention = item.type === 'intention'
+      ? state.intentions.find(entry => entry.id === item.payload?.intention_id) : null;
+    if (intention?.status === 'completed') status = 'completed';
+    else if (intention?.status === 'abandoned') status = 'abandoned';
     const attemptKey = item.active_attempt_key || item.last_attempt_key;
     if (typeof this.storage.getWorkCheckpointByAttempt !== 'function' ||
         typeof this.storage.createWorkCheckpoint !== 'function' ||
@@ -681,12 +685,20 @@ export class ResidentWorkStack {
             queuedIntention.payload = updatedPayload;
             queuedIntention.updated_at = now.toISOString();
           } else {
-            state.items.push(normalizeItem({
+            const activeIntention = state.items.find(item =>
+              item.type === 'intention' && item.payload?.intention_id === intention.id &&
+              item.status === 'claimed');
+            if (activeIntention) {
+              activeIntention.payload = updatedPayload;
+              activeIntention.updated_at = now.toISOString();
+            } else {
+              state.items.push(normalizeItem({
               id: `intention-update:${intention.id}:${now.getTime()}`,
               type: 'intention',
               source_id: `intention-update:${intention.id}:${now.getTime()}`,
-              payload: updatedPayload,
-            }, now));
+                payload: updatedPayload,
+              }, now));
+            }
           }
           state.mode = 'awake';
           state.phase = 'considering';
@@ -742,6 +754,7 @@ export class ResidentWorkStack {
         if (!attemptKey) continue;
         const status = item.status === 'completed' ? 'completed'
           : item.status === 'superseded' ? 'abandoned'
+          : state.mode === 'asleep' ? 'interrupted'
           : item.status === 'claimed' || (item.status === 'pending' && item.active_attempt_key)
             ? 'active' : 'interrupted';
         const existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
