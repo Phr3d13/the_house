@@ -2,7 +2,7 @@
 
 ## Current state
 
-**Stage: House-native resident autonomy POC. Resident decision/rest semantics and owner lifecycle controls are implemented. The owner reported both repositories' test suites passing after the lifecycle UI milestone. Interrupted-work review and checkpoint continuation are now implemented across the backend and both clients; this newest pass awaits local verification.**
+**Stage: House-native resident autonomy POC. Resident decision/rest semantics, owner lifecycle controls, interrupted-work recovery, and capability revocation safeguards are implemented. The project owner has confirmed the full test suites pass in both repositories, including the latest backend revocation changes.**
 
 The House is a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters. Letta is not a runtime authority or required dependency. Any remaining historical compatibility artifacts must not regain ownership of resident state or lifecycle.
 
@@ -44,15 +44,14 @@ The project owner confirmed all tests passed in both repositories after the owne
 
 - The project owner reported both repositories' test suites passing after the owner lifecycle controls and lifecycle UI were implemented.
 - The interrupted-work recovery pass adds backend, persistence/restart, and UI contract tests. The project owner confirmed both local suites pass.
-- Capability revocation adds coverage for stale tool definitions, pending-approval revocation, the final pre-dispatch race, and safe settlement of already-running operations. This newest backend change awaits local test verification.
+- Capability revocation adds coverage for stale tool definitions, pending-approval revocation, the final pre-dispatch race, and safe settlement of already-running operations. The project owner confirmed the updated server suite passes; the standalone client was unchanged and its suite had already passed.
 - No CI pass is claimed. Live resident/model testing is not a substitute for deterministic tests and is not required for this milestone.
 
 ## Remaining milestones
 
-1. Run `npm test` in the server repository and fix any regression from the capability-revocation changes.
-2. Add broader failure-injection coverage for recovery crash boundaries.
-3. Normalize provider usage accounting before enforcing inference-spend budgets.
-4. Review whether event classifications should influence wake priority or admission policy.
+1. Add broader failure-injection coverage for recovery crash boundaries.
+2. Normalize provider usage accounting before enforcing inference-spend budgets.
+3. Review whether event classifications should influence wake priority or admission policy.
 
 ## Important constraints
 
