@@ -689,7 +689,10 @@ export class HouseTextResidentRuntime {
       turnController.abort(timeoutError);
     }, turnTimeoutMs) : null;
     // Keep turns bounded, but allow substantial multi-step research and work.
-    const maxCapabilityCalls = 25;
+    // Keep a runaway-loop safeguard, but make it large enough for substantial
+    // multi-hour work. Durable checkpoints and context compaction are the next
+    // layers; this is a safety ceiling, not a session-duration limit.
+    const maxCapabilityCalls = 100;
     const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
     // UI/event-stream notifications are observational. A disconnected SSE
     // consumer must never abort inference, tool execution, or turn recovery.
