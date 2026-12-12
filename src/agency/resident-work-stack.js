@@ -11,7 +11,7 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 const WORK_ITEM_POLICY = Object.freeze({
   owner_message: Object.freeze({ priority: 100, classification: 'external_request', wake: 'interrupt_rest' }),
   safety_event: Object.freeze({ priority: 95, classification: 'external_signal', wake: 'interrupt_rest' }),
-  work_run: Object.freeze({ priority: 85, classification: 'owner_authorized_work', wake: 'preserve_rest' }),
+  work_run: Object.freeze({ priority: 85, classification: 'owner_authorized_work', wake: 'interrupt_rest' }),
   tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
   memory_review: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
   resident_message: Object.freeze({ priority: 70, classification: 'external_request', wake: 'interrupt_rest' }),
