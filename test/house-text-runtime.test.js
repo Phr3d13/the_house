@@ -1639,3 +1639,73 @@ test('native runtime forwards durable lifecycle context and active intentions to
   assert.equal(payload.active_intentions[0].id, 'intention-1');
   await runtime.stop();
 });
+
+test('native runtime returns an unsupported model tool call as a recoverable tool result', async () => {
+  const requests = [];
+  const reported = [];
+  let capabilityExecutions = 0;
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'stale-tool-call', name: 'house_list_intentions', arguments: {} },
+        });
+      } else {
+        const toolResult = request.messages.at(-1);
+        assert.equal(toolResult.role, 'tool');
+        assert.equal(toolResult.name, 'house_list_intentions');
+        assert.deepEqual(JSON.parse(toolResult.content), {
+          success: false,
+          error: 'Unsupported House capability: house_list_intentions. Use only the exact capability names exposed in this turn.',
+        });
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'That tool name is not available here. I used the supported House tools instead.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-stale-tool' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-stale-tool',
+    resident_id: 'resident-stale-tool',
+    conversation_id: 'conversation-stale-tool',
+    house_context: houseContext('resident-stale-tool', 'conversation-stale-tool'),
+    input: { role: 'user', content: 'Inspect your intentions.' },
+    available_capabilities: ['house_datetime'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_datetime',
+        description: 'Read the House clock.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    }],
+    capability_executor: async () => {
+      capabilityExecutions += 1;
+      return { success: true };
+    },
+    event_reporter: (type, data) => reported.push({ type, data }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(requests.length, 2, 'House asks the resident to continue after the unsupported call');
+  assert.equal(capabilityExecutions, 0, 'unknown capability names never reach the executor');
+  assert.equal(result.content, 'That tool name is not available here. I used the supported House tools instead.');
+  assert.deepEqual(result.adapter_metadata.tool_calls, ['house_list_intentions']);
+  assert.ok(reported.some(item =>
+    item.type === 'tool.call.status' &&
+    item.data.call_id === 'stale-tool-call' &&
+    item.data.status === 'not_executed'
+  ));
+  await runtime.stop();
+});
+
