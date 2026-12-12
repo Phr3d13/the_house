@@ -443,3 +443,36 @@ test('House work-run context never exposes a run owned by another resident', () 
   assert.equal(context.work_run, null);
   assert.equal(JSON.stringify(context).includes('Foreign private objective'), false);
 });
+
+
+test('House context emits a content-free assembly diagnostic summary when diagnostics are enabled', async () => {
+  const { houseDebug } = await import('../src/diagnostics/debug-logger.js');
+  const originalEnabled = houseDebug.enabled;
+  const originalInfo = console.info;
+  const records = [];
+  console.info = line => records.push(line);
+  houseDebug.setEnabled(true);
+  try {
+    buildHouseResidentContext({
+      storage: makeStorage(),
+      residentId: 'resident-a',
+      conversationId: 'conversation-a',
+      currentMessageId: 'current',
+    });
+  } finally {
+    houseDebug.setEnabled(originalEnabled);
+    console.info = originalInfo;
+  }
+  assert.equal(records.length, 1);
+  const record = JSON.parse(records[0].replace(/^\\[House debug\\] /, ''));
+  assert.equal(record.category, 'context');
+  assert.equal(record.event, 'context.assembled');
+  assert.equal(record.resident_id, 'resident-a');
+  assert.equal(record.conversation_id, 'conversation-a');
+  assert.equal(record.history.included_messages, 2);
+  assert.equal(record.goals.included, 1);
+  assert.equal(record.tasks.included, 1);
+  assert.equal(record.checkpoints.queried, false);
+  assert.equal(JSON.stringify(record).includes('Earlier question'), false);
+  assert.equal(JSON.stringify(record).includes('Private conversation summary'), false);
+});

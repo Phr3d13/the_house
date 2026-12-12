@@ -1,4 +1,5 @@
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 /**
  * House-owned, permission-scoped context assembly for resident turns.
@@ -38,6 +39,7 @@ function freezeRows(rows) {
  * duplicated: the runtime receives that message separately as turn input.
  */
 export function buildHouseResidentContext({
+  const assemblyStartedAt = performance.now();
   storage,
   residentId,
   conversationId,
@@ -249,7 +251,7 @@ export function buildHouseResidentContext({
     last_checkpoint_id: boundedText(workRun.last_checkpoint_id, 200),
   }) : null;
 
-  return Object.freeze({
+  const context = Object.freeze({
     version: 1,
     resident: Object.freeze({
       id: resident.id,
@@ -274,6 +276,32 @@ export function buildHouseResidentContext({
       history_messages: history.length,
       goals: goals.length,
       tasks: tasks.length,
-    }),
+     }),
   });
+  houseDebug.log('context', 'context.assembled', {
+    resident_id: residentId,
+    conversation_id: conversationId,
+    current_message_id: currentMessageId,
+    lifecycle_work_item_id: checkpointWorkItemId,
+    lifecycle_work_type: lifecycleWorkItem?.type || null,
+    work_run_id: workRunId,
+    duration_ms: Math.round((performance.now() - assemblyStartedAt) * 100) / 100,
+    history: {
+      source_messages: Array.isArray(rawHistory) ? rawHistory.length : 0,
+      included_messages: history.length,
+      included_characters: history.reduce((total, message) => total + message.content.length, 0),
+    },
+    goals: { included: goals.length },
+    tasks: { included: tasks.length },
+    lifecycle_work: { included: Boolean(lifecycleWork) },
+    work_run: { included: Boolean(workRunContext) },
+    intentions: { included: activeIntentions.length },
+    checkpoints: {
+      queried: shouldLoadCheckpoints,
+      included: recentCheckpoints.length,
+      scope: workRunId ? 'work_run' : recoveryCheckpointId ? 'recovery_checkpoint' :
+        checkpointWorkItemId ? 'work_item' : 'none',
+    },
+  });
+  return context;
 }
