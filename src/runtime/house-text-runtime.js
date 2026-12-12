@@ -1515,11 +1515,6 @@ export class HouseTextResidentRuntime {
       active_residents: this.activeSessions.size,
       unconfirmed_backend_turns: shutdownStatus.unconfirmed_backend_turns.length,
     });
-    if (shutdownStatus.backend_outcome_uncertain) {
-      console.warn(
-        `[House runtime] Closing local runtime with ${shutdownStatus.unconfirmed_backend_turns.length} provider outcome(s) still uncertain. Local streams will be drained; backend termination is NOT confirmed.`,
-      );
-    }
     this.stopped = true;
     this.isInitialized = false;
     const activeTurns = [...this.activeTurns.values()];
@@ -1527,6 +1522,12 @@ export class HouseTextResidentRuntime {
       if (!active.signal.aborted) active.controller.abort(new Error('House native runtime is stopping'));
     }
     await Promise.all(activeTurns.map(active => active.finished));
+    const finalShutdownStatus = this.assertShutdownReady();
+    if (finalShutdownStatus.backend_outcome_uncertain) {
+      console.warn(
+        `[House runtime] Closing local runtime with ${finalShutdownStatus.unconfirmed_backend_turns.length} provider outcome(s) still uncertain. Local streams are drained; backend termination is NOT confirmed.`,
+      );
+    }
     this.activeSessions.clear();
     this.activeTurns.clear();
     houseDebug.log('shutdown', 'runtime_stop_completed');
