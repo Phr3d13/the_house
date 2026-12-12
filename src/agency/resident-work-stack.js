@@ -426,11 +426,12 @@ export class ResidentWorkStack {
       item.updated_at = this.now().toISOString();
       item.lease_id = null;
       item.lease_expires_at = null;
-      state.phase = 'reviewing';
+      state.phase = state.mode === 'asleep' ? 'asleep' : 'reviewing';
       state.current_action = null;
       if (item.type === 'intention' && item.payload?.intention_id) {
         const intention = state.intentions.find(entry => entry.id === item.payload.intention_id);
-        state.current_intention_id = intention?.status === 'active' ? intention.id : null;
+        state.current_intention_id = state.mode === 'asleep'
+          ? null : intention?.status === 'active' ? intention.id : null;
       }
       this.#write(residentId, settings, state);
       const checkpointStatus = outcome === 'completed' ? 'completed'
