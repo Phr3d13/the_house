@@ -693,9 +693,10 @@ export class ResidentWorkStack {
       } else {
         desire.status = 'deferred';
         desire.deferred_at = now;
-        desire.defer_until = typeof input.defer_until === 'string' &&
-          Number.isFinite(Date.parse(input.defer_until)) ? new Date(input.defer_until).toISOString() : null;
+        desire.defer_until = typeof input.defer_until === 'string'
+          ? new Date(input.defer_until).toISOString() : null;
       }
+      if (action !== 'defer') desire.defer_until = null;
       for (const item of state.items) {
         if (item.type === 'desire' && item.payload?.desire_id === desire.id &&
             item.status === 'pending') {
