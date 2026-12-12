@@ -258,7 +258,7 @@ The first complete recovery pass reuses House's existing work stack, structured 
 - [x] Ground the new continuation as a fresh bounded action, explicitly prohibiting replay of the original turn or already-applied capability effects.
 - [x] Expose interrupted-work cards, tool-call reconciliation decisions, blockers, and the guarded continuation action in both the server client and standalone client client.
 - [x] Add deterministic API and UI contract tests for review gates, owner evidence, one-time continuation, pending-item supersession, and restart reconciliation.
-- [ ] Run both local test suites after this recovery implementation and resolve every failure before live-resident testing.
+- [x] Run both local test suites after this recovery implementation and resolve every failure before live-resident testing.
 - [ ] Add broader failure injection around crash boundaries between turn creation, checkpoint linking, work settlement, and owner continuation.
 - [x] Review capability revocation for work already queued or admitted; newly constructed sessions receive only current grants, stale tool definitions are rechecked at invocation, and pending approvals cannot override revocation.
 
