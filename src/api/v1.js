@@ -691,6 +691,9 @@ export class HouseAPI {
         mode: state.mode || 'asleep',
         phase: state.phase || (state.mode === 'asleep' ? 'asleep' : 'considering'),
         reason: state.reason || null,
+        owner_paused: state.owner_paused === true,
+        owner_pause_reason: state.owner_pause_reason || null,
+        owner_paused_at: state.owner_paused_at || null,
         current_action: state.current_action || (claimed ? {
           work_item_id: claimed.id, type: claimed.type,
           summary: claimed.payload?.next_action || claimed.payload?.title || claimed.payload?.content || claimed.type,
@@ -721,6 +724,76 @@ export class HouseAPI {
           inference_queued: turnStats.queued || 0,
         } : null),
       },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  async controlResidentLifecycle(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).some(key => key !== 'action' && key !== 'reason')) {
+      return { success: false, error: 'Lifecycle control accepts only action and reason', timestamp: new Date().toISOString() };
+    }
+    const action = body.action;
+    if (!['pause', 'resume', 'stop'].includes(action)) {
+      return { success: false, error: 'action must be pause, resume, or stop', timestamp: new Date().toISOString() };
+    }
+    if (body.reason !== undefined && typeof body.reason !== 'string') {
+      return { success: false, error: 'reason must be a string', timestamp: new Date().toISOString() };
+    }
+    if (!this.workStack?.setOwnerPaused) {
+      return { success: false, error: 'Durable resident lifecycle controls are unavailable', timestamp: new Date().toISOString() };
+    }
+
+    const paused = action !== 'resume';
+    const reason = typeof body.reason === 'string' && body.reason.trim()
+      ? body.reason.trim().slice(0, 500) : `owner_${action}`;
+    await this.workStack.setOwnerPaused(residentId, paused, reason);
+    const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+    this.storage.updateResidentAutonomySettings(residentId, {
+      ...settings,
+      next_wake_at: paused ? null : (settings.enabled ? new Date().toISOString() : settings.next_wake_at),
+      last_status: paused ? (action === 'stop' ? 'owner_stopped' : 'owner_paused') : 'owner_resumed',
+      last_error: null,
+    });
+
+    let cancellation = null;
+    if (action === 'stop' && this.agencyCyclesInFlight.has(residentId)) {
+      cancellation = await this.cancelAgencyCycle(residentId, { reason: 'Stopped by House owner' });
+      if (!cancellation?.success) {
+        const state = this.workStack.list(residentId);
+        return {
+          success: false,
+          code: cancellation?.code || 'RESIDENT_STOP_UNCONFIRMED',
+          error: cancellation?.error || 'The active resident cycle could not be safely stopped',
+          data: { owner_paused: true, cancellation, lifecycle: state },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+
+    if (action === 'resume') this.autonomyScheduler?.wakeResident?.(residentId);
+    else if (action === 'pause' || action === 'stop') {
+      // The scheduler observes the durable gate and releases model residency
+      // after any already-admitted slice reaches its safe boundary.
+      if (!this.autonomyScheduler?.activeResidents?.has?.(residentId)) {
+        // No active slice needs draining; the next scheduler sweep will release
+        // any warm model residency without touching queued work.
+        void this.autonomyScheduler?.tick?.();
+      }
+    }
+
+    this.storage.addAgencyActivity?.({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: `Owner ${action}d resident autonomy`,
+      details: { action, reason, actor: 'house-owner', cancellation },
+    });
+    return {
+      success: true,
+      data: { action, owner_paused: paused, cancellation, lifecycle: this.workStack.list(residentId) },
       timestamp: new Date().toISOString(),
     };
   }
