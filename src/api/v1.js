@@ -1302,10 +1302,13 @@ export class HouseAPI {
     if (terminal.has(run.status)) {
       return { success: false, code: 'WORK_RUN_TERMINAL', error: `A work run in ${run.status} state cannot be cancelled again.`, timestamp: new Date().toISOString() };
     }
-    // Mark the durable run cancelled before attempting transport cancellation.
-    // This prevents the scheduler from admitting another slice if the active
-    // slice settles concurrently with this owner action.
-    this.storage.updateWorkRun(run.id, { status: 'cancelled', error: 'Cancelled by House owner.' });
+    // Pause admission before attempting transport cancellation. A paused
+    // run still reserves the resident's one active-work slot until House has
+    // confirmed the current slice is terminal.
+    this.storage.updateWorkRun(run.id, {
+      status: 'paused',
+      error: 'Cancellation requested by House owner; waiting for the active slice to settle.',
+    });
     let activeTurn = run.last_turn_id
       ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
     const turnStats = this.turnCoordinator?.getResidentStats?.(residentId);
@@ -1338,7 +1341,11 @@ export class HouseAPI {
         };
       }
     }
-    const updated = this.storage.getWorkRun(run.id);
+    const cancelled = this.storage.updateWorkRun(run.id, {
+      status: 'cancelled',
+      error: 'Cancelled by House owner.',
+    });
+    const updated = cancelled || this.storage.getWorkRun(run.id);
     this.storage.addAgencyActivity?.({
       resident_id: residentId,
       activity_type: 'decision',
