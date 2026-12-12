@@ -555,6 +555,18 @@ export class AutonomyScheduler {
       const workItem = await this.workStack.claimNext(resident.id);
       if (!workItem) continue;
 
+      if (this.workStack.list(resident.id).owner_paused === true) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+          reason: 'owner_paused_before_dispatch',
+        });
+        const current = this.storage.getResidentAutonomySettings(resident.id);
+        this.storage.updateResidentAutonomySettings(resident.id, {
+          ...current, next_wake_at: null, last_status: 'owner_paused', last_error: null,
+        });
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
+
       const intervalMs = settings.interval_minutes * 60_000;
       const nextWakeAt = new Date(nowMs + intervalMs).toISOString();
       this.storage.updateResidentAutonomySettings(resident.id, {
@@ -586,7 +598,7 @@ export class AutonomyScheduler {
           },
         );
         const latest = this.storage.getResidentAutonomySettings(resident.id);
-        const cycleStatus = result?.success ? (result.data?.status || 'completed') : 'failed';
+        const cycleStatus = result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' : result?.success ? (result.data?.status || 'completed') : 'failed';
         const cycleError = result?.data?.error || result?.error ||
           (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         const retryScheduled = cycleStatus === 'failed' &&
@@ -598,7 +610,7 @@ export class AutonomyScheduler {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
           cycleStatus === 'completed' ? 'completed' :
             cycleStatus === 'cancelled' ? 'cancelled' :
-              retryScheduled ? 'pending' : 'failed',
+              cycleStatus === 'paused' || retryScheduled ? 'pending' : 'failed',
           {
             turn_id: result?.data?.turn?.id || null,
             status: cycleStatus,
