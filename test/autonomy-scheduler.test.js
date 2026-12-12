@@ -1152,12 +1152,15 @@ test('event-driven wake dispatches pending work without waiting for the polling 
     source_id: 'tool-call:event-wake',
     payload: { capability: 'house_web_search', status: 'succeeded' },
   });
-  scheduler.wakeResident('resident-event-wake');
+  assert.equal(scheduler.wakeResident('resident-event-wake'), false,
+    'evidence-only tool results must not wake a resting resident');
   await new Promise(resolve => setTimeout(resolve, 0));
   await scheduler.stop();
 
-  assert.deepEqual(calls, ['tool_result']);
+  assert.deepEqual(calls, [],
+    'evidence-only tool results remain queued until the resident is otherwise awake');
   assert.equal(stack.list('resident-event-wake').mode, 'asleep');
+  assert.equal(stack.list('resident-event-wake').items.find(item => item.id === 'tool-result-wake').status, 'pending');
 });
 
 test('a dream-created desire wakes a sleeping resident into one bounded work turn', async () => {
@@ -1475,6 +1478,7 @@ test('scheduler wake admission ignores a same-turn continuation but accepts a la
 
   assert.equal(scheduler.wakeResident('resident-wake-admission', {
     sourceTurnId: 'owner-turn-later',
+    externalEvent: true,
   }), true);
   for (let attempt = 0; attempt < 20 && stack.list('resident-wake-admission').mode !== 'awake'; attempt += 1) {
     await new Promise(resolve => setImmediate(resolve));
@@ -1555,3 +1559,48 @@ test('owner lifecycle pause and resume are durable and do not override resident 
   assert.equal(lifecycle.rest_kind, 'resident_choice');
   assert.equal((await api.controlResidentLifecycle('resident-owner-control', { action: 'restart' })).success, false);
 });
+
+test('cross-resident admission serves higher-priority queued events before routine work', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
+  const residents = [
+    { id: 'resident-routine-first', status: 'active' },
+    { id: 'resident-urgent-second', status: 'active' },
+  ];
+  const settings = new Map(residents.map(resident => [resident.id, {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: null,
+  }]));
+  const storage = {
+    listResidents: () => residents,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id)),
+    updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return value; },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-routine-first', {
+    id: 'routine-continuation', type: 'continuation',
+  });
+  await stack.enqueue('resident-urgent-second', {
+    id: 'urgent-owner-message', type: 'owner_message',
+    payload: { content: 'Please handle this first.' },
+  });
+  const calls = [];
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(id, _body, options) {
+        calls.push({ id, type: options.work_item.type });
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.deepEqual(calls.map(call => call.id), [
+    'resident-urgent-second',
+    'resident-routine-first',
+  ]);
+  assert.deepEqual(calls.map(call => call.type), ['owner_message', 'continuation']);
+});
+
