@@ -825,6 +825,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     panel.className = "resident-work-recovery-panel";
     panel.hidden = !residentWorkRecoveryOpen.has(resident.id);
     panel.setAttribute("aria-label", "Interrupted work details");
+    panel.addEventListener("click", event => event.stopPropagation());
 
     for (const record of records) {
         const classification = classifyResidentRecoveryRecord(record);
