@@ -388,3 +388,113 @@ test('resident decisions and explicit rest provenance survive a database restart
   assert.equal(lifecycle.rest_kind, null);
   assert.equal(lifecycle.rest_source_turn_id, null);
 });
+
+
+test('long-running work runs and linked attempt checkpoints persist across restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-storage-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({
+    id: 'work-run-resident',
+    name: 'Work Run Resident',
+    system_prompt: 'Long-running work run storage test',
+    state: {},
+  });
+  const run = storage.createWorkRun({
+    resident_id: 'work-run-resident',
+    title: 'Investigate long-running execution',
+    objective: 'Investigate the full execution path, record findings, and propose a safe implementation.',
+    max_duration_ms: 5 * 60 * 60 * 1000,
+    slice_timeout_ms: 10 * 60 * 1000,
+    next_action: 'Inspect the House work stack.',
+  });
+  assert.equal(run.status, 'queued');
+  assert.equal(run.max_duration_ms, 5 * 60 * 60 * 1000);
+  assert.equal(run.slice_timeout_ms, 10 * 60 * 1000);
+  assert.equal(storage.getActiveWorkRunForResident('work-run-resident').id, run.id);
+
+  const stack = new ResidentWorkStack({ storage });
+  await stack.enqueue('work-run-resident', {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: {
+      work_run_id: run.id,
+      title: run.title,
+      objective: run.objective,
+      next_action: run.next_action,
+      deadline_at: run.deadline_at,
+    },
+  });
+  const item = await stack.claimNext('work-run-resident');
+  const checkpoint = storage.getWorkCheckpoint(item.checkpoint_id);
+  assert.equal(checkpoint.work_run_id, run.id);
+  assert.equal(checkpoint.work_item_id, item.id);
+  await stack.settle('work-run-resident', item.id, item.lease_id, 'completed', {
+    turn_id: 'work-run-turn-1',
+  });
+  const completedCheckpoint = storage.getWorkCheckpoint(item.checkpoint_id);
+  const updatedRun = storage.updateWorkRun(run.id, {
+    status: 'running',
+    started_at: new Date().toISOString(),
+    completed_slices: 1,
+    last_turn_id: 'work-run-turn-1',
+    last_checkpoint_id: item.checkpoint_id,
+    next_action: 'Review the findings and continue.',
+  });
+  assert.equal(updatedRun.completed_slices, 1);
+  assert.equal(updatedRun.last_checkpoint_id, completedCheckpoint.id);
+  assert.equal(updatedRun.next_action, 'Review the findings and continue.');
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  const reopenedRun = storage.getWorkRun(run.id);
+  assert.equal(reopenedRun.status, 'running');
+  assert.equal(reopenedRun.last_turn_id, 'work-run-turn-1');
+  assert.equal(reopenedRun.completed_slices, 1);
+  assert.equal(storage.getWorkCheckpoint(item.checkpoint_id).work_run_id, run.id);
+  assert.equal(storage.listWorkRuns('work-run-resident')[0].id, run.id);
+});
+
+test('work run storage enforces resident ownership and bounded duration settings', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-validation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'run-owner-a', name: 'A', system_prompt: 'A', state: {} });
+  storage.createResident({ id: 'run-owner-b', name: 'B', system_prompt: 'B', state: {} });
+  const run = storage.createWorkRun({
+    resident_id: 'run-owner-a',
+    title: 'Bounded run',
+    objective: 'Perform bounded work.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  assert.throws(() => storage.createWorkRun({
+    resident_id: 'run-owner-a',
+    title: 'Too short',
+    objective: 'This run must not be shorter than one hour.',
+    max_duration_ms: 999,
+  }), /between 1 and 24 hours/);
+  assert.throws(() => storage.createWorkCheckpoint({
+    resident_id: 'run-owner-b',
+    intent: 'Cross-resident checkpoint',
+    work_run_id: run.id,
+  }), /does not belong to this resident/);
+  assert.throws(() => storage.updateWorkCheckpoint(
+    storage.createWorkCheckpoint({
+      resident_id: 'run-owner-b',
+      intent: 'Unlinked checkpoint',
+    }).id,
+    { work_run_id: run.id },
+  ), /does not belong to this resident/);
+});
