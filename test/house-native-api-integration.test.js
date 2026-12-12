@@ -167,7 +167,7 @@ test('House API persists multi-turn conversations through the native runtime and
 
   const explicitLimit = await api.addConversationMessage(conversation.id, {
     role: 'user', content: 'This turn has an explicit five-second deadline.',
-  }, { idempotency_key: 'native-api-explicit-timeout', timeout: 5000 });
+  }, { idempotency_key: 'native-api-explicit-timeout', runtime_options: { timeout: 5000 } });
   assert.equal(explicitLimit.success, true);
   const explicitDeadline = Date.parse(inferenceAdapter.requests[2].deadline_at);
   assert.ok(Number.isFinite(explicitDeadline));
