@@ -190,10 +190,13 @@ Use ideas, not frameworks:
 - [x] Correct autonomous-turn speaker grounding in the native runtime.
 - [x] Add regression coverage for autonomous speaker grounding.
 - [x] Add bounded shared work-checkpoint continuity to the resident context package and autonomy guidance.
+- [x] Add durable, bounded autonomy session limits with a resumable rest window.
 - [x] Expose bounded, resident-scoped work checkpoints as shared continuity in every House-assembled turn context; preserve separate transcripts and exclude raw owner conversation history.
 - [x] Add regression coverage for checkpoint scoping, provenance fields, and bounded projection.
 - [ ] Define whether a separate editable continuity summary is needed after evaluating checkpoint continuity in practice.
-- [ ] Enforce session slice and duration limits.
+- [x] Persist session start/end metadata, consecutive slice counts, and a rest-until timestamp in the existing resident lifecycle record.
+- [x] Enforce scheduler-level maximum consecutive slices and awake duration before admitting another slice; preserve pending work during a durable rest window and release model residency.
+- [ ] Add owner-visible per-resident tuning for session limits after defaults and UX are validated.
 - [ ] Correct desire decision semantics and event classification.
 - [ ] Add structured session checkpoints and recovery verification.
 - [ ] Complete end-to-end simulated lifecycle suite.
