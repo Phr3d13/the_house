@@ -2,7 +2,7 @@
 
 ## Current development target
 
-**Verify the current resident decision-semantics milestone, then proceed to owner lifecycle controls and permissions.**
+**Resident decision/rest semantics are verified by the project owner. Backend owner pause/resume/stop controls are implemented and awaiting local test verification; UI controls and permission/recovery hardening remain.**
 
 `main` is the canonical development branch. Work is being done directly on `main`; do not create additional long-lived branches for this sequence.
 
