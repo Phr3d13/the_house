@@ -1415,6 +1415,16 @@ export class DatabaseStorage {
   }
 
   recoverInterruptedConversationTurns() {
+    // Capture affected conversations before changing turn state. Their active
+    // work checkpoints must become visibly interrupted too, so residents can
+    // resume from the last durable findings instead of mistaking them for a
+    // currently running task.
+    const interruptedConversations = this.db.prepare(`
+      SELECT DISTINCT conversation_id
+      FROM conversation_turns
+      WHERE status IN ('pending', 'running')
+    `).all().map(row => row.conversation_id).filter(Boolean);
+
     // Requests that never crossed the durable execution boundary are known
     // not to have run. An executing call may have produced an external effect;
     // preserve that uncertainty and never automatically replay it.
@@ -1444,6 +1454,13 @@ export class DatabaseStorage {
           finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
       WHERE status IN ('pending','running')
     `).run();
+    for (const conversationId of interruptedConversations) {
+      this.db.prepare(`
+        UPDATE house_work_checkpoints
+        SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
+        WHERE conversation_id = :conversation_id AND status = 'active'
+      `).run({ ':conversation_id': conversationId });
+    }
     return Number(result.changes);
   }
 
