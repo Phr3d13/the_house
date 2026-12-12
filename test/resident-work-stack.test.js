@@ -1152,6 +1152,7 @@ test('evidence-only work preserves resident rest while external requests may int
     payload: { status: 'succeeded' },
   });
   assert.equal(evidence.item.classification, 'evidence_only');
+  assert.equal(evidence.item.wake_policy, 'preserve_rest');
   assert.equal(evidence.item.priority, 80);
   assert.equal(evidence.item.status, 'pending');
   assert.equal(stack.list('resident-evidence-rest').mode, 'asleep');
