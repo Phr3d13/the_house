@@ -1088,6 +1088,15 @@ export class HouseAPI {
       };
     }
 
+    if (options.source === 'autonomy' && this.workStack?.list?.(residentId)?.owner_paused === true) {
+      return {
+        success: false,
+        code: 'RESIDENT_OWNER_PAUSED',
+        error: 'Resident autonomy is paused by the House owner',
+        timestamp: new Date().toISOString(),
+      };
+    }
+
     if (this.agencyCyclesInFlight.has(residentId)) {
       return {
         success: false,
