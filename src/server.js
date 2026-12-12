@@ -1445,6 +1445,26 @@ export class HouseServer {
         }
       }
 
+      // Owner-only long-running work run inspection and lifecycle controls.
+      {
+        let match = path.match(/^residents\/([^/]+)\/work-runs$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: this.api.listResidentWorkRuns(match[1], {
+            limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 200),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          }) };
+        }
+        match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
+        if (match && method === 'POST') {
+          const result = await this.api.controlResidentWorkRun(match[1], match[2], body || {});
+          return {
+            statusCode: result.success ? 200 :
+              ['WORK_RUN_BLOCKED_UNCERTAIN', 'WORK_RUN_NOT_PAUSABLE'].includes(result.code) ? 409 : 400,
+            body: result,
+          };
+        }
+      }
+
       // Owner-only interrupted-work review and checkpoint continuation.
       {
         let match = path.match(/^residents\/([^/]+)\/work-recovery$/);
