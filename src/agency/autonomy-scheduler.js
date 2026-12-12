@@ -718,7 +718,9 @@ export class AutonomyScheduler {
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         if (residentChoseRest) {
           // A later runtime/provider failure cannot revoke an explicit resident
-          // rest choice that was already durably recorded by a tool call.
+          // rest choice that was already durably recorded by a tool call. The
+          // admitted slice still belongs to the session that the choice closed.
+          await this.workStack.recordSlice(resident.id);
           await this.#releaseResidentModel(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...latest,
