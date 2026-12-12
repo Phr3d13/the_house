@@ -134,7 +134,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_manage_intention',
-      description: 'Manage your durable resident-owned intentions. Create an intention when you decide to pursue something across bounded work turns; update its next_action as your understanding changes; complete or abandon it when appropriate; list your active and past intentions. An intention persists across turns and House restarts.',
+      description: 'Manage your durable resident-owned intentions. Create an intention when you decide to pursue something across bounded work turns; update its next_action as your understanding changes; complete it when fulfilled or abandon it when this pursuit is no longer worthwhile. Abandoning an intention ends only this pursuit and returns its linked desire to considered, not declined. An intention persists across turns and House restarts.',
       parameters: Object.freeze({
         type: 'object',
         properties: Object.freeze({
