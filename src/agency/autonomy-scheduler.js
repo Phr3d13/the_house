@@ -298,6 +298,11 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
+      // Reconcile the small gap between lifecycle JSON writes and checkpoint
+      // writes. This is idempotent and never re-executes the underlying work.
+      if (typeof this.workStack.reconcileCheckpoints === 'function') {
+        await this.workStack.reconcileCheckpoints(resident.id);
+      }
       // Upgrade residents who already had autonomy enabled before the
       // lifecycle stack existed: give their first bounded self-directed turn
       // immediately rather than waiting out an old long interval.
