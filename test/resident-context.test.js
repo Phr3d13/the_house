@@ -88,53 +88,90 @@ test('House context includes conversation and resident-owned work context withou
   assert.equal(Object.isFrozen(context.conversation_history), true);
 });
 
-test('House context carries bounded resident-owned checkpoints across conversation types', () => {
-  const checkpoints = [
-    {
-      id: 'checkpoint-current', resident_id: 'resident-a', status: 'in_progress',
-      intent: 'Investigate the persistence boundary.',
-      work_item_id: 'work-item-42', session_id: 'session-42',
-      attempt_number: 2, checkpoint_version: 1, source_event_ids: ['event-1', 'event-2'],
-      completed_steps: ['Mapped the write path.', 'Confirmed restart recovery.'],
-      findings: ['Lifecycle settings are durable.', 'Conversation transcripts remain separate.'],
-      unresolved_questions: ['Does the client need a status indicator?'],
-      next_action: 'Trace the UI status consumer.',
-      updated_at: '2026-12-11T12:00:00.000Z',
-      // Raw conversation content is deliberately not part of checkpoint projection.
-      owner_message: 'PRIVATE OWNER TRANSCRIPT MUST NOT BE COPIED',
-    },
-    {
-      id: 'checkpoint-other', resident_id: 'resident-b', status: 'in_progress',
-      intent: 'Other resident private work.',
-    },
-  ];
+test('ordinary House conversations do not inherit work intentions or historical checkpoints', () => {
+  let checkpointReads = 0;
   const storage = makeStorage({
-    listWorkCheckpoints: (id, options = {}) => {
-      assert.equal(id, 'resident-a');
-      assert.equal(options.limit, 5);
-      return checkpoints;
+    getResidentAutonomySettings: () => ({
+      lifecycle: {
+        intentions: [{
+          id: 'intention-active', title: 'An unrelated active intention',
+          description: 'This belongs to another lifecycle task.',
+          next_action: 'Continue unrelated work.', status: 'active',
+        }],
+      },
+    }),
+    listWorkCheckpoints: () => {
+      checkpointReads += 1;
+      return [{
+        id: 'checkpoint-completed', resident_id: 'resident-a', status: 'completed',
+        intent: 'A completed work run that must not reappear.',
+        next_action: null,
+      }];
     },
   });
   const context = buildHouseResidentContext({
     storage, residentId: 'resident-a', conversationId: 'conversation-a',
     currentMessageId: 'current',
   });
-  assert.equal(context.recent_checkpoints.length, 1);
-  assert.equal(context.recent_checkpoints[0].id, 'checkpoint-current');
-  assert.equal(context.recent_checkpoints[0].intent, 'Investigate the persistence boundary.');
-  assert.equal(context.recent_checkpoints[0].work_item_id, 'work-item-42');
-  assert.equal(context.recent_checkpoints[0].session_id, 'session-42');
-  assert.equal(context.recent_checkpoints[0].attempt_number, 2);
-  assert.equal(context.recent_checkpoints[0].checkpoint_version, 1);
-  assert.deepEqual(context.recent_checkpoints[0].source_event_ids, ['event-1', 'event-2']);
-  assert.deepEqual(context.recent_checkpoints[0].completed_steps, [
-    'Mapped the write path.', 'Confirmed restart recovery.',
-  ]);
-  assert.equal(context.recent_checkpoints[0].next_action, 'Trace the UI status consumer.');
-  assert.equal(JSON.stringify(context).includes('PRIVATE OWNER TRANSCRIPT'), false);
-  assert.equal(JSON.stringify(context).includes('Other resident private work'), false);
-  assert.equal(Object.isFrozen(context.recent_checkpoints), true);
-  assert.equal(Object.isFrozen(context.recent_checkpoints[0]), true);
+
+  assert.deepEqual(context.active_intentions, []);
+  assert.deepEqual(context.recent_checkpoints, []);
+  assert.equal(checkpointReads, 0);
+  assert.equal(JSON.stringify(context).includes('unrelated active intention'), false);
+  assert.equal(JSON.stringify(context).includes('completed work run'), false);
+});
+
+test('lifecycle continuation receives only its explicitly linked checkpoint and intention', () => {
+  const storage = makeStorage({
+    getResidentAutonomySettings: () => ({
+      lifecycle: {
+        intentions: [
+          { id: 'intention-current', title: 'Current intention', status: 'active' },
+          { id: 'intention-other', title: 'Unrelated intention', status: 'active' },
+        ],
+      },
+    }),
+    listWorkCheckpoints: (id, options = {}) => {
+      assert.equal(id, 'resident-a');
+      assert.equal(options.limit, 1000);
+      return [
+        {
+          id: 'checkpoint-current', resident_id: 'resident-a',
+          work_item_id: 'continuation-current', status: 'interrupted',
+          intent: 'Recover this exact continuation.',
+          next_action: 'Resume the interrupted task.',
+          findings: ['The exact recovery evidence.'],
+          owner_message: 'PRIVATE OWNER TRANSCRIPT MUST NOT BE COPIED',
+        },
+        {
+          id: 'checkpoint-unrelated', resident_id: 'resident-a',
+          work_item_id: 'another-item', status: 'completed',
+          intent: 'Unrelated completed work.',
+        },
+        {
+          id: 'checkpoint-foreign', resident_id: 'resident-b',
+          work_item_id: 'continuation-current', status: 'interrupted',
+          intent: 'Foreign resident data.',
+        },
+      ];
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: 'continuation-current', type: 'continuation',
+      payload: { intention_id: 'intention-current' },
+    },
+  });
+
+  assert.deepEqual(context.active_intentions.map(item => item.id), ['intention-current']);
+  assert.deepEqual(context.recent_checkpoints.map(item => item.id), ['checkpoint-current']);
+  const serialized = JSON.stringify(context);
+  assert.equal(serialized.includes('Unrelated intention'), false);
+  assert.equal(serialized.includes('Unrelated completed work'), false);
+  assert.equal(serialized.includes('Foreign resident data'), false);
+  assert.equal(serialized.includes('PRIVATE OWNER TRANSCRIPT'), false);
 });
 
 test('House context rejects a conversation belonging to another resident', () => {
@@ -228,7 +265,7 @@ test('autonomous work context includes the complete owner exchange and active in
   assert.equal(context.lifecycle_work.owner_interaction.user_message, 'Can you investigate this?');
   assert.equal(context.lifecycle_work.owner_interaction.assistant_response,
     'I will investigate the underlying issue.');
-  assert.equal(context.active_intentions[0].id, 'intention-1');
+  assert.deepEqual(context.active_intentions, []);
 });
 
 test('autonomous context resolves a resident-owned owner exchange and durable intentions', () => {
@@ -262,7 +299,7 @@ test('autonomous context resolves a resident-owned owner exchange and durable in
   assert.equal(context.lifecycle_work.owner_interaction.user_message, 'Please investigate this image.');
   assert.equal(context.lifecycle_work.owner_interaction.assistant_response, 'I will inspect it and report back.');
   assert.equal(context.lifecycle_work.owner_interaction.has_images, false);
-  assert.equal(context.active_intentions[0].id, 'intent-source');
+  assert.deepEqual(context.active_intentions, []);
 });
 
 

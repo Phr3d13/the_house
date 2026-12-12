@@ -169,9 +169,17 @@ export function buildHouseResidentContext({
     ? storage.getResidentAutonomySettings(residentId) || {} : {};
   const lifecycle = autonomySettings.lifecycle && typeof autonomySettings.lifecycle === 'object'
     ? autonomySettings.lifecycle : {};
+  // Lifecycle state is not general-purpose conversation context. Only expose
+  // an intention when this specific work item identifies it, or when the item
+  // belongs to an explicitly validated work run.
+  const requestedIntentionId = typeof workPayload.intention_id === 'string'
+    ? workPayload.intention_id : null;
   const activeIntentions = (Array.isArray(lifecycle.intentions) ? lifecycle.intentions : [])
-    .filter(item => item?.status === 'active' &&
-      (!workRunId || item.source_context?.work_run_id === workRunId))
+    .filter(item => item?.status === 'active' && (
+      workRunId
+        ? item.source_context?.work_run_id === workRunId
+        : requestedIntentionId && item.id === requestedIntentionId
+    ))
     .slice(-12)
     .map(item => ({
       id: item.id,
@@ -180,14 +188,24 @@ export function buildHouseResidentContext({
       next_action: boundedText(item.next_action, 300),
       created_at: item.created_at || null,
     }));
-  // Work checkpoints are House-owned, resident-scoped continuity records.
-  // Unlike conversation transcripts, they carry task findings and next steps
-  // without importing private owner chat into unrelated turns.
-  const recentCheckpoints = typeof storage.listWorkCheckpoints === 'function'
-    ? storage.listWorkCheckpoints(residentId, { limit: workRunId ? 100 : 5, offset: 0 })
-      .filter(item => item && item.resident_id === residentId &&
-        (!workRunId || item.work_run_id === workRunId))
-      .slice(0, workRunId ? 20 : 5)
+  // Checkpoints are historical records, not ambient conversation context.
+  // Include only the current validated work run, or the exact checkpoint/work
+  // item explicitly referenced by this lifecycle invocation.
+  const recoveryCheckpointId = typeof workPayload.recovery_checkpoint_id === 'string'
+    ? workPayload.recovery_checkpoint_id : null;
+  const checkpointWorkItemId = typeof lifecycleWorkItem?.id === 'string'
+    ? lifecycleWorkItem.id : null;
+  const shouldLoadCheckpoints = Boolean(workRunId || recoveryCheckpointId || checkpointWorkItemId);
+  const checkpointLimit = workRunId ? 100 : 1000;
+  const recentCheckpoints = shouldLoadCheckpoints && typeof storage.listWorkCheckpoints === 'function'
+    ? storage.listWorkCheckpoints(residentId, { limit: checkpointLimit, offset: 0 })
+      .filter(item => item && item.resident_id === residentId && (
+        workRunId
+          ? item.work_run_id === workRunId
+          : (recoveryCheckpointId && item.id === recoveryCheckpointId) ||
+            (checkpointWorkItemId && item.work_item_id === checkpointWorkItemId)
+      ))
+      .slice(0, workRunId ? 20 : 1)
       .map(item => ({
         id: boundedText(item.id, 200),
         status: boundedText(item.status, 40),
