@@ -1033,6 +1033,10 @@ test('a coalesced external continuation wakes an explicitly resting resident', a
 
 test('the continuation from the same owner turn does not undo the rest it just requested', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-rest-owner-turn', {
+    id: 'prior-pending-continuation', type: 'continuation', source_id: 'owner-turn:prior',
+    payload: { turn_id: 'prior', reason: 'prior owner follow-up' },
+  });
   await stack.setMode('resident-rest-owner-turn', 'asleep', 'resident_rest', {
     allowPending: true, residentChoice: true, restSourceTurnId: 'owner-turn-1',
   });
@@ -1044,7 +1048,9 @@ test('the continuation from the same owner turn does not undo the rest it just r
   let lifecycle = stack.list('resident-rest-owner-turn');
   assert.equal(lifecycle.mode, 'asleep');
   assert.equal(lifecycle.rest_kind, 'resident_choice');
-  assert.equal(lifecycle.items.find(item => item.id === 'continuation-for-resting-turn').status, 'pending');
+  const preservedContinuation = lifecycle.items.find(item => item.id === 'prior-pending-continuation');
+  assert.equal(preservedContinuation.status, 'pending');
+  assert.deepEqual(preservedContinuation.payload.source_ids, ['owner-turn:prior', 'owner-turn:owner-turn-1']);
 
   await stack.enqueue('resident-rest-owner-turn', {
     id: 'later-owner-message', type: 'owner_message', source_id: 'owner-turn-2',
