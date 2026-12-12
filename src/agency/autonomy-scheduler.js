@@ -938,7 +938,12 @@ export class AutonomyScheduler {
           const intention = afterDream.intentions.find(item =>
             item.status === 'active' && (!isWorkRunSlice || item.source_context?.work_run_id === workRun.id));
           if (intention) {
-            const sequence = sliceCount ?? afterDream.session_slices ?? 0;
+            // Work-run slices do not consume ordinary autonomy session counts.
+            // Use the durable run slice counter so each continuation item has
+            // a distinct deterministic ID across restarts and retries.
+            const sequence = isWorkRunSlice
+              ? (this.storage.getWorkRun?.(workRun.id)?.completed_slices ?? workRun.completed_slices)
+              : (sliceCount ?? afterDream.session_slices ?? 0);
             await this.workStack.enqueue(resident.id, {
               id: `intention-resume:${intention.id}:slice:${sequence}`,
               type: 'intention',
