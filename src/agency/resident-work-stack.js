@@ -215,7 +215,7 @@ export class ResidentWorkStack {
       const now = this.now();
       const nowMs = now.getTime();
       for (const item of state.items) {
-        if (item.status === 'claimed' && Date.parse(item.lease_expires_at) <= nowMs) {
+        if (item.status === 'claimed' && (!Number.isFinite(Date.parse(item.lease_expires_at)) || Date.parse(item.lease_expires_at) <= nowMs)) {
           item.status = 'pending';
           item.lease_id = null;
           item.lease_expires_at = null;
