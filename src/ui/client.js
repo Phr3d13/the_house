@@ -662,6 +662,10 @@ function residentLifecycleLabel(state) {
     if (state.owner_paused) return "Owner paused";
     if (state.scheduler?.inference_queued > 0) return "Queued for inference";
     if (state.scheduler?.deferred_busy) return "Waiting for active turn";
+    // Lifecycle phases and queued autonomy work can remain durable after the
+    // owner disables autonomy. Do not present those stale scheduler states as
+    // current activity; live House turns above remain visible independently.
+    if (state.enabled !== true) return "Autonomy disabled";
     if (state.current_action) {
         if (state.phase === "reviewing") return "Reviewing";
         if (state.phase === "saving_memory") return "Saving memory";
