@@ -1095,6 +1095,27 @@ export class HouseAPI {
     if (!lifecycle || typeof this.workStack.enqueueRecovery !== 'function') {
       return { success: false, error: 'Resident work recovery is unavailable', timestamp: new Date().toISOString() };
     }
+    // A prior request may have durably enqueued its continuation and then
+    // lost the HTTP response. Resolve that idempotency record before fresh
+    // safety assessment: the original item may already have been superseded
+    // by the committed recovery operation.
+    const recoveredContinuation = lifecycle.items.find(item =>
+      item.payload?.recovery_checkpoint_id === checkpoint.id) || null;
+    if (lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || recoveredContinuation) {
+      return {
+        success: true,
+        data: {
+          checkpoint_id: checkpoint.id,
+          previous_work_item_id: recoveredContinuation?.payload?.recovery_from_work_item_id || null,
+          previous_turn_id: recoveredContinuation?.payload?.recovery_from_turn_id || null,
+          work_item: recoveredContinuation,
+          duplicate: true,
+          original_turn_replayed: false,
+          owner_paused: lifecycle.owner_paused === true,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    }
     const assessment = this.#assessWorkRecovery(residentId, checkpoint, lifecycle);
     if (!assessment.safe_to_continue) {
       return {
@@ -1298,6 +1319,18 @@ export class HouseAPI {
     // while that turn is still running. It never starts a second model call.
     const existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey);
     if (existingTurn) {
+      // A completed attempt may be recovered after the process exited before
+      // the checkpoint's turn provenance was persisted. Attach the exact
+      // idempotent turn before returning; do not dispatch inference again.
+      if (workItem?.checkpoint_id && typeof this.storage.getWorkCheckpoint === 'function') {
+        const checkpoint = this.storage.getWorkCheckpoint(workItem.checkpoint_id);
+        if (checkpoint?.resident_id === residentId) {
+          const sourceEventIds = [...new Set([...(checkpoint.source_event_ids || []), existingTurn.id])].slice(-20);
+          if (sourceEventIds.length !== (checkpoint.source_event_ids || []).length) {
+            this.storage.updateWorkCheckpoint(checkpoint.id, { source_event_ids: sourceEventIds });
+          }
+        }
+      }
       const replay = await this.addConversationMessage(
         existingTurn.conversation_id,
         { role: 'user', content: prompt, metadata },
