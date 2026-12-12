@@ -424,7 +424,7 @@ test('inference dispatch invalidates a cached cold-model observation', async () 
 test('a granted residency lease invalidates a cached cold-model observation', async () => {
   const residencyManager = {
     beginInference() {}, endInference() {},
-    requestLease() { return { granted: true, lease: { id: 'lease-1' } }; },
+    requestLease() { return { granted: true, lease: { id: 'lease-1', remaining_ms: 30_000 } }; },
     releaseLease() {},
     getKeepAlive() { return '0'; }, getResidentHolds() { return []; },
     setResidentAsleep() { return true; }, isModelActive() { return false; },
