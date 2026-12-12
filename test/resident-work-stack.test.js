@@ -848,12 +848,17 @@ test('intention and rest checkpoint failures reconcile from already committed li
   await assert.rejects(stack.manageIntention('resident-intention-fault', {
     action: 'update',
     intention_id: created.intention.id,
+    title: 'Updated intention title after a persistence fault',
     next_action: 'Verify reconciliation after a failed mirror.',
   }), /simulated checkpoint mirror failure/);
+  assert.equal(stack.list('resident-intention-fault').intentions[0].title,
+    'Updated intention title after a persistence fault');
   assert.equal(stack.list('resident-intention-fault').intentions[0].next_action,
     'Verify reconciliation after a failed mirror.');
+  assert.notEqual(checkpoint.intent, 'Updated intention title after a persistence fault');
   assert.notEqual(checkpoint.next_action, 'Verify reconciliation after a failed mirror.');
   await stack.reconcileCheckpoints('resident-intention-fault');
+  assert.equal(checkpoint.intent, 'Updated intention title after a persistence fault');
   assert.equal(checkpoint.next_action, 'Verify reconciliation after a failed mirror.');
 
   failCheckpointUpdates = 1;
