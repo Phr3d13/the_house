@@ -1950,3 +1950,77 @@ test('work run cancellation blocks when House cannot confirm the active slice st
   assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
   assert.equal(storage.getConversationTurn(turn.turn.id).status, 'running');
 });
+
+
+test('slice settlement never overwrites a concurrent owner work run cancellation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-cancel-race-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'work-run-race-resident',
+    name: 'Work Run Race Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  storage.updateResidentAutonomySettings('work-run-race-resident', {
+    ...storage.getResidentAutonomySettings('work-run-race-resident'),
+    enabled: false,
+    interval_minutes: 360,
+    timeout_ms: 600000,
+    next_wake_at: null,
+  });
+  const run = storage.createWorkRun({
+    resident_id: 'work-run-race-resident',
+    title: 'Cancellation race',
+    objective: 'Owner cancellation must remain durable when the current slice settles.',
+    max_duration_ms: 60 * 60 * 1000,
+    slice_timeout_ms: 600000,
+  });
+  const stack = new ResidentWorkStack({ storage });
+  await stack.enqueue('work-run-race-resident', {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    priority: 85,
+    payload: {
+      work_run_id: run.id,
+      title: run.title,
+      objective: run.objective,
+      deadline_at: run.deadline_at,
+      slice_timeout_ms: run.slice_timeout_ms,
+    },
+  });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: {
+      async runAgencyCycle() {
+        // Simulate the owner action winning the race immediately before the
+        // bounded turn reports its terminal result to the scheduler.
+        storage.updateWorkRun(run.id, {
+          status: 'cancelled',
+          error: 'Cancelled by House owner.',
+        });
+        return {
+          success: true,
+          data: { status: 'completed', turn: { id: 'work-run-race-turn-1' } },
+        };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(storage.getWorkRun(run.id).status, 'cancelled');
+  assert.equal(storage.getWorkRun(run.id).last_turn_id, 'work-run-race-turn-1');
+  assert.equal(stack.list('work-run-race-resident').items.find(
+    item => item.id === `${run.id}:slice:1`,
+  ).status, 'completed');
+});
