@@ -39,7 +39,6 @@ function freezeRows(rows) {
  * duplicated: the runtime receives that message separately as turn input.
  */
 export function buildHouseResidentContext({
-  const assemblyStartedAt = performance.now();
   storage,
   residentId,
   conversationId,
@@ -47,6 +46,7 @@ export function buildHouseResidentContext({
   lifecycleWorkItem = null,
   limits = {},
 } = {}) {
+  const assemblyStartedAt = performance.now();
   if (!storage || typeof storage.getResident !== 'function' ||
       typeof storage.getConversation !== 'function' ||
       typeof storage.listConversationMessages !== 'function') {
