@@ -412,7 +412,6 @@ export class OllamaInferenceAdapter {
           stream_chunks: chunkCount,
         });
         terminal = true;
-        const cause = error && typeof error.cause === 'object' ? error.cause : null;
         yield emit('failed', {
           code: 'ollama_transport_error',
           message: error instanceof Error ? error.message : String(error),
