@@ -464,7 +464,7 @@ test('House context emits a content-free assembly diagnostic summary when diagno
     console.info = originalInfo;
   }
   assert.equal(records.length, 1);
-  const record = JSON.parse(records[0].replace(/^\\[House debug\\] /, ''));
+  const record = JSON.parse(records[0].replace(/^\[House debug\] /, ''));
   assert.equal(record.category, 'context');
   assert.equal(record.event, 'context.assembled');
   assert.equal(record.resident_id, 'resident-a');
