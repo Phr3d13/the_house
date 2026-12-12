@@ -1867,6 +1867,124 @@ export class DatabaseStorage {
       .map(row => ({ ...row, details: JSON.parse(row.details) }));
   }
 
+  createWorkRun(input) {
+    const residentId = input?.resident_id;
+    if (!residentId || !this.getResident(residentId)) {
+      throw new Error('Work run owner resident does not exist');
+    }
+    const title = typeof input.title === 'string' ? input.title.trim() : '';
+    const objective = typeof input.objective === 'string' ? input.objective.trim() : '';
+    if (!title || title.length > 240) throw new TypeError('Work run title must contain 1 to 240 characters');
+    if (!objective || objective.length > 6000) throw new TypeError('Work run objective must contain 1 to 6000 characters');
+    const maxDurationMs = input.max_duration_ms;
+    const sliceTimeoutMs = input.slice_timeout_ms ?? 600000;
+    if (!Number.isSafeInteger(maxDurationMs) || maxDurationMs < 3600000 || maxDurationMs > 86400000) {
+      throw new TypeError('Work run duration must be between 1 and 24 hours');
+    }
+    if (!Number.isSafeInteger(sliceTimeoutMs) || sliceTimeoutMs < 1000 || sliceTimeoutMs > 600000) {
+      throw new TypeError('Work run slice timeout must be between 1000 and 600000 milliseconds');
+    }
+    if (input.conversation_id) {
+      const conversation = this.getConversation(input.conversation_id);
+      if (!conversation || conversation.resident_id !== residentId) {
+        throw new Error('Work run conversation does not belong to the resident');
+      }
+    }
+    if (input.source_turn_id) {
+      const turn = this.getConversationTurn(input.source_turn_id);
+      if (!turn || turn.resident_id !== residentId) {
+        throw new Error('Work run source turn does not belong to the resident');
+      }
+    }
+    const now = new Date().toISOString();
+    const deadline = typeof input.deadline_at === 'string' && Number.isFinite(Date.parse(input.deadline_at))
+      ? input.deadline_at : new Date(Date.now() + maxDurationMs).toISOString();
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_work_runs
+        (id, resident_id, conversation_id, source_turn_id, title, objective, status,
+         max_duration_ms, slice_timeout_ms, deadline_at, next_action)
+      VALUES (:id, :resident_id, :conversation_id, :source_turn_id, :title, :objective, 'queued',
+              :max_duration_ms, :slice_timeout_ms, :deadline_at, :next_action)
+    `).run({
+      ':id': id,
+      ':resident_id': residentId,
+      ':conversation_id': input.conversation_id || null,
+      ':source_turn_id': input.source_turn_id || null,
+      ':title': title,
+      ':objective': objective,
+      ':max_duration_ms': maxDurationMs,
+      ':slice_timeout_ms': sliceTimeoutMs,
+      ':deadline_at': deadline,
+      ':next_action': typeof input.next_action === 'string' ? input.next_action.slice(0, 1000) : null,
+    });
+    return this.getWorkRun(id);
+  }
+
+  getWorkRun(id) {
+    if (typeof id !== 'string' || !id.trim()) return null;
+    return this.db.prepare('SELECT * FROM house_work_runs WHERE id = :id').get({ ':id': id }) || null;
+  }
+
+  getActiveWorkRunForResident(residentId) {
+    return this.db.prepare(`
+      SELECT * FROM house_work_runs
+      WHERE resident_id = :resident_id AND status IN ('queued','running','paused','blocked_uncertain')
+      ORDER BY created_at ASC LIMIT 1
+    `).get({ ':resident_id': residentId }) || null;
+  }
+
+  listWorkRuns(residentId, options = {}) {
+    const limit = Number.isInteger(options.limit) ? Math.max(1, Math.min(options.limit, 200)) : 50;
+    const offset = Number.isInteger(options.offset) ? Math.max(0, options.offset) : 0;
+    return this.db.prepare(`
+      SELECT * FROM house_work_runs
+      WHERE resident_id = :resident_id
+      ORDER BY created_at DESC, id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset });
+  }
+
+  updateWorkRun(id, updates = {}) {
+    const existing = this.getWorkRun(id);
+    if (!existing) return null;
+    const allowed = [
+      'status', 'started_at', 'completed_slices', 'next_action',
+      'last_turn_id', 'last_checkpoint_id', 'error', 'deadline_at',
+    ];
+    const terminal = new Set(['completed', 'failed', 'cancelled', 'expired']);
+    if (updates.status !== undefined &&
+        !['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'expired', 'blocked_uncertain'].includes(updates.status)) {
+      throw new TypeError('Unsupported work run status');
+    }
+    if (updates.completed_slices !== undefined &&
+        (!Number.isSafeInteger(updates.completed_slices) || updates.completed_slices < 0)) {
+      throw new TypeError('Work run completed_slices must be a non-negative integer');
+    }
+    if (updates.last_turn_id) {
+      const turn = this.getConversationTurn(updates.last_turn_id);
+      if (!turn || turn.resident_id !== existing.resident_id) throw new Error('Work run turn belongs to another resident');
+    }
+    if (updates.last_checkpoint_id) {
+      const checkpoint = this.getWorkCheckpoint(updates.last_checkpoint_id);
+      if (!checkpoint || checkpoint.resident_id !== existing.resident_id) throw new Error('Work run checkpoint belongs to another resident');
+    }
+    const fields = [];
+    const params = { ':id': id };
+    for (const key of allowed) {
+      if (updates[key] !== undefined) {
+        fields.push(`${key} = :${key}`);
+        params[`:${key}`] = updates[key];
+      }
+    }
+    if (updates.status && terminal.has(updates.status)) fields.push('finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)');
+    if (fields.length) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      this.db.prepare(`UPDATE house_work_runs SET ${fields.join(', ')} WHERE id = :id`).run(params);
+    }
+    return this.getWorkRun(id);
+  }
+
   createWorkCheckpoint(input) {
     if (!this.getResident(input.resident_id)) throw new Error('Checkpoint owner resident does not exist');
     this.#assertResidentReferences(input.resident_id, input);
@@ -1876,10 +1994,10 @@ export class DatabaseStorage {
       INSERT INTO house_work_checkpoints
         (id, resident_id, goal_id, task_id, conversation_id, intent,
          completed_steps, findings, unresolved_questions, next_action, status,
-         work_item_id, active_attempt_key, session_id, attempt_number, checkpoint_version, source_event_ids)
+         work_item_id, active_attempt_key, session_id, attempt_number, checkpoint_version, source_event_ids, work_run_id)
       VALUES (:id, :resident_id, :goal_id, :task_id, :conversation_id, :intent,
               :completed_steps, :findings, :unresolved_questions, :next_action, :status,
-              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :checkpoint_version, :source_event_ids)
+              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :checkpoint_version, :source_event_ids, :work_run_id)
     `).run({
       ':id': id, ':resident_id': input.resident_id, ':goal_id': input.goal_id || null,
       ':task_id': input.task_id || null, ':conversation_id': input.conversation_id || null,
@@ -1892,6 +2010,7 @@ export class DatabaseStorage {
       ':attempt_number': Number.isInteger(input.attempt_number) ? input.attempt_number : null,
       ':checkpoint_version': Number.isInteger(input.checkpoint_version) ? input.checkpoint_version : 1,
       ':source_event_ids': encodeList(input.source_event_ids),
+      ':work_run_id': input.work_run_id || null,
     });
     return this.getWorkCheckpoint(id);
   }
@@ -1950,7 +2069,7 @@ export class DatabaseStorage {
     this.#assertResidentReferences(existing.resident_id, updates);
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status', 'work_item_id',
-      'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids'];
+      'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids', 'work_run_id'];
     const fields = [];
     const params = { ':id': id };
     for (const key of allowed) {
