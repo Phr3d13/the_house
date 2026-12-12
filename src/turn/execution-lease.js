@@ -61,7 +61,7 @@ export class HouseTurnExecutionLease {
     if (this.phase === 'dispatched' || this.phase === 'settled') return false;
     if (!this.signal.aborted) {
       const error = reason instanceof Error ? reason : new Error(String(reason));
-      error.houseRuntimeCancelled = true;
+      if (error.houseRuntimeDeadlineExceeded !== true) error.houseRuntimeCancelled = true;
       this.controller.abort(error);
     }
     return true;
