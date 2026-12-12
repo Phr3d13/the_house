@@ -28,6 +28,75 @@ import {
   configureRuntimeResident,
 } from '../runtime/association.js';
 
+function summarizeToolTarget(value, maxLength = 120) {
+  if (typeof value !== 'string') return '';
+  const normalized = value.replace(/[\\r\\n\\t]+/g, ' ').replace(/\\s{2,}/g, ' ').trim();
+  if (!normalized) return '';
+  return normalized.length > maxLength ? `${normalized.slice(0, maxLength - 1).trimEnd()}…` : normalized;
+}
+
+function getToolCallDisplayTarget(capability, args = {}) {
+  const scope = args.scope === 'house' ? 'House Space' : 'Personal Space';
+  const itemId = summarizeToolTarget(args.item_id, 72);
+  switch (capability) {
+    case 'house_workspace_list':
+      return summarizeToolTarget(args.path || 'workspace root');
+    case 'house_workspace_read':
+    case 'house_workspace_read_image':
+      return summarizeToolTarget(args.path);
+    case 'house_workspace_search':
+      return [summarizeToolTarget(args.query, 88), args.path ? summarizeToolTarget(args.path, 64) : 'workspace root'].filter(Boolean).join(' · ');
+    case 'house_list_recent_changes':
+      return [summarizeToolTarget(args.path || 'workspace root'), `last ${Number.isInteger(args.since_hours) ? args.since_hours : 24}h`].join(' · ');
+    case 'house_web_search':
+    case 'house_search_memories':
+    case 'house_search_experiences':
+    case 'house_search_scratch':
+    case 'house_search_documents':
+      return summarizeToolTarget(args.query);
+    case 'house_web_read': {
+      try {
+        const url = new URL(args.url);
+        return summarizeToolTarget(url.hostname + (url.pathname !== '/' ? url.pathname : ''), 140);
+      } catch {
+        return summarizeToolTarget(args.url, 140);
+      }
+    }
+    case 'house_workspace_write':
+      return [summarizeToolTarget(args.operation, 20), summarizeToolTarget(args.path)].filter(Boolean).join(' ');
+    case 'house_save_memory':
+      return [summarizeToolTarget(args.type || 'working_note', 24), summarizeToolTarget(args.content, 88)].filter(Boolean).join(' · ');
+    case 'house_save_scratch':
+    case 'house_create_document':
+      return [summarizeToolTarget(args.title), capability === 'house_create_document' ? scope : 'Personal Space'].join(' · ');
+    case 'house_update_scratch':
+    case 'house_delete_scratch':
+      return itemId ? `note ${itemId}` : '';
+    case 'house_read_document':
+    case 'house_update_document':
+    case 'house_delete_document':
+    case 'house_item_history':
+      return [scope, itemId ? `item ${itemId}` : ''].filter(Boolean).join(' · ');
+    case 'house_publish_to_house_space':
+      return itemId ? `item ${itemId} → House Space` : 'House Space';
+    case 'house_manage_intention':
+      return [summarizeToolTarget(args.action, 24), summarizeToolTarget(args.title || args.intention_id, 88)].filter(Boolean).join(' · ');
+    case 'house_manage_desire':
+      return [summarizeToolTarget(args.action, 24), summarizeToolTarget(args.desire_id, 88)].filter(Boolean).join(' · ');
+    case 'house_request_model_handoff':
+      return summarizeToolTarget(args.model || (Array.isArray(args.required_capabilities) ? args.required_capabilities.join(', ') : ''), 100);
+    case 'house_request_model_residency':
+      return summarizeToolTarget(args.reason, 100);
+    case 'house_return_to_assigned_model':
+      return 'assigned model';
+    case 'house_propose_color_palette':
+    case 'house_propose_tool':
+      return summarizeToolTarget(args.name, 88);
+    default:
+      return '';
+  }
+}
+
 export class HouseAPI {
   /**
    * @param {DatabaseStorage} storage - Database storage instance
@@ -117,12 +186,11 @@ export class HouseAPI {
             const call = callId && event.turn_id
               ? this.storage.getConversationTurnToolCall(event.turn_id, callId)
               : null;
-            if (call && ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search'].includes(call.capability)) {
-              const displayTarget = String(
-                call.arguments?.path || call.arguments?.directory ||
-                call.arguments?.relative_path || call.arguments?.query || ''
-              ).slice(0, 180);
-              event = { ...event, data: { ...event.data, display_target: displayTarget } };
+            if (call) {
+              const displayTarget = getToolCallDisplayTarget(call.capability, call.arguments);
+              if (displayTarget) {
+                event = { ...event, data: { ...event.data, display_target: displayTarget } };
+              }
             }
           }
           await this.eventBus.publish(event);
@@ -2936,9 +3004,7 @@ export class HouseAPI {
           user_message_id: turn.user_message_id,
           call_id: call.call_id,
           capability: call.capability,
-          display_target: ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search'].includes(call.capability)
-            ? String(call.arguments?.path || call.arguments?.directory || call.arguments?.relative_path || call.arguments?.query || '').slice(0, 180)
-            : null,
+          display_target: getToolCallDisplayTarget(call.capability, call.arguments) || null,
           status: call.awaiting_approval ? 'awaiting_approval' : call.status,
           error: call.error || null,
           created_at: call.created_at,
