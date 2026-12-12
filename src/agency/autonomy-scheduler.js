@@ -333,6 +333,13 @@ export class AutonomyScheduler {
         await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
         lifecycle = this.workStack.list(resident.id);
       }
+      // A resident's explicit rest is open-ended. Pending work and routine
+      // dreaming cannot override it; only a new external House event wakes them.
+      if (lifecycle.mode === 'asleep' &&
+          (lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest')) {
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       if (lifecycle.mode === 'awake') {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
         catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
@@ -590,7 +597,10 @@ export class AutonomyScheduler {
 
         // Dreaming runs after the bounded slice, not inside its prompt. A
         // dream may enqueue a new desire; otherwise the resident can sleep.
-        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator) {
+        const afterSliceLifecycle = this.workStack.list(resident.id);
+        const residentChoseRestAfterSlice = afterSliceLifecycle.mode === 'asleep' &&
+          (afterSliceLifecycle.rest_kind === 'resident_choice' || afterSliceLifecycle.reason === 'resident_rest');
+        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator && !residentChoseRestAfterSlice) {
           try {
             const dream = await this.dreamingCoordinator.runIfDue(resident.id);
             if (dream?.status === 'completed') {
@@ -602,10 +612,12 @@ export class AutonomyScheduler {
         }
 
         const afterDream = this.workStack.list(resident.id);
+        const residentChoseRest = afterDream.mode === 'asleep' &&
+          (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
-        let moreWork = afterDream.items.some(item => item.status === 'pending' &&
+        let moreWork = !residentChoseRest && afterDream.items.some(item => item.status === 'pending' &&
           (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
-        const nextDelayedWorkAt = afterDream.items
+        const nextDelayedWorkAt = residentChoseRest ? null : afterDream.items
           .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
           .map(item => Date.parse(item.available_at))
           .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
@@ -613,7 +625,7 @@ export class AutonomyScheduler {
         const pendingIntentionWork = afterDream.items.some(item =>
           item.type === 'intention' && item.status === 'pending'
         );
-        if (!moreWork && !pendingIntentionWork && cycleStatus === 'completed') {
+        if (!residentChoseRest && !moreWork && !pendingIntentionWork && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
           // the model to emit a private scheduler marker.
@@ -635,7 +647,16 @@ export class AutonomyScheduler {
             moreWork = true;
           }
         }
-        if (moreWork) {
+        if (residentChoseRest) {
+          await this.#releaseResidentModel(resident.id);
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: null,
+            last_status: 'resident_resting',
+            last_error: null,
+          });
+        } else if (moreWork) {
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
