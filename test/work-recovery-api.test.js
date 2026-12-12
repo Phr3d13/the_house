@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+
+async function createHarness(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-recovery-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  const resident = storage.createResident({
+    id: 'recovery-resident',
+    name: 'Recovery Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'recovery-conversation',
+    resident_id: resident.id,
+  });
+  const api = new HouseAPI(storage);
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return { storage, resident, conversation, api, workStack: api.workStack };
+}
+
+async function createInterruptedWork(harness, { withUncertainCall = false } = {}) {
+  const { storage, resident, conversation, workStack } = harness;
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'interrupted-work-turn',
+    user_message: { id: 'interrupted-work-turn', content: 'Investigate a durable work item' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+  if (withUncertainCall) {
+    storage.recordConversationTurnToolCall({
+      turn_id: turn.turn.id,
+      call_id: 'uncertain-call',
+      capability: 'house_create_goal',
+      arguments: { title: 'Possibly created goal' },
+      status: 'requested',
+    });
+    storage.recordConversationTurnToolCall({
+      turn_id: turn.turn.id,
+      call_id: 'uncertain-call',
+      capability: 'house_create_goal',
+      status: 'executing',
+    });
+    storage.recordConversationTurnToolCall({
+      turn_id: turn.turn.id,
+      call_id: 'uncertain-call',
+      capability: 'house_create_goal',
+      status: 'uncertain',
+      error: 'Simulated interruption after execution began',
+    });
+  }
+  storage.failConversationTurn(turn.turn.id, 'Simulated interrupted work');
+
+  const queued = await workStack.enqueue(resident.id, {
+    id: 'original-work-item',
+    type: 'intention',
+    source_id: 'original-work-source',
+    payload: {
+      title: 'Investigate the durable work item',
+      next_action: 'Verify whether the goal exists, then continue from the findings.',
+      conversation_id: conversation.id,
+    },
+  });
+  const claimed = await workStack.claimNext(resident.id);
+  assert.equal(claimed.id, queued.item.id);
+  const settled = await workStack.settle(resident.id, claimed.id, claimed.lease_id, 'failed', {
+    turn_id: turn.turn.id,
+    error: 'Simulated interrupted work',
+  });
+  assert.equal(settled.success, true);
+  const checkpoint = storage.getLatestWorkCheckpointForWorkItem(resident.id, claimed.id);
+  assert.ok(checkpoint);
+  assert.equal(checkpoint.status, 'interrupted');
+  return { turn: turn.turn, item: settled.item, checkpoint };
+}
+
+test('work recovery is owner-paused, checkpoint-bound, and never replays the originating turn', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness);
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.items.length, 1);
+  assert.equal(listed.data.items[0].safe_to_continue, true);
+  assert.equal(listed.data.items[0].turn.id, interrupted.turn.id);
+
+  const continued = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'I reviewed the checkpoint and want a fresh continuation from its next action.' },
+  );
+  assert.equal(continued.success, true);
+  assert.equal(continued.data.original_turn_replayed, false);
+  assert.equal(continued.data.owner_paused, true);
+  assert.equal(continued.data.work_item.type, 'continuation');
+  assert.equal(continued.data.work_item.payload.recovery_checkpoint_id, interrupted.checkpoint.id);
+  assert.equal(continued.data.work_item.payload.recovery_from_turn_id, interrupted.turn.id);
+  assert.equal(harness.storage.getConversationTurn(interrupted.turn.id).status, 'failed');
+  assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
+  assert.equal(harness.workStack.list(harness.resident.id).items.find(item =>
+    item.id === continued.data.work_item.id).status, 'pending');
+});
+
+test('uncertain mutating calls block continuation until owner evidence resolves them', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const before = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
+  assert.equal(before.safe_to_continue, false);
+  assert.match(before.blockers.join(' '), /capability calls still require owner reconciliation/i);
+
+  const blocked = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'I want to continue after checking the journal.' },
+  );
+  assert.equal(blocked.success, false);
+  assert.equal(blocked.code, 'WORK_RECOVERY_BLOCKED');
+
+  const review = harness.storage.recordConversationTurnToolCallReview({
+    turn_id: interrupted.turn.id,
+    call_id: 'uncertain-call',
+    decision: 'confirmed_not_applied',
+    evidence_note: 'I checked the resident goal list and confirmed the goal was not created.',
+    external_reference: 'owner-inspection-001',
+  });
+  assert.equal(review.decision, 'confirmed_not_applied');
+
+  const after = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
+  assert.equal(after.safe_to_continue, true);
+  assert.equal(after.tool_calls[0].owner_review_resolved, true);
+
+  const continued = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'The possible side effect was checked and confirmed absent; continue from the checkpoint.' },
+  );
+  assert.equal(continued.success, true);
+  assert.deepEqual(
+    continued.data.work_item.payload.recovery_tool_outcomes[0].owner_review,
+    {
+      decision: 'confirmed_not_applied',
+      evidence_note: 'I checked the resident goal list and confirmed the goal was not created.',
+      external_reference: 'owner-inspection-001',
+    },
+  );
+  assert.equal(harness.storage.getConversationTurnToolCall(interrupted.turn.id, 'uncertain-call').status, 'uncertain');
+});
+
+test('work recovery refuses active turns, claimed leases, and unpaused residents', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness);
+  const unpaused = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
+  assert.equal(unpaused.safe_to_continue, false);
+  assert.match(unpaused.blockers.join(' '), /Pause the resident/i);
+
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+  const lifecycle = harness.workStack.list(harness.resident.id);
+  const item = lifecycle.items.find(entry => entry.id === interrupted.item.id);
+  item.status = 'claimed';
+  item.lease_id = 'lease:still-active';
+  item.lease_expires_at = new Date(Date.now() + 60_000).toISOString();
+  harness.storage.updateResidentAutonomySettings(harness.resident.id, {
+    ...harness.storage.getResidentAutonomySettings(harness.resident.id),
+    lifecycle,
+  });
+  const claimed = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
+  assert.equal(claimed.safe_to_continue, false);
+  assert.match(claimed.blockers.join(' '), /active lease/i);
+});
