@@ -1,0 +1,48 @@
+# House inference backend contract
+
+House owns the lifecycle of a resident turn. An inference backend is a replaceable execution provider, not an owner of resident identity, conversation history, memory, or agency.
+
+## Invocation contract
+
+The provider-neutral request and event schemas live in `src/inference/contract.js`. Every invocation has a unique `request_id`, its parent `turn_id`, `resident_id`, a selected `provider_id/model_id`, bounded messages/tools/options, an optional absolute `deadline_at`, and an abort signal.
+
+Adapters implement `startInference(request, { onLifecycle })` and return an execution handle with:
+
+- `events`: an async iterable of normalized inference events;
+- `cancel()`: returns exactly `true` only when the backend confirms that execution stopped; `false` or rejection means cancellation is unconfirmed;
+- `close()`: closes local resources and transport.
+
+The second `startInference` argument is optional. Existing adapters that ignore it remain compatible. An adapter should use the observer for operational lifecycle phases, not model output.
+
+## Lifecycle telemetry
+
+The broker emits provider-neutral lifecycle records through its optional `onLifecycle` observer and the opt-in `HOUSE_DEBUG=1` logger. Records carry request/turn/resident/provider/model IDs, a wall-clock timestamp, and elapsed milliseconds.
+
+The Ollama adapter currently reports:
+
+- request start;
+- response headers (status and content type);
+- each received stream chunk (index, byte count, gap since the prior chunk);
+- first assistant content;
+- transport failure (error and cause names/codes, never response content);
+- local transport closure.
+
+The broker adds admission waiting/acquisition, provider dispatch, execution-handle readiness, provider terminal state, request failure, handle closure, and admission release.
+
+Lifecycle telemetry is separate from resident-visible inference events. It must never include prompts, model output, reasoning, tool arguments/results, image data, credentials, or raw HTTP bodies. Enable it with `HOUSE_DEBUG=1`; disable it by unsetting that variable.
+
+## Deadlines
+
+Ordinary House conversation turns receive an absolute deadline from `HOUSE_CONVERSATION_TURN_TIMEOUT_MS`, defaulting to 600000 ms (10 minutes). The supported range is 1–600000 ms. The deadline begins when House accepts the turn and is carried through per-resident FIFO admission and runtime execution. Explicit per-turn `timeout` or `deadline_at` values remain authoritative. Autonomy may continue to supply its own timeout.
+
+The broker's `HOUSE_INFERENCE_IDLE_TIMEOUT_MS` is a separate inactivity guard. It does not replace the overall turn deadline.
+
+## Provider cancellation and ownership
+
+Closing an HTTP connection is not proof that a provider stopped executing. The current Ollama adapter waits for local transport closure and returns `false` from `cancel()`, because the Ollama API used here does not provide a backend cancellation acknowledgement. House must preserve that uncertainty and must not release or retry work on the assumption that the provider definitely stopped.
+
+A future House-controlled inference backend should implement this same contract while adding execution inspection and explicit backend acknowledgements: queued/loading/generating/terminal state, provider-side request identity, cancellation confirmation, and resource-release confirmation. That lets House replace Ollama without changing turn coordination, persistence, or resident identity.
+
+## Current limitation
+
+Lifecycle instrumentation makes the HTTP request/response/stream timeline observable, but it does not override Node's built-in fetch/Undici transport timeout policy. In particular, a headers timeout can still fail an Ollama request before the House absolute deadline. Treat the resulting provider failure as a transport-layer failure; use the lifecycle timeline to determine whether headers arrived and whether any stream bytes were received. Transport timeout configuration belongs at the adapter boundary and should be made explicit when the chosen transport implementation is changed or pinned.
