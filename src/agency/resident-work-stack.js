@@ -119,6 +119,7 @@ export class ResidentWorkStack {
         session_id: typeof stored.session_id === 'string' ? stored.session_id : null,
         last_session_id: typeof stored.last_session_id === 'string' ? stored.last_session_id : null,
         rest_until: typeof stored.rest_until === 'string' ? stored.rest_until : null,
+        rest_kind: typeof stored.rest_kind === 'string' ? stored.rest_kind : null,
         desires: Array.isArray(stored.desires) ? stored.desires : [],
         intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
         items: Array.isArray(stored.items) ? stored.items : [],
@@ -158,6 +159,7 @@ export class ResidentWorkStack {
         session_id: typeof state.session_id === 'string' ? state.session_id : null,
         last_session_id: typeof state.last_session_id === 'string' ? state.last_session_id : null,
         rest_until: typeof state.rest_until === 'string' ? state.rest_until : null,
+        rest_kind: typeof state.rest_kind === 'string' ? state.rest_kind : null,
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
         intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
@@ -257,12 +259,23 @@ export class ResidentWorkStack {
           existing.type === 'continuation' && existing.status === 'pending',
         );
         if (queuedContinuation) {
+          const previousPayload = queuedContinuation.payload && typeof queuedContinuation.payload === 'object'
+            ? queuedContinuation.payload : {};
+          const incomingPayload = item.payload && typeof item.payload === 'object' ? item.payload : {};
+          const sourceIds = [...new Set([
+            queuedContinuation.source_id,
+            ...(Array.isArray(previousPayload.source_ids) ? previousPayload.source_ids : []),
+            item.source_id,
+            ...(Array.isArray(incomingPayload.source_ids) ? incomingPayload.source_ids : []),
+          ].filter(value => typeof value === 'string' && value.trim()))].slice(-20);
           queuedContinuation.payload = {
-            ...(queuedContinuation.payload && typeof queuedContinuation.payload === 'object'
-              ? queuedContinuation.payload : {}),
-            ...(item.payload && typeof item.payload === 'object' ? item.payload : {}),
+            ...previousPayload,
+            ...incomingPayload,
+            source_ids: sourceIds,
           };
-          queuedContinuation.source_id = item.source_id || queuedContinuation.source_id;
+          // Keep the original source_id stable for idempotency; the complete
+          // merged provenance lives in payload.source_ids.
+          queuedContinuation.source_id = queuedContinuation.source_id || item.source_id;
           queuedContinuation.updated_at = this.now().toISOString();
           state.mode = 'awake';
           state.phase = 'considering';
@@ -280,6 +293,7 @@ export class ResidentWorkStack {
         state.session_id = null;
       }
       state.rest_until = null;
+      state.rest_kind = null;
       state.mode = 'awake';
       state.phase = hasActiveClaim ? 'acting' : 'considering';
       if (!hasActiveClaim) state.current_action = null;
@@ -485,6 +499,8 @@ export class ResidentWorkStack {
         state.session_slices = 0;
         state.session_started_at = null;
         state.rest_until = typeof options.restUntil === 'string' ? options.restUntil : null;
+        state.rest_kind = options.residentChoice === true ? 'resident_choice' :
+          (state.rest_until ? 'session_limit' : null);
       } else {
         if (state.mode === 'asleep') {
           // A fresh wake starts a fresh bounded session. Pending work remains
@@ -494,6 +510,7 @@ export class ResidentWorkStack {
           state.session_id = null;
         }
         state.rest_until = null;
+        state.rest_kind = null;
       }
       state.mode = mode;
       state.phase = mode === 'asleep' ? 'asleep' : 'considering';
@@ -557,6 +574,7 @@ export class ResidentWorkStack {
       state.session_started_at = null;
       state.session_id = null;
       state.rest_until = null;
+      state.rest_kind = null;
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
         content: text,
@@ -581,6 +599,49 @@ export class ResidentWorkStack {
     });
   }
 
+
+  manageDesire(residentId, input = {}) {
+    const action = input.action;
+    if (!['list', 'consider', 'decline', 'defer'].includes(action)) {
+      throw new TypeError('Desire action must be list, consider, decline, or defer');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      if (action === 'list') {
+        return { desires: JSON.parse(JSON.stringify(state.desires)) };
+      }
+      const id = typeof input.desire_id === 'string' ? input.desire_id.trim() : '';
+      const desire = id ? state.desires.find(item => item.id === id) : null;
+      if (!desire) throw new Error('Desire not found for this resident');
+      if (desire.status === 'declined' || desire.status === 'fulfilled') {
+        throw new Error(`A ${desire.status} desire cannot be changed by this action`);
+      }
+      const now = this.now().toISOString();
+      desire.updated_at = now;
+      desire.decision_note = cleanText(input.note, 1000).trim() || null;
+      if (action === 'consider') {
+        if (desire.status !== 'pursued') desire.status = 'considered';
+        desire.considered_at = now;
+      } else if (action === 'decline') {
+        desire.status = 'declined';
+        desire.declined_at = now;
+      } else {
+        desire.status = 'deferred';
+        desire.deferred_at = now;
+        desire.defer_until = typeof input.defer_until === 'string' &&
+          Number.isFinite(Date.parse(input.defer_until)) ? new Date(input.defer_until).toISOString() : null;
+      }
+      for (const item of state.items) {
+        if (item.type === 'desire' && item.payload?.desire_id === desire.id &&
+            item.status === 'pending') {
+          item.status = 'superseded';
+          item.updated_at = now;
+        }
+      }
+      this.#write(residentId, settings, state);
+      return { desire: JSON.parse(JSON.stringify(desire)), duplicate: false };
+    });
+  }
 
   setPhase(residentId, phase, details = {}) {
     if (!['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(phase)) {
@@ -651,7 +712,10 @@ export class ResidentWorkStack {
         state.intentions.push(intention);
         if (intention.source_desire_id) {
           const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
-          if (sourceDesire && ['active', 'considered', 'deferred'].includes(sourceDesire.status)) {
+          if (!sourceDesire || ['declined', 'fulfilled'].includes(sourceDesire.status)) {
+            throw new Error('The source desire is unavailable or was explicitly declined');
+          }
+          if (['active', 'considered', 'deferred'].includes(sourceDesire.status)) {
             sourceDesire.status = 'pursued';
             sourceDesire.intention_id = intention.id;
             sourceDesire.pursued_at = now.toISOString();
@@ -726,6 +790,21 @@ export class ResidentWorkStack {
           intention.status = action === 'complete' ? 'completed' : 'abandoned';
           intention.completed_at = now.toISOString();
           intention.updated_at = now.toISOString();
+          if (intention.source_desire_id) {
+            const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
+            if (sourceDesire && sourceDesire.status === 'pursued' && sourceDesire.intention_id === intention.id) {
+              sourceDesire.last_intention_id = intention.id;
+              sourceDesire.intention_id = null;
+              sourceDesire.updated_at = now.toISOString();
+              if (action === 'complete') {
+                sourceDesire.status = 'fulfilled';
+                sourceDesire.fulfilled_at = now.toISOString();
+              } else {
+                sourceDesire.status = 'considered';
+                sourceDesire.pursuit_ended_at = now.toISOString();
+              }
+            }
+          }
           if (state.current_intention_id === intention.id) state.current_intention_id = null;
           for (const item of state.items) {
             if (item.type === 'intention' && item.payload?.intention_id === intention.id &&
