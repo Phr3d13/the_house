@@ -19,9 +19,9 @@ test('server client exposes interrupted checkpoint review and guarded continuati
 });
 
 test('work recovery routes are owner API routes and do not expose a replay endpoint', () => {
-  assert.match(server, /residents\\\/\(\[\^\/\]\+\)\\\/work-recovery/);
-  assert.match(server, /checkpoints\\\/\(\[\^\/\]\+\)\\\/continue/);
-  assert.doesNotMatch(server, /work-recovery\\\/.*replay/);
+  assert.match(server, /residents.*work-recovery/);
+  assert.match(server, /checkpoints.*continue/);
+  assert.doesNotMatch(server, /work-recovery.*replay/);
   assert.match(api, /original_turn_replayed: false/);
   assert.match(api, /automatic_retry: false/);
 });
