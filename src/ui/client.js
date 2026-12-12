@@ -945,7 +945,7 @@ async function interjectResidentWorkRun(residentId, run) {
         if (!response.ok || !result.success) throw new Error(result.error || "Could not queue interjection");
         await refreshResidentWorkRuns(residentId);
         renderResidentList();
-        window.alert("Interjection queued. The current slice will finish; Jarvis will receive your guidance in the next slice.");
+        window.alert("Interjection queued. The current slice will finish; The resident will receive your guidance in the next slice.");
     } catch (error) {
         window.alert(`Could not interject: ${error.message}`);
     }

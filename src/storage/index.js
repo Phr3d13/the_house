@@ -2013,14 +2013,11 @@ export class DatabaseStorage {
       WHERE id = :id AND run_id = :run_id AND resident_id = :resident_id AND status = 'pending'
     `);
     let changed = 0;
-    const transaction = this.db.transaction(() => {
-      for (const id of ids) {
-        changed += Number(update.run({
-          ':id': id, ':run_id': runId, ':resident_id': run.resident_id, ':turn_id': turnId,
-        }).changes || 0);
-      }
-    });
-    transaction();
+    for (const id of ids) {
+      changed += Number(update.run({
+        ':id': id, ':run_id': runId, ':resident_id': run.resident_id, ':turn_id': turnId,
+      }).changes || 0);
+    }
     return changed;
   }
 
