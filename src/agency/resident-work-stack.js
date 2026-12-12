@@ -342,7 +342,7 @@ export class ResidentWorkStack {
       }
       state.items.push(item);
       const hasActiveClaim = !wasAsleep && state.items.some(existing => existing.status === 'claimed');
-      if ((wasAsleep && shouldWake && !restEcho) || (item.type === 'owner_message' && !hasActiveClaim && !restEcho)) {
+      if ((wasAsleep && shouldWake && !restEcho) || (mayInterruptRest && !hasActiveClaim && !restEcho)) {
         state.session_slices = 0;
         state.session_started_at = null;
         state.session_id = null;
