@@ -272,3 +272,17 @@ The first complete recovery pass reuses House's existing work stack, structured 
 - [x] Verify capability revocation safeguards with the full server test suite; project owner confirmed the latest suite passes (2026-12-11).
 
 Recovery is deliberately a **new continuation from a checkpoint**, not a retry of the old model turn. Successful tool calls remain confirmed historical effects; failed or uncertain calls require owner evidence. The continuation remains queued while owner-paused and is admitted only after an explicit owner resume.
+
+## Resident activity and working-state visibility — 2026-12-11
+
+The first live-state pass reuses the durable lifecycle record and House event stream. It does not create a second activity-state database or infer online presence from autonomy mode.
+
+- [x] Publish a normalized `resident.lifecycle.changed` House event after durable work-stack lifecycle writes; lifecycle notifications are observational and cannot fail the underlying write.
+- [x] Keep lifecycle events turn-independent instead of inventing a conversation/turn ID.
+- [x] Include a bounded lifecycle snapshot with phase, current action, rest/owner-pause state, session identity, and pending-work count.
+- [x] Update both server WebUI and standalone client resident cards from lifecycle events and canonical lifecycle refreshes after SSE reconnect.
+- [x] Surface active resident turns across resident cards, including thinking, responding, tool use, approval wait, and inference-slot wait.
+- [x] Distinguish queued work, active work, rest, owner pause, and waiting states without presenting lifecycle state as online presence.
+- [ ] Run the full local test suites in both repositories and resolve any regressions.
+
+The House lifecycle record and durable turn ledger remain authoritative. SSE is only a notification transport; reconnects reconcile from the canonical lifecycle API. No new schema migration is required for this pass.
