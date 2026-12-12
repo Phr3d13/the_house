@@ -481,6 +481,7 @@ export class HouseTextResidentRuntime {
       tasks: houseContext.tasks,
       lifecycle_work: houseContext.lifecycle_work || null,
       active_intentions: houseContext.active_intentions || [],
+      recent_checkpoints: houseContext.recent_checkpoints || [],
     };
     const memoryCheckpoint = availableCapabilities.includes('house_save_memory')
       ? `\n\n${HOUSE_MEMORY_CHECKPOINT_GUIDANCE}` : '';
