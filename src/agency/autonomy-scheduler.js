@@ -155,7 +155,7 @@ export class AutonomyScheduler {
       // request or its tool calls. The stable run objective plus the resident's
       // durable intention/checkpoint supplies the continuation context.
       const sequence = Math.max(1, Number(run.completed_slices || 0) + 1);
-      const itemId = `${run.id}:resume:${sequence}:${Date.parse(run.updated_at || '') || now.getTime()}`;
+      const itemId = `${run.id}:resume:${sequence}`;
       const payload = activeIntention
         ? {
             work_run_id: run.id,
