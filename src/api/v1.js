@@ -111,7 +111,7 @@ export class HouseAPI {
       Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 0);
     if (!Number.isSafeInteger(configuredConversationTimeout) ||
         configuredConversationTimeout < 0 || configuredConversationTimeout > 24 * 60 * 60 * 1000) {
-      throw new TypeError('House conversation turn timeout must be an integer between 1 and 86400000 milliseconds');
+      throw new TypeError('House conversation turn timeout must be 0 (disabled) or an integer between 1000 and 86400000 milliseconds');
     }
     this.conversationTurnTimeoutMs = configuredConversationTimeout;
     this.workStack = options.workStack || (storage?.getResidentAutonomySettings && storage?.updateResidentAutonomySettings ? new ResidentWorkStack({ storage }) : null);
