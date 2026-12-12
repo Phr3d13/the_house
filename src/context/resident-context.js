@@ -170,26 +170,26 @@ export function buildHouseResidentContext({
       id: item.id,
       title: boundedText(item.title, 240),
       description: boundedText(item.description, 1000),
-      next_action: boundedText(item.next_action, 500),
+      next_action: boundedText(item.next_action, 300),
       created_at: item.created_at || null,
     }));
   // Work checkpoints are House-owned, resident-scoped continuity records.
   // Unlike conversation transcripts, they carry task findings and next steps
   // without importing private owner chat into unrelated turns.
   const recentCheckpoints = typeof storage.listWorkCheckpoints === 'function'
-    ? storage.listWorkCheckpoints(residentId, { limit: 8, offset: 0 })
+    ? storage.listWorkCheckpoints(residentId, { limit: 5, offset: 0 })
       .filter(item => item && item.resident_id === residentId)
-      .slice(0, 8)
+      .slice(0, 5)
       .map(item => ({
         id: boundedText(item.id, 200),
         status: boundedText(item.status, 40),
-        intent: boundedText(item.intent, 1000),
+        intent: boundedText(item.intent, 500),
         completed_steps: (Array.isArray(item.completed_steps) ? item.completed_steps : [])
-          .slice(-8).map(step => boundedText(typeof step === 'string' ? step : step?.description || step?.content || JSON.stringify(step), 500)),
+          .slice(-4).map(step => boundedText(typeof step === 'string' ? step : step?.description || step?.content || JSON.stringify(step), 300)),
         findings: (Array.isArray(item.findings) ? item.findings : [])
-          .slice(-8).map(finding => boundedText(typeof finding === 'string' ? finding : finding?.description || finding?.content || JSON.stringify(finding), 500)),
+          .slice(-4).map(finding => boundedText(typeof finding === 'string' ? finding : finding?.description || finding?.content || JSON.stringify(finding), 300)),
         unresolved_questions: (Array.isArray(item.unresolved_questions) ? item.unresolved_questions : [])
-          .slice(-8).map(question => boundedText(typeof question === 'string' ? question : question?.question || question?.content || JSON.stringify(question), 500)),
+          .slice(-4).map(question => boundedText(typeof question === 'string' ? question : question?.question || question?.content || JSON.stringify(question), 300)),
         next_action: boundedText(item.next_action, 500),
         ...(item.updated_at || item.created_at
           ? { updated_at: item.updated_at || item.created_at } : {}),
