@@ -1025,6 +1025,7 @@ export class HouseAPI {
     const inferenceActive = (turnStats?.active || 0) > 0;
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const itemClaimed = item?.status === 'claimed';
+    const canReviewToolCalls = turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed;
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
@@ -1047,6 +1048,7 @@ export class HouseAPI {
       work_item: item,
       turn: turn ? { id: turn.id, conversation_id: turn.conversation_id, status: turn.status, error: turn.error || null } : null,
       tool_calls: reviewedCalls,
+      can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
       blockers,
       recovery_semantics: 'A continuation creates a new bounded work item from this checkpoint. It never replays the original turn or its capability calls.',
@@ -2954,6 +2956,12 @@ export class HouseAPI {
     if (!turn || turn.conversation_id !== conversationId) {
       return ApiResponseSchema.parse({
         success: false, error: 'Turn not found in this conversation', timestamp: new Date().toISOString(),
+      });
+    }
+    if (!['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Capability outcomes can be reconciled only after the originating House turn is terminal',
+        timestamp: new Date().toISOString(),
       });
     }
     const call = this.storage.getConversationTurnToolCall(turnId, callId);
