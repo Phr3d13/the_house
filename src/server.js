@@ -1247,6 +1247,31 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      // Full diagnostic trace exports are owner-authenticated downloads. The
+      // trace ID is resolved only against the in-memory trace buffer; no
+      // caller-controlled filesystem path is accepted.
+      {
+        const match = path.match(/^diagnostics\/traces\/([0-9a-f-]{36})\/export$/i);
+        if (match && method === 'GET') {
+          const traceId = match[1];
+          const serialized = houseDebug.exportTrace(traceId);
+          if (!serialized) {
+            return { statusCode: 404, body: { success: false, error: 'Diagnostic trace not found or expired' } };
+          }
+          return {
+            statusCode: 200,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Content-Disposition': 'attachment; filename="house-trace-' + traceId + '.json"',
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+            },
+            body: Buffer.from(serialized, 'utf8'),
+          };
+        }
+      }
+
+
       if (path === 'tool-approvals' && method === 'GET') {
         return { statusCode: 200, body: { success: true, data: this.toolApprovalManager.listPending(), timestamp: new Date().toISOString() } };
       }

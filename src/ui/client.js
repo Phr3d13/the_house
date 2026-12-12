@@ -1577,7 +1577,7 @@ async function syncConversationState() {
  * Raw HTML is always treated as text; links are limited to http(s) and mailto.
  */
 function appendInlineMarkdown(parent, source) {
-    const pattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|(\*\*|__)(.+?)\4|~~(.+?)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)/g;
+    const pattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+|\/api\/v1\/diagnostics\/traces\/[0-9a-f-]{36}\/export)\)|(\*\*|__)(.+?)\4|~~(.+?)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)/g;
     let cursor = 0;
     let match;
     while ((match = pattern.exec(source))) {
@@ -1591,6 +1591,7 @@ function appendInlineMarkdown(parent, source) {
             try {
                 const parsed = new URL(match[3]);
                 if (["http:", "https:", "mailto:"].includes(parsed.protocol)) safeUrl = parsed.href;
+                else if (match[3].startsWith("/api/v1/diagnostics/traces/") && parsed.origin === window.location.origin) safeUrl = parsed.href;
             } catch {}
             if (safeUrl) {
                 const link = document.createElement("a");

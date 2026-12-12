@@ -2649,6 +2649,22 @@ export class HouseAPI {
             '', 'Recent traces', ...(recent.length ? recent.map(item => '- ' + item.trace_id + ' — ' + item.record_count + ' records') : ['- None retained'])];
           return response({ assistant_message: debugMessage(lines.join('\n')), debug_command: 'status', diagnostics: status, recent_traces: recent });
         }
+        if (command.type === 'trace_export') {
+          const recent = houseDebug.getRecentTraces(1);
+          const trace = recent.length ? houseDebug.getTrace(recent[0].trace_id) : null;
+          if (!trace) return response({ assistant_message: debugMessage('No retained trace is available to export. Use /trace <message> to capture the next turn.'), debug_command: 'trace_export' });
+          const downloadPath = '/api/v1/diagnostics/traces/' + encodeURIComponent(trace.trace_id) + '/export';
+          return response({
+            assistant_message: debugMessage('Complete trace export is ready: [Download trace JSON](' + downloadPath + ')\n\nTrace ID: ' + trace.trace_id + '\nRecords: ' + trace.record_count, {
+              download_url: downloadPath,
+              trace_id: trace.trace_id,
+            }),
+            debug_command: 'trace_export',
+            trace_id: trace.trace_id,
+            record_count: trace.record_count,
+            download_url: downloadPath,
+          });
+        }
         if (command.type === 'trace_last') {
           const recent = houseDebug.getRecentTraces(1);
           const trace = recent.length ? houseDebug.getTrace(recent[0].trace_id) : null;
