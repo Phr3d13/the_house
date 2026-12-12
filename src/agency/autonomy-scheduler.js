@@ -107,9 +107,13 @@ export class AutonomyScheduler {
       }
       return false;
     }
-    // A scheduler nudge is not itself an event. Only a classified external
-    // event may interrupt resident-chosen rest or a bounded session rest.
-    if (lifecycle.mode === 'asleep' && options.externalEvent !== true) return false;
+    // A scheduler nudge is not itself an event. Classified external events may
+    // interrupt rest; an explicit owner activation may wake an otherwise idle
+    // resident, but it cannot override either resident-chosen or timed rest.
+    const ownerActivation = options.ownerActivation === true &&
+      !lifecycle.rest_until && lifecycle.rest_kind !== 'resident_choice';
+    if (lifecycle.mode === 'asleep' &&
+        options.externalEvent !== true && !ownerActivation) return false;
     this.pendingWakeResidents.add(residentId);
     const transition = lifecycle.mode === 'asleep'
       ? this.workStack.setMode(residentId, 'awake', 'event_wake')
