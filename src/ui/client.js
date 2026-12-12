@@ -3074,11 +3074,19 @@ async function loadToolApprovals() {
             const approve = document.createElement("button");
             approve.className = "btn btn-primary";
             approve.textContent = "Approve once";
+            const approveSession = document.createElement("button");
+            approveSession.className = "btn btn-secondary";
+            approveSession.textContent = "Allow all of this type for this session";
+            approveSession.disabled = !request.session_id;
+            approveSession.title = request.session_id
+                ? "Automatically approve this exact tool type for this resident in this conversation only."
+                : "This request has no conversation session, so a session grant is unavailable.";
             const deny = document.createElement("button");
             deny.className = "btn btn-secondary";
             deny.textContent = "Deny";
             const decide = async (decision) => {
                 approve.disabled = true;
+                approveSession.disabled = true;
                 deny.disabled = true;
                 let reason = "";
                 if (decision === "deny") reason = window.prompt("Optional reason to send to the resident:", "") || "";
@@ -3090,17 +3098,21 @@ async function loadToolApprovals() {
                     });
                     const outcome = await resultResponse.json();
                     if (!resultResponse.ok || !outcome.success) throw new Error(outcome.error || "Decision was not accepted");
-                    toolApprovalsStatus.textContent = `Request ${decision === "approve" ? "approved once" : "denied"}.`;
+                    toolApprovalsStatus.textContent = decision === "approve_session"
+                        ? `Approved ${request.tool_name} for this conversation session.`
+                        : `Request ${decision === "approve" ? "approved once" : "denied"}.`;
                     await loadToolApprovals();
                 } catch (error) {
                     toolApprovalsStatus.textContent = error.message;
                     approve.disabled = false;
+                    approveSession.disabled = !request.session_id;
                     deny.disabled = false;
                 }
             };
             approve.addEventListener("click", () => decide("approve"));
+            approveSession.addEventListener("click", () => decide("approve_session"));
             deny.addEventListener("click", () => decide("deny"));
-            actions.append(approve, deny);
+            actions.append(approve, approveSession, deny);
             card.append(heading, description, argsLabel, args, expiry, actions);
             toolApprovalsList.appendChild(card);
         }

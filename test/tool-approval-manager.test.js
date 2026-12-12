@@ -278,3 +278,31 @@ test('a resident cannot start a long-running work run from an autonomy planning 
   assert.equal(created, false);
   assert.equal(manager.listPending().length, 0);
 });
+
+
+test('session approval is scoped to resident, conversation, and exact tool type', async () => {
+  const manager = new ToolApprovalManager({ timeoutMs: 5000 });
+  const owner = createOwnerPrincipal();
+  const first = manager.request({ residentId: 'resident-a', toolName: 'house_workspace_write',
+    sessionId: 'conversation-a', arguments: { path: 'one.txt' } });
+  const [pending] = manager.listPending();
+  assert.equal(pending.session_id, 'conversation-a');
+  assert.equal(manager.decide(pending.id, { decision: 'approve_session' }, owner).success, true);
+  assert.equal((await first).sessionApproved, true);
+
+  const sameScope = await manager.request({ residentId: 'resident-a', toolName: 'house_workspace_write',
+    sessionId: 'conversation-a', arguments: { path: 'two.txt' } });
+  assert.equal(sameScope.approved, true);
+  assert.equal(sameScope.sessionApproved, true);
+
+  for (const scope of [
+    { residentId: 'resident-b', toolName: 'house_workspace_write', sessionId: 'conversation-a' },
+    { residentId: 'resident-a', toolName: 'house_system_resources', sessionId: 'conversation-a' },
+    { residentId: 'resident-a', toolName: 'house_workspace_write', sessionId: 'conversation-b' },
+  ]) {
+    const pendingRequest = manager.request(scope);
+    const [next] = manager.listPending();
+    assert.equal(manager.decide(next.id, { decision: 'deny' }, owner).success, true);
+    assert.equal((await pendingRequest).approved, false);
+  }
+});

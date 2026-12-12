@@ -429,6 +429,7 @@ export class ToolExecutor {
         // event prompts the WebUI to refresh its approval queue.
         const approvalPromise = this.approvalManager.request({
           residentId, residentName: resident.name, toolName: capability,
+          sessionId: provenance.conversation_id,
           description: capability === 'house_workspace_write'
             ? 'Modify files inside the configured workspace. Review the operation, target path, and proposed content carefully. This approval applies to this one invocation only.'
             : ({
