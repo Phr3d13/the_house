@@ -98,7 +98,14 @@ export class AutonomyScheduler {
       lifecycle.rest_kind === 'resident_choice' &&
       typeof options.sourceTurnId === 'string' &&
       options.sourceTurnId === lifecycle.rest_source_turn_id;
-    if (sameTurnRestEcho) return false;
+    if (sameTurnRestEcho) {
+      if (options.turnCompleted === true) {
+        void this.#releaseResidentModel(residentId).catch(error => {
+          console.warn(`[Autonomy scheduler] Could not release resting resident model ${residentId}: ${error.message}`);
+        });
+      }
+      return false;
+    }
     this.pendingWakeResidents.add(residentId);
     // A genuinely new external event or explicit owner wake transitions a
     // sleeping resident back to awake. The continuation for the turn that
