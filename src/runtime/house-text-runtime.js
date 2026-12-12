@@ -1,8 +1,8 @@
 /**
  * Minimal House-owned text resident runtime.
  *
- * This native runtime handles bounded resident turns with up to twenty-five
- * House-mediated capability calls and up to fifty-one inference invocations,
+ * This native runtime handles bounded resident turns with up to one hundred
+ * House-mediated capability calls and up to two hundred one inference invocations,
  * including isolated vision-specialist passes. Calls are
  * journaled and executed sequentially by House Core; every continuation is
  * separately admitted by the House inference scheduler. House Core supplies
