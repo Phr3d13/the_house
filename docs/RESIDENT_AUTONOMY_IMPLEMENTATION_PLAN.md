@@ -38,8 +38,8 @@ These systems are to be extended, not replaced.
 
 1. The runtime's identity guidance previously asserted that the owner was speaking on every turn, including autonomous work turns. The runtime now distinguishes autonomous turns using `options.agencyCycle`; this is the first implementation change in this plan.
 2. The scheduler tracks `session_slices`, but does not currently enforce a maximum consecutive slice count or total awake-session duration.
-3. The work stack distinguishes desires and intentions, but a successfully completed desire work item is currently recorded as `pursued`; that does not necessarily mean the resident explicitly chose to pursue it.
-4. Owner-turn continuations and tool-result events can both create durable work. Deduplication/coalescing exists, but event relevance and duplicate follow-up behavior need a full call-path audit before changing policy.
+3. Desire review, resident pursuit, explicit decline/defer, and intention completion/abandonment now have distinct durable transitions and bounded resident decision history. Abandoning an intention returns its linked desire to considered; completing it marks that desire fulfilled.
+4. The enqueue call-path audit found that owner messages and completed owner turns create durable work; pending continuations coalesce while retaining contributing source-event IDs. Tool results remain in the turn/tool journal rather than becoming one assignment per call, and ordinary activity/history records are informational. Durable work items now carry a type-derived classification; broader policy tuning of event relevance and priority remains open.
 5. The current inference event contract does not yet provide a consistently persisted, normalized per-session token/cost budget. A hard inference expenditure budget must not be fabricated from elapsed time or slice count. First add reliable usage accounting; then enforce a budget using that accounting.
 6. Structured work checkpoints are now versioned and linked to House work-item attempts, bounded autonomy sessions, and source-event IDs. Claim/settlement, intention changes, session rest, and scheduler recovery maintain them. The remaining reliability work is broader failure-injection coverage and verifying every lifecycle edge under simulated end-to-end operation.
 7. Existing documentation includes historical descriptions that may no longer match the House-native architecture. Update it only after the new lifecycle contract is implemented and verified.
@@ -77,7 +77,7 @@ Keep these concepts distinct:
 - **Task/work item:** a bounded unit of execution.
 - **Decision:** the resident's choice about what to do, including declining or deferring.
 
-A desire becoming a work item is not proof that the resident chose to pursue it. A completed review records considered; a resident-created intention linked to the desire records pursued. A cancelled work attempt does not record decline. A dedicated explicit decline/defer operation remains to be implemented. Declining one task must not automatically erase the underlying interest unless the resident chooses that.
+A desire becoming a work item is not proof that the resident chose to pursue it. A completed review records considered; a resident-created intention linked to the desire records pursued. Residents can explicitly consider, decline, or defer a desire with a timestamped decision record. Completing an intention marks its linked desire fulfilled; abandoning it returns the desire to considered. A cancelled work attempt does not record decline. Declining an intention/task does not automatically erase the underlying interest unless the resident explicitly declines the desire itself. An explicit open-ended rest choice is durable and cannot be overridden by pending work, active intentions, scheduled dreaming, or a later runtime failure; a new external House event may wake the resident.
 
 ### Recovery and checkpoints
 
@@ -135,17 +135,20 @@ Acceptance criteria:
 ### Milestone 3 — Meaningful decisions and work classification
 
 1. Audit all enqueue sites for owner messages, continuations, tool results, desires, memory reviews, and intentions.
-2. Classify which events require action, which are evidence for an existing task, and which are informational only.
+2. Audit enqueue paths and classify durable work by role; keep tool results in the parent turn/tool journal and ordinary activity/history records informational.
 3. Avoid creating separate work for every routine tool result when the parent task already owns that result.
-4. Make desire decisions explicit: considered, accepted/pursued, declined, deferred, completed, or stale, with clear transition rules.
-5. Keep intention lifecycle resident-directed and auditable.
-6. Prevent automatic intention continuation from overriding an explicit rest/decline decision.
+4. Make desire decisions explicit: considered, pursued, declined, deferred, or fulfilled, with timestamped resident decision history and clear transition rules.
+5. Keep intention lifecycle resident-directed and auditable; abandoning a pursuit must not imply declining its underlying desire.
+6. Preserve continuation coalescing while retaining all bounded contributing source-event IDs.
+7. Prevent automatic intention continuation, routine dreaming, or runtime failure recovery from overriding an explicit rest decision.
 
 Acceptance criteria:
 - A multi-tool owner turn does not create redundant autonomous assignments.
 - A desire is not marked pursued merely because an automatically created work item completed.
-- A resident can decline/defer without corrupting the desire or intention history.
-- Every state transition has a source and timestamp.
+- A resident can consider, pursue, decline, or defer a desire without corrupting intention history; completing and abandoning intentions reconcile their linked desires correctly.
+- Explicit rest survives queued work, active intentions, restart, scheduler ticks, and runtime failure; a new external event wakes the resident.
+- Coalesced continuations preserve contributing source-event IDs; tool results and informational activity do not create redundant assignments.
+- Resident decision transitions retain a bounded action/source/timestamp history.
 
 ### Milestone 4 — Checkpoint and recovery reliability
 
@@ -204,7 +207,11 @@ Use ideas, not frameworks:
 - [ ] Add owner-visible per-resident tuning for session limits after defaults and UX are validated.
 - [x] Separate desire consideration from pursuit: completing a review marks it considered; a resident-created intention linked by source_desire_id records explicit pursuit.
 - [x] Ensure House cancellation/shutdown does not mark a desire declined; cancelled attempts remain active and recoverable.
-- [ ] Add a dedicated explicit decline/defer control and audit event classification/coalescing.
+- [x] Add explicit resident desire decisions (consider, decline, defer), pursuit/fulfillment reconciliation, and bounded timestamped decision history.
+- [x] Add a durable resident-initiated open-ended rest choice; enforce it in scheduler admission, continuation, dreaming, and failure recovery while preserving queued work.
+- [x] Audit enqueue paths and classify durable work items; keep tool results in turn/tool history and informational activity out of the work queue.
+- [x] Preserve source-event provenance across continuation coalescing and deduplicate replayed merged sources.
+- [ ] Review whether event classifications should influence wake priority or admission policy.
 - [x] Audit existing checkpoint schema, storage, resident tool access, context projection, and conversation/work recovery paths; do not introduce a duplicate checkpoint model.
 - [x] Atomically mark active checkpoints interrupted when restart recovery interrupts a turn in their conversation; preserve unrelated checkpoints.
 - [x] Recover claimed work whose lease expiry is missing or malformed while preserving its active attempt idempotency key.
