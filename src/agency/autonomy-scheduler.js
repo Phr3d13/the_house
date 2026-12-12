@@ -90,13 +90,19 @@ export class AutonomyScheduler {
     this.dreamingCoordinator = coordinator;
   }
 
-  wakeResident(residentId) {
+  wakeResident(residentId, options = {}) {
     houseDebug.log('autonomy', 'resident_wake_requested', { resident_id: residentId });
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
-    this.pendingWakeResidents.add(residentId);
-    // An explicit wake (owner input, tool result, new desire, or owner enabling
-    // autonomy) transitions a sleeping resident back to awake before dispatch.
     const lifecycle = this.workStack.list(residentId);
+    const sameTurnRestEcho = lifecycle.mode === 'asleep' &&
+      lifecycle.rest_kind === 'resident_choice' &&
+      typeof options.sourceTurnId === 'string' &&
+      options.sourceTurnId === lifecycle.rest_source_turn_id;
+    if (sameTurnRestEcho) return false;
+    this.pendingWakeResidents.add(residentId);
+    // A genuinely new external event or explicit owner wake transitions a
+    // sleeping resident back to awake. The continuation for the turn that
+    // requested rest is not a new event and must not revoke that choice.
     const transition = lifecycle.mode === 'asleep'
       ? this.workStack.setMode(residentId, 'awake', 'event_wake')
       : Promise.resolve();
