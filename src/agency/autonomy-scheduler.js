@@ -712,15 +712,30 @@ export class AutonomyScheduler {
         }
       } catch (error) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', { error: error.message }).catch(() => {});
-        await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure').catch(() => {});
-        try { await this.#retainResidentModel(resident.id, 'retry_after_failure'); } catch { /* retry policy remains durable */ }
+        const afterFailure = this.workStack.list(resident.id);
+        const residentChoseRest = afterFailure.mode === 'asleep' &&
+          (afterFailure.rest_kind === 'resident_choice' || afterFailure.reason === 'resident_rest');
         const latest = this.storage.getResidentAutonomySettings(resident.id);
-        this.storage.updateResidentAutonomySettings(resident.id, {
-          ...latest,
-          last_status: 'failed',
-          last_error: error.message,
-          next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
-        });
+        if (residentChoseRest) {
+          // A later runtime/provider failure cannot revoke an explicit resident
+          // rest choice that was already durably recorded by a tool call.
+          await this.#releaseResidentModel(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...latest,
+            last_status: 'resident_resting',
+            last_error: error.message,
+            next_wake_at: null,
+          });
+        } else {
+          await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure').catch(() => {});
+          try { await this.#retainResidentModel(resident.id, 'retry_after_failure'); } catch { /* retry policy remains durable */ }
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...latest,
+            last_status: 'failed',
+            last_error: error.message,
+            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+          });
+        }
         console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
       } finally {
         this.activeResidents.delete(resident.id);
