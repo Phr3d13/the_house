@@ -1,7 +1,7 @@
 export const OWNER_CHAT_DEBUG_HELP = [
   'House chat diagnostics',
   '- /trace <message> — send the message to the resident while capturing a one-turn diagnostic trace.',
-  '- /trace last — display the most recently retained trace.',
+  if (/^\/trace\s+last$/i.test(value)) return { type: 'trace_last' };
   '- /debug context — show a metadata-only breakdown of the current conversation context.',
   '- /debug status — show diagnostic configuration and recent trace summaries.',
   '- /debug help — show this help.',
@@ -13,10 +13,10 @@ export function parseOwnerChatDebugCommand(input) {
   if (typeof input !== 'string') return null;
   const value = input.trim();
   if (/^\\/trace\\s+last$/i.test(value)) return { type: 'trace_last' };
-  const trace = value.match(/^\\/trace\\s+([\\s\\S]+)$/i);
+  const trace = value.match(/^\/trace\s+([\s\S]+)$/i);
   if (trace && trace[1].trim()) return { type: 'trace', message: trace[1].trim() };
-  if (/^\\/trace$/i.test(value)) return { type: 'help' };
-  const debug = value.match(/^\\/debug(?:\\s+([a-z]+))?$/i);
+  if (/^\/trace$/i.test(value)) return { type: 'help' };
+  const debug = value.match(/^\/debug(?:\s+([a-z]+))?$/i);
   if (!debug) return null;
   const command = (debug[1] || 'help').toLowerCase();
   if (command === 'context') return { type: 'context' };
