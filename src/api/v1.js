@@ -37,7 +37,7 @@ export class HouseAPI {
   constructor(storage, options = {}) {
     this.storage = storage;
     const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
-      Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 600000);
+      Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 30 * 60 * 1000);
     if (!Number.isSafeInteger(configuredConversationTimeout) ||
         configuredConversationTimeout < 1 || configuredConversationTimeout > 24 * 60 * 60 * 1000) {
       throw new TypeError('House conversation turn timeout must be an integer between 1 and 86400000 milliseconds');
