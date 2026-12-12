@@ -653,10 +653,15 @@ function residentLifecycleLabel(state) {
         responding: "Responding",
         using_tool: "Using a tool",
         awaiting_approval: "Awaiting approval",
+        waiting_for_resident_slot: "Waiting for resident slot",
+        waiting_for_model_slot: "Waiting for model slot",
+        preparing_runtime: "Preparing runtime",
         outcome_uncertain: "Turn uncertain",
     };
     if (state.live_turn_status && liveLabels[state.live_turn_status]) return liveLabels[state.live_turn_status];
     if (state.owner_paused) return "Owner paused";
+    if (state.scheduler?.inference_queued > 0) return "Queued for inference";
+    if (state.scheduler?.deferred_busy) return "Waiting for active turn";
     if (state.current_action) {
         if (state.phase === "reviewing") return "Reviewing";
         if (state.phase === "saving_memory") return "Saving memory";
@@ -665,6 +670,7 @@ function residentLifecycleLabel(state) {
     }
     if (state.phase === "dreaming") return "Dreaming";
     if (state.phase === "considering" && state.mode === "awake") return "Considering";
+    if (state.pending_work_count > 0 && state.mode === "awake") return "Work queued";
     if (state.rest_kind === "resident_choice") return "Resident resting";
     if (state.mode === "awake") return "Awake";
     if (state.mode === "asleep") return "Resting";
@@ -2270,7 +2276,13 @@ function connectHouseEventStream() {
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload?.resident_id) return;
         const status = payload.data?.status;
-        updateResidentLiveActivity(payload.resident_id, "thinking");
+        const activity = ({
+            waiting_for_resident_slot: "waiting_for_resident_slot",
+            waiting_for_model_slot: "waiting_for_model_slot",
+            preparing_resident_runtime: "preparing_runtime",
+            preparing_context: "preparing_runtime",
+        })[status] || "thinking";
+        updateResidentLiveActivity(payload.resident_id, activity);
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
         const labels = {
