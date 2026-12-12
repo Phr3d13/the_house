@@ -270,17 +270,17 @@ export class ResidentWorkStack {
         }
       }
       state.items.push(item);
-      if (wasAsleep || (item.type === 'owner_message' &&
-          !state.items.some(existing => existing.status === 'claimed'))) {
+      const hasActiveClaim = !wasAsleep && state.items.some(existing => existing.status === 'claimed');
+      if (wasAsleep || (item.type === 'owner_message' && !hasActiveClaim)) {
         state.session_slices = 0;
         state.session_started_at = null;
         state.session_id = null;
       }
       state.rest_until = null;
       state.mode = 'awake';
-      state.phase = 'considering';
-      state.current_action = null;
-      state.reason = item.type === 'owner_message' ? 'owner_message' : 'work_enqueued';
+      state.phase = hasActiveClaim ? 'acting' : 'considering';
+      if (!hasActiveClaim) state.current_action = null;
+      if (!hasActiveClaim) state.reason = item.type === 'owner_message' ? 'owner_message' : 'work_enqueued';
       this.#write(residentId, settings, state);
       houseDebug.log('work_stack', 'item_enqueued', { resident_id: residentId, work_item_id: item.id, type: item.type, priority: item.priority });
       return { item, duplicate: false, state };
