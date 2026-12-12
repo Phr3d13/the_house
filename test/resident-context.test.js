@@ -264,3 +264,145 @@ test('autonomous context resolves a resident-owned owner exchange and durable in
   assert.equal(context.lifecycle_work.owner_interaction.has_images, false);
   assert.equal(context.active_intentions[0].id, 'intent-source');
 });
+
+
+test('House work-run context isolates its own objective, intention, and checkpoints', () => {
+  const base = makeStorage();
+  const workRunId = 'work-run-123';
+  const checkpoints = [
+    {
+      id: 'checkpoint-run-current',
+      resident_id: 'resident-a',
+      work_run_id: workRunId,
+      status: 'in_progress',
+      intent: 'Continue the approved five-hour investigation.',
+      work_item_id: 'work-item-run-2',
+      completed_steps: ['Mapped the failing execution boundary.'],
+      findings: ['The provider request timeout is not the whole run deadline.'],
+      unresolved_questions: ['Which recovery conditions are safe?'],
+      next_action: 'Inspect the durable run state machine.',
+      updated_at: '2026-12-12T12:00:00.000Z',
+    },
+    {
+      id: 'checkpoint-other-run',
+      resident_id: 'resident-a',
+      work_run_id: 'work-run-other',
+      status: 'in_progress',
+      intent: 'An unrelated work run must not enter this context.',
+      findings: ['Private unrelated run detail.'],
+      next_action: 'Do unrelated work.',
+    },
+    {
+      id: 'checkpoint-other-resident',
+      resident_id: 'resident-b',
+      work_run_id: workRunId,
+      status: 'in_progress',
+      intent: 'Other resident data must not enter this context.',
+    },
+  ];
+  const storage = {
+    ...base,
+    getWorkRun: id => id === workRunId ? {
+      id,
+      resident_id: 'resident-a',
+      title: 'Understand long-running execution',
+      objective: 'Trace the execution path, add safe recovery, and validate the result.',
+      status: 'running',
+      deadline_at: '2026-12-12T17:00:00.000Z',
+      max_duration_ms: 5 * 60 * 60 * 1000,
+      slice_timeout_ms: 10 * 60 * 1000,
+      completed_slices: 2,
+      next_action: 'Inspect the recovery policy.',
+      last_turn_id: 'slice-turn-2',
+      last_checkpoint_id: 'checkpoint-run-current',
+    } : null,
+    listWorkCheckpoints: (id, options = {}) => {
+      assert.equal(id, 'resident-a');
+      assert.equal(options.limit, 100);
+      return checkpoints;
+    },
+    getResidentAutonomySettings: () => ({
+      lifecycle: {
+        intentions: [
+          {
+            id: 'intention-run-current',
+            title: 'Continue the approved work run',
+            description: 'Maintain continuity across bounded slices.',
+            next_action: 'Inspect the recovery policy.',
+            status: 'active',
+            source_context: { work_run_id: workRunId },
+          },
+          {
+            id: 'intention-other-run',
+            title: 'Unrelated active project',
+            description: 'Must not leak into the current work run.',
+            next_action: 'Work on another project.',
+            status: 'active',
+            source_context: { work_run_id: 'work-run-other' },
+          },
+          {
+            id: 'intention-no-run',
+            title: 'General resident intention',
+            description: 'Not part of this long-running objective.',
+            next_action: 'Consider unrelated work.',
+            status: 'active',
+            source_context: {},
+          },
+        ],
+      },
+    }),
+  };
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: `${workRunId}:slice:3`,
+      type: 'work_run',
+      source_id: workRunId,
+      payload: {
+        work_run_id: workRunId,
+        objective: 'Trace the execution path, add safe recovery, and validate the result.',
+        next_action: 'Inspect the recovery policy.',
+      },
+    },
+  });
+
+  assert.equal(context.work_run.id, workRunId);
+  assert.equal(context.work_run.completed_slices, 2);
+  assert.equal(context.work_run.slice_timeout_ms, 600000);
+  assert.equal(context.work_run.next_action, 'Inspect the recovery policy.');
+  assert.deepEqual(context.active_intentions.map(item => item.id), ['intention-run-current']);
+  assert.deepEqual(context.recent_checkpoints.map(item => item.id), ['checkpoint-run-current']);
+  const serialized = JSON.stringify(context);
+  assert.equal(serialized.includes('Private unrelated run detail.'), false);
+  assert.equal(serialized.includes('Unrelated active project'), false);
+  assert.equal(serialized.includes('General resident intention'), false);
+  assert.equal(serialized.includes('Other resident data'), false);
+});
+
+test('House work-run context never exposes a run owned by another resident', () => {
+  const storage = makeStorage({
+    getWorkRun: id => id === 'foreign-run' ? {
+      id,
+      resident_id: 'resident-b',
+      title: 'Foreign private objective',
+      objective: 'This must never enter resident-a context.',
+    } : null,
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: 'foreign-run:slice:1',
+      type: 'work_run',
+      source_id: 'foreign-run',
+      payload: { work_run_id: 'foreign-run' },
+    },
+  });
+  assert.equal(context.work_run, null);
+  assert.equal(JSON.stringify(context).includes('Foreign private objective'), false);
+});
