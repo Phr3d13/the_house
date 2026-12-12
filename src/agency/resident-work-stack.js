@@ -255,6 +255,7 @@ export class ResidentWorkStack {
       attempt_number: item.attempts,
       checkpoint_version: 1,
       source_event_ids: sourceEventIds,
+      work_run_id: typeof item.payload?.work_run_id === 'string' ? item.payload.work_run_id : null,
       completed_steps: completedSteps,
       status,
       next_action: nextAction,
