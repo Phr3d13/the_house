@@ -904,7 +904,8 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
   assert.equal(deferred.desire.status, 'deferred');
   assert.equal(deferred.desire.defer_until, '2027-01-01T00:00:00.000Z');
   assert.deepEqual(deferred.desire.decisions.at(-1), {
-    action: 'defer', source: 'resident', at: deferred.desire.decisions.at(-1).at, note: 'Not now',
+    action: 'defer', source: 'resident', at: deferred.desire.decisions.at(-1).at,
+    turn_id: null, note: 'Not now',
   });
   assert.equal(stack.list('resident-decisions').items.find(item =>
     item.type === 'desire' && item.payload?.desire_id === added.desire.id).status, 'superseded');
