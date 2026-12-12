@@ -415,14 +415,22 @@ export class DatabaseStorage {
     ).get({ ':key': `resident_autonomy:${residentId}` });
     let stored = {};
     try { stored = row ? JSON.parse(row.value) : {}; } catch {}
+    // Persist the timeout policy migration rather than only presenting a
+    // computed value. Otherwise the legacy 60s value reappears on every read
+    // and remains in storage indefinitely.
+    if (row && stored.timeout_ms === 60000 && stored.timeout_policy_version !== 2) {
+      stored = { ...stored, timeout_ms: 180000, timeout_policy_version: 2 };
+      this.db.prepare(`UPDATE house_settings
+        SET value = :value, updated_at = CURRENT_TIMESTAMP
+        WHERE key = :key`).run({
+          ':key': `resident_autonomy:${residentId}`,
+          ':value': JSON.stringify(stored),
+        });
+    }
     return {
       enabled: false,
       interval_minutes: 360,
-      // Legacy 60s was too short for multi-step local-model turns. Treat
-      // the former default as a legacy default; explicit non-default values
-      // remain resident-configurable.
-      timeout_ms: stored.timeout_ms === 60000 && stored.timeout_policy_version !== 2
-        ? 180000 : (stored.timeout_ms ?? 180000),
+      timeout_ms: stored.timeout_ms ?? 180000,
       timeout_policy_version: 2,
       last_wake_at: null,
       next_wake_at: null,
