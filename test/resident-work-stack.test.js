@@ -455,13 +455,16 @@ test('work attempts create one provenance-linked checkpoint and recover it idemp
   assert.notEqual(nextCheckpoint.id, priorAttempt.id);
   assert.equal(nextAttempt.checkpoint_id, nextCheckpoint.id);
 
-  const settled = await stack.settle('resident-a', nextAttempt.id, nextAttempt.lease_id, 'completed');
+  const settled = await stack.settle('resident-a', nextAttempt.id, nextAttempt.lease_id, 'completed', {
+    turn_id: 'autonomy-turn-3',
+  });
   assert.equal(settled.success, true);
   const completed = storage.getWorkCheckpointByAttempt(
     'resident-a', nextAttempt.id, nextAttempt.active_attempt_key,
   );
   assert.equal(completed.status, 'completed');
   assert.equal(completed.next_action, null);
+  assert.ok(completed.source_event_ids.includes('autonomy-turn-3'));
   assert.equal(completed.completed_steps.includes(
     `House recorded work item ${nextAttempt.id} as completed.`,
   ), true);
