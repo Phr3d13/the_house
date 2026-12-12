@@ -708,6 +708,7 @@ export class HouseAPI {
         active_intentions: (state.intentions || []).filter(item => item.status === 'active'),
         desires: state.desires || [],
         pending_work: pending.slice(0, 30),
+        pending_work_count: pending.length,
         recent_work: items.slice(-30).reverse(),
         session_slices: state.session_slices || 0,
         last_session_slices: state.last_session_slices || 0,
