@@ -84,6 +84,8 @@ async function apiFetch(input, init = {}) {
 let residents = [];
 const residentLifecycleStates = new Map();
 const lifecycleControlInFlight = new Set();
+const residentWorkRecoveryStates = new Map();
+const recoveryActionInFlight = new Set();
 
 let selectedResidentId = null;
 let conversations = [];
@@ -626,6 +628,7 @@ function renderResidentList() {
             <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
         appendResidentLifecycleControls(residentItem, resident);
+        appendResidentWorkRecoveryControls(residentItem, resident);
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
     });
@@ -662,6 +665,8 @@ async function refreshResidentLifecycles() {
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Lifecycle unavailable");
         residentLifecycleStates.set(resident.id, result.data);
+        try { await refreshResidentWorkRecovery(resident.id); }
+        catch (error) { console.warn("Resident work recovery unavailable:", error.message); }
     }));
     renderResidentList();
 }
@@ -696,6 +701,158 @@ function appendResidentLifecycleControls(residentItem, resident) {
     else addButton("pause", "Pause", "#51452a");
     addButton("stop", "Stop work", "#702f2f");
     residentItem.appendChild(controls);
+}
+
+
+async function refreshResidentWorkRecovery(residentId) {
+    const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-recovery`, { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Work recovery unavailable");
+    residentWorkRecoveryStates.set(residentId, result.data);
+}
+
+function appendResidentWorkRecoveryControls(residentItem, resident) {
+    const recovery = residentWorkRecoveryStates.get(resident.id);
+    const records = recovery?.items || [];
+    if (!records.length) return;
+    const panel = document.createElement("section");
+    panel.style.cssText = "margin-top:8px;padding:8px;border:1px solid #765b3c;border-radius:6px;background:rgba(110,75,35,.12);font-size:.76rem";
+    const heading = document.createElement("strong");
+    heading.textContent = `Interrupted work · ${records.length}`;
+    panel.appendChild(heading);
+    for (const record of records) {
+        const card = document.createElement("div");
+        card.style.cssText = "margin-top:7px;padding-top:7px;border-top:1px solid rgba(150,120,80,.35)";
+        const intent = document.createElement("div");
+        intent.style.fontWeight = "600";
+        intent.textContent = record.checkpoint?.intent || "Interrupted work checkpoint";
+        card.appendChild(intent);
+        if (record.checkpoint?.next_action) {
+            const next = document.createElement("div");
+            next.style.cssText = "margin-top:3px;color:var(--house-muted,#999)";
+            next.textContent = `Next: ${record.checkpoint.next_action}`;
+            card.appendChild(next);
+        }
+        if (record.turn) {
+            const turn = document.createElement("div");
+            turn.style.cssText = "margin-top:3px;color:var(--house-muted,#999)";
+            turn.textContent = `Original turn: ${record.turn.status}${record.turn.error ? ` · ${record.turn.error}` : ""}`;
+            card.appendChild(turn);
+        }
+        for (const call of record.tool_calls || []) {
+            const callRow = document.createElement("div");
+            callRow.style.cssText = "margin-top:5px;padding-left:6px;border-left:2px solid #92734c";
+            const callLabel = document.createElement("div");
+            callLabel.textContent = `${call.capability} · ${call.status}${call.effect_class === "house_mutation" ? " · House mutation" : ""}`;
+            callRow.appendChild(callLabel);
+            if (call.latest_owner_review) {
+                const prior = document.createElement("div");
+                prior.style.cssText = "color:var(--house-muted,#999);margin-top:2px";
+                prior.textContent = `Latest owner review: ${call.latest_owner_review.decision} — ${call.latest_owner_review.evidence_note}`;
+                callRow.appendChild(prior);
+            }
+            if (call.owner_review_required && !call.owner_review_resolved &&
+                ["failed", "uncertain", "executing"].includes(call.status)) {
+                const reviewButtons = document.createElement("div");
+                reviewButtons.style.cssText = "display:flex;gap:4px;flex-wrap:wrap;margin-top:4px";
+                for (const [decision, label] of [
+                    ["confirmed_applied", "Confirmed applied"],
+                    ["confirmed_not_applied", "Confirmed not applied"],
+                    ["unable_to_determine", "Can't determine"],
+                    ["deferred", "Defer review"],
+                ]) {
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.textContent = label;
+                    button.style.cssText = "padding:3px 5px;font-size:.68rem";
+                    button.addEventListener("click", event => {
+                        event.stopPropagation();
+                        void reviewResidentRecoveryToolCall(resident.id, record, call, decision);
+                    });
+                    reviewButtons.appendChild(button);
+                }
+                callRow.appendChild(reviewButtons);
+            }
+            card.appendChild(callRow);
+        }
+        if (record.blockers?.length) {
+            const blockers = document.createElement("div");
+            blockers.style.cssText = "margin-top:6px;color:#c99b70";
+            blockers.textContent = record.blockers.join(" ");
+            card.appendChild(blockers);
+        }
+        const actions = document.createElement("div");
+        actions.style.cssText = "margin-top:7px";
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.textContent = "Continue from checkpoint";
+        resume.disabled = !record.safe_to_continue || recoveryActionInFlight.has(resident.id);
+        resume.title = "Creates a new bounded continuation. It never replays the original turn or capability calls.";
+        resume.style.cssText = "padding:5px 8px;font-size:.72rem";
+        resume.addEventListener("click", event => {
+            event.stopPropagation();
+            void continueResidentWorkFromCheckpoint(resident.id, record);
+        });
+        actions.appendChild(resume);
+        card.appendChild(actions);
+        panel.appendChild(card);
+    }
+    residentItem.appendChild(panel);
+}
+
+async function reviewResidentRecoveryToolCall(residentId, record, call, decision) {
+    if (recoveryActionInFlight.has(residentId)) return;
+    const evidenceNote = window.prompt(
+        `Record the evidence supporting “${decision}” for ${call.capability}. This is an audit note, not permission to replay the call.`,
+    );
+    if (typeof evidenceNote !== "string" || !evidenceNote.trim()) return;
+    recoveryActionInFlight.add(residentId);
+    try {
+        const url = `${API_BASE_URL}/conversations/${encodeURIComponent(record.turn.conversation_id)}/turns/${encodeURIComponent(record.turn.id)}/tool-calls/${encodeURIComponent(call.call_id)}/reviews`;
+        const response = await apiFetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ decision, evidence_note: evidenceNote.trim() }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Owner review could not be saved");
+        await refreshResidentWorkRecovery(residentId);
+    } catch (error) {
+        window.alert(`Could not save owner review: ${error.message}`);
+    } finally {
+        recoveryActionInFlight.delete(residentId);
+        renderResidentList();
+    }
+}
+
+async function continueResidentWorkFromCheckpoint(residentId, record) {
+    if (recoveryActionInFlight.has(residentId)) return;
+    const ownerNote = window.prompt(
+        "Explain why this interrupted checkpoint is safe to continue. The original turn will not be replayed.",
+    );
+    if (typeof ownerNote !== "string" || !ownerNote.trim()) return;
+    recoveryActionInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const url = `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/checkpoints/${encodeURIComponent(record.checkpoint.id)}/continue`;
+        const response = await apiFetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ owner_note: ownerNote.trim() }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            const blockers = result.data?.blockers?.join(" ") || result.error;
+            throw new Error(blockers || "Checkpoint continuation failed");
+        }
+        await refreshResidentWorkRecovery(residentId);
+        window.alert("A new continuation has been queued. The resident remains owner-paused; resume them when ready.");
+    } catch (error) {
+        window.alert(`Could not continue from checkpoint: ${error.message}`);
+    } finally {
+        recoveryActionInFlight.delete(residentId);
+        renderResidentList();
+    }
 }
 
 async function controlResidentLifecycle(residentId, action) {
