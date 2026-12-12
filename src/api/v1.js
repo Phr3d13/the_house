@@ -1546,7 +1546,7 @@ export class HouseAPI {
               `CURRENT NEXT ACTION: ${workItem.payload?.next_action || 'Inspect the objective and choose a concrete first step.'}`,
               'Work only within this bounded slice. If the objective needs more than one slice, create a durable intention with house_manage_intention; House automatically links intentions created during this run. Update the intention next_action before yielding. When the objective is fully achieved, complete the linked intention; do not create more work merely to keep the run alive.',
               'At every slice, re-check current House state and prior work checkpoints. Treat completed tool calls as historical facts; never repeat them merely to reproduce a previous attempt. A failed, executing, or uncertain prior mutating operation requires reconciliation before any retry.',
-            ].join('\\n')
+            ].join('\n')
         : workItem.type === 'owner_message'
           ? 'Recover and thoughtfully process this owner message because its original turn did not reach a confirmed completed state. Do not pretend this is the original live conversation. If a reply is appropriate, leave a concise response in this internal cycle and identify any follow-up work.'
         : workItem.type === 'tool_result'
