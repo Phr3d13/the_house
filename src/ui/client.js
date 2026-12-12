@@ -407,7 +407,8 @@ async function loadToolProposals() {
 
         const metadata = document.createElement("p");
         metadata.className = "capability-description";
-        metadata.textContent = `Proposed by ${proposal.proposedByResidentId || "unknown resident"} · ${proposal.createdAt ? new Date(proposal.createdAt).toLocaleString() : "date unavailable"}`;
+        const proposer = residents.find(item => item.id === proposal.proposedByResidentId)?.name || "Unknown resident";
+        metadata.textContent = `Proposed by ${proposer} · ${proposal.createdAt ? new Date(proposal.createdAt).toLocaleString() : "date unavailable"}`;
 
         const description = document.createElement("p");
         description.style.cssText = "margin-top:10px;line-height:1.45";
@@ -1692,7 +1693,10 @@ function setResidentThinking(active, activity = "thinking") {
         not_executed: "The requested capability was not executed...",
         uncertain: "The capability outcome is uncertain...",
     };
-    const labelText = labels[activity] || labels.thinking;
+    const residentName = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
+    const labelText = (labels[activity] || labels.thinking)
+        .replaceAll("The resident", residentName)
+        .replaceAll("The model", residentName);
     let indicator = chatContainer.querySelector(".resident-thinking");
     if (active && chatContainer.querySelector(".live-stream-message")) {
         indicator?.remove();
@@ -2893,7 +2897,20 @@ async function loadToolApprovals() {
             argsLabel.textContent = "Exact arguments for this invocation";
             const args = document.createElement("pre");
             args.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;font-size:.8rem;max-height:180px;overflow:auto";
-            args.textContent = JSON.stringify(request.arguments, null, 2);
+            const residentNameForId = new Map(residents.map(resident => [resident.id, resident.name]));
+            const displayArguments = (value) => {
+                if (Array.isArray(value)) return value.map(displayArguments);
+                if (value && typeof value === "object") {
+                    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+                        key,
+                        /resident.?id/i.test(key) && typeof item === "string"
+                            ? (residentNameForId.get(item) || item)
+                            : displayArguments(item)
+                    ]));
+                }
+                return value;
+            };
+            args.textContent = JSON.stringify(displayArguments(request.arguments), null, 2);
             const expiry = document.createElement("small");
             expiry.style.color = "#999";
             expiry.textContent = `Expires ${new Date(request.expires_at).toLocaleTimeString()}`;
