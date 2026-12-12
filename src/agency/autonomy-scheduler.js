@@ -805,6 +805,14 @@ export class AutonomyScheduler {
         continue;
       }
       const isWorkRunSlice = Boolean(claimedRunId && workRun);
+      // Refresh at claim time as well as recovery time: an owner may interject
+      // after the next slice was already queued but before this worker claims it.
+      if (isWorkRunSlice && typeof this.storage.listPendingWorkRunInterjections === 'function') {
+        const pendingInterjections = this.storage.listPendingWorkRunInterjections(workRun.id);
+        if (pendingInterjections.length) {
+          workItem.payload = { ...(workItem.payload || {}), owner_interjections: pendingInterjections };
+        }
+      }
       const claimedRunRemainingMs = isWorkRunSlice
         ? Date.parse(workRun.deadline_at) - Date.now() : null;
       if (isWorkRunSlice && (!Number.isFinite(claimedRunRemainingMs) || claimedRunRemainingMs < 1000)) {
