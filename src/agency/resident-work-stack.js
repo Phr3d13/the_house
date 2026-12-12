@@ -168,7 +168,7 @@ export class ResidentWorkStack {
     return next.lifecycle;
   }
 
-  #syncWorkCheckpoint(residentId, item, state, status = 'active') {
+  #syncWorkCheckpoint(residentId, item, state, status = 'active', knownExisting = undefined) {
     const intention = item.type === 'intention'
       ? state.intentions.find(entry => entry.id === item.payload?.intention_id) : null;
     if (intention?.status === 'completed') status = 'completed';
@@ -179,9 +179,9 @@ export class ResidentWorkStack {
         typeof this.storage.updateWorkCheckpoint !== 'function' ||
         !attemptKey) return null;
 
-    const existing = this.storage.getWorkCheckpointByAttempt(
-      residentId, item.id, attemptKey,
-    );
+    const existing = knownExisting === undefined
+      ? this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey)
+      : knownExisting;
     const sourceEventIds = [...new Set([
       item.source_id,
       ...(Array.isArray(item.payload?.source_ids) ? item.payload.source_ids : []),
@@ -762,15 +762,38 @@ export class ResidentWorkStack {
       if (typeof this.storage.getWorkCheckpointByAttempt !== 'function') return 0;
       const { state } = this.#read(residentId);
       let reconciled = 0;
+      const activeCheckpoints = typeof this.storage.listWorkCheckpoints === 'function'
+        ? this.storage.listWorkCheckpoints(residentId, { status: 'active', limit: 1000 })
+        : [];
+      const checkpointKey = (workItemId, attemptKey) => JSON.stringify([workItemId, attemptKey]);
+      const activeByAttempt = new Map(activeCheckpoints
+        .filter(checkpoint => checkpoint.work_item_id && checkpoint.active_attempt_key)
+        .map(checkpoint => [
+          checkpointKey(checkpoint.work_item_id, checkpoint.active_attempt_key),
+          checkpoint,
+        ]));
+      const retainedAttempts = new Set();
+
       for (const item of state.items) {
         const attemptKey = item.active_attempt_key || item.last_attempt_key;
         if (!attemptKey) continue;
+        const key = checkpointKey(item.id, attemptKey);
+        retainedAttempts.add(key);
         const status = item.status === 'completed' ? 'completed'
           : item.status === 'superseded' ? 'abandoned'
           : state.mode === 'asleep' ? 'interrupted'
           : item.status === 'claimed' || (item.status === 'pending' && item.active_attempt_key)
             ? 'active' : 'interrupted';
-        const existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
+
+        let existing = activeByAttempt.get(key) || null;
+        const mayNeedMissingCheckpoint = item.status === 'claimed' ||
+          (item.status === 'pending' && item.active_attempt_key) ||
+          (!item.checkpoint_id && TERMINAL.has(item.status));
+        if (!existing && mayNeedMissingCheckpoint) {
+          existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
+        }
+        if (!existing && !mayNeedMissingCheckpoint) continue;
+
         const prior = existing ? {
           status: existing.status,
           session_id: existing.session_id,
@@ -779,7 +802,7 @@ export class ResidentWorkStack {
           source_event_ids: existing.source_event_ids || [],
           completed_steps: existing.completed_steps || [],
         } : null;
-        const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, status);
+        const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, status, existing);
         if (checkpoint && (!prior ||
             prior.status !== checkpoint.status ||
             prior.session_id !== checkpoint.session_id ||
@@ -790,20 +813,16 @@ export class ResidentWorkStack {
           reconciled += 1;
         }
       }
+
       // A terminal work item can eventually be pruned from the bounded JSON
       // queue. If its checkpoint is still active, its exact outcome can no
       // longer be proven; preserve that uncertainty as interrupted.
-      if (typeof this.storage.listWorkCheckpoints === 'function' &&
-          typeof this.storage.updateWorkCheckpoint === 'function') {
-        const retainedAttempts = new Set(state.items.flatMap(item => {
-          const key = item.active_attempt_key || item.last_attempt_key;
-          return key ? [`${item.id}\\0${key}`] : [];
-        }));
-        for (const checkpoint of this.storage.listWorkCheckpoints(residentId, {
-          status: 'active', limit: 500,
-        })) {
+      if (typeof this.storage.updateWorkCheckpoint === 'function') {
+        for (const checkpoint of activeCheckpoints) {
           if (!checkpoint.work_item_id || !checkpoint.active_attempt_key) continue;
-          if (retainedAttempts.has(`${checkpoint.work_item_id}\\0${checkpoint.active_attempt_key}`)) continue;
+          if (retainedAttempts.has(checkpointKey(
+            checkpoint.work_item_id, checkpoint.active_attempt_key,
+          ))) continue;
           this.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
           reconciled += 1;
         }
