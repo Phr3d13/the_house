@@ -770,7 +770,12 @@ export class HouseServer {
     // API. If recovery is needed, the owner must still be able to reach the
     // recovery endpoint rather than being forced to restart the server.
     if (this.runtime && typeof this.runtime.assertShutdownReady === 'function') {
-      await this.runtime.assertShutdownReady();
+      const readiness = await this.runtime.assertShutdownReady();
+      if (readiness?.backend_outcome_uncertain) {
+        console.warn(
+          `[House server] Proceeding with shutdown while ${readiness.unconfirmed_backend_turns.length} provider outcome(s) remain uncertain. House will drain local work; Ollama termination is not confirmed.`,
+        );
+      }
     }
 
     this.shuttingDown = true;
