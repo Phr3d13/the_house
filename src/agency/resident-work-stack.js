@@ -655,6 +655,9 @@ export class ResidentWorkStack {
       const now = this.now().toISOString();
       desire.updated_at = now;
       desire.decision_note = cleanText(input.note, 1000).trim() || null;
+      desire.decisions = [...(Array.isArray(desire.decisions) ? desire.decisions : []), {
+        action, source: 'resident', at: now, note: desire.decision_note,
+      }].slice(-20);
       if (action === 'consider') {
         if (desire.status !== 'pursued') desire.status = 'considered';
         desire.considered_at = now;
@@ -753,6 +756,7 @@ export class ResidentWorkStack {
           created_at: now.toISOString(),
           updated_at: now.toISOString(),
           completed_at: null,
+          decisions: [{ action: 'create', source: 'resident', at: now.toISOString() }],
         };
         state.intentions.push(intention);
         if (intention.source_desire_id) {
@@ -805,6 +809,9 @@ export class ResidentWorkStack {
             throw new TypeError('An intention title cannot be empty');
           }
           intention.updated_at = now.toISOString();
+          intention.decisions = [...(Array.isArray(intention.decisions) ? intention.decisions : []), {
+            action: 'update', source: 'resident', at: now.toISOString(),
+          }].slice(-20);
           const queuedIntention = state.items.find(item =>
             item.type === 'intention' && item.payload?.intention_id === intention.id &&
             item.status === 'pending');
@@ -840,6 +847,9 @@ export class ResidentWorkStack {
           intention.status = action === 'complete' ? 'completed' : 'abandoned';
           intention.completed_at = now.toISOString();
           intention.updated_at = now.toISOString();
+          intention.decisions = [...(Array.isArray(intention.decisions) ? intention.decisions : []), {
+            action, source: 'resident', at: now.toISOString(),
+          }].slice(-20);
           if (intention.source_desire_id) {
             const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
             if (sourceDesire && sourceDesire.status === 'pursued' && sourceDesire.intention_id === intention.id) {
