@@ -483,13 +483,21 @@ test('autonomy scheduler rests after uncertain provider outcome and preserves qu
   const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
   scheduler.start();
   await scheduler.tick();
+  const pausedLifecycle = stack.list('resident-provider-uncertain');
+  assert.equal(pausedLifecycle.mode, 'asleep');
+  assert.equal(pausedLifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(settings.last_status, 'blocked_uncertain');
+  assert.equal(settings.next_wake_at, null);
+
+  // Even after the ordinary autonomy interval elapses, the uncertain provider
+  // outcome must not be retried automatically. Session-duration reconciliation
+  // may update the sleep reason, so assert the original reason before advancing.
   clock.advance(31 * 60_000);
   await scheduler.tick();
   await scheduler.stop();
   const lifecycle = stack.list('resident-provider-uncertain');
   assert.equal(calls, 1, 'uncertain backend outcome blocks further autonomous inference');
   assert.equal(lifecycle.mode, 'asleep');
-  assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
   assert.equal(lifecycle.items.find(item => item.id === 'uncertain-work').status, 'failed');
   assert.equal(settings.last_status, 'blocked_uncertain');
   assert.equal(settings.next_wake_at, null);
