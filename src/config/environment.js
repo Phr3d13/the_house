@@ -135,7 +135,7 @@ function validateOperationalSettings(values) {
   const turn = values.HOUSE_CONVERSATION_TURN_TIMEOUT_MS;
   const idle = values.HOUSE_INFERENCE_IDLE_TIMEOUT_MS;
   const concurrent = values.HOUSE_MAX_CONCURRENT_INFERENCE;
-  if (!Number.isSafeInteger(turn) || turn < 0 || turn > 24 * 60 * 60 * 1000)
+  if (!Number.isSafeInteger(turn) || (turn !== 0 && turn < 1000) || turn > 24 * 60 * 60 * 1000)
     throw new TypeError('HOUSE_CONVERSATION_TURN_TIMEOUT_MS must be 0 (disabled) or between 1000 and 86400000');
   if (!Number.isSafeInteger(idle) || idle < 1000 || idle > 24 * 60 * 60 * 1000)
     throw new TypeError('HOUSE_INFERENCE_IDLE_TIMEOUT_MS must be between 1000 and 86400000');
