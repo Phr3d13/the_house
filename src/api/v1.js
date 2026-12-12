@@ -36,6 +36,13 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
+    const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
+      Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 600000);
+    if (!Number.isSafeInteger(configuredConversationTimeout) ||
+        configuredConversationTimeout < 1 || configuredConversationTimeout > 600000) {
+      throw new TypeError('House conversation turn timeout must be an integer between 1 and 600000 milliseconds');
+    }
+    this.conversationTurnTimeoutMs = configuredConversationTimeout;
     this.workStack = options.workStack || (storage?.getResidentAutonomySettings && storage?.updateResidentAutonomySettings ? new ResidentWorkStack({ storage }) : null);
     this.runtime = options.runtime || null;
     this.eventBus = options.eventBus || null;
@@ -2339,6 +2346,13 @@ export class HouseAPI {
       onRuntimeDispatchStarted: event => { runtimeDispatchState = 'dispatching'; suppliedRuntimeOptions.onRuntimeDispatchStarted?.(event); },
       onRuntimeDispatchAccepted: event => { runtimeDispatchState = 'accepted'; suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event); },
     };
+    // Every House-owned conversation turn gets one absolute deadline that
+    // includes resident preparation, inference admission, provider startup,
+    // tool execution, and any inference continuations. Explicit caller or
+    // autonomy deadlines/timeouts remain authoritative.
+    if (dispatchRuntimeOptions.timeout == null && dispatchRuntimeOptions.deadline_at == null) {
+      dispatchRuntimeOptions.deadline_at = new Date(Date.now() + this.conversationTurnTimeoutMs).toISOString();
+    }
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
         ? this.storage.getConversationMessage(turn.assistant_message_id)
