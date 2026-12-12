@@ -187,6 +187,7 @@ export function buildHouseResidentContext({
         ...(item.work_item_id ? { work_item_id: boundedText(item.work_item_id, 200) } : {}),
         ...(item.session_id ? { session_id: boundedText(item.session_id, 200) } : {}),
         ...(Number.isInteger(item.attempt_number) ? { attempt_number: item.attempt_number } : {}),
+        checkpoint_version: Number.isInteger(item.checkpoint_version) ? item.checkpoint_version : 1,
         source_event_ids: (Array.isArray(item.source_event_ids) ? item.source_event_ids : [])
           .slice(-10).map(sourceId => boundedText(sourceId, 200)),
         completed_steps: (Array.isArray(item.completed_steps) ? item.completed_steps : [])
