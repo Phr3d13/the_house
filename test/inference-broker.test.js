@@ -349,3 +349,31 @@ test('broker resets the inactivity timer when private-safe provider activity arr
   assert.equal(result.status, 'completed');
   assert.equal(result.events.filter(item => item.type === 'activity').length, 3);
 });
+
+
+test('resident rest reconciliation suppresses repeated releases for a model confirmed unloaded', async () => {
+  const residencyManager = {
+    beginInference() {},
+    endInference() {},
+    requestLease() { return { granted: false }; },
+    getKeepAlive() { return '0'; },
+    getResidentHolds() { return []; },
+    setResidentAsleep() { return true; },
+    isModelActive() { return false; },
+  };
+  let releaseCalls = 0;
+  const adapter = fakeAdapter();
+  adapter.retainModel = async () => {
+    releaseCalls += 1;
+    return { retained: false, reason: 'model_not_loaded' };
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    residencyManager,
+  });
+
+  await broker.setResidentAsleep('resident-a', 'fake/fake-model');
+  await broker.setResidentAsleep('resident-b', 'fake/fake-model');
+  assert.equal(releaseCalls, 1, 'one cold-model check should cover residents sharing the same model');
+});
