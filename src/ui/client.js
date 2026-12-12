@@ -212,6 +212,10 @@ const toolProposalsModal = document.getElementById("toolProposalsModal");
 const toolProposalsList = document.getElementById("toolProposalsList");
 const toolProposalsStatus = document.getElementById("toolProposalsStatus");
 const defaultModelSelect = document.getElementById("defaultModel");
+const conversationTurnTimeoutInput = document.getElementById("conversationTurnTimeoutMinutes");
+const inferenceIdleTimeoutInput = document.getElementById("inferenceIdleTimeoutMinutes");
+const maxConcurrentInferenceInput = document.getElementById("maxConcurrentInference");
+const houseSettingsStatus = document.getElementById("houseSettingsStatus");
 const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
@@ -289,7 +293,12 @@ async function openSettings() {
     if (!response.ok || !result.success) throw new Error(result.error || "Could not load settings");
     const model = result.data.default_model || "ollama/qwen3:0.6b";
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
-    defaultModelSelect.value = model; settingsModal.classList.remove("hidden");
+    defaultModelSelect.value = model;
+    conversationTurnTimeoutInput.value = Math.round((result.data.conversation_turn_timeout_ms || 1800000) / 60000);
+    inferenceIdleTimeoutInput.value = Math.round((result.data.inference_idle_timeout_ms || 1800000) / 60000);
+    maxConcurrentInferenceInput.value = result.data.max_concurrent_inference || 1;
+    houseSettingsStatus.textContent = "Operational settings are stored separately from the owner key in settings.env.";
+    settingsModal.classList.remove("hidden");
 }
 const capabilityDescriptions = {
     house_datetime: "Read the current House date and time.",
@@ -541,9 +550,26 @@ async function updateResidentAutonomy() {
 editAutonomyCheckbox?.addEventListener("change", updateResidentAutonomy);
 
 async function saveSettings() {
-    const response = await apiFetch(`${API_BASE_URL}/settings`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_model:defaultModelSelect.value})});
-    const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
-    settingsModal.classList.add("hidden"); showSystemMessage("House settings saved. Existing residents keep their assigned models.");
+    const turnMinutes = Number(conversationTurnTimeoutInput.value);
+    const idleMinutes = Number(inferenceIdleTimeoutInput.value);
+    const concurrency = Number(maxConcurrentInferenceInput.value);
+    if (!Number.isInteger(turnMinutes) || turnMinutes < 1 || turnMinutes > 1440) throw new Error("Conversation turn duration must be between 1 and 1440 minutes.");
+    if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) throw new Error("Inference idle timeout must be between 1 and 1440 minutes.");
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Concurrent resident turns must be between 1 and 16.");
+    const response = await apiFetch(`${API_BASE_URL}/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            default_model: defaultModelSelect.value,
+            conversation_turn_timeout_ms: turnMinutes * 60000,
+            inference_idle_timeout_ms: idleMinutes * 60000,
+            max_concurrent_inference: concurrency
+        })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
+    settingsModal.classList.add("hidden");
+    showSystemMessage("House settings saved. Operational settings were applied; existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident=residents.find(item=>item.id===selectedResidentId); if(!resident) return;
