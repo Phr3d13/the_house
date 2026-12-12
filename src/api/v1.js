@@ -870,7 +870,7 @@ export class HouseAPI {
       next.next_wake_at = null;
     }
     const data = this.storage.updateResidentAutonomySettings(residentId, next);
-    if (data.enabled) this.autonomyScheduler?.wakeResident?.(residentId);
+    if (data.enabled) this.autonomyScheduler?.wakeResident?.(residentId, { ownerActivation: true });
     this.storage.addAgencyActivity({
       resident_id: residentId,
       activity_type: 'decision',
