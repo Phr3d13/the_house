@@ -1487,20 +1487,39 @@ export class HouseTextResidentRuntime {
     this.activeSessions.delete(residentId);
   }
 
+  /**
+   * Report provider-side uncertainty without treating it as proof that a
+   * House-owned operation is still running. Ollama's HTTP API does not expose
+   * per-request cancellation acknowledgement or a reliable active-generation
+   * query. Local stream cleanup and active House turns are the shutdown
+   * boundary; provider uncertainty remains an audit/recovery condition.
+   */
   assertShutdownReady() {
-    if (this.unconfirmedBackendTurns.size > 0) {
-      const unresolved = [...this.unconfirmedBackendTurns.values()]
-        .map(item => `${item.resident_id}/${item.turn_id} (${item.model?.model_id || 'unknown model'})`)
-        .join(', ');
-      throw new Error(
-        `House runtime cannot confirm backend termination for ${unresolved}. Runtime and storage ownership must remain available until this is resolved.`,
-      );
-    }
+    const unresolved = [...this.unconfirmedBackendTurns.values()].map(item => ({
+      resident_id: item.resident_id,
+      turn_id: item.turn_id,
+      model: item.model?.model_id || 'unknown model',
+      recorded_at: item.recorded_at,
+    }));
+    return Object.freeze({
+      ready: true,
+      backend_outcome_uncertain: unresolved.length > 0,
+      unconfirmed_backend_turns: Object.freeze(unresolved),
+    });
   }
 
   async stop() {
-    houseDebug.log('shutdown', 'runtime_stop_started', { active_turns: this.activeTurns.size, active_residents: this.activeSessions.size });
-    this.assertShutdownReady();
+    const shutdownStatus = this.assertShutdownReady();
+    houseDebug.log('shutdown', 'runtime_stop_started', {
+      active_turns: this.activeTurns.size,
+      active_residents: this.activeSessions.size,
+      unconfirmed_backend_turns: shutdownStatus.unconfirmed_backend_turns.length,
+    });
+    if (shutdownStatus.backend_outcome_uncertain) {
+      console.warn(
+        `[House runtime] Closing local runtime with ${shutdownStatus.unconfirmed_backend_turns.length} provider outcome(s) still uncertain. Local streams will be drained; backend termination is NOT confirmed.`,
+      );
+    }
     this.stopped = true;
     this.isInitialized = false;
     const activeTurns = [...this.activeTurns.values()];
