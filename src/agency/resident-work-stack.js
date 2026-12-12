@@ -278,6 +278,13 @@ export class ResidentWorkStack {
           // merged provenance lives in payload.source_ids.
           queuedContinuation.source_id = queuedContinuation.source_id || item.source_id;
           queuedContinuation.updated_at = this.now().toISOString();
+          if (wasAsleep) {
+            state.session_slices = 0;
+            state.session_started_at = null;
+            state.session_id = null;
+          }
+          state.rest_until = null;
+          state.rest_kind = null;
           state.mode = 'awake';
           state.phase = 'considering';
           state.current_action = null;
