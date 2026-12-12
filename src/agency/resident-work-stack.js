@@ -482,7 +482,12 @@ export class ResidentWorkStack {
       next.available_at = null;
       if (!state.session_started_at) state.session_started_at = now.toISOString();
       if (!state.session_id) state.session_id = `session:${randomUUID()}`;
+      // Claiming an interrupt-rest work item is the durable wake transition.
+      // Clear the prior rest metadata as well as its mode so later scheduler
+      // ticks do not mistake this active slice for a still-resting resident.
       state.rest_until = null;
+      state.rest_kind = null;
+      state.rest_source_turn_id = null;
       state.mode = 'awake';
       state.phase = 'acting';
       state.current_action = {
