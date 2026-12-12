@@ -1,12 +1,14 @@
+> **Historical assessment note:** This document began as a readiness audit and contains dated findings from earlier architecture stages. It is not a description of the current runtime where it conflicts with the current-status addendum at the end. The active runtime is House-native `house-text`; Letta is not the runtime authority and must not be reintroduced as a dependency.
+
 # Resident Autonomy Readiness
 
-**Status: engineering assessment in progress. Resident Autonomy 0.1 is not yet ready to run unattended.**
+**Historical status (superseded):** the initial Resident Autonomy 0.1 assessment below predates the House-native runtime and the checkpoint lifecycle hardening completed on 2026-12-11.
 
 This document records the current readiness assessment and the first safety corrections. It is deliberately separate from older milestone status documents, which have not yet been reconciled with the current implementation.
 
 ## Current assessment
 
-The House has meaningful foundations: persistent House resident IDs, SQLite-backed state, canonical conversation message storage, owner authentication at the HTTP boundary, a Letta runtime adapter, resident lifecycle operations, and House-owned agency-domain work.
+The House has meaningful foundations: persistent House resident IDs, SQLite-backed state, canonical conversation message storage, owner authentication at the HTTP boundary, the House-native runtime, resident lifecycle operations, and House-owned agency-domain work.
 
 Those foundations do not yet establish that a resident can safely operate autonomously. Readiness must be demonstrated through isolated tests and explicit acceptance criteria, not inferred from the presence of endpoints or documentation.
 
@@ -279,3 +281,34 @@ Regression coverage is added in test/workspace-tools.test.js, and the new test i
 ## Native runtime with existing databases
 
 The `house-text` runtime can open an existing House database. Startup does not require an empty database, does not delete or rewrite resident records, conversations, memories, goals, tasks, or legacy Letta runtime associations, and does not attempt to translate Letta identifiers into native sessions. Residents without a `house-text` association are provisioned lazily through the normal House API when their next turn is admitted. The old Letta association remains preserved as compatibility metadata; it is not used by the native runtime. Switching runtime profiles should still be done with the House server stopped and a verified database backup available.
+
+
+## Current status addendum — 2026-12-11
+
+This addendum supersedes conflicting historical readiness statements above.
+
+### Runtime and ownership
+
+- The supported default runtime is House-native `house-text`. House owns resident identity, canonical conversations, lifecycle state, work queues, intentions, checkpoints, authorization, and recovery.
+- Inference providers are adapters. No external agent framework owns canonical resident state or conversation/work lifecycle.
+- Owner and autonomous conversations remain separate. House assembles bounded, provenance-bearing continuity for autonomous work; provider-side conversation history is not the canonical source of truth.
+
+### Work lifecycle and recovery
+
+- Durable work items carry leases, idempotency/attempt identity, and session provenance.
+- Session limits are enforced before admitting another slice: default maximum 3 consecutive slices, 30 minutes awake, and 5 minutes rest when work remains.
+- Versioned checkpoints are linked to work items and attempts. They are maintained across claim/settlement, intention changes, and session rest.
+- Lifecycle state is persisted before checkpoint mirroring. Reconciliation repairs missing or stale checkpoint projections without replaying work.
+- Recovery covers malformed/missing lease expiry, same-attempt lease recovery, and checkpoint attachment/reconciliation failure paths.
+- Desire consideration is distinct from pursuit; pursuit requires an explicit resident-created intention linked to the desire.
+
+### Verification
+
+- Failure-injection tests cover authoritative lifecycle writes, checkpoint creation/update/attachment, reconciliation retry, intention mirroring, and session-rest mirroring.
+- A database-backed simulated lifecycle covers owner work, desire consideration and pursuit, intention update/completion, rest, database restart, lease recovery, and checkpoint continuity.
+- The project owner reported the complete local test suite passing on 2026-12-11 (523 tests). GitHub Actions/CI verification was not available; do not describe this as CI passing.
+- Live resident/model testing is not required for these deterministic lifecycle tests and should not be substituted for them.
+
+### Remaining work
+
+This lifecycle-hardening milestone is complete. Remaining autonomy work is product/design work rather than a blocker to the checkpoint lifecycle: explicit decline/defer semantics, owner-facing lifecycle UI and controls, and normalized usage accounting before any inference-spend budget is enforced. Historical checklist items above should be interpreted in light of this addendum and the current implementation plan.
