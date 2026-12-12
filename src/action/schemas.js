@@ -55,7 +55,7 @@ export const ActionScheduleSchema = z.object({
     /**
      * Action payload (varies by type)
      */
-    payload: z.record(z.any())
+    payload: z.record(z.string(), z.any())
   }),
   
   /**
@@ -104,10 +104,10 @@ export const ActionScheduleSchema = z.object({
   timezone: z.string().optional()
 }).superRefine((schedule, context) => {
   if (schedule.triggerType === 'recurring' && !isValidCronExpression(schedule.trigger)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trigger'], message: 'Recurring schedules require a valid five-field UTC cron expression' });
+    context.addIssue({ code: 'custom', path: ['trigger'], message: 'Recurring schedules require a valid five-field UTC cron expression' });
   }
   if (schedule.triggerType === 'once' && Number.isNaN(Date.parse(schedule.trigger))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trigger'], message: 'One-time schedules require a valid date/time' });
+    context.addIssue({ code: 'custom', path: ['trigger'], message: 'One-time schedules require a valid date/time' });
   }
 });
 
@@ -129,7 +129,7 @@ export const ActionPayloadSchemas = {
    */
   'call-tool': z.object({
     toolId: z.string(),
-    arguments: z.record(z.any()).optional()
+    arguments: z.record(z.string(), z.any()).optional()
   }),
   
   /**
@@ -138,8 +138,8 @@ export const ActionPayloadSchemas = {
   'http-request': z.object({
     url: z.string().url(),
     method: z.enum(['GET', 'POST', 'PUT', 'DELETE', 'PATCH']).default('GET'),
-    headers: z.record(z.string()).optional(),
-    body: z.record(z.any()).or(z.string()).optional()
+    headers: z.record(z.string(), z.string()).optional(),
+    body: z.record(z.string(), z.any()).or(z.string()).optional()
   }),
   
   /**
@@ -162,7 +162,7 @@ export const CreateScheduleInputSchema = z.object({
   trigger: z.string(),
   action: z.object({
     type: z.string(),
-    payload: z.record(z.any())
+    payload: z.record(z.string(), z.any())
   }),
   enabled: z.boolean().optional(),
   expiresAt: z.string().optional(),
@@ -178,7 +178,7 @@ export const UpdateScheduleInputSchema = z.object({
   trigger: z.string().optional(),
   action: z.object({
     type: z.string(),
-    payload: z.record(z.any())
+    payload: z.record(z.string(), z.any())
   }).optional(),
   enabled: z.boolean().optional(),
   expiresAt: z.string().optional(),
@@ -196,7 +196,7 @@ export function validateSchedule(rawData) {
     return ActionScheduleSchema.parse(rawData);
   } catch (error) {
     if (error instanceof z.ZodError) {
-      throw new Error(`Schedule validation failed: ${error.errors.map(e => e.message).join(', ')}`);
+      throw new Error(`Schedule validation failed: ${error.issues.map(e => e.message).join(', ')}`);
     }
     throw error;
   }
