@@ -1844,15 +1844,22 @@ export class DatabaseStorage {
     this.db.prepare(`
       INSERT INTO house_work_checkpoints
         (id, resident_id, goal_id, task_id, conversation_id, intent,
-         completed_steps, findings, unresolved_questions, next_action, status)
+         completed_steps, findings, unresolved_questions, next_action, status,
+         work_item_id, active_attempt_key, session_id, attempt_number, source_event_ids)
       VALUES (:id, :resident_id, :goal_id, :task_id, :conversation_id, :intent,
-              :completed_steps, :findings, :unresolved_questions, :next_action, :status)
+              :completed_steps, :findings, :unresolved_questions, :next_action, :status,
+              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :source_event_ids)
     `).run({
       ':id': id, ':resident_id': input.resident_id, ':goal_id': input.goal_id || null,
       ':task_id': input.task_id || null, ':conversation_id': input.conversation_id || null,
       ':intent': input.intent, ':completed_steps': encodeList(input.completed_steps),
       ':findings': encodeList(input.findings), ':unresolved_questions': encodeList(input.unresolved_questions),
       ':next_action': input.next_action || null, ':status': input.status || 'active',
+      ':work_item_id': input.work_item_id || null,
+      ':active_attempt_key': input.active_attempt_key || null,
+      ':session_id': input.session_id || null,
+      ':attempt_number': Number.isInteger(input.attempt_number) ? input.attempt_number : null,
+      ':source_event_ids': encodeList(input.source_event_ids),
     });
     return this.getWorkCheckpoint(id);
   }
@@ -1865,7 +1872,33 @@ export class DatabaseStorage {
       completed_steps: JSON.parse(row.completed_steps),
       findings: JSON.parse(row.findings),
       unresolved_questions: JSON.parse(row.unresolved_questions),
+      source_event_ids: JSON.parse(row.source_event_ids || '[]'),
     };
+  }
+
+  getWorkCheckpointByAttempt(residentId, workItemId, activeAttemptKey) {
+    if (!residentId || !workItemId || !activeAttemptKey) return null;
+    const row = this.db.prepare(`
+      SELECT id FROM house_work_checkpoints
+      WHERE resident_id = :resident_id AND work_item_id = :work_item_id
+        AND active_attempt_key = :active_attempt_key
+      LIMIT 1
+    `).get({
+      ':resident_id': residentId,
+      ':work_item_id': workItemId,
+      ':active_attempt_key': activeAttemptKey,
+    });
+    return row ? this.getWorkCheckpoint(row.id) : null;
+  }
+
+  getLatestWorkCheckpointForWorkItem(residentId, workItemId) {
+    if (!residentId || !workItemId) return null;
+    const row = this.db.prepare(`
+      SELECT id FROM house_work_checkpoints
+      WHERE resident_id = :resident_id AND work_item_id = :work_item_id
+      ORDER BY updated_at DESC, created_at DESC LIMIT 1
+    `).get({ ':resident_id': residentId, ':work_item_id': workItemId });
+    return row ? this.getWorkCheckpoint(row.id) : null;
   }
 
   listWorkCheckpoints(residentId, options = {}) {
@@ -1884,13 +1917,14 @@ export class DatabaseStorage {
     if (!existing) return null;
     this.#assertResidentReferences(existing.resident_id, updates);
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
-      'findings', 'unresolved_questions', 'next_action', 'status'];
+      'findings', 'unresolved_questions', 'next_action', 'status', 'work_item_id',
+      'active_attempt_key', 'session_id', 'attempt_number', 'source_event_ids'];
     const fields = [];
     const params = { ':id': id };
     for (const key of allowed) {
       if (updates[key] !== undefined) {
         fields.push(`${key} = :${key}`);
-        params[`:${key}`] = ['completed_steps', 'findings', 'unresolved_questions'].includes(key)
+        params[`:${key}`] = ['completed_steps', 'findings', 'unresolved_questions', 'source_event_ids'].includes(key)
           ? JSON.stringify(Array.isArray(updates[key]) ? updates[key] : [])
           : updates[key];
       }
