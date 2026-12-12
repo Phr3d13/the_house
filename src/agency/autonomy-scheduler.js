@@ -757,7 +757,7 @@ export class AutonomyScheduler {
       if (selectedRunId && (!selectedRun || !['queued', 'running'].includes(selectedRun.status))) continue;
       const selectedRunRemainingMs = selectedRun
         ? Date.parse(selectedRun.deadline_at) - Date.now() : null;
-      if (selectedRun && (!Number.isFinite(selectedRunRemainingMs) || selectedRunRemainingMs <= 0)) {
+      if (selectedRun && (!Number.isFinite(selectedRunRemainingMs) || selectedRunRemainingMs < 1000)) {
         await this.workStack.settlePending(resident.id, selectedItem.id, 'failed', {
           reason: 'work_run_deadline_expired', work_run_id: selectedRun.id,
         });
@@ -782,7 +782,7 @@ export class AutonomyScheduler {
       const isWorkRunSlice = Boolean(workRun && ['queued', 'running'].includes(workRun.status));
       const claimedRunRemainingMs = isWorkRunSlice
         ? Date.parse(workRun.deadline_at) - Date.now() : null;
-      if (isWorkRunSlice && (!Number.isFinite(claimedRunRemainingMs) || claimedRunRemainingMs <= 0)) {
+      if (isWorkRunSlice && (!Number.isFinite(claimedRunRemainingMs) || claimedRunRemainingMs < 1000)) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', {
           reason: 'work_run_deadline_expired', work_run_id: workRun.id,
         });
@@ -1079,8 +1079,22 @@ export class AutonomyScheduler {
         const beforeFailure = this.workStack.list(resident.id);
         const residentChoseRest = beforeFailure.mode === 'asleep' &&
           (beforeFailure.rest_kind === 'resident_choice' || beforeFailure.reason === 'resident_rest');
-        if (residentChoseRest) await this.workStack.recordSlice(resident.id);
+        if (residentChoseRest && !isWorkRunSlice) await this.workStack.recordSlice(resident.id);
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', { error: error.message }).catch(() => {});
+        if (isWorkRunSlice && workRun) {
+          const uncertain = error?.houseRuntimeOutcomeUncertain === true ||
+            error?.code === 'inference_cancellation_unconfirmed' ||
+            error?.cancellationConfirmed === false;
+          const currentRun = this.storage.getWorkRun?.(workRun.id);
+          if (currentRun && !['cancelled', 'failed', 'expired', 'completed'].includes(currentRun.status)) {
+            this.storage.updateWorkRun(workRun.id, {
+              status: uncertain ? 'blocked_uncertain' : residentChoseRest ? 'paused' : 'failed',
+              error: uncertain
+                ? 'The previous work slice may still have an unresolved provider outcome.'
+                : residentChoseRest ? 'The resident chose to rest.' : error.message,
+            });
+          }
+        }
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         if (residentChoseRest) {
           // A later runtime/provider failure cannot revoke an explicit resident
