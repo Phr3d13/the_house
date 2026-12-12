@@ -36,11 +36,20 @@ function parseCategories(value) {
   return value.split(',').map(item => item.trim().toLowerCase()).filter(Boolean);
 }
 
+const DEFAULT_RETENTION = Object.freeze({
+  maxRecords: 2000,
+  maxBytes: 2 * 1024 * 1024,
+  ttlMs: 30 * 60 * 1000,
+});
+
 class HouseDebugLogger {
   constructor() {
     this.enabled = false;
     this.categories = null;
     this.context = new AsyncLocalStorage();
+    this.records = [];
+    this.retention = { ...DEFAULT_RETENTION };
+    this.retainedBytes = 0;
     const configured = process.env.HOUSE_DEBUG;
     if (configured === '1' || configured === 'true' || configured === '*') {
       this.setEnabled(true);
@@ -89,6 +98,110 @@ class HouseDebugLogger {
     return this.context.run({ ...(this.context.getStore() || {}), ...context }, operation);
   }
 
+  setRetention(options = {}) {
+    const next = {};
+    for (const key of Object.keys(DEFAULT_RETENTION)) {
+      if (options[key] === undefined) continue;
+      const value = Number(options[key]);
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw new TypeError(`Diagnostic retention ${key} must be a positive safe integer`);
+      }
+      next[key] = value;
+    }
+    this.retention = { ...this.retention, ...next };
+    this.pruneRecords();
+    return this.getStatus();
+  }
+
+  pruneRecords(now = Date.now()) {
+    const cutoff = now - this.retention.ttlMs;
+    while (this.records.length && (
+      Date.parse(this.records[0].record.timestamp) < cutoff ||
+      this.records.length > this.retention.maxRecords ||
+      this.retainedBytes > this.retention.maxBytes
+    )) {
+      const removed = this.records.shift();
+      this.retainedBytes -= removed.bytes;
+    }
+  }
+
+  retainRecord(record) {
+    // Only correlated turn records are retained. Unscoped startup/server logs
+    // remain on stdout but do not consume the trace buffer.
+    if (typeof record.trace_id !== 'string' || !record.trace_id) return;
+    const serialized = JSON.stringify(record);
+    const bytes = Buffer.byteLength(serialized, 'utf8');
+    if (bytes > this.retention.maxBytes) return;
+    this.records.push({ record: structuredClone(record), bytes, retainedAt: Date.now() });
+    this.retainedBytes += bytes;
+    this.pruneRecords();
+  }
+
+  getTrace(traceId) {
+    if (typeof traceId !== 'string' || !traceId.trim()) {
+      throw new TypeError('getTrace requires a trace ID');
+    }
+    this.pruneRecords();
+    const records = this.records
+      .filter(item => item.record.trace_id === traceId)
+      .map(item => structuredClone(item.record));
+    if (!records.length) return null;
+    return {
+      trace_id: traceId,
+      record_count: records.length,
+      started_at: records[0].timestamp,
+      last_event_at: records[records.length - 1].timestamp,
+      records,
+    };
+  }
+
+  getRecentTraces(limit = 20) {
+    const boundedLimit = Math.max(1, Math.min(100, Number.isSafeInteger(Number(limit)) ? Number(limit) : 20));
+    this.pruneRecords();
+    const traces = new Map();
+    for (const item of this.records) {
+      const record = item.record;
+      let trace = traces.get(record.trace_id);
+      if (!trace) {
+        trace = { trace_id: record.trace_id, record_count: 0, started_at: record.timestamp, last_event_at: record.timestamp };
+        traces.set(record.trace_id, trace);
+      }
+      trace.record_count += 1;
+      trace.last_event_at = record.timestamp;
+    }
+    return [...traces.values()].reverse().slice(0, boundedLimit).map(trace => ({ ...trace }));
+  }
+
+  exportTrace(traceId, { pretty = true } = {}) {
+    const trace = this.getTrace(traceId);
+    return trace ? JSON.stringify(trace, null, pretty ? 2 : 0) : null;
+  }
+
+  clearTraces(traceId = null) {
+    if (traceId === null) {
+      this.records = [];
+      this.retainedBytes = 0;
+      return 0;
+    }
+    const before = this.records.length;
+    this.records = this.records.filter(item => item.record.trace_id !== traceId);
+    const removed = before - this.records.length;
+    this.retainedBytes = this.records.reduce((total, item) => total + item.bytes, 0);
+    return removed;
+  }
+
+  getStatus() {
+    this.pruneRecords();
+    return {
+      enabled: this.enabled,
+      categories: this.categories ? [...this.categories] : (this.enabled ? ['all'] : []),
+      retained_trace_count: new Set(this.records.map(item => item.record.trace_id)).size,
+      retained_record_count: this.records.length,
+      retained_bytes: this.retainedBytes,
+      retention: { ...this.retention },
+    };
+  }
+
   log(category, event, details = {}, level = 'info') {
     const normalizedCategory = String(category || 'house');
     if (!this.isCategoryEnabled(normalizedCategory)) return;
@@ -100,6 +213,7 @@ class HouseDebugLogger {
       category: normalizedCategory,
       event: String(event || 'event'),
     };
+    this.retainRecord(record);
     const line = `[House debug] ${JSON.stringify(record)}`;
     const output = level === 'error' ? console.error : level === 'warn' ? console.warn : console.info;
     output(line);

@@ -31,6 +31,35 @@ timestamp, severity, category, and event name.
 
 Debug mode is off by default.
 
+## Trace collection and export
+
+When diagnostics are enabled, records carrying a `trace_id` are also retained
+in a bounded in-memory buffer. The buffer is process-local and is never written
+to the database or disk.
+
+The logger exposes these programmatic methods:
+
+- `houseDebug.getTrace(traceId)` — return one trace with its ordered records,
+  or `null` when it is no longer retained.
+- `houseDebug.getRecentTraces(limit = 20)` — return compact summaries of the
+  most recently observed traces (limit is capped at 100).
+- `houseDebug.exportTrace(traceId)` — return a pretty-printed JSON export,
+  or `null` if the trace is unavailable.
+- `houseDebug.getStatus()` — report enabled categories and current buffer use.
+- `houseDebug.clearTraces(traceId?)` — clear one trace or the entire buffer.
+
+Default retention is **2,000 records, 2 MiB, or 30 minutes**, whichever limit
+is reached first. The oldest records are evicted first. A trace can therefore
+be incomplete if its earliest records have aged out or the buffer filled.
+Only records with a trace ID are retained; ordinary uncorrelated diagnostics
+still appear in console output but do not consume trace storage. Retention can
+be adjusted in-process with `houseDebug.setRetention({ maxRecords, maxBytes,
+ttlMs })`.
+
+This provides the collection/export foundation for future owner-facing trace
+commands and endpoints. It is not persistent storage; restarting House clears
+the buffer.
+
 ## Current coverage
 
 - **server** — process startup, construction, initialization, storage readiness,
@@ -46,20 +75,14 @@ Debug mode is off by default.
   mode changes (IDs and types only; never work payloads).
 - **dreaming** — manual/scheduled run requests, selected model, experience/batch
   counts, completion outcome, and failures. Each run has a `session_id`; inference
-  request IDs include it, and `stage_started`, `stage_completed`, and `stage_failed`
-  records report each reflection/consolidation/desire stage with duration and outcome.
+  request IDs include it, and `stage_started`, `stage_completed`, and
+  `stage_failed` records report each reflection/consolidation/desire stage with duration and outcome.
   The final `run_completed` or `run_failed` record includes the compact stage summary.
-  Filter by `"category":"dreaming"` and the session ID to isolate one run without
-  scheduler noise.
 - **memory** — memory/experience capability invocation start/end, resident,
   outcome, and duration; no memory text or search terms.
 - **tools** — other resident capability and tool invocation start/end, resident,
   outcome, and duration.
 - **shutdown** — phased server shutdown, runtime stop, and autonomy drain outcomes.
-
-These events are intended to let an operator correlate a resident turn with
-the model it used, the provider request lifecycle, tool activity, autonomy
-wakes, model residency transitions, durable work-stack movement, and phased shutdown.
 
 ## Privacy
 
@@ -76,8 +99,9 @@ sharing them. Do not publish logs without reviewing them first.
 
 ## Limits
 
-This is an initial observability layer, not a full tracing or metrics system.
-It does not yet provide persistent log files, log rotation, a live diagnostics
-dashboard, or provider-specific GPU utilization telemetry. A model being
-resident is not evidence that it is actively computing. Use inference dispatch
-and terminal events to distinguish active requests from warm residency.
+Trace retention is volatile and bounded; it is intended for recent debugging,
+not audit history. A trace may be partial after eviction. There is no persistent
+log file, log rotation, live diagnostics dashboard, or provider-specific GPU
+utilization telemetry. A model being resident is not evidence that it is actively
+computing. Use inference dispatch and terminal events to distinguish active
+requests from warm residency.
