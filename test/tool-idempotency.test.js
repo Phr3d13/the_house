@@ -54,6 +54,8 @@ test('House mutations require future idempotency support and owner review before
     'house_update_task',
     'house_create_checkpoint',
     'house_update_checkpoint',
+    'house_manage_desire',
+    'house_rest',
     'house_workspace_write',
     'house_propose_tool',
     'house_save_memory',
