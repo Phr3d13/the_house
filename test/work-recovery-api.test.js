@@ -366,3 +366,181 @@ test('work recovery refuses active turns, claimed leases, and unpaused residents
   assert.equal(claimed.safe_to_continue, false);
   assert.match(claimed.blockers.join(' '), /active lease/i);
 });
+
+
+async function createCrashHarness(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-recovery-crash-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  const resident = storage.createResident({
+    id: 'crash-resident',
+    name: 'Crash Resident',
+    system_prompt: 'Crash-boundary test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'crash-conversation',
+    resident_id: resident.id,
+  });
+  const harness = {
+    directory,
+    databasePath,
+    resident,
+    conversation,
+    storage,
+    api: new HouseAPI(storage),
+    get workStack() { return this.api.workStack; },
+    async reopen() {
+      await storage.close();
+      storage = new DatabaseStorage(databasePath);
+      await storage.initialize();
+      this.storage = storage;
+      this.api = new HouseAPI(storage);
+      return this;
+    },
+  };
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return harness;
+}
+
+test('checkpoint reconciliation never adopts an unrelated later turn in the same conversation', async t => {
+  const harness = await createCrashHarness(t);
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: 'unlinked-attempt-work',
+    type: 'intention',
+    source_id: 'unlinked-attempt-source',
+    payload: {
+      title: 'Attempt with no turn yet',
+      next_action: 'Continue only after its own turn is found.',
+      conversation_id: harness.conversation.id,
+    },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const checkpoint = harness.storage.getWorkCheckpoint(claimed.checkpoint_id);
+  assert.equal(checkpoint.conversation_id, harness.conversation.id);
+
+  // A later unrelated turn must not be mistaken for the claimed work attempt.
+  const unrelated = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: 'unrelated-later-turn',
+    user_message: { id: 'unrelated-later-turn', content: 'Unrelated later work' },
+  });
+  harness.storage.startConversationTurn(unrelated.turn.id);
+  harness.storage.failConversationTurn(unrelated.turn.id, 'Unrelated turn failed');
+
+  await harness.workStack.reconcileCheckpoints(harness.resident.id);
+  const reconciled = harness.storage.getWorkCheckpoint(checkpoint.id);
+  assert.equal(reconciled.status, 'active');
+  assert.equal(reconciled.source_event_ids.includes(unrelated.turn.id), false);
+});
+
+test('restart reconciliation attaches the exact turn created before checkpoint turn-ID persistence', async t => {
+  const harness = await createCrashHarness(t);
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: 'turn-created-before-link-work',
+    type: 'intention',
+    source_id: 'turn-created-before-link-source',
+    payload: {
+      title: 'Recover exact turn provenance',
+      next_action: 'Resume from the interrupted turn.',
+      conversation_id: harness.conversation.id,
+    },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const checkpoint = harness.storage.getWorkCheckpoint(claimed.checkpoint_id);
+  const turn = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: claimed.active_attempt_key,
+    user_message: { id: 'attempt-turn-user', content: 'The attempt turn was created.' },
+  });
+  harness.storage.startConversationTurn(turn.turn.id);
+  harness.storage.failConversationTurn(turn.turn.id, 'Simulated process exit after turn creation');
+
+  await harness.reopen();
+  await harness.workStack.reconcileCheckpoints(harness.resident.id);
+  const recovered = harness.storage.getWorkCheckpoint(checkpoint.id);
+  assert.equal(recovered.status, 'interrupted');
+  assert.ok(recovered.source_event_ids.includes(turn.turn.id));
+  assert.equal(
+    harness.storage.getConversationTurnByIdempotencyKey(harness.resident.id, claimed.active_attempt_key).id,
+    turn.turn.id,
+  );
+});
+
+test('restart reconciliation completes checkpoint after work settlement commits but checkpoint write fails', async t => {
+  const harness = await createCrashHarness(t);
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: 'settlement-boundary-work',
+    type: 'intention',
+    source_id: 'settlement-boundary-source',
+    payload: { title: 'Settle exactly once', next_action: 'No duplicate execution.' },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const checkpointId = claimed.checkpoint_id;
+  const originalUpdate = harness.storage.updateWorkCheckpoint.bind(harness.storage);
+  let failOnce = true;
+  harness.storage.updateWorkCheckpoint = (id, updates) => {
+    if (failOnce && id === checkpointId && updates.status === 'completed') {
+      failOnce = false;
+      throw new Error('Injected crash after work-stack settlement commit');
+    }
+    return originalUpdate(id, updates);
+  };
+
+  await assert.rejects(
+    harness.workStack.settle(harness.resident.id, claimed.id, claimed.lease_id, 'completed', {
+      turn_id: 'settlement-boundary-turn',
+      status: 'completed',
+    }),
+    /Injected crash/,
+  );
+  assert.equal(harness.workStack.list(harness.resident.id).items.find(item => item.id === claimed.id).status, 'completed');
+  assert.equal(harness.storage.getWorkCheckpoint(checkpointId).status, 'active');
+
+  await harness.reopen();
+  await harness.workStack.reconcileCheckpoints(harness.resident.id);
+  assert.equal(harness.storage.getWorkCheckpoint(checkpointId).status, 'completed');
+  assert.equal(harness.storage.listWorkCheckpoints(harness.resident.id, { limit: 100 }).length, 1);
+});
+
+test('owner continuation remains exactly-once when the response is lost after durable enqueue', async t => {
+  const harness = await createCrashHarness(t);
+  const interrupted = await createInterruptedWork(harness);
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const enqueueRecovery = harness.workStack.enqueueRecovery.bind(harness.workStack);
+  let injected = false;
+  harness.workStack.enqueueRecovery = async (...args) => {
+    const result = await enqueueRecovery(...args);
+    if (!injected) {
+      injected = true;
+      throw new Error('Injected process exit after continuation commit');
+    }
+    return result;
+  };
+  await assert.rejects(
+    harness.api.continueResidentWorkFromCheckpoint(harness.resident.id, interrupted.checkpoint.id, {
+      owner_note: 'Reviewed after interruption; continue once from the checkpoint.',
+    }),
+    /Injected process exit/,
+  );
+
+  await harness.reopen();
+  const retried = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'Retry the lost response without duplicating the continuation.' },
+  );
+  assert.equal(retried.success, true);
+  assert.equal(retried.data.duplicate, true);
+  const state = harness.workStack.list(harness.resident.id);
+  assert.equal(state.items.filter(item =>
+    item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length, 1);
+  assert.ok(state.recovered_checkpoint_ids.includes(interrupted.checkpoint.id));
+});
