@@ -75,3 +75,27 @@ test('resident rest is recorded against its turn and blocks further same-turn ca
   assert.equal(laterTurn.success, true);
   assert.deepEqual(laterTurn.data.desires, []);
 });
+
+
+test('resident desire capability records explicit decisions and permits read-only listing', async () => {
+  const { workStack, executor } = createHarness();
+  const residentId = 'resident-desire-tool';
+  const principal = createResidentPrincipal(residentId);
+  const added = await workStack.addDesire(residentId, { content: 'Explore a possible new interest' });
+
+  const decision = await executor.executeResidentCapability(
+    residentId, 'house_manage_desire', {
+      action: 'defer', desire_id: added.desire.id, note: 'Revisit when there is time',
+    }, principal, null, { turn_id: 'turn-desire-decision' },
+  );
+  assert.equal(decision.success, true);
+  assert.equal(decision.data.desire.status, 'deferred');
+  assert.equal(decision.data.desire.decisions.at(-1).source, 'resident');
+
+  const listing = await executor.executeResidentCapability(
+    residentId, 'house_manage_desire', { action: 'list' },
+    principal, null, { turn_id: 'turn-desire-list' },
+  );
+  assert.equal(listing.success, true);
+  assert.equal(listing.data.desires[0].id, added.desire.id);
+});
