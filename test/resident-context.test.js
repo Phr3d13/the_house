@@ -109,7 +109,7 @@ test('House context carries bounded resident-owned checkpoints across conversati
   const storage = makeStorage({
     listWorkCheckpoints: (id, options = {}) => {
       assert.equal(id, 'resident-a');
-      assert.equal(options.limit, 8);
+      assert.equal(options.limit, 5);
       return checkpoints;
     },
   });
