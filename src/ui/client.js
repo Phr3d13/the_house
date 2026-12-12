@@ -215,6 +215,8 @@ const defaultModelSelect = document.getElementById("defaultModel");
 const conversationTurnTimeoutInput = document.getElementById("conversationTurnTimeoutMinutes");
 const inferenceIdleTimeoutInput = document.getElementById("inferenceIdleTimeoutMinutes");
 const maxConcurrentInferenceInput = document.getElementById("maxConcurrentInference");
+const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
+let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
 const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
@@ -291,6 +293,8 @@ async function openSettings() {
     await loadModels();
     const response = await apiFetch(`${API_BASE_URL}/settings`); const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Could not load settings");
+    ownerDisplayName = result.data.owner_display_name || "Owner";
+    ownerDisplayNameInput.value = ownerDisplayName === "Owner" ? "" : ownerDisplayName;
     const model = result.data.default_model || "ollama/qwen3:0.6b";
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
     defaultModelSelect.value = model;
@@ -561,6 +565,7 @@ async function saveSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             default_model: defaultModelSelect.value,
+            owner_display_name: ownerDisplayNameInput.value.trim(),
             conversation_turn_timeout_ms: turnMinutes * 60000,
             inference_idle_timeout_ms: idleMinutes * 60000,
             max_concurrent_inference: concurrency
@@ -568,6 +573,10 @@ async function saveSettings() {
     });
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
+    ownerDisplayName = result.data.owner_display_name || "Owner";
+    for (const message of chatContainer.querySelectorAll(".message-speaker.owner-speaker")) {
+        message.textContent = ownerDisplayName;
+    }
     settingsModal.classList.add("hidden");
     showSystemMessage("House settings saved. Operational settings were applied; existing residents keep their assigned models.");
 }
@@ -1502,6 +1511,19 @@ function renderMessage(message) {
         ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
         : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
     const messageSource = metadata.source;
+    const speaker = document.createElement("div");
+    speaker.className = "message-speaker";
+    if (message.role === "assistant") {
+        speaker.textContent = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
+    } else if (message.role === "user" && (messageSource === "house-autonomy-cycle" || messageSource === "house-agency-cycle")) {
+        speaker.textContent = "House";
+    } else if (message.role === "user") {
+        speaker.classList.add("owner-speaker");
+        speaker.textContent = ownerDisplayName;
+    } else {
+        speaker.textContent = message.role || "House";
+    }
+    messageDiv.appendChild(speaker);
     const imageAttachments = Array.isArray(message.attachments)
         ? message.attachments.filter(item => item?.mime_type?.startsWith("image/"))
         : [];
@@ -2080,11 +2102,14 @@ function renderLiveStream(stream) {
         if (stream.userMessageId) message.dataset.streamUserMessageId = stream.userMessageId;
         message.setAttribute("aria-live", "polite");
         message.setAttribute("aria-atomic", "false");
+        const speaker = document.createElement("div");
+        speaker.className = "message-speaker";
+        speaker.textContent = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
         const content = document.createElement("div");
         content.className = "message-content";
         const status = document.createElement("div");
         status.className = "live-message-status";
-        message.append(content, status);
+        message.append(speaker, content, status);
         stream.elements.push(message);
     }
 
