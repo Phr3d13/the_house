@@ -644,7 +644,12 @@ export class AutonomyScheduler {
       const sessionDuration = Number.isFinite(sessionStartedAt) ? Math.max(0, nowMs - sessionStartedAt) : 0;
       const remainingSessionMs = Number.isFinite(sessionStartedAt)
         ? Math.max(0, this.maxSessionDurationMs - sessionDuration) : this.maxSessionDurationMs;
-      const sessionLimitReason = lifecycle.session_slices >= this.maxSessionSlices
+      const hasActiveWorkRun = pendingWork.some(item => {
+        if (!isWorkRunWorkItem(item)) return false;
+        const run = this.storage.getWorkRun?.(workRunIdFor(item));
+        return run && ['queued', 'running'].includes(run.status);
+      });
+      const sessionLimitReason = hasActiveWorkRun ? null : lifecycle.session_slices >= this.maxSessionSlices
         ? 'session_slice_limit'
         : Number.isFinite(sessionStartedAt) && sessionDuration >= this.maxSessionDurationMs - 1000
           ? 'session_duration_limit'
@@ -674,7 +679,8 @@ export class AutonomyScheduler {
         continue;
       }
       const futureWorkAt = lifecycle.items
-        .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
+        .filter(item => item.status === 'pending' && typeof item.available_at === 'string' &&
+          (autonomyEnabled || isWorkRunWorkItem(item)))
         .map(item => Date.parse(item.available_at))
         .filter(timestamp => Number.isFinite(timestamp) && timestamp > nowMs)
         .sort((a, b) => a - b)[0] ?? null;
@@ -697,7 +703,7 @@ export class AutonomyScheduler {
       // An awake resident remains entitled to resume after a House restart.
       // Do not rely on an old timer or a generated continuation token to
       // reconstruct their next thought.
-      if (!hasPendingWork && futureWorkAt === null &&
+      if (autonomyEnabled && !hasPendingWork && futureWorkAt === null &&
           settings.lifecycle?.mode === 'awake' &&
           lifecycle.mode === 'awake' &&
           !['failed', 'deferred_busy'].includes(settings.last_status)) {
@@ -714,7 +720,7 @@ export class AutonomyScheduler {
         hasPendingWork = pendingWork.length > 0;
       }
       const dueAt = Date.parse(settings.next_wake_at || '');
-      const scheduledDue = lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
+      const scheduledDue = autonomyEnabled && lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
       if (!hasPendingWork && !scheduledDue) continue;
 
       // Owner-facing turns and resident work share the same per-resident
