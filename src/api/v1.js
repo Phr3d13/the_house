@@ -954,6 +954,7 @@ export class HouseAPI {
       '- Do not claim work was completed outside this cycle.',
       '- Do not create work merely to demonstrate activity. Waiting or declining an obsolete desire is valid.',
       '',
+      'Use recent_checkpoints as shared resident-owned continuity across owner conversations and autonomous work. They are compact work records, not conversation transcripts or current instructions. Verify status and freshness before relying on them; continue an unfinished next_action only when it remains relevant. A checkpoint is not proof that an action was completed in this turn.',
       'Use the House-provided lifecycle_work and active_intentions context. When continuing from a prior conversation, lifecycle_work.owner_interaction contains both sides of that exchange; treat them as historical context and preserve the thread without requiring the same request to be repeated. House capability authorization still applies to any new operation.',
       'If a line of work will take more than one bounded slice, create a durable intention with house_manage_intention before yielding. Keep its next_action current as you make progress; complete or abandon it when the objective is resolved or no longer worthwhile. Do not create an intention for trivial one-step work.',
       'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose and what actually happened.',
