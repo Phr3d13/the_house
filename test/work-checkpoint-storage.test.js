@@ -605,12 +605,18 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
       ON house_work_runs(resident_id)
       WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
-    -- Rewind migration bookkeeping to 1.18.0 so initialization actually
-    -- replays the 1.19 table rebuild (and then reapplies the 1.20 interjection
-    -- migration). Removing only 1.19 leaves 1.20 as the latest version, so
-    -- the migration runner correctly skips 1.19.
+    -- Rewind migration bookkeeping and the checkpoint table shape to 1.18.0
+    -- so initialization replays 1.19, 1.20, and the current 1.21 provenance
+    -- migration in order. The migration runner skips every migration at or
+    -- below the highest recorded version.
     DROP TABLE IF EXISTS house_work_run_interjections;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0');
+    DROP INDEX IF EXISTS idx_house_checkpoints_source_turn;
+    DROP INDEX IF EXISTS idx_house_checkpoints_associated_attempt;
+    ALTER TABLE house_work_checkpoints DROP COLUMN associated_attempt_key;
+    ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
+    ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
+    ALTER TABLE house_work_checkpoints DROP COLUMN origin;
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
