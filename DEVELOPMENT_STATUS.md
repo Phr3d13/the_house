@@ -2,52 +2,56 @@
 
 ## Current development target
 
-**Resident POC continuity and safe autonomy readiness.**
+**Verify the current resident decision-semantics milestone, then proceed to owner lifecycle controls and permissions.**
 
-`main` is the canonical development branch. The `resident-autonomy-readiness` work was merged into `main` on 2026-12-11 (merge commit `f8d4eece`). The merged source has not been verified against the user's live installation.
+`main` is the canonical development branch. Work is being done directly on `main`; do not create additional long-lived branches for this sequence.
 
 The implementation direction is House-first:
-- House owns resident identity, canonical conversation history, durable turns, goals, tasks, projects, relationships, permissions, activity, and capability policy.
-- The House-native runtime and House-owned contracts are the intended architecture. Legacy Letta packages and compatibility code still exist in this snapshot; their removal is not yet complete.
-- Ollama is the replaceable inference provider.
-- Desktop, web, mobile, and future AR/VR clients are stateless windows into House-owned APIs.
+- House owns resident identity, canonical conversation history, durable turns, memory/experience records, goals, tasks, intentions, work queues, checkpoints, permissions, and lifecycle recovery.
+- The supported default runtime is House-native `house-text`. No external agent framework owns canonical resident state or autonomy scheduling.
+- Inference providers are replaceable adapters.
+- Web, desktop, mobile, and future AR/VR clients are stateless windows into House-owned APIs.
 
 ## Current implementation inventory
 
 - SQLite persistence with an exclusive database-instance lease.
 - Canonical conversation messages and an idempotent durable turn ledger.
 - Restart recovery of unfinished turns after exclusive database ownership is established.
-- Versioned House runtime adapter contract v1 and runtime injection for isolated tests.
-- Per-instance runtime process identity; process discovery is report-only and never kills ambiguous processes.
-- Startup rollback and shutdown cleanup that continue releasing resources when runtime initialization or shutdown fails.
-- House-owned goals, tasks, projects, relationships, shared conversations, activity, and work checkpoints.
-- Resident-bound House SDK capabilities with ownership checks and bounded input validation.
-- Owner-triggered bounded planning cycle with a one-mutating-attempt budget, timeout, idempotency, per-resident serialization, and matching-turn cancellation.
-- Owner-authenticated HTTP API; resident-specific HTTP authentication is not yet implemented.
-- Arbitrary JavaScript, arbitrary HTTP actions, and scheduled direct runtime messaging remain disabled.
+- House runtime adapter contract v1 and per-instance runtime ownership.
+- House-owned goals, tasks, projects, relationships, shared conversations, activity, and versioned work checkpoints.
+- Resident-bound House capabilities with ownership checks, bounded inputs, execution-time grants, and owner approval for protected writes.
+- Explicit desire decisions (consider, decline, defer), pursuit/fulfillment reconciliation, and bounded decision history with turn provenance.
+- Durable resident-chosen rest, preserved pending work, scheduler enforcement, same-turn continuation suppression, and recovery that does not undo rest after a later runtime failure.
+- Work-item classification and continuation source-event provenance.
+- One-mutating-attempt autonomy-cycle budget enforced at the native capability execution boundary; read-only intention/desire listing is exempt.
+- Tool results remain in the canonical turn/tool journal rather than multiplying autonomous assignments.
+- Arbitrary JavaScript, arbitrary shell execution, and unrestricted filesystem/network access remain disabled.
 
 ## Test status
 
-The default `npm test` and `npm run test:watch` commands include the isolated test set for database leases, process isolation, runtime adapter contracts/lifecycle/cancellation, conversation turns, agency tools, authorization, and HTTP boundaries.
+The project owner reported **523 tests passing on 2026-12-11 before the current decision-semantics changes**.
 
-**Tests have not been run as part of this assessment.** Do not report them as passing. GitHub Actions are disabled for billing, and the live local House/Letta installation must not be used as a substitute for isolated tests.
+The current pass adds deterministic tests for decision transitions, rest and scheduler enforcement, same-turn wake suppression, native capability execution, mutation-budget enforcement, event provenance, and a database-backed restart lifecycle. **The updated full suite has not yet been run.** GitHub Actions/CI verification is not available. Do not use a live resident or live House database as a substitute for isolated tests.
+
+The default `npm test` command recursively collects every `*.test.js` file under `test/`, including the new regression files.
 
 ## Next engineering sequence
 
-1. Run the isolated suite locally and fix failures before treating any gate as verified.
-2. Perform the real local Letta/Ollama smoke test without touching the separate Letta Code app-server.
-3. Expand adapter lifecycle and failure conformance tests.
-4. Implement and test general owner pause/stop and capability revocation.
-5. Design resident-proposed capability review/approval before any executable resident-authored tools.
-6. Reconcile remaining status, API, and architecture documentation.
+1. Run `npm test` locally and fix every failure before calling the current milestone verified.
+2. Reconcile any test findings without using Jarvis or another live resident as a debugging instrument.
+3. Implement owner lifecycle controls: general pause/stop, prevention of new work admission, and deterministic recovery of already-queued/in-flight work.
+4. Complete capability revocation semantics, including already-queued/admitted work.
+5. Add owner-visible autonomy and lifecycle controls to the UI.
+6. Normalize provider usage accounting before introducing inference-spend budgets.
+7. Review whether event classifications should affect wake priority or admission policy.
 
 ## Operational rules
 
-- Do not change the default model `ollama/qwen3:0.6b`.
-- Do not test against live user data, live Letta Code sessions, or unrelated House processes.
-- Keep House-owned namespaces separate from Letta-specific namespaces.
-- Keep each subsystem behind a stable House-owned contract and preserve incremental replacement/migration paths.
+- Preserve the configured House default model; do not change it as part of autonomy work.
+- Do not test against live user data or unrelated processes.
+- Keep House-owned namespaces separate from historical framework-specific namespaces.
+- Keep each subsystem behind a stable House-owned contract and preserve incremental replacement.
 - No unrestricted shell, filesystem, or network execution.
-- Defer language migration evaluation until after a working POC; Rust is the leading candidate, not an approved rewrite.
+- Defer language migration evaluation until after a working POC; Rust remains a candidate, not an approved rewrite.
 
-See `docs/RESIDENT_AUTONOMY_READINESS.md` for the detailed gates and implementation notes.
+See `docs/resident-autonomy.md`, `docs/RESIDENT_AUTONOMY_READINESS.md`, and `docs/RESIDENT_AUTONOMY_IMPLEMENTATION_PLAN.md` for current architecture, behavior, and milestone gates.
