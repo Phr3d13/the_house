@@ -2,86 +2,72 @@
 
 ## Current state
 
-**Stage: Local resident POC / autonomy-readiness work in progress.**
+**Stage: House-native resident autonomy POC. Checkpoint/recovery reliability is complete; the current decision-semantics implementation is awaiting a full local test run.**
 
-The House is a local-first, self-hosted environment for persistent AI residents. House-owned services are the source of truth for resident identity, canonical conversations, goals, tasks, projects, relationships, permissions, and activity. The House-native text runtime is the default cognition path. Legacy Letta packages and compatibility code still exist in this snapshot; their removal is not yet complete and remains required by the House-owned architecture decision. Ollama remains the replaceable inference provider.
+The House is a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters. Letta is not a runtime authority or required dependency. Any remaining historical compatibility artifacts must not regain ownership of resident state or lifecycle.
 
-The `resident-autonomy-readiness` work was merged into the canonical `main` branch on 2026-12-11 (merge commit `f8d4eece`). The merged source has not been verified against the user's live House instance.
+The project owner reported 523 local tests passing on 2026-12-11 before the current decision-semantics changes. New deterministic and database-backed tests have since been added; the updated suite has not yet been run. GitHub Actions/CI verification is not available.
 
-## Implemented foundations in the current main snapshot
+## Implemented foundations
 
 ### House identity and persistence
 - Persistent House resident identities and SQLite-backed state.
 - House-owned canonical conversation and message history.
 - Durable conversation-turn lifecycle with idempotency and explicit pending, running, completed, failed, and interrupted states.
-- Atomic persistence of user messages/turn creation and assistant messages/turn completion.
-- Startup recovery of unfinished turns only after exclusive database ownership is acquired.
+- Startup recovery of unfinished turns after exclusive database ownership is acquired.
 - SQLite instance lease with same-machine process identity checks and fail-closed behavior for a different machine.
 
 ### Runtime boundary
-- The House-native text runtime is the default implementation behind House-owned runtime adapter contract v1; Letta remains an explicit compatibility profile.
-- HouseServer accepts an injected runtime adapter/factory for isolated testing and future runtime replacement.
-- Runtime process identity and data paths are scoped to each House instance.
-- Process discovery is diagnostic only; orphan discovery never kills a process. A runtime may stop only the app-server process handle it owns.
-- Startup rollback and shutdown paths attempt to release runtime and database resources even when initialization or runtime shutdown fails.
+- House-native `house-text` runtime is the supported default.
+- House owns canonical resident state, conversations, lifecycle, scheduling, tools, authorization, and recovery.
+- Runtime adapters and inference providers are replaceable; no external agent framework owns canonical resident state.
+- Runtime process identity and data paths are scoped to each House instance. Process discovery is diagnostic only and never kills an ambiguous process.
 
-### Resident work and capabilities
-- House-owned goals, tasks, projects, project membership, activity records, and durable work checkpoints.
-- Resident SDK tools are bound to a canonical House resident and validate resident ownership and supplied values.
+### Resident agency and work lifecycle
+- Durable desires and intentions with explicit consideration, pursuit, decline, deferral, completion, and abandonment semantics.
+- Intention abandonment returns its linked desire to considered; completion marks it fulfilled.
+- Resident decision history is bounded and records action, source, timestamp, and House turn provenance.
+- Explicit resident rest is durable and open-ended. Queued work and intentions are preserved; scheduler continuation, routine dreaming, same-turn continuations, and post-tool runtime failures cannot override it. A genuinely new external event can wake the resident.
+- Work items carry type-derived classifications. Tool results remain in the turn/tool journal; informational activity does not become autonomous assignments.
+- Pending continuations coalesce while preserving contributing source-event IDs.
+- Autonomous planning cycles enforce one mutating capability attempt at the native execution boundary; read-only intention/desire listing is exempt.
+- Versioned work checkpoints preserve attempt/session/source-event provenance and reconcile after persistence failures without replaying completed work.
+
+### Security and capabilities
+- Resident principals are minted only by trusted House orchestration and scoped to one resident.
+- Capability grants are checked at execution time; protected workspace writes require owner approval.
 - Tool definitions created as metadata are not executable code.
-- Arbitrary JavaScript, arbitrary HTTP requests, and direct scheduled runtime messages are disabled.
-- Scheduled tool calls cannot override the resident identity attached to a schedule.
-- Owner-triggered agency planning cycle uses canonical durable conversation turns, idempotency, per-resident serialization, a bounded timeout, and a one-mutating-attempt budget.
-- An owner can cancel the currently active agency turn when the runtime confirms that the matching House turn was aborted.
+- Arbitrary JavaScript, arbitrary shell execution, and unrestricted filesystem/network access remain unavailable.
 
-### Security and collaboration
-- HTTP data/action routes under `/api/` are owner-authenticated.
-- Resident principals are minted only by trusted internal House orchestration; route parameters are not proof of resident identity.
-- House-owned resident relationships and shared conversations use explicit membership and visibility checks.
-- Private resident conversations and memories remain separate from shared-conversation records.
-- Resident-bound built-in tools re-check that the resident is active at invocation time.
+## Verification
 
-## Readiness assessment
+- Prior local baseline: 523 tests passed, reported by the project owner on 2026-12-11.
+- Current decision-semantics pass adds tests for desire transitions, intention reconciliation, resident rest, same-turn wake suppression, capability execution, mutation-budget enforcement, continuation provenance, and database restart persistence.
+- **The current full suite is awaiting local execution.** Do not treat the previous 523-test result as validation of these new changes.
+- No CI pass is claimed. Live resident/model testing is not a substitute for deterministic tests and is not required for this milestone.
 
-| Area | Status |
-|---|---|
-| Canonical identity and conversation persistence | Implemented on branch; local verification pending |
-| Durable turn idempotency and restart recovery | Implemented on branch; local verification pending |
-| Database-instance ownership | Implemented on branch; Linux/SQLite verification pending |
-| Replaceable runtime adapter boundary | Contract v1 implemented; broader conformance pending |
-| Runtime process ownership and isolation | Safer per-instance ownership implemented; local process verification pending |
-| Resident-owned goals/tasks/checkpoints | Implemented on branch; local verification pending |
-| Resident read-only workspace listing/reading/search | Implemented on branch; explicit owner grant required; local verification pending |
-| Bounded owner-triggered planning cycle | Implemented on branch; live Letta/SDK verification pending |
-| Active planning-turn cancellation | Implemented for adapters that confirm abort; local SDK verification pending |
-| General pause/stop and capability revocation | Not implemented |
-| Resident-authored executable tools | Not implemented; proposals/metadata are not executable |
-| Unrestricted shell, filesystem, or network access | Intentionally unavailable |
-| Resident-specific HTTP authentication | Not implemented; public HTTP API remains owner-only |
-| Client/UI and AR/VR integration | Separate workstream; not a readiness gate for the server POC |
+## Remaining milestones
 
-## Immediate blockers and next steps
-
-1. Run the default isolated Node test suite on the target Arch Linux / Node environment. The suite has not been executed in this assessment. GitHub Actions are unavailable because repository Actions are disabled for billing.
-2. Perform the local Letta/Ollama smoke test, including turn streaming, timeout, cancellation, restart recovery, and ensuring the House never interferes with a separately running Letta Code session.
-3. Expand runtime adapter conformance coverage for resident provision, resume, deletion, shutdown, and partial failures.
-4. Complete the owner control model: general resident pause/stop, future-work prevention, and capability revocation.
-5. Validate the bounded read-only workspace tools locally, then grant them selectively to Jarvis for project inspection. Keep writes and command execution unavailable until separately scoped and reviewed.
-6. Define an approval lifecycle for resident-proposed capabilities before any resident-created implementation can execute.
-7. Reconcile remaining architecture and operational documents with the current House-owned contracts and namespaces.
+1. Run `npm test` on the target Arch Linux environment and fix every regression before declaring the current milestone verified.
+2. Complete resident lifecycle controls: owner pause/stop, prevention of new work admission, recovery controls, and clear behavior for already-queued work.
+3. Finish capability revocation semantics, including enforcement against work already queued or admitted.
+4. Add owner-visible autonomy and lifecycle controls in the UI.
+5. Normalize provider usage accounting before enforcing inference-spend budgets.
+6. Review whether event classifications should influence wake priority or admission policy.
 
 ## Important constraints
 
-- Do not change the House default model: `ollama/qwen3:0.6b`.
-- Keep House-owned IDs, namespaces, storage, APIs, events, permissions, and client-facing concepts distinct from Letta-specific implementation details.
-- Preserve Ship-of-Theseus modularity: subsystems must be replaceable incrementally without disrupting resident identity, memories, conversations, relationships, or unrelated services.
+- Preserve the configured House default model; do not change it as part of autonomy work.
+- Keep House-owned IDs, namespaces, storage, APIs, events, permissions, and client-facing concepts distinct from historical framework-specific details.
+- Preserve incremental replacement without disrupting resident identity, memories, conversations, relationships, or unrelated services.
 - Keep clients stateless; the House server owns resident identity and durable state.
-- Never run tests against the user's live House database, live Letta Code app-server, or unrelated House processes.
-- Rust remains the leading candidate for a future language evaluation, but that evaluation is deferred until after a working POC. No rewrite is approved.
+- Never run tests against the user's live House database or unrelated processes.
+- No unrestricted shell, filesystem, or network execution.
+- Defer language migration evaluation until after a working POC; Rust remains a candidate, not an approved rewrite.
 
 ## Source of truth
 
-- `docs/RESIDENT_AUTONOMY_READINESS.md` — readiness gates, current blockers, and branch implementation notes.
-- `docs/RESIDENT_AGENCY_IMPLEMENTATION.md` — resident agency and capability design contract.
+- `docs/resident-autonomy.md` — current House-native autonomy and lifecycle behavior.
+- `docs/RESIDENT_AUTONOMY_READINESS.md` — readiness assessment and verification status.
+- `docs/RESIDENT_AUTONOMY_IMPLEMENTATION_PLAN.md` — milestone plan and completion checklist.
 - `docs/CORE_ARCHITECTURE.md` — core architecture.
-- `docs/IMPLEMENTATION_PLAN.md` — broader roadmap.
