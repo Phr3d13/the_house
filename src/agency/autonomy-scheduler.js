@@ -516,17 +516,19 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
-      // A bounded session rest is durable. Pending work stays queued, but it
-      // cannot bypass the rest timer; a fresh external event can explicitly
-      // wake the resident through the normal House work-stack path.
+      // A bounded session rest is durable. Ordinary pending work stays
+      // queued until the rest timer expires; an explicitly approved work run
+      // may interrupt rest according to its work-stack admission policy.
       if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
         const restUntil = Date.parse(lifecycle.rest_until);
-        if (Number.isFinite(restUntil) && restUntil > nowMs) {
+        if (Number.isFinite(restUntil) && restUntil > nowMs && !hasRunnableWorkRun) {
           await this.#releaseResidentModel(resident.id);
           continue;
         }
-        await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
-        lifecycle = this.workStack.list(resident.id);
+        if (!Number.isFinite(restUntil) || restUntil <= nowMs) {
+          await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
+          lifecycle = this.workStack.list(resident.id);
+        }
       }
       // A resident's explicit rest is open-ended. Pending work and routine
       // dreaming cannot override it; only a new external House event wakes them.
