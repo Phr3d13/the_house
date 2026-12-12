@@ -158,7 +158,7 @@ Before a checkpoint can be continued:
 - The checkpoint must be interrupted and its originating House turn terminal.
 - Capability calls in `executing`, `uncertain`, `failed`, or unrecognized states must have an owner reconciliation decision of `confirmed_applied` or `confirmed_not_applied`. `unable_to_determine` and `deferred` remain blockers. Pending one-shot approvals must be resolved through the approval workflow.
 
-Owner reconciliation remains append-only evidence. It does not alter the original tool journal and does not itself authorize replay.
+Owner reconciliation remains append-only evidence. It does not alter the original tool journal and does not itself authorize replay. The review API accepts evidence only after the originating House turn is terminal and the capability execution boundary has settled.
 
 To continue, the owner submits a non-empty review note:
 
