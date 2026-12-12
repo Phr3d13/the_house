@@ -774,7 +774,12 @@ export class HouseAPI {
       }
     }
 
-    if (action === 'resume') this.autonomyScheduler?.wakeResident?.(residentId);
+    if (action === 'resume') {
+      const resumedState = this.workStack.list(residentId);
+      // Resume clears only the administrative gate. It does not override an
+      // independent resident-chosen rest decision.
+      if (resumedState.mode === 'awake') this.autonomyScheduler?.wakeResident?.(residentId);
+    }
     else if (action === 'pause' || action === 'stop') {
       // The scheduler observes the durable gate and releases model residency
       // after any already-admitted slice reaches its safe boundary.
@@ -788,7 +793,7 @@ export class HouseAPI {
     this.storage.addAgencyActivity?.({
       resident_id: residentId,
       activity_type: 'decision',
-      summary: `Owner ${action}d resident autonomy`,
+      summary: action === 'resume' ? 'Owner resumed resident autonomy' : action === 'stop' ? 'Owner stopped current resident work' : 'Owner paused resident autonomy',
       details: { action, reason, actor: 'house-owner', cancellation },
     });
     return {
