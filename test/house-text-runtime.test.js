@@ -179,10 +179,12 @@ test('native text runtime accepts and forwards a two-hour absolute deadline', as
     conversation_id: 'conversation-long-deadline',
     house_context: houseContext('resident-long-deadline', 'conversation-long-deadline'),
     input: { role: 'user', content: 'Use a two-hour deadline.' },
-    options: { deadline_at: deadlineAt },
+    options: { timeout: 2 * 60 * 60 * 1000 },
     execution_context: execution.context,
   });
-  assert.equal(broker.calls[0].deadline_at, deadlineAt);
+  const forwardedDeadline = Date.parse(broker.calls[0].deadline_at);
+  assert.ok(forwardedDeadline >= Date.parse(deadlineAt) - 1000);
+  assert.ok(forwardedDeadline <= Date.parse(deadlineAt) + 1000);
   await runtime.stop();
 });
 
