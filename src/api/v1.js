@@ -2258,10 +2258,15 @@ export class HouseAPI {
                 has_images: Boolean(images?.length),
               },
             });
-            this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
           } catch (error) {
             console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
           }
+          // This call is also the completion boundary for a resident who chose
+          // rest during the owner turn; it releases model residency without
+          // treating the same-turn continuation as a wake event.
+          this.autonomyScheduler?.wakeResident?.(residentId, {
+            sourceTurnId: turn.id, turnCompleted: true,
+          });
         }
         try {
           await this.workStack.settlePending(residentId, ownerWorkItem.id, 'completed', {
