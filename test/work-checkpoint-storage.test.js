@@ -142,6 +142,11 @@ test('simulated resident lifecycle preserves checkpoint continuity through inten
   });
   assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).next_action,
     'Confirm the updated action survives recovery.');
+  await stack.manageIntention('lifecycle-resident', {
+    action: 'complete',
+    intention_id: intention.intention.id,
+  });
+  assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).status, 'completed');
 
   await stack.enqueue('lifecycle-resident', {
     id: 'rest-work-1',
@@ -171,7 +176,7 @@ test('simulated resident lifecycle preserves checkpoint continuity through inten
   assert.equal(restored.mode, 'asleep');
   assert.equal(restored.items.find(item => item.id === 'rest-work-1').status, 'claimed');
   assert.equal(storage.getWorkCheckpoint(restCheckpoint.id).status, 'interrupted');
-  assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).status, 'active');
-  assert.equal(storage.listWorkCheckpoints('lifecycle-resident', { limit: 100 }).length, 3);
+  assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).status, 'completed');
+  assert.equal(storage.listWorkCheckpoints('lifecycle-resident', { limit: 100 }).length, 4);
 });
 
