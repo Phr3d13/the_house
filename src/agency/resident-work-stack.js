@@ -290,10 +290,19 @@ export class ResidentWorkStack {
       if (item.type === 'desire' && item.payload?.desire_id) {
         const desire = state.desires.find(entry => entry.id === item.payload.desire_id);
         if (desire) {
-          desire.status = outcome === 'completed' ? 'pursued'
-            : outcome === 'cancelled' ? 'declined'
-              : outcome === 'failed' ? 'stalled' : desire.status;
-          if (TERMINAL.has(outcome)) desire.settled_at = this.now().toISOString();
+          // Completing the bounded work item means the interest was reviewed,
+          // not necessarily that the resident chose to adopt it. A cancelled
+          // attempt may be House shutdown/owner cancellation and is never
+          // interpreted as the resident declining the underlying desire.
+          if (outcome === 'completed' && desire.status === 'active') {
+            desire.status = 'considered';
+            desire.considered_at = this.now().toISOString();
+          } else if (outcome === 'failed') {
+            desire.status = 'stalled';
+            desire.settled_at = this.now().toISOString();
+          } else if (outcome === 'cancelled' && desire.status === 'active') {
+            desire.last_attempt_cancelled_at = this.now().toISOString();
+          }
         }
       }
       if (details && typeof details === 'object') {
@@ -411,7 +420,8 @@ export class ResidentWorkStack {
       const sourceIds = [...new Set((Array.isArray(desire.source_ids) ? desire.source_ids : [])
         .filter(value => typeof value === 'string'))].slice(0, 20);
       const existing = state.desires.find(item =>
-        item.status === 'active' && item.content.toLowerCase() === text.toLowerCase(),
+        ['active', 'considered', 'pursued', 'deferred'].includes(item.status) &&
+        item.content.toLowerCase() === text.toLowerCase(),
       );
       if (existing) return { desire: existing, duplicate: true };
       const now = this.now();
@@ -510,6 +520,14 @@ export class ResidentWorkStack {
           completed_at: null,
         };
         state.intentions.push(intention);
+        if (intention.source_desire_id) {
+          const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
+          if (sourceDesire && ['active', 'considered', 'deferred'].includes(sourceDesire.status)) {
+            sourceDesire.status = 'pursued';
+            sourceDesire.intention_id = intention.id;
+            sourceDesire.pursued_at = now.toISOString();
+          }
+        }
         if (state.mode === 'asleep') {
           state.session_slices = 0;
           state.session_started_at = null;
