@@ -49,7 +49,7 @@ The project owner confirmed all tests passed in both repositories after the owne
 
 ## Remaining milestones
 
-1. Add broader failure-injection coverage for recovery crash boundaries.
+1. Run the server test suite for the new recovery crash-boundary tests and fix any regressions.
 2. Normalize provider usage accounting before enforcing inference-spend budgets.
 3. Review whether event classifications should influence wake priority or admission policy.
 
