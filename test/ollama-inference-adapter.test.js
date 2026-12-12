@@ -422,7 +422,7 @@ test('broker exposes provider-neutral lifecycle timings for Ollama transport pha
     'transport.stream_chunk',
     'transport.first_content',
     'provider.terminal',
-    'transport.transport_closed',
+    'transport.closed',
     'execution_handle.closed',
     'admission.released',
   ]) assert.ok(phases.includes(phase), `missing lifecycle phase: ${phase}`);
