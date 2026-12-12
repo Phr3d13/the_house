@@ -41,7 +41,7 @@ Content-Type: application/json
 {
   "enabled": true,
   "interval_minutes": 120,
-  "timeout_ms": 60000
+  "timeout_ms": 180000
 }
 ```
 
