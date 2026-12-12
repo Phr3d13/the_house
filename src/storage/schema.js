@@ -839,6 +839,33 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_work_run_interjections_pending;
       DROP TABLE IF EXISTS house_work_run_interjections;
     `,
+  },
+  {
+    version: '1.21.0',
+    up: `
+      -- Make checkpoint authorship and exact source-turn provenance explicit.
+      -- Resident-authored checkpoints may be associated with an active work
+      -- attempt without colliding with the House-owned attempt checkpoint.
+      ALTER TABLE house_work_checkpoints ADD COLUMN origin TEXT NOT NULL DEFAULT 'resident_tool'
+        CHECK(origin IN ('house_work_stack','resident_tool','owner_api','recovery'));
+      ALTER TABLE house_work_checkpoints ADD COLUMN created_by TEXT NOT NULL DEFAULT 'resident'
+        CHECK(created_by IN ('house','resident','owner'));
+      ALTER TABLE house_work_checkpoints ADD COLUMN source_turn_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN associated_attempt_key TEXT;
+      UPDATE house_work_checkpoints
+      SET origin = 'house_work_stack', created_by = 'house',
+          associated_attempt_key = active_attempt_key
+      WHERE work_item_id IS NOT NULL;
+      CREATE INDEX idx_house_checkpoints_source_turn
+        ON house_work_checkpoints(resident_id, source_turn_id);
+      CREATE INDEX idx_house_checkpoints_associated_attempt
+        ON house_work_checkpoints(resident_id, work_item_id, associated_attempt_key);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoints_associated_attempt;
+      DROP INDEX IF EXISTS idx_house_checkpoints_source_turn;
+      -- SQLite column removal is intentionally unsupported across builds.
+    `,
   }
 ]; 
 

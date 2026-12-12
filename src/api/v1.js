@@ -1120,7 +1120,11 @@ export class HouseAPI {
       if (!conversation || conversation.resident_id !== residentId) return { success: false, error: 'Conversation not found for this resident', timestamp: new Date().toISOString() };
     }
     const checkpoint = this.storage.createWorkCheckpoint({
-      ...body, resident_id: residentId, intent: body.intent.trim(),
+      ...body,
+      resident_id: residentId,
+      intent: body.intent.trim(),
+      origin: 'owner_api',
+      created_by: 'owner',
     });
     this.storage.addAgencyActivity({
       resident_id: residentId, goal_id: checkpoint.goal_id, task_id: checkpoint.task_id,
@@ -1673,7 +1677,10 @@ export class HouseAPI {
           const existingSourceEventIds = checkpoint.source_event_ids || [];
           if (!existingSourceEventIds.includes(existingTurn.id)) {
             const sourceEventIds = [...existingSourceEventIds, existingTurn.id].slice(-20);
-            this.storage.updateWorkCheckpoint(checkpoint.id, { source_event_ids: sourceEventIds });
+            this.storage.updateWorkCheckpoint(checkpoint.id, {
+              source_event_ids: sourceEventIds,
+              source_turn_id: existingTurn.id,
+            });
           }
         }
       }
@@ -1806,7 +1813,10 @@ export class HouseAPI {
         if (checkpoint?.resident_id === residentId) {
           const sourceEventIds = [...new Set([...(checkpoint.source_event_ids || []), turn.id])].slice(-20);
           try {
-            this.storage.updateWorkCheckpoint(checkpoint.id, { source_event_ids: sourceEventIds });
+            this.storage.updateWorkCheckpoint(checkpoint.id, {
+              source_event_ids: sourceEventIds,
+              source_turn_id: turn.id,
+            });
           } catch (error) {
             console.warn(`[House recovery] Could not attach turn ${turn.id} to checkpoint ${checkpoint.id}: ${error.message}`);
           }

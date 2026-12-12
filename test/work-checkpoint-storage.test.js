@@ -35,6 +35,10 @@ test('work checkpoints persist work-attempt and source-event provenance across r
   });
 
   assert.equal(checkpoint.work_item_id, 'work-item-1');
+  assert.equal(checkpoint.origin, 'house_work_stack');
+  assert.equal(checkpoint.created_by, 'house');
+  assert.equal(checkpoint.associated_attempt_key,
+    'lifecycle:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   assert.equal(checkpoint.attempt_number, 2);
   assert.equal(checkpoint.checkpoint_version, 1);
   assert.deepEqual(checkpoint.source_event_ids, ['event-1', 'event-2']);
@@ -46,6 +50,23 @@ test('work checkpoints persist work-attempt and source-event provenance across r
   assert.equal(storage.getLatestWorkCheckpointForWorkItem(
     'checkpoint-resident', 'work-item-1',
   ).id, checkpoint.id);
+
+  const residentCheckpoint = storage.createWorkCheckpoint({
+    resident_id: 'checkpoint-resident',
+    intent: 'Resident-authored findings for the same attempt',
+    work_item_id: 'work-item-1',
+    associated_attempt_key: 'lifecycle:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    session_id: 'session:one',
+    attempt_number: 2,
+    origin: 'resident_tool',
+    created_by: 'resident',
+    source_turn_id: 'turn-resident-checkpoint',
+    source_event_ids: ['turn-resident-checkpoint'],
+  });
+  assert.equal(residentCheckpoint.active_attempt_key, null);
+  assert.equal(residentCheckpoint.associated_attempt_key,
+    'lifecycle:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+  assert.equal(residentCheckpoint.source_turn_id, 'turn-resident-checkpoint');
 
   assert.throws(() => storage.createWorkCheckpoint({
     resident_id: 'checkpoint-resident',
@@ -71,6 +92,10 @@ test('work checkpoints persist work-attempt and source-event provenance across r
   await storage.initialize();
   const reopened = storage.getWorkCheckpoint(checkpoint.id);
   assert.equal(reopened.work_item_id, 'work-item-1');
+  assert.equal(reopened.origin, 'house_work_stack');
+  assert.equal(reopened.created_by, 'house');
+  assert.equal(reopened.associated_attempt_key,
+    'lifecycle:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   assert.equal(reopened.active_attempt_key,
     'lifecycle:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   assert.equal(reopened.status, 'interrupted');

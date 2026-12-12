@@ -1173,8 +1173,39 @@ export class ToolExecutor {
             if (!record || record.resident_id !== residentId) throw new Error(`${label} not found for this resident`);
           }
         }
+        // Link only to the exact lifecycle attempt currently claimed by House.
+        // Owner-chat checkpoints remain independent of scheduled/work-run work.
+        const lifecycleItem = provenance.lifecycle_work_item;
+        let lifecycleProvenance = {};
+        if (typeof lifecycleItem?.id === 'string' &&
+            typeof lifecycleItem.active_attempt_key === 'string') {
+          const lifecycle = this.workStack?.list?.(residentId);
+          const claimed = lifecycle?.items?.find(item =>
+            item.id === lifecycleItem.id &&
+            item.status === 'claimed' &&
+            item.active_attempt_key === lifecycleItem.active_attempt_key);
+          if (claimed) {
+            lifecycleProvenance = {
+              work_item_id: claimed.id,
+              associated_attempt_key: claimed.active_attempt_key,
+              attempt_number: claimed.attempts,
+              session_id: lifecycle.session_id || null,
+              work_run_id: typeof claimed.payload?.work_run_id === 'string'
+                ? claimed.payload.work_run_id : null,
+            };
+          }
+        }
+        const sourceTurnId = typeof provenance.turn_id === 'string' ? provenance.turn_id : null;
         data = this.storage.createWorkCheckpoint({
-          ...args, resident_id: residentId, intent: args.intent.trim(),
+          ...args,
+          resident_id: residentId,
+          intent: args.intent.trim(),
+          conversation_id: args.conversation_id || provenance.conversation_id || null,
+          origin: 'resident_tool',
+          created_by: 'resident',
+          source_turn_id: sourceTurnId,
+          source_event_ids: sourceTurnId ? [sourceTurnId] : [],
+          ...lifecycleProvenance,
         });
       } else if (capability === 'house_update_checkpoint') {
         if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id) throw new Error('Checkpoint ID is required');

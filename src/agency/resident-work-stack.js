@@ -284,6 +284,10 @@ export class ResidentWorkStack {
       work_item_id: item.id,
       work_run_id: typeof item.payload?.work_run_id === 'string' ? item.payload.work_run_id : null,
       active_attempt_key: attemptKey,
+      associated_attempt_key: attemptKey,
+      origin: 'house_work_stack',
+      created_by: 'house',
+      source_turn_id: item.result?.turn_id || item.payload?.turn_id || null,
       ...provenance,
     });
   }

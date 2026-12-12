@@ -2064,6 +2064,15 @@ export class DatabaseStorage {
   createWorkCheckpoint(input) {
     if (!this.getResident(input.resident_id)) throw new Error('Checkpoint owner resident does not exist');
     this.#assertResidentReferences(input.resident_id, input);
+    for (const field of ['work_item_id', 'session_id', 'source_turn_id', 'associated_attempt_key']) {
+      if (input[field] !== undefined && input[field] !== null &&
+          (typeof input[field] !== 'string' || !input[field].trim())) {
+        throw new TypeError(`Checkpoint ${field} must be a non-empty string when provided`);
+      }
+    }
+    if (input.associated_attempt_key && !input.work_item_id) {
+      throw new Error('Checkpoint attempt association requires a work item');
+    }
     if (input.work_run_id) {
       const run = this.getWorkRun(input.work_run_id);
       if (!run || run.resident_id !== input.resident_id) throw new Error('Checkpoint work run does not belong to this resident');
@@ -2074,10 +2083,12 @@ export class DatabaseStorage {
       INSERT INTO house_work_checkpoints
         (id, resident_id, goal_id, task_id, conversation_id, intent,
          completed_steps, findings, unresolved_questions, next_action, status,
-         work_item_id, active_attempt_key, session_id, attempt_number, checkpoint_version, source_event_ids, work_run_id)
+         work_item_id, active_attempt_key, session_id, attempt_number, checkpoint_version, source_event_ids, work_run_id,
+         origin, created_by, source_turn_id, associated_attempt_key)
       VALUES (:id, :resident_id, :goal_id, :task_id, :conversation_id, :intent,
               :completed_steps, :findings, :unresolved_questions, :next_action, :status,
-              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :checkpoint_version, :source_event_ids, :work_run_id)
+              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :checkpoint_version, :source_event_ids, :work_run_id,
+              :origin, :created_by, :source_turn_id, :associated_attempt_key)
     `).run({
       ':id': id, ':resident_id': input.resident_id, ':goal_id': input.goal_id || null,
       ':task_id': input.task_id || null, ':conversation_id': input.conversation_id || null,
@@ -2091,6 +2102,10 @@ export class DatabaseStorage {
       ':checkpoint_version': Number.isInteger(input.checkpoint_version) ? input.checkpoint_version : 1,
       ':source_event_ids': encodeList(input.source_event_ids),
       ':work_run_id': input.work_run_id || null,
+      ':origin': input.origin || (input.work_item_id ? 'house_work_stack' : 'resident_tool'),
+      ':created_by': input.created_by || (input.work_item_id ? 'house' : 'resident'),
+      ':source_turn_id': input.source_turn_id || null,
+      ':associated_attempt_key': input.associated_attempt_key || input.active_attempt_key || null,
     });
     return this.getWorkCheckpoint(id);
   }
@@ -2153,7 +2168,8 @@ export class DatabaseStorage {
     }
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status', 'work_item_id',
-      'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids', 'work_run_id'];
+      'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids', 'work_run_id',
+      'origin', 'created_by', 'source_turn_id', 'associated_attempt_key'];
     const fields = [];
     const params = { ':id': id };
     for (const key of allowed) {
