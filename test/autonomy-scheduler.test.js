@@ -1364,6 +1364,8 @@ test('autonomy scheduler honors resident rest without resuming intentions or run
   assert.equal(calls, 1, 'rest must prevent the scheduler from starting another slice');
   assert.equal(dreams, 0, 'routine dreaming must not override explicit rest');
   assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.phase, 'asleep');
+  assert.equal(lifecycle.current_intention_id, null);
   assert.equal(lifecycle.rest_kind, 'resident_choice');
   assert.equal(lifecycle.intentions.find(item => item.id === intention.intention.id).status, 'active');
   assert.equal(lifecycle.items.find(item => item.id === 'queued-during-rest').status, 'pending');
