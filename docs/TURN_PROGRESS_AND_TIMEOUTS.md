@@ -34,7 +34,9 @@ The native runtime allows up to **100 House capability calls** and **201 inferen
 
 The runtime already persists streamed assistant deltas and journals capability calls, including uncertain outcomes. However, it does **not yet serialize the complete provider-neutral model/tool continuation context as a resumable execution checkpoint**. A process restart therefore does not transparently resume the exact in-flight cognition loop. An interrupted mutating tool call still requires reconciliation; House must never blindly replay it.
 
-Context compaction and resumable long-running work runs are the next runtime layers. Until those are implemented, disabling the overall deadline permits long owner turns but does not make every arbitrarily long task restart-resumable or context-window-safe.
+The native runtime now applies deterministic context compaction when textual message history exceeds 80,000 characters. It replaces older completed assistant/tool exchanges with bounded previews, preserves the original request and recent exchanges, and explicitly marks tool output as untrusted data. Incomplete tool exchanges are never compacted. This is a pragmatic guard, not yet semantic summarization or dynamic adaptation to each model's actual context window.
+
+Resumable long-running work runs are still in progress. The current tool journal and partial assistant stream survive a restart, but the complete model/tool continuation state is not yet persisted and replayable. Disabling the overall deadline permits much longer owner turns; it does not yet make an in-flight cognition loop transparently restart-resumable.
 
 ## Autonomy is a separate policy
 
