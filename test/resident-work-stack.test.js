@@ -892,3 +892,106 @@ test('intention and rest checkpoint failures reconcile from already committed li
   assert.equal(restCheckpoint.status, 'interrupted');
 });
 
+
+
+test('desire decisions distinguish consideration, deferral, pursuit, abandonment, fulfillment, and decline', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const added = await stack.addDesire('resident-decisions', { content: 'Explore a difficult question' });
+  const deferred = await stack.manageDesire('resident-decisions', {
+    action: 'defer', desire_id: added.desire.id, note: 'Not now',
+    defer_until: '2027-01-01T00:00:00.000Z',
+  });
+  assert.equal(deferred.desire.status, 'deferred');
+  assert.equal(deferred.desire.defer_until, '2027-01-01T00:00:00.000Z');
+  assert.equal(stack.list('resident-decisions').items.find(item =>
+    item.type === 'desire' && item.payload?.desire_id === added.desire.id).status, 'superseded');
+
+  const intention = await stack.manageIntention('resident-decisions', {
+    action: 'create', title: 'Investigate the question',
+    source_desire_id: added.desire.id, next_action: 'Find a starting point',
+  });
+  assert.equal(stack.list('resident-decisions').desires[0].status, 'pursued');
+  await assert.rejects(
+    stack.manageDesire('resident-decisions', { action: 'decline', desire_id: added.desire.id }),
+    /Abandon or complete the active intention/,
+  );
+
+  await stack.manageIntention('resident-decisions', {
+    action: 'abandon', intention_id: intention.intention.id,
+  });
+  let desire = stack.list('resident-decisions').desires[0];
+  assert.equal(desire.status, 'considered');
+  assert.equal(desire.intention_id, null);
+  assert.equal(desire.last_intention_id, intention.intention.id);
+
+  const declined = await stack.manageDesire('resident-decisions', {
+    action: 'decline', desire_id: added.desire.id, note: 'No longer interested',
+  });
+  assert.equal(declined.desire.status, 'declined');
+  await assert.rejects(
+    stack.manageIntention('resident-decisions', {
+      action: 'create', title: 'Revive declined interest', source_desire_id: added.desire.id,
+    }),
+    /unavailable or was explicitly declined/,
+  );
+
+  const second = await stack.addDesire('resident-decisions', { content: 'Finish a useful project' });
+  const pursuit = await stack.manageIntention('resident-decisions', {
+    action: 'create', title: 'Finish the project', source_desire_id: second.desire.id,
+  });
+  await stack.manageIntention('resident-decisions', {
+    action: 'complete', intention_id: pursuit.intention.id,
+  });
+  desire = stack.list('resident-decisions').desires.find(item => item.id === second.desire.id);
+  assert.equal(desire.status, 'fulfilled');
+  assert.equal(desire.fulfilled_at, stack.list('resident-decisions').intentions.find(
+    item => item.id === pursuit.intention.id).completed_at);
+});
+
+test('resident-initiated rest is open-ended, preserves queued work, and only an external event wakes it', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-rest-choice', {
+    id: 'preserved-work', type: 'self_directed', payload: { reason: 'something worthwhile' },
+  });
+  const rested = await stack.setMode('resident-rest-choice', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+  assert.equal(rested.success, true);
+  assert.equal(rested.state.mode, 'asleep');
+  assert.equal(rested.state.rest_kind, 'resident_choice');
+  assert.equal(rested.state.items.find(item => item.id === 'preserved-work').status, 'pending');
+
+  await stack.enqueue('resident-rest-choice', {
+    id: 'new-owner-event', type: 'owner_message', source_id: 'owner-event:1',
+    payload: { content: 'A new external event' },
+  });
+  const awake = stack.list('resident-rest-choice');
+  assert.equal(awake.mode, 'awake');
+  assert.equal(awake.rest_kind, null);
+  assert.equal(awake.items.find(item => item.id === 'preserved-work').status, 'pending');
+});
+
+test('continuation coalescing retains all source event IDs and deduplicates merged provenance', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-coalesced-provenance', {
+    id: 'continuation-a', type: 'continuation', source_id: 'event:a',
+    payload: { reason: 'first' },
+  });
+  const merged = await stack.enqueue('resident-coalesced-provenance', {
+    id: 'continuation-b', type: 'continuation', source_id: 'event:b',
+    payload: { reason: 'second' },
+  });
+  assert.equal(merged.coalesced, true);
+  assert.equal(merged.item.source_id, 'event:a');
+  assert.deepEqual(merged.item.payload.source_ids, ['event:a', 'event:b']);
+
+  const replay = await stack.enqueue('resident-coalesced-provenance', {
+    id: 'continuation-b-replay', type: 'continuation', source_id: 'event:b',
+    payload: { reason: 'replayed event' },
+  });
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.coalesced, undefined);
+  assert.deepEqual(stack.list('resident-coalesced-provenance').items
+    .filter(item => item.type === 'continuation' && item.status === 'pending').map(item => item.id),
+  ['continuation-a']);
+});
