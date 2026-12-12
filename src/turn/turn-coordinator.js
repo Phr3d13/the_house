@@ -98,13 +98,13 @@ export class HouseTurnCoordinator {
         ...lease.context,
         inferenceAdmission,
       });
-      houseDebug.log('turn', 'execution_started', { phase: request.phase });
+      withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase }));
       try {
         const result = await withTrace(() => operation(executionContext));
-        houseDebug.log('turn', 'execution_completed', { phase: request.phase });
+        withTrace(() => houseDebug.log('turn', 'execution_completed', { phase: request.phase }));
         return result;
       } catch (error) {
-        houseDebug.error('turn', 'execution_failed', error, { phase: request.phase });
+        withTrace(() => houseDebug.error('turn', 'execution_failed', error, { phase: request.phase }));
         throw error;
       }
     } catch (error) {
