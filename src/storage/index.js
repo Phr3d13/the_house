@@ -1415,10 +1415,11 @@ export class DatabaseStorage {
   }
 
   recoverInterruptedConversationTurns() {
-    // Turn state, tool uncertainty, and checkpoint interruption must commit as
-    // one unit. Otherwise a crash between those writes would make the next
-    // startup unable to discover which checkpoints still need interruption.
-    return this.db.transaction(() => {
+    // Turn state, tool uncertainty, and checkpoint interruption commit as one
+    // unit. DatabaseStorage exposes the SQLite connection's exec/prepare API,
+    // so use the same explicit transaction pattern as the other atomic writes.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
       const interruptedConversations = this.db.prepare(`
         SELECT DISTINCT conversation_id
         FROM conversation_turns
@@ -1461,8 +1462,12 @@ export class DatabaseStorage {
           WHERE conversation_id = :conversation_id AND status = 'active'
         `).run({ ':conversation_id': conversationId });
       }
+      this.db.exec('COMMIT');
       return Number(result.changes);
-    })();
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
   }
 
   // ==================== Native Conversation Tool Journal ====================
