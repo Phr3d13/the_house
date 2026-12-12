@@ -226,3 +226,16 @@ Use ideas, not frameworks:
 - [x] Add deterministic tests for desire decision transitions, resident rest enforcement, continuation provenance, and same-turn owner continuation suppression.
 - [x] Add a database-backed restart test for resident decision history and explicit rest provenance.
 - [ ] Run the full local test suite after the current decision-semantics changes. The previously reported 523 passing tests predate this implementation pass.
+
+
+## Owner lifecycle-control implementation update — 2026-12-11
+
+- [x] Persist an owner pause gate in the existing resident lifecycle record; no schema migration is required.
+- [x] Prevent queued work claims, event-driven wakes, routine dreams, and subsequent autonomous slices while owner-paused.
+- [x] Preserve pending work and resident mode/rest state across pause and resume.
+- [x] Add authenticated owner API controls: `POST /api/v1/residents/{resident_id}/lifecycle` with `pause`, `resume`, and `stop`.
+- [x] Make `stop` pause first, drain scheduler-only inference such as post-slice dreaming, then request cancellation of an active autonomy turn. Report uncertainty rather than claiming a safe stop.
+- [x] Add deterministic work-stack and scheduler tests for pause admission and queue preservation.
+- [ ] Run the full local test suite after these newest changes.
+- [ ] Add owner-visible lifecycle controls and recovery/retry UI.
+- [ ] Add explicit owner review/retry semantics for interrupted work, constrained by checkpoint provenance and possible external side effects.
