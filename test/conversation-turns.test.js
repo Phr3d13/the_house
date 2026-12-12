@@ -198,6 +198,51 @@ test('House API persists the user message and generated reply as canonical conve
   assert.equal(messages[1].metadata.runtime.adapter, 'test-native-adapter');
 });
 
+test('tool results stay in the canonical journal instead of multiplying autonomy work items', async () => {
+  const journaled = [];
+  const queued = [];
+  let wakeCount = 0;
+  const runtime = {
+    adapterId: 'house-text',
+    activeSessions: new Map([['house-resident-1', { resident_id: 'house-resident-1' }]]),
+    async executeTurn(request) {
+      await request.options.tool_step_reporter({
+        turn_id: request.turn_id,
+        call_id: 'tool-call-1',
+        capability: 'house_web_search',
+        status: 'succeeded',
+        arguments: { query: 'continuity' },
+        result: { success: true, data: { results: [{ title: 'A result' }] } },
+      });
+      return { content: 'I found a relevant result.' };
+    },
+  };
+  const { api, storage } = createApi(runtime);
+  storage.getResidentAutonomySettings = () => ({ enabled: true });
+  storage.recordConversationTurnToolCall = step => {
+    journaled.push(step);
+    return step;
+  };
+  api.workStack = {
+    async enqueue(_residentId, item) {
+      queued.push(item);
+      return { item, duplicate: false };
+    },
+    async settlePending() { return { success: true }; },
+  };
+  api.autonomyScheduler = { wakeResident() { wakeCount += 1; } };
+
+  const result = await api.addConversationMessage('house-conversation-1', {
+    role: 'user', content: 'Please search for continuity patterns.',
+  });
+  assert.equal(result.data.status, 'completed');
+  assert.equal(journaled.length, 1);
+  assert.equal(journaled[0].call_id, 'tool-call-1');
+  assert.deepEqual(queued.map(item => item.type), ['owner_message', 'continuation']);
+  assert.equal(queued.some(item => item.type === 'tool_result'), false);
+  assert.equal(wakeCount, 2, 'only the owner event and completed-turn continuation wake autonomy');
+});
+
 test('House API keeps the canonical user message when runtime generation fails', async () => {
   const runtime = {
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
