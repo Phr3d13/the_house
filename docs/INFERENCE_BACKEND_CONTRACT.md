@@ -33,9 +33,9 @@ Lifecycle telemetry is separate from resident-visible inference events. It must 
 
 ## Deadlines
 
-Ordinary House conversation turns receive an absolute deadline from `HOUSE_CONVERSATION_TURN_TIMEOUT_MS`, defaulting to 600000 ms (10 minutes). The supported range is 1–600000 ms. The deadline begins when House accepts the turn and is carried through per-resident FIFO admission and runtime execution. Explicit per-turn `timeout` or `deadline_at` values remain authoritative. Autonomy may continue to supply its own timeout.
+Ordinary House conversation turns receive an absolute deadline from `HOUSE_CONVERSATION_TURN_TIMEOUT_MS`, defaulting to 600000 ms (10 minutes). The supported range is 1–86400000 ms (24 hours), so a two-hour default can be configured with `HOUSE_CONVERSATION_TURN_TIMEOUT_MS=7200000`. The deadline begins when House accepts the turn and is carried through per-resident FIFO admission and runtime execution. Explicit per-turn `timeout` or `deadline_at` values remain authoritative. Autonomy may continue to supply its own timeout.
 
-The broker's `HOUSE_INFERENCE_IDLE_TIMEOUT_MS` is a separate inactivity guard. It does not replace the overall turn deadline.
+The broker's `HOUSE_INFERENCE_IDLE_TIMEOUT_MS` is a separate inactivity guard (default 600000 ms / 10 minutes). It measures silence between inference stream events, not total turn duration. If a two-hour turn must tolerate long periods without stream activity, configure it independently, for example `HOUSE_INFERENCE_IDLE_TIMEOUT_MS=7200000`. Increasing it also means a genuinely stalled stream can take longer to be detected.
 
 ## Provider cancellation and ownership
 
