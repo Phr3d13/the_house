@@ -660,7 +660,7 @@ export const DATABASE_MIGRATIONS = [
       -- Preserve handoff history; removing the activity type requires a
       -- destructive table rebuild and is intentionally unsupported.
     `,
-  },,
+  },
 
   {
     version: '1.16.0',
