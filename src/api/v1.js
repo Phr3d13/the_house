@@ -1090,7 +1090,7 @@ export class HouseAPI {
       return { success: false, error: 'Interrupted checkpoint not found for this resident', timestamp: new Date().toISOString() };
     }
     const lifecycle = this.workStack?.list?.(residentId);
-    if (!lifecycle || typeof this.workStack.enqueue !== 'function') {
+    if (!lifecycle || typeof this.workStack.enqueueRecovery !== 'function') {
       return { success: false, error: 'Resident work recovery is unavailable', timestamp: new Date().toISOString() };
     }
     const assessment = this.#assessWorkRecovery(residentId, checkpoint, lifecycle);
