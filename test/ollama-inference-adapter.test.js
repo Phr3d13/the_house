@@ -151,9 +151,14 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   const handle = await adapter.startInference(request());
   const iterator = handle.events[Symbol.asyncIterator]();
   const pending = iterator.next();
+  let iteratorSettled = false;
+  pending.then(() => { iteratorSettled = true; }, () => { iteratorSettled = true; });
   await started;
   assert.equal(await handle.cancel(), false);
   assert.equal(abortSeen, true);
+  // cancel() must not return until the in-flight iterator has unwound. The
+  // broker holds its admission permit until this local transport cleanup ends.
+  assert.equal(iteratorSettled, true);
   await assert.rejects(pending);
   await handle.close();
 });
