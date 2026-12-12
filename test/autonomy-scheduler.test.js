@@ -178,6 +178,62 @@ test('autonomy scheduler defers a due cycle until the resident has no active or 
   assert.deepEqual(scheduler.getStats().deferred_busy_residents, []);
 });
 
+test('autonomy scheduler enforces a slice limit, preserves queued work, and resumes after rest', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-session-bound', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-session-bound', {
+    id: 'session-work-1', type: 'continuation',
+    payload: { reason: 'first bounded step' },
+  });
+  await stack.enqueue('resident-session-bound', {
+    id: 'session-work-2', type: 'continuation',
+    payload: { reason: 'second bounded step' },
+  });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    maxSessionSlices: 1, maxSessionDurationMs: 30 * 60_000,
+    sessionRestMs: 5 * 60_000,
+  });
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls, 1);
+  assert.equal(stack.list('resident-session-bound').session_slices, 1);
+
+  await scheduler.tick();
+  let lifecycle = stack.list('resident-session-bound');
+  assert.equal(calls, 1, 'the second slice must not start before the session rest');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.reason, 'session_slice_limit');
+  assert.equal(lifecycle.last_session_slices, 1);
+  assert.equal(lifecycle.rest_until, '2026-12-09T12:05:00.000Z');
+  assert.equal(lifecycle.items.find(item => item.id === 'session-work-2').status, 'pending');
+
+  clock.advance(5 * 60_000);
+  await scheduler.tick();
+  lifecycle = stack.list('resident-session-bound');
+  await scheduler.stop();
+  assert.equal(calls, 2, 'queued work resumes after the durable rest window');
+  assert.equal(lifecycle.last_session_slices, 1);
+  assert.equal(lifecycle.items.find(item => item.id === 'session-work-2').status, 'completed');
+});
+
 test('autonomy scheduler records failures and does not retry before the next interval', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   const resident = { id: 'resident-fail', status: 'active' };
