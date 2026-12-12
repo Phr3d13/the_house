@@ -191,6 +191,9 @@ export class OllamaInferenceAdapter {
 
     let closed = false;
     let terminal = false;
+    let streamStarted = false;
+    let settleStream;
+    const streamSettled = new Promise(resolve => { settleStream = resolve; });
     // Start the HTTP request at startInference(), which is the broker's
     // explicit dispatch boundary. The async event stream consumes this promise.
     const messages = request.messages.map(message => {
@@ -233,6 +236,7 @@ export class OllamaInferenceAdapter {
     // The stream below will observe and normalize any rejection.
     responsePromise.catch(() => {});
     const events = (async function* () {
+      streamStarted = true;
       let sequence = 1;
       let sawThinking = false;
       let sawContent = false;
@@ -364,20 +368,41 @@ export class OllamaInferenceAdapter {
         });
       } finally {
         request.signal?.removeEventListener('abort', abortFromRequest);
+        settleStream();
       }
     })();
+
+    const waitForTransportClose = async () => {
+      if (streamStarted) {
+        // The generator's finally block runs only after fetch/body consumption
+        // has unwound. Do not let the broker release its admission permit sooner.
+        await streamSettled;
+        return;
+      }
+      // A handle can be closed before its event iterator is first consumed.
+      // In that case, wait for fetch to reject or cancel the unconsumed body.
+      try {
+        const response = await responsePromise;
+        await response.body?.cancel();
+      } catch {
+        // An aborted fetch normally rejects here; that is a closed transport.
+      }
+    };
 
     return {
       events,
       async cancel() {
         if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
-        // There is no backend acknowledgement in this API; do not claim success.
+        await waitForTransportClose();
+        // The local HTTP transport is now closed, but Ollama exposes no
+        // backend cancellation acknowledgement. Never claim backend certainty.
         return false;
       },
       async close() {
         if (closed) return false;
         closed = true;
         if (!terminal && !controller.signal.aborted) controller.abort(new Error('Ollama stream closed'));
+        await waitForTransportClose();
         request.signal?.removeEventListener('abort', abortFromRequest);
         return true;
       },
