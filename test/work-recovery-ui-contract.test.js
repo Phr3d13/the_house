@@ -36,4 +36,5 @@ test('interrupted work is tucked behind an accessible neutral control and classi
   assert.match(client, /residentWorkRecoveryOpen/);
   assert.match(client, /panel\.hidden = !open/);
   assert.match(client, /Continue from checkpoint/);
+  assert.match(client, /panel.addEventListener\("click", event => event.stopPropagation\(\)\)/);
 });
