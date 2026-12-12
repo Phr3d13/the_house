@@ -109,18 +109,59 @@ export class AutonomyScheduler {
       );
       if (outstanding.length) continue;
 
-      // An expired claim belongs to a prior worker. The House database lease
-      // ensures there is only one server owner; the previous process cannot
-      // still be legitimately executing in this instance.
-      for (const stale of related.filter(item => item.status === 'claimed')) {
+      let previousTurn = run.last_turn_id
+        ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
+
+      // A crash may happen after the House turn is completed but before the
+      // scheduler settles its claimed work item. Reconcile that exact slice as
+      // completed rather than recording a false failure. The completed item
+      // result is the durable per-slice evidence used to make the run counter
+      // update idempotent across another crash during recovery.
+      let recoveredCompletedSlice = false;
+      if (previousTurn?.status === 'completed') {
+        const staleForCompletedTurn = related.filter(item =>
+          item.status === 'claimed' &&
+          (!item.result?.turn_id || item.result.turn_id === previousTurn.id));
+        for (const stale of staleForCompletedTurn) {
+          const settlement = await this.workStack.settlePending(residentId, stale.id, 'completed', {
+            turn_id: previousTurn.id,
+            status: 'completed',
+            recovered_after_restart: true,
+            work_run_id: run.id,
+          });
+          if (settlement?.success) recoveredCompletedSlice = true;
+        }
+      }
+
+      if (recoveredCompletedSlice) {
+        lifecycle = this.workStack.list(residentId);
+        const completedRunSlices = lifecycle.items.filter(item =>
+          workRunIdFor(item) === run.id &&
+          item.status === 'completed' &&
+          typeof item.result?.turn_id === 'string').length;
+        const checkpoint = lifecycle.items
+          .filter(item => workRunIdFor(item) === run.id && item.status === 'completed')
+          .map(item => item.checkpoint_id
+            ? this.storage.getWorkCheckpoint?.(item.checkpoint_id) : null)
+          .filter(Boolean)
+          .sort((a, b) => Date.parse(b.updated_at || b.created_at || 0) -
+            Date.parse(a.updated_at || a.created_at || 0))[0];
+        this.storage.updateWorkRun(run.id, {
+          completed_slices: Math.max(Number(run.completed_slices) || 0, completedRunSlices),
+          last_turn_id: previousTurn.id,
+          ...(checkpoint?.id ? { last_checkpoint_id: checkpoint.id } : {}),
+        });
+      }
+
+      // Any remaining expired claim belongs to a prior worker whose outcome
+      // cannot be proven completed from the run's last durable turn.
+      for (const stale of this.workStack.list(residentId).items.filter(item =>
+        workRunIdFor(item) === run.id && item.status === 'claimed')) {
         await this.workStack.settlePending(residentId, stale.id, 'failed', {
           reason: 'worker_lease_expired_during_work_run_recovery',
           work_run_id: run.id,
         });
       }
-
-      let previousTurn = run.last_turn_id
-        ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
       if (previousTurn?.status === 'running') {
         // A running record without an admitted House turn is not enough proof
         // that the old provider operation stopped. Never overlap it.
