@@ -59,6 +59,7 @@ function normalizeItem(input, now) {
     id,
     type,
     classification: CLASSIFICATION[type] || 'unclassified',
+    wake_policy: getWorkItemPolicy(type)?.wake || 'preserve_rest',
     priority: Number.isFinite(input.priority)
       ? Math.max(0, Math.min(100, Math.trunc(input.priority)))
       : PRIORITY[type],
@@ -144,6 +145,7 @@ export class ResidentWorkStack {
         items: Array.isArray(stored.items) ? stored.items.map(item => ({
           ...item,
           classification: CLASSIFICATION[item.type] || 'unclassified',
+          wake_policy: getWorkItemPolicy(item.type)?.wake || 'preserve_rest',
         })) : [],
       },
     };
