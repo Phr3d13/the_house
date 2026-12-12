@@ -407,6 +407,9 @@ test('native tool-call owner reconciliation is append-only, authenticated, and n
     turn_id: created.turn.id, call_id: 'review-call', capability: 'house_datetime',
     arguments: {}, status: 'uncertain', error: 'Simulated interrupted execution',
   });
+  // Owner reconciliation is intentionally unavailable while the originating
+  // turn is active, even if the individual tool call already looks uncertain.
+  server.storage.failConversationTurn(created.turn.id, 'Simulated interrupted turn');
 
   const endpoint = `${baseUrl}/api/v1/conversations/${conversation.id}/turns/${created.turn.id}/tool-calls/review-call/reviews`;
   const payload = {
