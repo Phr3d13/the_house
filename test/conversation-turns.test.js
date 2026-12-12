@@ -586,7 +586,9 @@ test('explicit conversation timeout remains authoritative over the default deadl
   }, { runtime_options: { timeout: 12_000 } });
   assert.equal(result.data.status, 'completed');
   assert.equal(received.options.timeout, 12_000);
-  assert.equal(received.options.deadline_at, undefined);
+  const deadline = Date.parse(received.options.deadline_at);
+  assert.ok(Number.isFinite(deadline));
+  assert.ok(deadline >= Date.now() + 10_000 && deadline <= Date.now() + 12_000);
 });
 
 test('House rejects an invalid configured conversation deadline', () => {
