@@ -56,6 +56,7 @@ function normalizeItem(input, now) {
     updated_at: now.toISOString(),
     attempts: 0,
     active_attempt_key: null,
+    last_attempt_key: null,
     available_at: null,
     lease_id: null,
     lease_expires_at: null,
@@ -168,13 +169,14 @@ export class ResidentWorkStack {
   }
 
   #syncWorkCheckpoint(residentId, item, state, status = 'active') {
+    const attemptKey = item.active_attempt_key || item.last_attempt_key;
     if (typeof this.storage.getWorkCheckpointByAttempt !== 'function' ||
         typeof this.storage.createWorkCheckpoint !== 'function' ||
         typeof this.storage.updateWorkCheckpoint !== 'function' ||
-        !item.active_attempt_key) return null;
+        !attemptKey) return null;
 
     const existing = this.storage.getWorkCheckpointByAttempt(
-      residentId, item.id, item.active_attempt_key,
+      residentId, item.id, attemptKey,
     );
     const sourceEventIds = [...new Set([
       item.source_id,
@@ -203,7 +205,15 @@ export class ResidentWorkStack {
       status,
       next_action: nextAction,
     };
-    if (existing) return this.storage.updateWorkCheckpoint(existing.id, provenance);
+    if (existing) {
+      const unchanged = existing.status === provenance.status &&
+        existing.session_id === provenance.session_id &&
+        existing.attempt_number === provenance.attempt_number &&
+        existing.next_action === provenance.next_action &&
+        JSON.stringify(existing.source_event_ids || []) === JSON.stringify(provenance.source_event_ids) &&
+        JSON.stringify(existing.completed_steps || []) === JSON.stringify(provenance.completed_steps);
+      return unchanged ? existing : this.storage.updateWorkCheckpoint(existing.id, provenance);
+    }
     const conversationId = typeof item.payload?.conversation_id === 'string' &&
       typeof this.storage.getConversation === 'function' &&
       this.storage.getConversation(item.payload.conversation_id)?.resident_id === residentId
@@ -213,7 +223,7 @@ export class ResidentWorkStack {
       intent,
       conversation_id: conversationId,
       work_item_id: item.id,
-      active_attempt_key: item.active_attempt_key,
+      active_attempt_key: attemptKey,
       ...provenance,
     });
   }
@@ -352,7 +362,9 @@ export class ResidentWorkStack {
         ? details.retry_after_at : null;
       if (outcome === 'pending' && item.available_at) {
         // This is a deliberate retry after a known-safe provider failure.
-        // The next claim receives a fresh turn idempotency key.
+        // Retain the previous key so a restart can reconcile its checkpoint;
+        // the next claim receives a fresh active idempotency key.
+        item.last_attempt_key = item.active_attempt_key;
         item.active_attempt_key = null;
       }
       if (item.type === 'desire' && item.payload?.desire_id) {
@@ -392,7 +404,7 @@ export class ResidentWorkStack {
       }
       this.#write(residentId, settings, state);
       const checkpointStatus = outcome === 'completed' ? 'completed'
-        : outcome === 'pending' ? 'active' : 'interrupted';
+        : outcome === 'pending' && item.active_attempt_key ? 'active' : 'interrupted';
       const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
       if (checkpoint && !item.checkpoint_id) {
         item.checkpoint_id = checkpoint.id;
@@ -717,6 +729,26 @@ export class ResidentWorkStack {
       }
       this.#write(residentId, settings, state);
       return { intention: JSON.parse(JSON.stringify(intention)), duplicate: false };
+    });
+  }
+
+  reconcileCheckpoints(residentId) {
+    return this.#serialize(residentId, async () => {
+      if (typeof this.storage.getWorkCheckpointByAttempt !== 'function') return 0;
+      const { settings, state } = this.#read(residentId);
+      let reconciled = 0;
+      for (const item of state.items) {
+        const attemptKey = item.active_attempt_key || item.last_attempt_key;
+        if (!attemptKey) continue;
+        const status = item.status === 'completed' ? 'completed'
+          : item.status === 'superseded' ? 'abandoned'
+          : item.status === 'claimed' || (item.status === 'pending' && item.active_attempt_key)
+            ? 'active' : 'interrupted';
+        const existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
+        const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, status);
+        if (checkpoint && (!existing || checkpoint.updated_at !== existing.updated_at)) reconciled += 1;
+      }
+      return reconciled;
     });
   }
 
