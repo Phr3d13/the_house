@@ -35,23 +35,24 @@ The project owner confirmed all tests passed in both repositories after the owne
 
 ### Security and capabilities
 - Resident principals are minted only by trusted House orchestration and scoped to one resident.
-- Capability grants are checked at execution time; protected workspace writes require owner approval.
+- Newly created sessions receive only currently enabled capabilities; previously issued tools re-check durable grants at invocation and immediately before operation dispatch.
+- Revocation during pending owner approval prevents execution; revocation after dispatch blocks subsequent calls without forcibly interrupting an in-progress operation. Protected workspace writes still require one-shot owner approval.
 - Tool definitions created as metadata are not executable code.
 - Arbitrary JavaScript, arbitrary shell execution, and unrestricted filesystem/network access remain unavailable.
 
 ## Verification
 
 - The project owner reported both repositories' test suites passing after the owner lifecycle controls and lifecycle UI were implemented.
-- The interrupted-work recovery pass adds new backend, persistence/restart, and UI contract tests. **Both local suites must be run again; this newest pass is not yet verified.**
+- The interrupted-work recovery pass adds backend, persistence/restart, and UI contract tests. The project owner confirmed both local suites pass.
+- Capability revocation adds coverage for stale tool definitions, pending-approval revocation, the final pre-dispatch race, and safe settlement of already-running operations. This newest backend change awaits local test verification.
 - No CI pass is claimed. Live resident/model testing is not a substitute for deterministic tests and is not required for this milestone.
 
 ## Remaining milestones
 
-1. Run `npm test` in both repositories and fix every regression before declaring interrupted-work recovery verified.
+1. Run `npm test` in the server repository and fix any regression from the capability-revocation changes.
 2. Add broader failure-injection coverage for recovery crash boundaries.
-3. Finish capability revocation semantics, including enforcement against work already queued or admitted.
-4. Normalize provider usage accounting before enforcing inference-spend budgets.
-5. Review whether event classifications should influence wake priority or admission policy.
+3. Normalize provider usage accounting before enforcing inference-spend budgets.
+4. Review whether event classifications should influence wake priority or admission policy.
 
 ## Important constraints
 
