@@ -351,7 +351,7 @@ test('owner work arriving during a claimed slice does not replace its session id
 test('work attempts create one provenance-linked checkpoint and recover it idempotently', async () => {
   const settings = new Map();
   const checkpoints = new Map();
-  let nextCheckpoint = 1;
+  let nextCheckpointId = 1;
   const storage = {
     getResidentAutonomySettings(id) {
       return settings.get(id) || {
@@ -376,7 +376,7 @@ test('work attempts create one provenance-linked checkpoint and recover it idemp
     },
     createWorkCheckpoint(input) {
       const checkpoint = {
-        id: `checkpoint-${nextCheckpoint++}`,
+        id: `checkpoint-${nextCheckpointId++}`,
         completed_steps: [], findings: [], unresolved_questions: [],
         created_at: '2026-12-11T00:00:00.000Z',
         updated_at: '2026-12-11T00:00:00.000Z',
