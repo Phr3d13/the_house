@@ -12,6 +12,13 @@ test('browser client subscribes to House normalized runtime events', () => {
   }
 });
 
+test('resident lifecycle changes update sidebar state live and reconcile after SSE reconnect', () => {
+  assert.match(source, /addEventListener\("resident\.lifecycle\.changed"/);
+  assert.match(source, /residentLifecycleStates\.set\(residentId, \{ \.\.\.previous, \.\.\.lifecycle \}\)/);
+  assert.match(source, /void refreshResidentLifecycles\(\)/);
+  assert.match(source, /if \(state\.phase === "reviewing"\) return "Reviewing"/);
+});
+
 test('browser activity labels distinguish thinking from actual assistant content', () => {
   assert.match(source, /turn\.started[\s\S]*?setResidentThinking\(true, "thinking"\)/);
   assert.match(source, /assistant\.content\.delta[\s\S]*?setResidentThinking\(true, "responding"\)/);
