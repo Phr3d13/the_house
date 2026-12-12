@@ -84,6 +84,50 @@ async function createInterruptedWork(harness, { withUncertainCall = false } = {}
   return { turn: turn.turn, item: settled.item, checkpoint };
 }
 
+test('autonomy turn creation links its checkpoint before inference and records the turn ID', async t => {
+  const harness = await createHarness(t);
+  const queued = await harness.workStack.enqueue(harness.resident.id, {
+    id: 'turn-linked-work',
+    type: 'intention',
+    source_id: 'turn-linked-source',
+    payload: { title: 'Link the checkpoint to the turn', next_action: 'Continue safely.' },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const checkpointBefore = harness.storage.getWorkCheckpoint(claimed.checkpoint_id);
+  assert.equal(checkpointBefore.conversation_id, null);
+
+  harness.api.runtime = { isInitialized: true };
+  harness.api.addConversationMessage = async (conversationId, message, options) => {
+    const created = harness.storage.createConversationTurn({
+      resident_id: harness.resident.id,
+      conversation_id: conversationId,
+      idempotency_key: options.idempotency_key,
+      user_message: { id: 'linked-turn-user', content: message.content },
+    });
+    harness.storage.startConversationTurn(created.turn.id);
+    const completed = harness.storage.completeConversationTurn(created.turn.id, {
+      id: 'linked-turn-assistant',
+      content: 'Completed bounded test cycle.',
+    });
+    return { success: true, data: { status: 'completed', turn: completed.turn } };
+  };
+
+  const result = await harness.api.runAgencyCycle(
+    harness.resident.id,
+    {},
+    {
+      idempotency_key: 'linked-autonomy-turn',
+      source: 'autonomy',
+      work_item: claimed,
+    },
+  );
+  assert.equal(result.success, true);
+  const checkpointAfter = harness.storage.getWorkCheckpoint(claimed.checkpoint_id);
+  assert.ok(checkpointAfter.conversation_id);
+  assert.equal(checkpointAfter.conversation_id, result.data.conversation_id);
+  assert.ok(checkpointAfter.source_event_ids.includes(result.data.turn.id));
+});
+
 test('work recovery is owner-paused, checkpoint-bound, and never replays the originating turn', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness);
