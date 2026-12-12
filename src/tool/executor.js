@@ -704,7 +704,7 @@ export class ToolExecutor {
           title,
           objective,
           max_duration_ms: maxDurationMs,
-          slice_timeout_ms: 600000,
+          slice_timeout_ms: 1800000,
           deadline_at: deadlineAt,
           next_action: nextAction,
         });
@@ -721,7 +721,7 @@ export class ToolExecutor {
               next_action: nextAction,
               deadline_at: deadlineAt,
               max_duration_ms: maxDurationMs,
-              slice_timeout_ms: 600000,
+              slice_timeout_ms: 1800000,
               source_turn_id: provenance.turn_id || null,
               conversation_id: provenance.conversation_id || null,
               slice_number: 1,
@@ -736,7 +736,7 @@ export class ToolExecutor {
             queued: true,
             scheduled_autonomy_required: false,
             owner_approved: true,
-            slice_timeout_ms: 600000,
+            slice_timeout_ms: 1800000,
           };
           recordActivity('checkpoint', 'queued', 'Resident requested a bounded long-running work run', {
             work_run_id: runId,

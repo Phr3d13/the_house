@@ -1755,7 +1755,6 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
     title: 'Long-running test objective',
     objective: 'Complete a durable objective over independently bounded slices.',
     max_duration_ms: 5 * 60 * 60 * 1000,
-    slice_timeout_ms: 600000,
   });
   const stack = new ResidentWorkStack({ storage });
   await stack.enqueue('work-run-scheduler-resident', {
@@ -1809,7 +1808,7 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
   await scheduler.stop();
 
   assert.equal(dispatched.length, 1);
-  assert.equal(dispatched[0].body.timeout, 600000);
+  assert.equal(dispatched[0].body.timeout, 30 * 60 * 1000);
   assert.equal(dispatched[0].options.source, 'work_run');
   assert.equal(dispatched[0].options.work_item.payload.work_run_id, run.id);
   assert.equal(dispatched[0].options.work_item.id, `${run.id}:slice:1`);

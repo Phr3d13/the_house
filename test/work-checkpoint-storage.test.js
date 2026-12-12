@@ -411,12 +411,11 @@ test('long-running work runs and linked attempt checkpoints persist across resta
     title: 'Investigate long-running execution',
     objective: 'Investigate the full execution path, record findings, and propose a safe implementation.',
     max_duration_ms: 5 * 60 * 60 * 1000,
-    slice_timeout_ms: 10 * 60 * 1000,
     next_action: 'Inspect the House work stack.',
   });
   assert.equal(run.status, 'queued');
   assert.equal(run.max_duration_ms, 5 * 60 * 60 * 1000);
-  assert.equal(run.slice_timeout_ms, 10 * 60 * 1000);
+  assert.equal(run.slice_timeout_ms, 30 * 60 * 1000);
   assert.equal(storage.getActiveWorkRunForResident('work-run-resident').id, run.id);
 
   const stack = new ResidentWorkStack({ storage });
@@ -497,6 +496,111 @@ test('work run storage enforces resident ownership and bounded duration settings
     }).id,
     { work_run_id: run.id },
   ), /does not belong to this resident/);
+});
+
+
+test('work-run slice-timeout migration preserves existing checkpoints and upgrades the previous default', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-slice-migration-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  storage.createResident({ id: 'slice-migration-owner', name: 'Slice Migration', system_prompt: 'Test', state: {} });
+  const run = storage.createWorkRun({
+    resident_id: 'slice-migration-owner',
+    title: 'Preserve an existing run',
+    objective: 'The migration must keep the existing run and its checkpoint links intact.',
+    max_duration_ms: 5 * 60 * 60 * 1000,
+    slice_timeout_ms: 10 * 60 * 1000,
+  });
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: 'slice-migration-owner',
+    intent: 'Preserve the linked work checkpoint',
+    work_run_id: run.id,
+    next_action: 'Continue after migration',
+  });
+  storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
+
+  // Recreate the 1.18 table shape to exercise the real forward migration path.
+  // Foreign-key enforcement must be off for the parent-table rebuild itself.
+  storage.db.exec(`
+    PRAGMA foreign_keys = OFF;
+    BEGIN IMMEDIATE;
+    CREATE TABLE house_work_runs_legacy (
+      id TEXT PRIMARY KEY NOT NULL,
+      resident_id TEXT NOT NULL,
+      conversation_id TEXT,
+      source_turn_id TEXT,
+      title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 240),
+      objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 6000),
+      status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN (
+        'queued','running','paused','completed','failed','cancelled','expired','blocked_uncertain'
+      )),
+      max_duration_ms INTEGER NOT NULL CHECK(max_duration_ms BETWEEN 3600000 AND 86400000),
+      slice_timeout_ms INTEGER NOT NULL CHECK(slice_timeout_ms BETWEEN 1000 AND 600000),
+      started_at TEXT,
+      deadline_at TEXT NOT NULL,
+      completed_slices INTEGER NOT NULL DEFAULT 0 CHECK(completed_slices >= 0),
+      next_action TEXT,
+      last_turn_id TEXT,
+      last_checkpoint_id TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      finished_at TEXT,
+      FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+      FOREIGN KEY (last_checkpoint_id) REFERENCES house_work_checkpoints(id) ON DELETE SET NULL
+    );
+    INSERT INTO house_work_runs_legacy
+      SELECT id, resident_id, conversation_id, source_turn_id, title, objective, status,
+             max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+             next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+      FROM house_work_runs;
+    DROP TABLE house_work_runs;
+    ALTER TABLE house_work_runs_legacy RENAME TO house_work_runs;
+    CREATE INDEX idx_house_work_runs_resident_status
+      ON house_work_runs(resident_id, status, created_at);
+    CREATE INDEX idx_house_work_runs_deadline
+      ON house_work_runs(status, deadline_at);
+    CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+      ON house_work_runs(resident_id)
+      WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
+    DELETE FROM schema_version WHERE version = '1.19.0';
+    COMMIT;
+    PRAGMA foreign_keys = ON;
+  `);
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+
+  const migratedRun = storage.getWorkRun(run.id);
+  assert.equal(migratedRun.slice_timeout_ms, 30 * 60 * 1000);
+  assert.equal(migratedRun.last_checkpoint_id, checkpoint.id);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).work_run_id, run.id);
+  assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
+
+  storage.createResident({ id: 'slice-migration-new-owner', name: 'New Run', system_prompt: 'Test', state: {} });
+  const newRun = storage.createWorkRun({
+    resident_id: 'slice-migration-new-owner',
+    title: 'Use the expanded slice budget',
+    objective: 'A newly created run should accept the thirty-minute default.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  assert.equal(newRun.slice_timeout_ms, 30 * 60 * 1000);
+  storage.updateWorkRun(newRun.id, { status: 'completed' });
+  assert.throws(() => storage.createWorkRun({
+    resident_id: 'slice-migration-new-owner',
+    title: 'Over the slice maximum',
+    objective: 'A slice must remain bounded at thirty minutes.',
+    max_duration_ms: 60 * 60 * 1000,
+    slice_timeout_ms: 30 * 60 * 1000 + 1,
+  }), /between 1000 and 1800000 milliseconds/);
 });
 
 

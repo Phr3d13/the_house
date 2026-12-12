@@ -336,6 +336,31 @@ export class DatabaseStorage {
             'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
           ).run({ ':version': migration.version });
         }
+      } else if (migration.requiresForeignKeysOff === true) {
+        // This migration rebuilds a parent table referenced by work checkpoints.
+        // Disable enforcement before the transaction, then validate all
+        // relationships before committing the rebuilt parent table.
+        this.db.exec('PRAGMA foreign_keys = OFF');
+        try {
+          this.db.exec('BEGIN IMMEDIATE');
+          this.db.exec(migration.up);
+          const violations = this.db.prepare('PRAGMA foreign_key_check').all();
+          if (violations.length > 0) {
+            throw new Error(
+              `Migration ${migration.version} would leave ${violations.length} foreign-key violation(s)`,
+            );
+          }
+          this.db.prepare(
+            'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
+          ).run({ ':version': migration.version });
+          this.db.exec('COMMIT');
+        } catch (error) {
+          try { this.db.exec('ROLLBACK'); } catch { /* no active transaction */ }
+          throw error;
+        } finally {
+          this.db.exec('PRAGMA foreign_keys = ON');
+        }
+        continue;
       } else if (migration.version === '1.2.0') {
         // Check if runtime_info column exists
         const columnCheck = this.db.prepare(
@@ -1877,12 +1902,12 @@ export class DatabaseStorage {
     if (!title || title.length > 240) throw new TypeError('Work run title must contain 1 to 240 characters');
     if (!objective || objective.length > 6000) throw new TypeError('Work run objective must contain 1 to 6000 characters');
     const maxDurationMs = input.max_duration_ms;
-    const sliceTimeoutMs = input.slice_timeout_ms ?? 600000;
+    const sliceTimeoutMs = input.slice_timeout_ms ?? 30 * 60 * 1000;
     if (!Number.isSafeInteger(maxDurationMs) || maxDurationMs < 3600000 || maxDurationMs > 86400000) {
       throw new TypeError('Work run duration must be between 1 and 24 hours');
     }
-    if (!Number.isSafeInteger(sliceTimeoutMs) || sliceTimeoutMs < 1000 || sliceTimeoutMs > 600000) {
-      throw new TypeError('Work run slice timeout must be between 1000 and 600000 milliseconds');
+    if (!Number.isSafeInteger(sliceTimeoutMs) || sliceTimeoutMs < 1000 || sliceTimeoutMs > 30 * 60 * 1000) {
+      throw new TypeError('Work run slice timeout must be between 1000 and 1800000 milliseconds');
     }
     if (input.conversation_id) {
       const conversation = this.getConversation(input.conversation_id);

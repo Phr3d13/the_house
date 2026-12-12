@@ -39,7 +39,7 @@ When textual message history exceeds **80,000 characters**, House deterministica
 For substantial objectives, a resident can request `house_start_work_run`. Creating the run requires one-shot owner approval. Scheduled autonomy does **not** need to be enabled.
 
 - Default total budget: **5 hours**; configurable from 1 to 24 hours when the resident requests the run.
-- Each execution slice is a separate House turn with a maximum **10-minute** timeout.
+- Each execution slice is a separate House turn with a maximum **30-minute** timeout.
 - At each slice boundary, House persists the work item, attempt checkpoint, completed-slice count, last turn, and next action. A resident's durable intention carries its continuation across slices.
 - House permits only **one unfinished work run per resident**. Queued, running, paused, and outcome-uncertain runs reserve that slot.
 - The House owner UI lists active/recent runs and supports pause, resume, and cancel. Pause lets the current bounded slice finish. Cancel asks House to stop the active slice.
