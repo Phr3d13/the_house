@@ -591,7 +591,8 @@ test('checkpoint persistence failures recover without duplicating or replaying w
   const settings = new Map();
   const checkpoints = new Map();
   let createFailures = 1;
-  let updateFailures = 1;
+  // One update fails during settlement; the next fails during reconciliation.
+  let updateFailures = 2;
   const storage = {
     getResidentAutonomySettings(id) {
       return settings.get(id) || {
@@ -653,6 +654,10 @@ test('checkpoint persistence failures recover without duplicating or replaying w
   );
   assert.equal(stack.list('resident-a').items.find(item => item.id === recovered.id).status, 'completed');
 
+  await assert.rejects(
+    stack.reconcileCheckpoints('resident-a'),
+    /simulated checkpoint update failure/,
+  );
   const reconciled = await stack.reconcileCheckpoints('resident-a');
   assert.equal(reconciled, 1);
   const checkpoint = storage.getWorkCheckpointByAttempt(
