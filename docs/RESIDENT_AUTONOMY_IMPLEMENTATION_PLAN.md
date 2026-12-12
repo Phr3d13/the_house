@@ -135,7 +135,7 @@ Acceptance criteria:
 ### Milestone 3 — Meaningful decisions and work classification
 
 1. Audit all enqueue sites for owner messages, continuations, tool results, desires, memory reviews, and intentions.
-2. Audit enqueue paths and classify durable work by role; keep tool results in the parent turn/tool journal and ordinary activity/history records informational.
+2. Assign deterministic work classifications to durable items; keep tool results in the parent turn/tool journal and ordinary activity/history records informational.
 3. Avoid creating separate work for every routine tool result when the parent task already owns that result.
 4. Make desire decisions explicit: considered, pursued, declined, deferred, or fulfilled, with timestamped resident decision history and clear transition rules.
 5. Keep intention lifecycle resident-directed and auditable; abandoning a pursuit must not imply declining its underlying desire.
