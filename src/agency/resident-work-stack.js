@@ -448,10 +448,14 @@ export class ResidentWorkStack {
       item.lease_id = null;
       item.lease_expires_at = null;
       this.#write(residentId, settings, state);
-      if (item.active_attempt_key) {
+      if (item.active_attempt_key || item.last_attempt_key) {
         const checkpointStatus = outcome === 'completed' ? 'completed'
           : outcome === 'superseded' ? 'abandoned' : 'interrupted';
-        this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
+        const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
+        if (checkpoint && item.checkpoint_id !== checkpoint.id) {
+          item.checkpoint_id = checkpoint.id;
+          this.#write(residentId, settings, state);
+        }
       }
       return { success: true, item: JSON.parse(JSON.stringify(item)) };
     });
