@@ -1140,3 +1140,50 @@ test('owner pause and resume do not override resident-chosen rest', async () => 
   assert.equal(state.rest_kind, 'resident_choice');
   assert.equal(state.owner_paused, false);
 });
+
+test('evidence-only work preserves resident rest while external requests may interrupt it', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.setMode('resident-evidence-rest', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true, restSourceTurnId: 'owner-turn-rest',
+  });
+
+  const evidence = await stack.enqueue('resident-evidence-rest', {
+    id: 'tool-result-evidence', type: 'tool_result', source_id: 'tool-call-1',
+    payload: { status: 'succeeded' },
+  });
+  assert.equal(evidence.item.classification, 'evidence_only');
+  assert.equal(evidence.item.priority, 80);
+  assert.equal(evidence.item.status, 'pending');
+  assert.equal(stack.list('resident-evidence-rest').mode, 'asleep');
+  assert.equal(stack.list('resident-evidence-rest').rest_kind, 'resident_choice');
+
+  await stack.enqueue('resident-evidence-rest', {
+    id: 'owner-request-after-rest', type: 'owner_message', source_id: 'owner-turn-new',
+    payload: { content: 'A new request.' },
+  });
+  assert.equal(stack.list('resident-evidence-rest').mode, 'awake');
+  assert.equal(stack.list('resident-evidence-rest').rest_kind, null);
+  assert.equal(stack.getAdmissionPriority('resident-evidence-rest'), 100);
+});
+
+test('admission priority ignores delayed work and respects owner pause', async () => {
+  let now = new Date('2026-12-11T20:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage: createStorage(), now: () => now });
+  await stack.enqueue('resident-priority', {
+    id: 'delayed-owner-request', type: 'owner_message',
+  });
+  await stack.settlePending('resident-priority', 'delayed-owner-request', 'cancelled');
+  await stack.enqueue('resident-priority', {
+    id: 'routine-continuation', type: 'continuation',
+  });
+  const delayed = await stack.enqueue('resident-priority', {
+    id: 'delayed-safety-event', type: 'safety_event',
+  });
+  await stack.settlePending('resident-priority', delayed.item.id, 'pending', {
+    retry_after_at: '2026-12-11T20:05:00.000Z',
+  });
+  assert.equal(stack.getAdmissionPriority('resident-priority'), 60);
+  await stack.setOwnerPaused('resident-priority', true, 'maintenance');
+  assert.equal(stack.getAdmissionPriority('resident-priority'), -1);
+});
+
