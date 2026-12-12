@@ -56,7 +56,7 @@ Content-Type: application/json
 }
 ```
 
-Enabling autonomy schedules the next opportunity according to the configured interval; it does not itself imply an immediate resident turn. Settings and wake metadata are persisted by House. The response exposes the enabled state, interval, timeout, last wake/status/error, and next wake where available.
+Enabling autonomy schedules an initial opportunity immediately for an otherwise idle resident. It does not override resident-chosen rest, a bounded session rest, or an owner pause. Settings and wake metadata are persisted by House. The response exposes the enabled state, interval, timeout, last wake/status/error, and next wake where available.
 
 ## Separate conversations, shared continuity
 
