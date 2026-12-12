@@ -43,6 +43,7 @@ export function buildHouseResidentContext({
   residentId,
   conversationId,
   currentMessageId,
+  turnId = null,
   lifecycleWorkItem = null,
   limits = {},
 } = {}) {
@@ -279,6 +280,7 @@ export function buildHouseResidentContext({
      }),
   });
   houseDebug.log('context', 'context.assembled', {
+    ...(typeof turnId === 'string' && turnId ? { trace_id: turnId, turn_id: turnId } : {}),
     resident_id: residentId,
     conversation_id: conversationId,
     current_message_id: currentMessageId,

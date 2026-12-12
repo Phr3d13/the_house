@@ -458,6 +458,7 @@ test('House context emits a content-free assembly diagnostic summary when diagno
       residentId: 'resident-a',
       conversationId: 'conversation-a',
       currentMessageId: 'current',
+      turnId: 'turn-context-diagnostic',
     });
   } finally {
     houseDebug.setEnabled(originalEnabled);
@@ -467,6 +468,8 @@ test('House context emits a content-free assembly diagnostic summary when diagno
   const record = JSON.parse(records[0].replace(/^\[House debug\] /, ''));
   assert.equal(record.category, 'context');
   assert.equal(record.event, 'context.assembled');
+  assert.equal(record.trace_id, 'turn-context-diagnostic');
+  assert.equal(record.turn_id, 'turn-context-diagnostic');
   assert.equal(record.resident_id, 'resident-a');
   assert.equal(record.conversation_id, 'conversation-a');
   assert.equal(record.history.included_messages, 2);
