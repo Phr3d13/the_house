@@ -22,7 +22,7 @@ export class HouseTurnCoordinator {
     this.closeReason = null;
   }
 
-  async runTurn({ turnId, residentId, onPhase }, operation) {
+  async runTurn({ turnId, residentId, onPhase, deadline_at = null }, operation) {
     if (this.closed) {
       const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
       const error = new Error('House turn coordinator is closed');
@@ -38,7 +38,23 @@ export class HouseTurnCoordinator {
     }
     if (this.requests.has(turnId)) throw new Error(`Duplicate House turn request ID: ${turnId}`);
 
+    if (deadline_at !== null &&
+        (typeof deadline_at !== 'string' || !Number.isFinite(Date.parse(deadline_at)))) {
+      throw new TypeError('House turn coordinator deadline_at must be a valid date/time string');
+    }
     const lease = new HouseTurnExecutionLease({ turnId, residentId });
+    let deadlineTimer = null;
+    if (deadline_at !== null) {
+      const expireBeforeDispatch = () => {
+        const error = new Error('House turn deadline exceeded before runtime dispatch');
+        error.code = 'house_turn_timeout';
+        error.houseRuntimeDeadlineExceeded = true;
+        lease.cancelBeforeDispatch(error);
+      };
+      const remaining = Date.parse(deadline_at) - Date.now();
+      if (remaining <= 0) expireBeforeDispatch();
+      else deadlineTimer = setTimeout(expireBeforeDispatch, remaining);
+    }
     const request = {
       turnId,
       residentId,
@@ -80,7 +96,9 @@ export class HouseTurnCoordinator {
       return await operation(executionContext);
     } catch (error) {
       if (lease.signal.aborted) {
-        const reason = lease.signal.reason?.message || 'Cancelled by House owner';
+        const abortReason = lease.signal.reason;
+        if (abortReason?.houseRuntimeDeadlineExceeded === true) throw abortReason;
+        const reason = abortReason?.message || 'Cancelled by House owner';
         const cancelled = new Error('Turn cancelled before runtime dispatch');
         cancelled.houseRuntimeCancelled = true;
         cancelled.houseRuntimeCancellationReason = reason;
@@ -89,6 +107,7 @@ export class HouseTurnCoordinator {
       }
       throw error;
     } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
       lease.markSettled();
       inferenceAdmission?.release();
       releaseResident();
