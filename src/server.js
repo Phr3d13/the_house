@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
-import { loadHouseEnvironment } from './config/environment.js';
+import { loadHouseConfiguration } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
@@ -102,7 +102,7 @@ function watchUiAssets(onChange) {
 
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
-loadHouseEnvironment();
+const houseConfiguration = loadHouseConfiguration();
 
 export class HouseServer {
   /**
@@ -146,6 +146,7 @@ export class HouseServer {
     this.api = new HouseAPI(this.storage, {
       runtime: null,
       eventBus: this.eventBus,
+      operationalSettings: houseConfiguration.settingsStore,
     }); // Runtime will be set in initialize()
     this.server = null;
     this.listenerClosePromise = null;
@@ -172,11 +173,12 @@ export class HouseServer {
     this.runtimeModel = options.runtime?.model || 'ollama/qwen3:0.6b';
     // Whole-turn inference admission limit; default remains conservative until
     // resource measurements justify allowing multiple resident turns at once.
-    this.maxConcurrentInference = options.maxConcurrentInference ?? 1;
-    this.inferenceIdleTimeoutMs = options.inferenceIdleTimeoutMs;
+    this.maxConcurrentInference = options.maxConcurrentInference ?? Number(process.env.HOUSE_MAX_CONCURRENT_INFERENCE ?? 1);
+    this.inferenceIdleTimeoutMs = options.inferenceIdleTimeoutMs ?? Number(process.env.HOUSE_INFERENCE_IDLE_TIMEOUT_MS ?? 30 * 60 * 1000);
     this.inferenceScheduler = new InferenceScheduler({ maxConcurrent: this.maxConcurrentInference });
     this.turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: this.inferenceScheduler });
     this.api.turnCoordinator = this.turnCoordinator;
+    this.api.inferenceScheduler = this.inferenceScheduler;
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
@@ -246,6 +248,7 @@ export class HouseServer {
         this.turnCoordinator.inferenceScheduler = this.inferenceScheduler;
       }
       this.api.turnCoordinator = this.turnCoordinator;
+      this.api.inferenceScheduler = this.inferenceScheduler;
       this.autonomyScheduler.turnCoordinator = this.turnCoordinator;
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
