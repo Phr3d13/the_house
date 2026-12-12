@@ -448,7 +448,7 @@ export class ResidentWorkStack {
     });
   }
 
-  claimNext(residentId, { leaseMs = this.leaseMs } = {}) {
+  claimNext(residentId, { leaseMs = this.leaseMs, workItemId = null } = {}) {
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
       const now = this.now();
@@ -467,6 +467,7 @@ export class ResidentWorkStack {
       }
       const next = state.items
         .filter(item => {
+          if (workItemId !== null && item.id !== workItemId) return false;
           if (item.status !== 'pending' || !item.available_at) return item.status === 'pending';
           const availableAt = Date.parse(item.available_at);
           return !Number.isFinite(availableAt) || availableAt <= nowMs;
