@@ -134,14 +134,43 @@ test('directly handled owner events can be settled without acquiring a worker le
   assert.equal(await stack.claimNext('resident-a'), null);
 });
 
-test('settling a desire records whether it was pursued, declined, or stalled', async () => {
+test('completing a desire work item records consideration, not an assumed pursuit decision', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   const added = await stack.addDesire('resident-a', { content: 'Investigate a useful open question' });
   const item = await stack.claimNext('resident-a');
   await stack.settle('resident-a', item.id, item.lease_id, 'completed', { note: 'One useful step taken' });
   const desire = stack.list('resident-a').desires.find(entry => entry.id === added.desire.id);
+  assert.equal(desire.status, 'considered');
+  assert.ok(desire.considered_at);
+  assert.equal(desire.settled_at, undefined);
+});
+
+test('cancelling a desire work item does not record a resident decline', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const added = await stack.addDesire('resident-a', { content: 'Explore an open question' });
+  const item = await stack.claimNext('resident-a');
+  await stack.settle('resident-a', item.id, item.lease_id, 'cancelled', {
+    reason: 'House server shutdown',
+  });
+  const desire = stack.list('resident-a').desires.find(entry => entry.id === added.desire.id);
+  assert.equal(desire.status, 'active');
+  assert.ok(desire.last_attempt_cancelled_at);
+  assert.equal(desire.settled_at, undefined);
+});
+
+test('creating an intention from a desire records an explicit pursuit decision', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const added = await stack.addDesire('resident-a', { content: 'Understand a difficult topic' });
+  const intention = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Study the difficult topic',
+    source_desire_id: added.desire.id,
+    next_action: 'Find a reliable introduction.',
+  });
+  const desire = stack.list('resident-a').desires.find(entry => entry.id === added.desire.id);
   assert.equal(desire.status, 'pursued');
-  assert.ok(desire.settled_at);
+  assert.equal(desire.intention_id, intention.intention.id);
+  assert.ok(desire.pursued_at);
 });
 
 test('pending continuation requests coalesce to one next slice', async () => {
