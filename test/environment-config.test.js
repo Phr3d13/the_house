@@ -66,9 +66,10 @@ test('creates separate private server and settings files once and preserves them
   const firstEnv = {};
   const first = loadHouseConfiguration({ env: firstEnv, configPath });
   assert.equal(firstEnv.HOUSE_OWNER_API_KEY.length > 30, true);
-  assert.equal(first.settings.conversation_turn_timeout_ms, 1800000);
+  assert.equal(first.settings.conversation_turn_timeout_ms, 0);
   const key = firstEnv.HOUSE_OWNER_API_KEY;
   const settingsBefore = await (await import('node:fs/promises')).readFile(first.settingsPath, 'utf8');
+  assert.match(settingsBefore, /HOUSE_CONVERSATION_TURN_TIMEOUT_MS=0/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000/);
   assert.doesNotMatch(settingsBefore, /HOUSE_OWNER_API_KEY/);
   const secondEnv = {};
@@ -100,4 +101,7 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.equal(updated.max_concurrent_inference, 2);
   assert.equal(env.HOUSE_OWNER_API_KEY, key);
   assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.conversation_turn_timeout_ms, 7200000);
+  const unlimited = configuration.settingsStore.update({ conversation_turn_timeout_ms: 0 });
+  assert.equal(unlimited.conversation_turn_timeout_ms, 0);
+  assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.conversation_turn_timeout_ms, 0);
 });
