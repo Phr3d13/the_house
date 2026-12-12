@@ -31,7 +31,7 @@ function mapOptions(options = {}) {
   return mapped;
 }
 
-async function* readNdjson(response, signal) {
+async function* readNdjson(response, signal, onChunk = null) {
   if (!response.body) throw new Error('Ollama response did not include a streaming body');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -41,6 +41,7 @@ async function* readNdjson(response, signal) {
       if (signal.aborted) throw signal.reason ?? new Error('Ollama inference cancelled');
       const { value, done } = await reader.read();
       if (done) break;
+      onChunk?.(value?.byteLength ?? 0);
       buffer += decoder.decode(value, { stream: true });
       let newline;
       while ((newline = buffer.indexOf('\n')) !== -1) {
@@ -175,7 +176,10 @@ export class OllamaInferenceAdapter {
     return { retained: true, model: modelId, keep_alive: keepAlive };
   }
 
-  async startInference(request) {
+  async startInference(request, { onLifecycle } = {}) {
+    if (onLifecycle !== undefined && typeof onLifecycle !== 'function') {
+      throw new TypeError('Ollama lifecycle observer must be a function');
+    }
     if (request.model.provider_id !== this.providerId) {
       throw new TypeError('Ollama adapter received a request for another provider');
     }
@@ -193,6 +197,29 @@ export class OllamaInferenceAdapter {
     let terminal = false;
     let streamStarted = false;
     let settleStream;
+    const requestStartedAt = Date.now();
+    let lastChunkAt = requestStartedAt;
+    let chunkCount = 0;
+    let transportClosedReported = false;
+    const reportLifecycle = (phase, details = {}) => {
+      try {
+        onLifecycle?.(phase, Object.freeze({
+          provider_id: this.providerId,
+          model_id: request.model.model_id,
+          ...details,
+        }));
+      } catch { /* diagnostics must never change inference outcomes */ }
+    };
+    const reportTransportClosed = () => {
+      if (transportClosedReported) return;
+      transportClosedReported = true;
+      reportLifecycle('transport_closed', {
+        elapsed_ms: Date.now() - requestStartedAt,
+        response_headers_received: responseHeadersReceived,
+        stream_chunks: chunkCount,
+      });
+    };
+    let responseHeadersReceived = false;
     const streamSettled = new Promise(resolve => { settleStream = resolve; });
     // Start the HTTP request at startInference(), which is the broker's
     // explicit dispatch boundary. The async event stream consumes this promise.
@@ -227,6 +254,7 @@ export class OllamaInferenceAdapter {
     if (request.tools?.length) body.tools = request.tools;
     if (request.response_format !== undefined) body.format = request.response_format;
     if (this.think !== undefined) body.think = this.think;
+    reportLifecycle('request_started');
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
@@ -245,6 +273,12 @@ export class OllamaInferenceAdapter {
       const emit = (type, data) => event(request.request_id, sequence++, type, data);
       try {
         const response = await responsePromise;
+        responseHeadersReceived = true;
+        reportLifecycle('response_headers', {
+          status: response.status,
+          content_type: response.headers?.get?.('content-type') || null,
+          elapsed_ms: Date.now() - requestStartedAt,
+        });
 
         if (!response.ok) {
           let detail = `Ollama returned HTTP ${response.status}`;
@@ -261,7 +295,17 @@ export class OllamaInferenceAdapter {
           return;
         }
 
-        for await (const chunk of readNdjson(response, controller.signal)) {
+        for await (const chunk of readNdjson(response, controller.signal, byteCount => {
+          const now = Date.now();
+          chunkCount += 1;
+          reportLifecycle('stream_chunk', {
+            chunk_index: chunkCount,
+            byte_count: byteCount,
+            gap_ms: now - lastChunkAt,
+            elapsed_ms: now - requestStartedAt,
+          });
+          lastChunkAt = now;
+        })) {
           if (typeof chunk.error === 'string') {
             terminal = true;
             yield emit('failed', { code: 'ollama_stream_error', message: chunk.error, retryable: false });
@@ -274,6 +318,12 @@ export class OllamaInferenceAdapter {
           }
           const text = chunk.message?.content;
           if (typeof text === 'string' && text.length) {
+            if (!sawContent) {
+              reportLifecycle('first_content', {
+                elapsed_ms: Date.now() - requestStartedAt,
+                chunk_index: chunkCount,
+              });
+            }
             sawContent = true;
             yield emit('content.delta', { text });
           }
@@ -351,6 +401,16 @@ export class OllamaInferenceAdapter {
         }
       } catch (error) {
         if (controller.signal.aborted) throw error;
+        const cause = error && typeof error.cause === 'object' ? error.cause : null;
+        reportLifecycle('transport_failed', {
+          error_name: typeof error?.name === 'string' ? error.name.slice(0, 100) : null,
+          error_code: typeof error?.code === 'string' ? error.code.slice(0, 100) : null,
+          cause_name: typeof cause?.name === 'string' ? cause.name.slice(0, 100) : null,
+          cause_code: typeof cause?.code === 'string' ? cause.code.slice(0, 100) : null,
+          elapsed_ms: Date.now() - requestStartedAt,
+          response_headers_received: responseHeadersReceived,
+          stream_chunks: chunkCount,
+        });
         terminal = true;
         const cause = error && typeof error.cause === 'object' ? error.cause : null;
         yield emit('failed', {
@@ -368,6 +428,7 @@ export class OllamaInferenceAdapter {
         });
       } finally {
         request.signal?.removeEventListener('abort', abortFromRequest);
+        reportTransportClosed();
         settleStream();
       }
     })();
@@ -377,6 +438,7 @@ export class OllamaInferenceAdapter {
         // The generator's finally block runs only after fetch/body consumption
         // has unwound. Do not let the broker release its admission permit sooner.
         await streamSettled;
+        reportTransportClosed();
         return;
       }
       // A handle can be closed before its event iterator is first consumed.
@@ -387,6 +449,7 @@ export class OllamaInferenceAdapter {
       } catch {
         // An aborted fetch normally rejects here; that is a closed transport.
       }
+      reportTransportClosed();
     };
 
     return {
