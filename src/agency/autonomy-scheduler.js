@@ -915,7 +915,9 @@ export class AutonomyScheduler {
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
         const belongsToCurrentRun = item => !isWorkRunSlice || workRunIdFor(item) === workRun.id;
-        const admittedWorkItem = item => autonomyEnabled || (isWorkRunSlice && belongsToCurrentRun(item));
+        const admittedWorkItem = item => isWorkRunSlice
+          ? belongsToCurrentRun(item)
+          : autonomyEnabled;
         let moreWork = !residentChoseRest && afterDream.items.some(item =>
           admittedWorkItem(item) && item.status === 'pending' &&
           (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
@@ -950,6 +952,36 @@ export class AutonomyScheduler {
             moreWork = true;
           }
         }
+        const latestWorkRunControl = isWorkRunSlice
+          ? this.storage.getWorkRun?.(workRun.id) : null;
+        const workRunControlStopsContinuation = isWorkRunSlice &&
+          ['paused', 'cancelled', 'failed', 'expired', 'blocked_uncertain', 'completed']
+            .includes(latestWorkRunControl?.status);
+        if (isWorkRunSlice && latestWorkRunControl &&
+            !['cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain'].includes(latestWorkRunControl.status)) {
+          if (outcomeUncertain) {
+            this.storage.updateWorkRun(workRun.id, {
+              status: 'blocked_uncertain',
+              error: cycleError || 'The provider outcome could not be confirmed.',
+            });
+          } else if (ownerPaused || residentChoseRest || latestWorkRunControl.status === 'paused') {
+            this.storage.updateWorkRun(workRun.id, {
+              status: 'paused',
+              error: ownerPaused ? 'Paused by the House owner.' :
+                residentChoseRest ? 'The resident chose to rest.' : latestWorkRunControl.error,
+            });
+          } else if (cycleStatus === 'failed' && !retryScheduled) {
+            this.storage.updateWorkRun(workRun.id, { status: 'failed', error: cycleError });
+          } else if (cycleStatus === 'cancelled' || cycleStatus === 'paused') {
+            this.storage.updateWorkRun(workRun.id, { status: 'paused', error: cycleError });
+          } else if (cycleStatus === 'completed' && !moreWork &&
+                     nextDelayedWorkAt === null && !pendingIntentionWork) {
+            this.storage.updateWorkRun(workRun.id, { status: 'completed', error: null });
+          } else {
+            this.storage.updateWorkRun(workRun.id, { status: 'running', error: null });
+          }
+        }
+
         if (outcomeUncertain) {
           // This safety hold outranks ordinary pending-work scheduling. The
           // provider may still be generating, so no queued item can trigger a
@@ -983,16 +1015,16 @@ export class AutonomyScheduler {
             last_status: 'resident_resting',
             last_error: null,
           });
-        } else if (moreWork) {
+        } else if (moreWork && !workRunControlStopsContinuation) {
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
-            next_wake_at: this.now().toISOString(),
-            last_status: 'work_pending',
+            ...(autonomyEnabled ? { next_wake_at: this.now().toISOString() } : {}),
+            last_status: isWorkRunSlice ? 'work_run_pending' : 'work_pending',
             last_error: null,
           });
           this.wakeResident(resident.id);
-        } else if (nextDelayedWorkAt !== null) {
+        } else if (nextDelayedWorkAt !== null && !workRunControlStopsContinuation) {
           // Preserve the earliest future retry even when another work item
           // was processed in the meantime. Otherwise a successful intervening
           // slice could put the resident to sleep and strand delayed work.
