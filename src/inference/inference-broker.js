@@ -59,6 +59,10 @@ export class HouseInferenceBroker {
     this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
     this.pendingResidencyReleases = new Set();
+    // A cold-model result remains valid until House starts a new inference or
+    // establishes a new resident hold for that model. This coalesces startup
+    // rest reconciliation across residents assigned to the same model.
+    this.knownUnloadedModels = new Set();
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
   }
@@ -213,6 +217,7 @@ export class HouseInferenceBroker {
   }
 
   async setResidentAwake({ residentId, modelKey, reason = 'resident_awake' } = {}) {
+    this.knownUnloadedModels.delete(modelKey);
     const previous = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const hold = this.residencyManager.setResidentAwake(residentId, modelKey, reason);
     if (previous?.model === modelKey) {
@@ -281,6 +286,7 @@ export class HouseInferenceBroker {
       console.info(`[Inference broker] Resident model ${model} release deferred; inference remains active`);
       return released;
     }
+    if (this.knownUnloadedModels.has(model)) return released;
     const separator = model.indexOf('/');
     const providerId = model.slice(0, separator);
     const adapter = this.adapters.get(providerId);
@@ -291,7 +297,15 @@ export class HouseInferenceBroker {
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
     try {
       const result = await adapter.retainModel(model.slice(separator + 1), 0);
-      console.info(`[Inference broker] Resident model ${model} release result:`, result);
+      if (result?.reason === 'model_not_loaded') {
+        this.knownUnloadedModels.add(model);
+        return released;
+      }
+      if (result?.retained === false) {
+        console.warn(`[Inference broker] Resident model ${model} release was not confirmed:`, result);
+      } else {
+        console.info(`[Inference broker] Resident model ${model} released:`, result);
+      }
     } catch (error) {
       // Keep rest non-fatal, but never hide why the provider rejected the release.
       console.warn(`[Inference broker] Failed to release resident model ${model}:`, error);
@@ -405,6 +419,7 @@ export class HouseInferenceBroker {
       await onDispatch?.();
       dispatched = true;
       houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
+      this.knownUnloadedModels.delete(modelKey);
       this.residencyManager.beginInference(modelKey, normalized.request_id);
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
       iterator = handle.events[Symbol.asyncIterator]();
