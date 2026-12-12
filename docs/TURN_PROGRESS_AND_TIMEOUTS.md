@@ -28,15 +28,26 @@ HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000
 
 The value is milliseconds. Set it to `0` only to disable this safeguard. If the timeout fires after provider dispatch, House asks the adapter to cancel. The current Ollama API does not provide backend-confirmed cancellation, so House marks the turn **uncertain** rather than claiming the model definitely stopped. The original user message and any durable partial assistant output remain available; do not resend an unresolved message until its turn outcome has been checked.
 
-## Current native execution bounds
+## Native execution bounds and context compaction
 
-The native runtime allows up to **100 House capability calls** and **201 inference invocations** in one turn (including vision-specialist invocations). These are runaway-loop safeguards, not time budgets. They are deliberately separate from the optional wall-clock deadline.
+The native runtime allows up to **100 House capability calls** and **201 inference invocations** in one conversation turn (including vision-specialist invocations). These are runaway-loop safeguards, not time budgets.
 
-The runtime already persists streamed assistant deltas and journals capability calls, including uncertain outcomes. However, it does **not yet serialize the complete provider-neutral model/tool continuation context as a resumable execution checkpoint**. A process restart therefore does not transparently resume the exact in-flight cognition loop. An interrupted mutating tool call still requires reconciliation; House must never blindly replay it.
+When textual message history exceeds **80,000 characters**, House deterministically compacts older completed assistant/tool exchanges into bounded previews. It preserves the original request and the ten most recent messages. Capability results are labelled as untrusted data, and incomplete tool-call exchanges are never compacted. This is a conservative context-growth guard, not yet semantic LLM summarization or dynamic adaptation to each model's actual context window. Very large non-tool messages can still exceed the model's usable context.
 
-The native runtime now applies deterministic context compaction when textual message history exceeds 80,000 characters. It replaces older completed assistant/tool exchanges with bounded previews, preserves the original request and recent exchanges, and explicitly marks tool output as untrusted data. Incomplete tool exchanges are never compacted. This is a pragmatic guard, not yet semantic summarization or dynamic adaptation to each model's actual context window.
+## House Long-Running Work Runs
 
-Resumable long-running work runs are still in progress. The current tool journal and partial assistant stream survive a restart, but the complete model/tool continuation state is not yet persisted and replayable. Disabling the overall deadline permits much longer owner turns; it does not yet make an in-flight cognition loop transparently restart-resumable.
+For substantial objectives, a resident can request `house_start_work_run`. Creating the run requires one-shot owner approval. Scheduled autonomy does **not** need to be enabled.
+
+- Default total budget: **5 hours**; configurable from 1 to 24 hours when the resident requests the run.
+- Each execution slice is a separate House turn with a maximum **10-minute** timeout.
+- At each slice boundary, House persists the work item, attempt checkpoint, completed-slice count, last turn, and next action. A resident's durable intention carries its continuation across slices.
+- House permits only **one unfinished work run per resident**. Queued, running, paused, and outcome-uncertain runs reserve that slot.
+- The House owner UI lists active/recent runs and supports pause, resume, and cancel. Pause lets the current bounded slice finish. Cancel asks House to stop the active slice.
+- A provider/tool outcome that cannot be confirmed moves the run to **blocked_uncertain**. House will not automatically start another slice or replay the old tool call.
+
+After a server restart, House may queue a *new* bounded slice from the durable objective and checkpoint only when the prior slice is terminal and its tool/provider outcome is safe. If the database still records a running turn without an active House execution, or a prior tool side effect is uncertain, the run is blocked for owner reconciliation. House does not serialize or resurrect the model's exact in-flight KV cache or request.
+
+The run budget and inference-slice timeout are independent of scheduled autonomy's session-slice/rest policy. A work run is a durable series of separate bounded turns, not one five-hour Ollama HTTP request.
 
 ## Autonomy is a separate policy
 
