@@ -1781,8 +1781,11 @@ export class HouseAPI {
           typeof this.storage.updateWorkRun === 'function') {
         const run = this.storage.getWorkRun?.(workItem.payload.work_run_id);
         if (run?.resident_id === residentId && !['completed', 'failed', 'cancelled', 'expired'].includes(run.status)) {
+          // Record the turn even if the owner paused the run while this slice
+          // was executing. The pause is an admission-control decision and must
+          // survive the slice's post-turn bookkeeping.
           this.storage.updateWorkRun(run.id, {
-            status: 'running',
+            ...(!['paused', 'blocked_uncertain'].includes(run.status) ? { status: 'running' } : {}),
             started_at: run.started_at || new Date().toISOString(),
             last_turn_id: turn.id,
           });

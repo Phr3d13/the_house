@@ -164,6 +164,55 @@ test('work-run API accepts the configured 30-minute slice timeout', async t => {
   assert.equal(receivedTimeout, 30 * 60 * 1000);
 });
 
+test('an owner pause during an active work-run slice survives post-turn bookkeeping', async t => {
+  const harness = await createHarness(t);
+  harness.api.runtime = { isInitialized: true };
+  const run = harness.storage.createWorkRun({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    title: 'Pause race',
+    objective: 'Verify an active-slice pause is durable.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  let createdTurn;
+  harness.api.addConversationMessage = async (conversationId, message, options) => {
+    const created = harness.storage.createConversationTurn({
+      resident_id: harness.resident.id,
+      conversation_id: conversationId,
+      idempotency_key: options.idempotency_key,
+      user_message: { id: 'pause-race-user', content: message.content },
+    });
+    harness.storage.startConversationTurn(created.turn.id);
+    createdTurn = created.turn;
+    // Simulate the owner pausing the run while its current slice is in flight.
+    harness.storage.updateWorkRun(run.id, { status: 'paused', error: null });
+    const completed = harness.storage.completeConversationTurn(created.turn.id, {
+      id: 'pause-race-assistant',
+      content: 'The active slice finished after the pause request.',
+    });
+    return { success: true, data: { status: 'completed', turn: completed.turn } };
+  };
+
+  const result = await harness.api.runAgencyCycle(
+    harness.resident.id,
+    { timeout: 30 * 60 * 1000 },
+    {
+      idempotency_key: 'work-run-pause-race',
+      source: 'work_run',
+      work_item: {
+        id: `${run.id}:slice:1`,
+        type: 'work_run',
+        payload: { work_run_id: run.id, objective: run.objective },
+      },
+    },
+  );
+
+  assert.equal(result.success, true);
+  const persisted = harness.storage.getWorkRun(run.id);
+  assert.equal(persisted.status, 'paused', 'post-turn bookkeeping must not undo the owner pause');
+  assert.equal(persisted.last_turn_id, createdTurn.id, 'the completed slice turn is still recorded');
+});
+
 test('work recovery is owner-paused, checkpoint-bound, and never replays the originating turn', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness);
