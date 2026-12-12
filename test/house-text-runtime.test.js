@@ -312,6 +312,22 @@ test('native runtime preserves mutating capability uncertainty when cancellation
     house_context: houseContext('resident-tool-cancel', 'conversation-tool-cancel'),
     input: { role: 'user', content: 'Write the file.' },
     available_capabilities: ['house_workspace_write'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_workspace_write',
+        description: 'Write a text file in the resident workspace.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string' },
+            content: { type: 'string' },
+          },
+          required: ['path', 'content'],
+          additionalProperties: false,
+        },
+      },
+    }],
     capability_executor: async (_name, _args, signal) => {
       capabilityStartedResolve();
       await new Promise((resolve, reject) => {
