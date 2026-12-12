@@ -1864,7 +1864,7 @@ test('expired work runs are settled even when their lifecycle item is still pend
     resident_id: 'expired-work-run-resident',
     title: 'Expired queued objective',
     objective: 'This run must expire before any queued slice can dispatch.',
-    max_duration_ms: 5 * 60 * 1000,
+    max_duration_ms: 60 * 60 * 1000,
   });
   const stack = new ResidentWorkStack({ storage });
   const queued = await stack.enqueue('expired-work-run-resident', {
