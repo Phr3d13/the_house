@@ -63,6 +63,15 @@ export class InferenceScheduler {
     });
   }
 
+  setMaxConcurrent(maxConcurrent) {
+    if (!Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 16) {
+      throw new TypeError('maxConcurrent must be an integer between 1 and 16');
+    }
+    this.maxConcurrent = maxConcurrent;
+    this.#dispatch();
+    return this.maxConcurrent;
+  }
+
   async run(operation, options = {}) {
     if (typeof operation !== 'function') {
       throw new TypeError('Inference operation must be a function');
