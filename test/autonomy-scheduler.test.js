@@ -1869,6 +1869,12 @@ test('owner work run controls pause, resume, cancel, and block uncertain outcome
   assert.equal(blocked.success, false);
   assert.equal(blocked.code, 'WORK_RUN_BLOCKED_UNCERTAIN');
   assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+  const blockedCancel = await api.controlResidentWorkRun(
+    'work-run-controls-resident', run.id, { action: 'cancel' },
+  );
+  assert.equal(blockedCancel.success, false);
+  assert.equal(blockedCancel.code, 'WORK_RUN_BLOCKED_UNCERTAIN');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
 
   const cancelledRun = storage.createWorkRun({
     resident_id: 'work-run-controls-resident',
