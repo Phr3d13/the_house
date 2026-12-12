@@ -15,6 +15,15 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
   'house_update_document', 'house_delete_document', 'house_publish_to_house_space', 'house_item_history',
 ]);
+export const RESIDENT_MUTATING_CAPABILITIES = Object.freeze([
+  'house_workspace_write', 'house_create_goal', 'house_create_task', 'house_update_task',
+  'house_create_checkpoint', 'house_update_checkpoint', 'house_manage_intention',
+  'house_manage_desire', 'house_rest', 'house_propose_tool', 'house_propose_color_palette',
+  'house_request_model_residency', 'house_save_memory', 'house_dream',
+  'house_save_scratch', 'house_update_scratch', 'house_delete_scratch',
+  'house_create_document', 'house_update_document', 'house_delete_document',
+  'house_publish_to_house_space',
+]);
 export const RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT = Object.freeze([
   'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
   'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
