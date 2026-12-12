@@ -82,6 +82,9 @@ async function apiFetch(input, init = {}) {
 
 // State
 let residents = [];
+const residentLifecycleStates = new Map();
+const lifecycleControlInFlight = new Set();
+
 let selectedResidentId = null;
 let conversations = [];
 let activeConversationId = null;
@@ -570,6 +573,7 @@ async function fetchResidents({ quiet = false } = {}) {
         // API returns {success: true, data: {data: [...], pagination: {...}}}
         residents = result.data?.data || result.data || [];
         renderResidentList();
+        void refreshResidentLifecycles();
     } catch (error) {
         console.error("Error fetching residents:", error);
         if (!quiet) showSystemMessage(`Error loading residents: ${error.message}`);
@@ -618,12 +622,105 @@ function renderResidentList() {
         const nextWake = resident.autonomy?.next_wake_at ? new Date(resident.autonomy.next_wake_at).toLocaleString() : null;
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
-            <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Lifecycle: ${escapeHtml(lifecycleLabel)}</div>
+            <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Participation: ${escapeHtml(lifecycleLabel)}</div>
             <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
+        appendResidentLifecycleControls(residentItem, resident);
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
     });
+}
+
+
+function residentLifecycleLabel(state) {
+    if (!state) return "Lifecycle: loading…";
+    if (state.owner_paused) return "Owner paused";
+    if (state.current_action) return "Working";
+    if (state.rest_kind === "resident_choice") return "Resident resting";
+    if (state.mode === "awake") return "Awake";
+    if (state.mode === "asleep") return "Resting";
+    return state.phase || "Unknown";
+}
+
+function residentLifecycleTitle(state) {
+    if (!state) return "Lifecycle details have not loaded yet.";
+    const details = [
+        state.owner_pause_reason ? `Owner pause: ${state.owner_pause_reason}` : null,
+        state.rest_kind ? `Rest: ${state.rest_kind}` : null,
+        state.current_action?.summary ? `Current work: ${state.current_action.summary}` : null,
+        state.pending_work?.length ? `Queued work: ${state.pending_work.length}` : null,
+        state.last_status ? `Last status: ${state.last_status}` : null,
+        state.last_error ? `Last error: ${state.last_error}` : null,
+    ].filter(Boolean);
+    return details.join("\n") || "No additional lifecycle details.";
+}
+
+async function refreshResidentLifecycles() {
+    const current = [...residents];
+    await Promise.allSettled(current.map(async resident => {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(resident.id)}/lifecycle`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Lifecycle unavailable");
+        residentLifecycleStates.set(resident.id, result.data);
+    }));
+    renderResidentList();
+}
+
+function appendResidentLifecycleControls(residentItem, resident) {
+    const state = residentLifecycleStates.get(resident.id) || null;
+    const summary = document.createElement("div");
+    summary.className = "resident-status";
+    summary.textContent = residentLifecycleLabel(state);
+    summary.title = residentLifecycleTitle(state);
+    residentItem.appendChild(summary);
+
+    const controls = document.createElement("div");
+    controls.style.cssText = "display:flex;gap:5px;flex-wrap:wrap;margin-top:5px";
+    const addButton = (action, label, style) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.disabled = lifecycleControlInFlight.has(resident.id) || !state;
+        button.title = action === "stop"
+            ? "Pause autonomy and cancel current autonomous work at a safe boundary."
+            : action === "pause" ? "Pause future autonomous work without cancelling the current safe slice."
+            : "Clear the owner pause; resident-chosen rest remains in effect.";
+        button.style.cssText = `padding:4px 8px;border:1px solid #555;border-radius:5px;background:${style};color:#eee;font-size:.72rem;cursor:pointer`;
+        button.addEventListener("click", event => {
+            event.stopPropagation();
+            void controlResidentLifecycle(resident.id, action);
+        });
+        controls.appendChild(button);
+    };
+    if (state?.owner_paused) addButton("resume", "Resume", "#285b38");
+    else addButton("pause", "Pause", "#51452a");
+    addButton("stop", "Stop work", "#702f2f");
+    residentItem.appendChild(controls);
+}
+
+async function controlResidentLifecycle(residentId, action) {
+    if (lifecycleControlInFlight.has(residentId)) return;
+    if (action === "stop" && !window.confirm("Stop the resident's current autonomous work? The resident will remain owner-paused. Any interrupted work may require review before retry.")) return;
+    lifecycleControlInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/lifecycle`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Lifecycle control failed");
+        const refresh = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/lifecycle`, { cache: "no-store" });
+        const refreshed = await refresh.json();
+        if (!refresh.ok || !refreshed.success) throw new Error(refreshed.error || "Could not refresh lifecycle state");
+        residentLifecycleStates.set(residentId, refreshed.data);
+    } catch (error) {
+        window.alert(`Could not ${action} resident: ${error.message}`);
+    } finally {
+        lifecycleControlInFlight.delete(residentId);
+        renderResidentList();
+    }
 }
 
 /**
