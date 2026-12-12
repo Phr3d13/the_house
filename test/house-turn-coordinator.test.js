@@ -276,3 +276,35 @@ test('House turn coordinator rejects malformed absolute deadlines', async () => 
   );
   scheduler.close();
 });
+
+
+test('House turn coordinator propagates a stable trace ID through async work and diagnostics', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const { houseDebug } = await import('../src/diagnostics/debug-logger.js');
+  const originalInfo = console.info;
+  const lines = [];
+  try {
+    console.info = line => lines.push(String(line));
+    houseDebug.setEnabled(true);
+    const result = await coordinator.runTurn({ turnId: 'trace-turn-1', residentId: 'resident-trace' }, async context => {
+      assert.equal(context.traceId, 'trace-turn-1');
+      await Promise.resolve();
+      assert.deepEqual(houseDebug.context.getStore(), {
+        trace_id: 'trace-turn-1', turn_id: 'trace-turn-1', resident_id: 'resident-trace',
+      });
+      return 'done';
+    });
+    assert.equal(result, 'done');
+    const records = lines.filter(line => line.startsWith('[House debug] ')).map(line => JSON.parse(line.replace(/^\[House debug\] /, '')));
+    assert.ok(records.length >= 3);
+    assert.ok(records.every(record => record.trace_id === 'trace-turn-1' && record.turn_id === 'trace-turn-1' && record.resident_id === 'resident-trace'));
+    assert.ok(records.some(record => record.event === 'execution_started'));
+    assert.ok(records.some(record => record.event === 'execution_completed'));
+    assert.ok(records.some(record => record.event === 'settled'));
+  } finally {
+    houseDebug.setEnabled(false);
+    console.info = originalInfo;
+    scheduler.close();
+  }
+});

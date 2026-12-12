@@ -7,6 +7,7 @@
  */
 import { HouseTurnExecutionLease } from './execution-lease.js';
 import { HouseInferenceAdmissionLease } from '../inference/admission-lease.js';
+import { houseDebug } from '../diagnostics/debug-logger.js';
 
 export class HouseTurnCoordinator {
   constructor({ inferenceScheduler } = {}) {
@@ -42,7 +43,11 @@ export class HouseTurnCoordinator {
         (typeof deadline_at !== 'string' || !Number.isFinite(Date.parse(deadline_at)))) {
       throw new TypeError('House turn coordinator deadline_at must be a valid date/time string');
     }
-    const lease = new HouseTurnExecutionLease({ turnId, residentId });
+    // The durable turn ID is unique and stable across House subsystems.
+    const traceId = turnId;
+    const traceContext = { trace_id: traceId, turn_id: turnId, resident_id: residentId };
+    const withTrace = operation => houseDebug.runWithContext(traceContext, operation);
+    const lease = new HouseTurnExecutionLease({ turnId, residentId, traceId });
     let deadlineTimer = null;
     if (deadline_at !== null) {
       const expireBeforeDispatch = () => {
@@ -74,7 +79,7 @@ export class HouseTurnCoordinator {
     let inferenceAdmission = null;
     const reportPhase = async phase => {
       request.phase = phase;
-      await onPhase?.(phase, lease.getSnapshot());
+      if (onPhase) await withTrace(() => onPhase(phase, lease.getSnapshot()));
     };
     try {
       await reportPhase('resident_queue');
@@ -93,7 +98,15 @@ export class HouseTurnCoordinator {
         ...lease.context,
         inferenceAdmission,
       });
-      return await operation(executionContext);
+      houseDebug.log('turn', 'execution_started', { phase: request.phase });
+      try {
+        const result = await withTrace(() => operation(executionContext));
+        houseDebug.log('turn', 'execution_completed', { phase: request.phase });
+        return result;
+      } catch (error) {
+        houseDebug.error('turn', 'execution_failed', error, { phase: request.phase });
+        throw error;
+      }
     } catch (error) {
       if (lease.signal.aborted) {
         const abortReason = lease.signal.reason;
@@ -108,6 +121,7 @@ export class HouseTurnCoordinator {
       throw error;
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      withTrace(() => houseDebug.log('turn', 'settled', { phase: lease.getSnapshot().phase }));
       lease.markSettled();
       inferenceAdmission?.release();
       releaseResident();

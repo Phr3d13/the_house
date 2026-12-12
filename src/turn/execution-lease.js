@@ -7,14 +7,16 @@
  * a separate adapter responsibility once dispatch has occurred.
  */
 export class HouseTurnExecutionLease {
-  constructor({ turnId, residentId } = {}) {
+  constructor({ turnId, residentId, traceId = turnId } = {}) {
     if (typeof turnId !== 'string' || !turnId ||
         typeof residentId !== 'string' || !residentId) {
       throw new TypeError('HouseTurnExecutionLease requires turnId and residentId');
     }
 
+    if (typeof traceId !== 'string' || !traceId) throw new TypeError('HouseTurnExecutionLease requires traceId');
     this.turnId = turnId;
     this.residentId = residentId;
+    this.traceId = traceId;
     this.controller = new AbortController();
     this.phase = 'queued';
     this.dispatchedAt = null;
@@ -24,6 +26,7 @@ export class HouseTurnExecutionLease {
       signal: this.controller.signal,
       turnId,
       residentId,
+      traceId,
       inferenceAdmitted: true,
       markDispatched: () => this.markDispatched(),
       cancelBeforeDispatch: reason => this.cancelBeforeDispatch(reason),
@@ -75,6 +78,7 @@ export class HouseTurnExecutionLease {
     return Object.freeze({
       turn_id: this.turnId,
       resident_id: this.residentId,
+      trace_id: this.traceId,
       phase: this.phase,
       aborted: this.signal.aborted,
       dispatched_at: this.dispatchedAt,

@@ -68,3 +68,26 @@ test('House debug logger filters categories without changing global opt-in behav
     console.info = originalInfo;
   }
 });
+
+
+test('House debug logger attaches async turn correlation context to subsystem logs', async () => {
+  const originalInfo = console.info;
+  const lines = [];
+  try {
+    console.info = line => lines.push(String(line));
+    houseDebug.setEnabled(true);
+    await houseDebug.runWithContext({ trace_id: 'trace-123', turn_id: 'turn-123', resident_id: 'resident-a' }, async () => {
+      await Promise.resolve();
+      houseDebug.log('inference', 'request_started', { request_id: 'request-1' });
+    });
+    const record = JSON.parse(lines[0].replace(/^\[House debug\] /, ''));
+    assert.equal(record.trace_id, 'trace-123');
+    assert.equal(record.turn_id, 'turn-123');
+    assert.equal(record.resident_id, 'resident-a');
+    assert.equal(record.request_id, 'request-1');
+    assert.equal(houseDebug.context.getStore(), undefined, 'trace context must not leak outside its async scope');
+  } finally {
+    houseDebug.setEnabled(false);
+    console.info = originalInfo;
+  }
+});

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 /**
  * Opt-in structured diagnostics for House.
  *
@@ -38,6 +40,7 @@ class HouseDebugLogger {
   constructor() {
     this.enabled = false;
     this.categories = null;
+    this.context = new AsyncLocalStorage();
     const configured = process.env.HOUSE_DEBUG;
     if (configured === '1' || configured === 'true' || configured === '*') {
       this.setEnabled(true);
@@ -79,11 +82,19 @@ class HouseDebugLogger {
     return this.categories.has(String(category || 'house').toLowerCase());
   }
 
+  runWithContext(context, operation) {
+    if (!context || typeof context !== 'object' || typeof operation !== 'function') {
+      throw new TypeError('runWithContext requires context metadata and an operation');
+    }
+    return this.context.run({ ...(this.context.getStore() || {}), ...context }, operation);
+  }
+
   log(category, event, details = {}, level = 'info') {
     const normalizedCategory = String(category || 'house');
     if (!this.isCategoryEnabled(normalizedCategory)) return;
     const record = {
       ...clean(details),
+      ...(this.context.getStore() || {}),
       timestamp: new Date().toISOString(),
       level,
       category: normalizedCategory,
