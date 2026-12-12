@@ -115,6 +115,8 @@ export class ResidentWorkStack {
         session_started_at: typeof stored.session_started_at === 'string' ? stored.session_started_at : null,
         last_session_started_at: typeof stored.last_session_started_at === 'string' ? stored.last_session_started_at : null,
         last_session_ended_at: typeof stored.last_session_ended_at === 'string' ? stored.last_session_ended_at : null,
+        session_id: typeof stored.session_id === 'string' ? stored.session_id : null,
+        last_session_id: typeof stored.last_session_id === 'string' ? stored.last_session_id : null,
         rest_until: typeof stored.rest_until === 'string' ? stored.rest_until : null,
         desires: Array.isArray(stored.desires) ? stored.desires : [],
         intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
@@ -152,6 +154,8 @@ export class ResidentWorkStack {
         session_started_at: typeof state.session_started_at === 'string' ? state.session_started_at : null,
         last_session_started_at: typeof state.last_session_started_at === 'string' ? state.last_session_started_at : null,
         last_session_ended_at: typeof state.last_session_ended_at === 'string' ? state.last_session_ended_at : null,
+        session_id: typeof state.session_id === 'string' ? state.session_id : null,
+        last_session_id: typeof state.last_session_id === 'string' ? state.last_session_id : null,
         rest_until: typeof state.rest_until === 'string' ? state.rest_until : null,
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
@@ -161,6 +165,46 @@ export class ResidentWorkStack {
     };
     this.storage.updateResidentAutonomySettings(residentId, next);
     return next.lifecycle;
+  }
+
+  #syncWorkCheckpoint(residentId, item, state, status = 'active') {
+    if (typeof this.storage.getWorkCheckpointByAttempt !== 'function' ||
+        typeof this.storage.createWorkCheckpoint !== 'function' ||
+        typeof this.storage.updateWorkCheckpoint !== 'function' ||
+        !item.active_attempt_key) return null;
+
+    const existing = this.storage.getWorkCheckpointByAttempt(
+      residentId, item.id, item.active_attempt_key,
+    );
+    const sourceEventIds = [...new Set([
+      item.source_id,
+      ...(Array.isArray(item.payload?.source_ids) ? item.payload.source_ids : []),
+    ].filter(value => typeof value === 'string' && value.trim()))].slice(0, 20);
+    const intent = cleanText(
+      item.payload?.title || item.payload?.content || item.payload?.reason ||
+      item.payload?.next_action || `Continue ${item.type.replaceAll('_', ' ')} work`,
+      2000,
+    );
+    const nextAction = status === 'completed' || status === 'abandoned'
+      ? null
+      : cleanText(item.payload?.next_action || intent, 2000);
+    const provenance = {
+      session_id: state.session_id || state.last_session_id || null,
+      attempt_number: item.attempts,
+      source_event_ids: sourceEventIds,
+      status,
+      next_action: nextAction,
+    };
+    if (existing) return this.storage.updateWorkCheckpoint(existing.id, provenance);
+    return this.storage.createWorkCheckpoint({
+      resident_id: residentId,
+      intent,
+      conversation_id: typeof item.payload?.conversation_id === 'string'
+        ? item.payload.conversation_id : null,
+      work_item_id: item.id,
+      active_attempt_key: item.active_attempt_key,
+      ...provenance,
+    });
   }
 
   enqueue(residentId, input) {
@@ -197,6 +241,7 @@ export class ResidentWorkStack {
       if (wasAsleep || item.type === 'owner_message') {
         state.session_slices = 0;
         state.session_started_at = null;
+        state.session_id = null;
       }
       state.rest_until = null;
       state.mode = 'awake';
@@ -237,6 +282,7 @@ export class ResidentWorkStack {
       next.status = 'claimed';
       next.available_at = null;
       if (!state.session_started_at) state.session_started_at = now.toISOString();
+      if (!state.session_id) state.session_id = `session:${randomUUID()}`;
       state.rest_until = null;
       state.mode = 'awake';
       state.phase = 'acting';
@@ -264,7 +310,18 @@ export class ResidentWorkStack {
       next.lease_expires_at = new Date(nowMs + leaseMs).toISOString();
       next.updated_at = now.toISOString();
       this.#write(residentId, settings, state);
-      houseDebug.log('work_stack', 'item_claimed', { resident_id: residentId, work_item_id: next.id, type: next.type, attempt: next.attempts, lease_expires_at: next.lease_expires_at });
+      // Persist the claim first. If checkpoint creation then fails or the
+      // process exits, the same active_attempt_key recovers the missing record.
+      const checkpoint = this.#syncWorkCheckpoint(residentId, next, state, 'active');
+      if (checkpoint && !next.checkpoint_id) {
+        next.checkpoint_id = checkpoint.id;
+        this.#write(residentId, settings, state);
+      }
+      houseDebug.log('work_stack', 'item_claimed', {
+        resident_id: residentId, work_item_id: next.id, checkpoint_id: checkpoint?.id || null,
+        session_id: state.session_id, type: next.type, attempt: next.attempts,
+        lease_expires_at: next.lease_expires_at,
+      });
       return JSON.parse(JSON.stringify(next));
     });
   }
@@ -323,7 +380,17 @@ export class ResidentWorkStack {
         state.current_intention_id = intention?.status === 'active' ? intention.id : null;
       }
       this.#write(residentId, settings, state);
-      houseDebug.log('work_stack', 'item_settled', { resident_id: residentId, work_item_id: item.id, type: item.type, outcome });
+      const checkpointStatus = outcome === 'completed' ? 'completed'
+        : outcome === 'pending' ? 'active' : 'interrupted';
+      const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
+      if (checkpoint && !item.checkpoint_id) {
+        item.checkpoint_id = checkpoint.id;
+        this.#write(residentId, settings, state);
+      }
+      houseDebug.log('work_stack', 'item_settled', {
+        resident_id: residentId, work_item_id: item.id, checkpoint_id: checkpoint?.id || null,
+        type: item.type, outcome,
+      });
       return { success: true, item: JSON.parse(JSON.stringify(item)) };
     });
   }
@@ -366,6 +433,15 @@ export class ResidentWorkStack {
         state.last_session_slices = state.session_slices || 0;
         state.last_session_started_at = state.session_started_at;
         state.last_session_ended_at = this.now().toISOString();
+        state.last_session_id = state.session_id;
+        if (state.session_id && typeof this.storage.listWorkCheckpoints === 'function') {
+          for (const checkpoint of this.storage.listWorkCheckpoints(residentId, { status: 'active', limit: 500 })) {
+            if (checkpoint.session_id === state.session_id) {
+              this.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
+            }
+          }
+        }
+        state.session_id = null;
         state.session_slices = 0;
         state.session_started_at = null;
         state.rest_until = typeof options.restUntil === 'string' ? options.restUntil : null;
@@ -375,6 +451,7 @@ export class ResidentWorkStack {
           // durable and is not discarded by the transition.
           state.session_slices = 0;
           state.session_started_at = null;
+          state.session_id = null;
         }
         state.rest_until = null;
       }
@@ -427,6 +504,7 @@ export class ResidentWorkStack {
       const now = this.now();
       state.session_slices = 0;
       state.session_started_at = null;
+      state.session_id = null;
       state.rest_until = null;
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
