@@ -11,6 +11,7 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 const WORK_ITEM_POLICY = Object.freeze({
   owner_message: Object.freeze({ priority: 100, classification: 'external_request', wake: 'interrupt_rest' }),
   safety_event: Object.freeze({ priority: 95, classification: 'external_signal', wake: 'interrupt_rest' }),
+  work_run: Object.freeze({ priority: 85, classification: 'owner_authorized_work', wake: 'preserve_rest' }),
   tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
   memory_review: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
   resident_message: Object.freeze({ priority: 70, classification: 'external_request', wake: 'interrupt_rest' }),
@@ -231,6 +232,7 @@ export class ResidentWorkStack {
       item.result?.turn_id,
       item.payload?.message_id,
       item.payload?.assistant_message_id,
+      item.payload?.work_run_id,
       intention?.source_desire_id,
     ].filter(value => typeof value === 'string' && value.trim()))].slice(-20);
     const intent = cleanText(
@@ -279,6 +281,7 @@ export class ResidentWorkStack {
       task_id: ownedReference('task_id', 'getTask'),
       conversation_id: ownedReference('conversation_id', 'getConversation'),
       work_item_id: item.id,
+      work_run_id: typeof item.payload?.work_run_id === 'string' ? item.payload.work_run_id : null,
       active_attempt_key: attemptKey,
       ...provenance,
     });
@@ -900,6 +903,7 @@ export class ResidentWorkStack {
                 owner_message: cleanText(input.source_context.owner_message, 6000) || null,
                 assistant_response: cleanText(input.source_context.assistant_response, 6000) || null,
                 has_images: input.source_context.has_images === true,
+                work_run_id: cleanText(input.source_context.work_run_id, 200) || null,
               } : null,
           status: 'active',
           created_at: now.toISOString(),
