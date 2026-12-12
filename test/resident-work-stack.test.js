@@ -344,6 +344,8 @@ test('owner work arriving during a claimed slice does not replace its session id
   assert.equal(after.session_id, before.session_id);
   assert.equal(after.session_started_at, before.session_started_at);
   assert.equal(after.session_slices, before.session_slices);
+  assert.equal(after.phase, 'acting');
+  assert.deepEqual(after.current_action, before.current_action);
 });
 
 test('work attempts create one provenance-linked checkpoint and recover it idempotently', async () => {
