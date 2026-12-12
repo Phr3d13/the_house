@@ -251,7 +251,8 @@ export class ResidentWorkStack {
       const wasAsleep = state.mode === 'asleep';
       const duplicate = state.items.find(existing =>
         existing.id === item.id ||
-        (item.source_id && existing.source_id === item.source_id && !TERMINAL.has(existing.status)),
+        (item.source_id && !TERMINAL.has(existing.status) &&
+          (existing.source_id === item.source_id || existing.payload?.source_ids?.includes(item.source_id))),
       );
       if (duplicate) return { item: duplicate, duplicate: true, state };
       if (item.type === 'continuation') {
@@ -616,6 +617,11 @@ export class ResidentWorkStack {
       if (desire.status === 'declined' || desire.status === 'fulfilled') {
         throw new Error(`A ${desire.status} desire cannot be changed by this action`);
       }
+      const linkedIntention = desire.intention_id
+        ? state.intentions.find(item => item.id === desire.intention_id && item.status === 'active') : null;
+      if (linkedIntention && ['decline', 'defer'].includes(action)) {
+        throw new Error('Abandon or complete the active intention before changing its underlying desire');
+      }
       const now = this.now().toISOString();
       desire.updated_at = now;
       desire.decision_note = cleanText(input.note, 1000).trim() || null;
@@ -688,6 +694,15 @@ export class ResidentWorkStack {
         const duplicate = state.intentions.find(item =>
           item.status === 'active' && item.title.toLowerCase() === title.toLowerCase());
         if (duplicate) return { intention: JSON.parse(JSON.stringify(duplicate)), duplicate: true };
+        const sourceDesire = typeof input.source_desire_id === 'string'
+          ? state.desires.find(item => item.id === input.source_desire_id) : null;
+        if (input.source_desire_id && (!sourceDesire || ['declined', 'fulfilled'].includes(sourceDesire.status))) {
+          throw new Error('The source desire is unavailable or was explicitly declined');
+        }
+        if (sourceDesire?.status === 'pursued' && sourceDesire.intention_id &&
+            state.intentions.some(item => item.id === sourceDesire.intention_id && item.status === 'active')) {
+          throw new Error('The source desire already has an active intention');
+        }
         intention = {
           id: `intention:${randomUUID()}`,
           title,
@@ -712,9 +727,6 @@ export class ResidentWorkStack {
         state.intentions.push(intention);
         if (intention.source_desire_id) {
           const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
-          if (!sourceDesire || ['declined', 'fulfilled'].includes(sourceDesire.status)) {
-            throw new Error('The source desire is unavailable or was explicitly declined');
-          }
           if (['active', 'considered', 'deferred'].includes(sourceDesire.status)) {
             sourceDesire.status = 'pursued';
             sourceDesire.intention_id = intention.id;
