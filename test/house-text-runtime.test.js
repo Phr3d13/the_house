@@ -464,26 +464,70 @@ test('native runtime offers and executes only its House-mediated datetime capabi
   await runtime.stop();
 });
 
-test('native runtime fails closed for unavailable, unknown, or malformed capability calls', async () => {
-  const makeToolBroker = calls => ({
-    async execute(request, options) {
-      options.onDispatch?.();
-      for (let index = 0; index < calls.length; index += 1) {
-        await options.onEvent({
-          schema_version: 1,
-          request_id: request.request_id,
-          sequence: index + 1,
-          type: 'tool.call',
-          occurred_at: new Date().toISOString(),
-          data: { id: `call-${index}`, ...calls[index] },
-        });
-      }
-      return { status: 'completed' };
-    },
-  });
+test('native runtime returns unavailable capabilities as recoverable tool results and rejects malformed calls', async () => {
+  const makeToolBroker = calls => {
+    let invocation = 0;
+    return {
+      async execute(request, options) {
+        options.onDispatch?.();
+        invocation += 1;
+        if (invocation === 1) {
+          for (let index = 0; index < calls.length; index += 1) {
+            await options.onEvent({
+              schema_version: 1,
+              request_id: request.request_id,
+              sequence: index + 1,
+              type: 'tool.call',
+              occurred_at: new Date().toISOString(),
+              data: { id: `call-${index}`, ...calls[index] },
+            });
+          }
+        } else {
+          await options.onEvent({
+            schema_version: 1,
+            request_id: request.request_id,
+            sequence: 1,
+            type: 'content.delta',
+            occurred_at: new Date().toISOString(),
+            data: { text: 'I could not use that capability, so I continued without it.' },
+          });
+        }
+        return { status: 'completed' };
+      },
+    };
+  };
   for (const calls of [
     [{ name: 'house_datetime', arguments: {} }],
     [{ name: 'house_unknown', arguments: {} }],
+  ]) {
+    const runtime = new HouseTextResidentRuntime({
+      broker: makeToolBroker(calls),
+      model: 'fake/test',
+    });
+    await runtime.initialize();
+    await runtime.provisionResident({ id: 'resident-1' });
+    const execution = executionContext();
+    const executorCalls = [];
+    const result = await runtime.executeTurn({
+      turn_id: `turn-tool-${calls[0].name}`,
+      resident_id: 'resident-1',
+      conversation_id: 'conversation-1',
+      house_context: houseContext('resident-1', 'conversation-1'),
+      input: { role: 'user', content: 'Try a capability.' },
+      available_capabilities: calls[0].name === 'house_datetime' ? [] : ['house_datetime'],
+      capability_tools: calls[0].name === 'house_datetime' ? [] : [{
+        type: 'function',
+        function: { name: 'house_datetime', description: 'Read the clock.', parameters: { type: 'object', properties: {} } },
+      }],
+      capability_executor: async (...args) => { executorCalls.push(args); return { success: true, data: 'unexpected' }; },
+      execution_context: execution.context,
+    });
+    assert.equal(result.content, 'I could not use that capability, so I continued without it.');
+    assert.equal(executorCalls.length, 0);
+    await runtime.stop();
+  }
+
+  for (const calls of [
     [{ name: 'house_datetime', arguments: { timezone: 'UTC' } }],
   ]) {
     const runtime = new HouseTextResidentRuntime({
@@ -495,21 +539,23 @@ test('native runtime fails closed for unavailable, unknown, or malformed capabil
     const execution = executionContext();
     const executorCalls = [];
     await assert.rejects(runtime.executeTurn({
-      turn_id: `turn-tool-${calls.length}-${calls[0].name}`,
+      turn_id: 'turn-malformed-tool',
       resident_id: 'resident-1',
       conversation_id: 'conversation-1',
       house_context: houseContext('resident-1', 'conversation-1'),
       input: { role: 'user', content: 'Try a capability.' },
-      available_capabilities: calls[0].name === 'house_datetime' && Object.keys(calls[0].arguments).length === 0
-        ? [] : ['house_datetime'],
+      available_capabilities: ['house_datetime'],
+      capability_tools: [{
+        type: 'function',
+        function: { name: 'house_datetime', description: 'Read the clock.', parameters: { type: 'object', properties: {} } },
+      }],
       capability_executor: async (...args) => { executorCalls.push(args); return { success: true, data: 'unexpected' }; },
       execution_context: execution.context,
-    }), /not available|refused unsupported/);
+    }), /refused unsupported arguments/);
     assert.equal(executorCalls.length, 0);
     await runtime.stop();
   }
 });
-
 
 test('native runtime forwards workspace image bytes ephemerally to the next vision inference', async () => {
   const requests=[],journalResults=[],progress=[],released=[],image='data:image/png;base64,aGVsbG8=';
