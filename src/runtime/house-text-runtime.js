@@ -13,6 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
+import { compactCompletedToolHistory } from './context-compaction.js';
 
 // Opt-in, structured diagnostics for tracing image perception end to end.
 // Never log image bytes. The raw specialist text is included only when explicitly enabled.
@@ -1383,6 +1384,24 @@ export class HouseTextResidentRuntime {
               images: invocationEphemeralImages,
             });
           }
+        }
+        const contextCompaction = compactCompletedToolHistory(messages);
+        if (contextCompaction.changed) {
+          messages.splice(0, messages.length, ...contextCompaction.messages);
+          await reportEvent('turn.progress', {
+            status: 'context_compacted',
+            phase: 'context_management',
+            compacted_groups: contextCompaction.compacted_groups,
+            before_chars: contextCompaction.before_chars,
+            after_chars: contextCompaction.after_chars,
+          });
+          houseDebug.log('runtime', 'context_compacted', {
+            turn_id: turnId,
+            resident_id: residentId,
+            compacted_groups: contextCompaction.compacted_groups,
+            before_chars: contextCompaction.before_chars,
+            after_chars: contextCompaction.after_chars,
+          });
         }
         if (turnSignal.aborted) {
           throw turnSignal.reason || new Error('House turn cancelled before continuation');
