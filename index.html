@@ -123,6 +123,25 @@
         .resident-work-recovery-actions button { padding: 4px 6px; font-size: .68rem; cursor: pointer; }
         .resident-work-recovery-actions button:disabled { opacity: .5; cursor: not-allowed; }
 
+        .resident-work-runs { margin-top: 5px; }
+        .resident-work-runs-panel {
+            margin-top: 7px; padding: 8px; border: 1px solid var(--house-border, #444);
+            border-radius: 7px; background: var(--house-surface, #1a1a1a);
+            font-size: .76rem; cursor: default;
+        }
+        .resident-work-run {
+            padding: 8px 0; border-bottom: 1px solid var(--house-border, #383838);
+            overflow-wrap: anywhere;
+        }
+        .resident-work-run:first-child { padding-top: 0; }
+        .resident-work-run:last-child { padding-bottom: 0; border-bottom: 0; }
+        .resident-work-run-status { margin-top: 3px; color: var(--house-muted, #aaa); }
+        .resident-work-run.blocked_uncertain .resident-work-run-status { color: #d9b77d; }
+        .resident-work-run-meta { margin-top: 3px; color: var(--house-muted, #999); }
+        .resident-work-run-actions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+        .resident-work-run-actions button { padding: 4px 6px; font-size: .68rem; cursor: pointer; }
+        .resident-work-run-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
         .resident-autonomy {
             width: fit-content;
             font-size: 0.72rem;
