@@ -327,6 +327,7 @@ export class HouseAPI {
     if (operational.max_concurrent_inference !== undefined && this.inferenceScheduler?.setMaxConcurrent) {
       this.inferenceScheduler.setMaxConcurrent(operational.max_concurrent_inference);
     }
+    if (Object.keys(operational).length) this.onOperationalSettingsUpdated?.(operational);
     return { success: true, data: { ...data, ...operational }, timestamp: new Date().toISOString() };
   }
   async listAvailableModels() {
