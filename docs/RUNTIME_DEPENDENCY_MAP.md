@@ -16,6 +16,8 @@
 | Inference admission and provider selection | `src/inference/inference-broker.js`, `inference-scheduler.js` | House |
 | Model residency | `src/inference/model-residency-manager.js` | House |
 | Provider transport | `src/inference/ollama-adapter.js` | Provider adapter |
+| Provider-neutral invocation and lifecycle contract | `src/inference/contract.js`, `src/inference/inference-broker.js` | House |
+| Provider transport timing | Adapter lifecycle observer, normalized by the inference broker | Provider adapter + House diagnostics |
 | Runtime event envelope | `src/runtime/events.js` | House schema |
 
 ## Execution flow
@@ -27,3 +29,6 @@
 The Letta Agent SDK, Letta Code package, Letta app-server process manager, Letta-specific runtime implementation, approval recovery, stream normalization, and provider-session execution handle are no longer part of the production code path or package dependencies.
 
 Old Letta identifiers may still exist in historical resident `runtime_info` records. They are inert and are not interpreted by the native runtime. House resident records and conversation/memory data are retained.
+
+
+See [INFERENCE_BACKEND_CONTRACT.md](./INFERENCE_BACKEND_CONTRACT.md) for the request, event, lifecycle, deadline, and cancellation contract required of current and future inference backends.
