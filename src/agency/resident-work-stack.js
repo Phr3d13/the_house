@@ -188,6 +188,7 @@ export class ResidentWorkStack {
       item.payload?.turn_id,
       item.payload?.message_id,
       item.payload?.assistant_message_id,
+      intention?.source_desire_id,
     ].filter(value => typeof value === 'string' && value.trim()))].slice(0, 20);
     const intent = cleanText(
       item.payload?.title || item.payload?.content || item.payload?.reason ||
@@ -700,9 +701,9 @@ export class ResidentWorkStack {
               activeIntention.updated_at = now.toISOString();
             } else {
               state.items.push(normalizeItem({
-              id: `intention-update:${intention.id}:${now.getTime()}`,
-              type: 'intention',
-              source_id: `intention-update:${intention.id}:${now.getTime()}`,
+                id: `intention-update:${intention.id}:${now.getTime()}`,
+                type: 'intention',
+                source_id: `intention-update:${intention.id}:${now.getTime()}`,
                 payload: updatedPayload,
               }, now));
             }
@@ -754,7 +755,7 @@ export class ResidentWorkStack {
   reconcileCheckpoints(residentId) {
     return this.#serialize(residentId, async () => {
       if (typeof this.storage.getWorkCheckpointByAttempt !== 'function') return 0;
-      const { settings, state } = this.#read(residentId);
+      const { state } = this.#read(residentId);
       let reconciled = 0;
       for (const item of state.items) {
         const attemptKey = item.active_attempt_key || item.last_attempt_key;
