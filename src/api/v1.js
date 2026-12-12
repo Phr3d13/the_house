@@ -1354,6 +1354,16 @@ export class HouseAPI {
       error: 'Cancelled by House owner.',
     });
     const updated = cancelled || this.storage.getWorkRun(run.id);
+    const lifecycle = this.workStack?.list?.(residentId);
+    for (const item of lifecycle?.items || []) {
+      const belongsToRun = item.payload?.work_run_id === run.id ||
+        (item.type === 'work_run' && item.source_id === run.id);
+      if (!belongsToRun || !['pending', 'claimed'].includes(item.status)) continue;
+      await this.workStack.settlePending(residentId, item.id, 'cancelled', {
+        reason: 'work_run_cancelled_by_owner',
+        work_run_id: run.id,
+      });
+    }
     this.storage.addAgencyActivity?.({
       resident_id: residentId,
       activity_type: 'decision',
