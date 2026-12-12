@@ -462,3 +462,30 @@ test('transport lifecycle identifies header failures before any response or stre
     event.response_headers_received === false
   ));
 });
+
+
+test('Ollama adapter configures a long response-header timeout independently of House idle timeout', async () => {
+  let options;
+  const dispatcher = { marker: true };
+  const adapter = new OllamaInferenceAdapter({
+    headersTimeoutMs: 45 * 60 * 1000,
+    dispatcher,
+    fetchImpl: async (_url, requestOptions) => {
+      options = requestOptions;
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Delayed headers tolerated.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const handle = await adapter.startInference(request());
+  for await (const event of handle.events) assert.ok(event);
+  assert.equal(options.dispatcher, dispatcher);
+  assert.equal(adapter.headersTimeoutMs, 45 * 60 * 1000);
+  await handle.close();
+});
+
+test('Ollama adapter validates its configurable response-header timeout', () => {
+  assert.throws(() => new OllamaInferenceAdapter({ headersTimeoutMs: 999 }), /headersTimeoutMs/);
+  assert.throws(() => new OllamaInferenceAdapter({ headersTimeoutMs: 7200001 }), /headersTimeoutMs/);
+});
