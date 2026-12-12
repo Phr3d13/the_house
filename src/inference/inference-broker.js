@@ -331,7 +331,7 @@ export class HouseInferenceBroker {
     return status;
   }
 
-  async execute(request, { onEvent, onDispatch, onAdmissionState, admissionLease = null } = {}) {
+  async execute(request, { onEvent, onDispatch, onAdmissionState, onLifecycle, admissionLease = null } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
       throw new TypeError('Inference onEvent must be a function');
@@ -342,10 +342,33 @@ export class HouseInferenceBroker {
     if (onAdmissionState !== undefined && typeof onAdmissionState !== 'function') {
       throw new TypeError('Inference onAdmissionState must be a function');
     }
+    if (onLifecycle !== undefined && typeof onLifecycle !== 'function') {
+      throw new TypeError('Inference onLifecycle must be a function');
+    }
 
     const debugStartedAt = Date.now();
     const initial = normalizeInferenceRequest(request);
-    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: `${initial.model.provider_id}/${initial.model.model_id}`, message_count: initial.messages.length, tool_count: initial.tools.length });
+    const modelLabel = `${initial.model.provider_id}/${initial.model.model_id}`;
+    const reportLifecycle = (phase, details = {}) => {
+      const record = Object.freeze({
+        phase,
+        occurred_at: new Date().toISOString(),
+        elapsed_ms: Date.now() - debugStartedAt,
+        request_id: initial.request_id,
+        turn_id: initial.turn_id,
+        resident_id: initial.resident_id,
+        provider_id: initial.model.provider_id,
+        model_id: initial.model.model_id,
+        ...details,
+      });
+      houseDebug.log('inference_lifecycle', phase, record);
+      try {
+        const observed = onLifecycle?.(record);
+        if (observed && typeof observed.catch === 'function') observed.catch(() => {});
+      } catch { /* diagnostics must never change inference outcomes */ }
+    };
+    reportLifecycle('request.accepted', { message_count: initial.messages.length, tool_count: initial.tools.length });
+    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: modelLabel, message_count: initial.messages.length, tool_count: initial.tools.length });
     const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
     const normalized = normalizeInferenceRequest({
       ...initial,
@@ -394,6 +417,7 @@ export class HouseInferenceBroker {
     let iterator = null;
     let terminal = null;
     let dispatched = false;
+    let admissionStartedAt = null;
     const emitted = [];
     const validate = createInferenceEventValidator(normalized.request_id);
 
@@ -405,6 +429,8 @@ export class HouseInferenceBroker {
       if (admissionLease) {
         release = assertHouseInferenceAdmissionLease(admissionLease).claim();
       } else {
+        admissionStartedAt = Date.now();
+        reportLifecycle('admission.waiting');
         await onAdmissionState?.('waiting');
         release = await this.scheduler.acquire({ signal: controller.signal });
         acquiredFromScheduler = true;
@@ -412,7 +438,14 @@ export class HouseInferenceBroker {
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
-      if (acquiredFromScheduler) await onAdmissionState?.('admitted');
+      if (acquiredFromScheduler) {
+        reportLifecycle('admission.acquired', {
+          wait_ms: admissionStartedAt === null ? null : Date.now() - admissionStartedAt,
+        });
+        await onAdmissionState?.('admitted');
+      } else {
+        reportLifecycle('admission.lease_claimed');
+      }
 
       const adapterRequest = normalizeInferenceRequest({
         ...normalized,
@@ -422,10 +455,14 @@ export class HouseInferenceBroker {
       // immediately before the provider adapter begins its request.
       await onDispatch?.();
       dispatched = true;
+      reportLifecycle('provider.dispatch_started');
       houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
       this.knownUnloadedModels.delete(modelKey);
       this.residencyManager.beginInference(modelKey, normalized.request_id);
-      handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest));
+      handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest, {
+        onLifecycle: (phase, details = {}) => reportLifecycle(`transport.${phase}`, details),
+      }));
+      reportLifecycle('provider.execution_handle_ready');
       iterator = handle.events[Symbol.asyncIterator]();
 
       while (true) {
@@ -449,6 +486,10 @@ export class HouseInferenceBroker {
       if (!terminal) {
         throw new Error('Inference adapter stream ended without a terminal event');
       }
+      reportLifecycle('provider.terminal', {
+        terminal_type: terminal.type,
+        sequence: terminal.sequence,
+      });
       houseDebug.log('inference', 'provider_terminal', { request_id: normalized.request_id, model: modelKey, terminal_type: terminal.type, sequence: terminal.sequence, elapsed_ms: Date.now() - debugStartedAt });
       if (terminal.type === 'failed') {
         const error = new Error(terminal.data.message);
@@ -472,6 +513,12 @@ export class HouseInferenceBroker {
         events: Object.freeze(emitted),
       });
     } catch (error) {
+      reportLifecycle('request.failed', {
+        error_name: error?.name || 'Error',
+        error_code: error?.code || null,
+        aborted: controller.signal.aborted,
+        dispatched,
+      });
       houseDebug.error('inference', 'request_failed', error, { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt, emitted_event_count: emitted.length, provider_diagnostics: error?.diagnostics ? { done_reason: error.diagnostics.done_reason, prompt_eval_count: error.diagnostics.prompt_eval_count, eval_count: error.diagnostics.eval_count, total_duration: error.diagnostics.total_duration, load_duration: error.diagnostics.load_duration, prompt_eval_duration: error.diagnostics.prompt_eval_duration, eval_duration: error.diagnostics.eval_duration, saw_thinking: error.diagnostics.saw_thinking, saw_content: error.diagnostics.saw_content, saw_tool_call: error.diagnostics.saw_tool_call } : null });
       if (controller.signal.aborted && !dispatched) {
         throw this.#abortError(controller.signal, false);
@@ -532,6 +579,7 @@ export class HouseInferenceBroker {
       }
       if (handle) {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
+        reportLifecycle('execution_handle.closed');
       }
       this.residencyManager.endInference(normalized.request_id);
       const awakeHolds = this.residencyManager.getResidentHolds?.().filter(hold => hold.model === modelKey) || [];
@@ -564,7 +612,10 @@ export class HouseInferenceBroker {
           }
         }
       }
-      release?.();
+      if (release) {
+        release();
+        reportLifecycle('admission.released');
+      }
     }
   }
 
