@@ -481,10 +481,14 @@ export class AutonomyScheduler {
       // declined or completed.
       const sessionStartedAt = Date.parse(lifecycle.session_started_at || '');
       const sessionDuration = Number.isFinite(sessionStartedAt) ? Math.max(0, nowMs - sessionStartedAt) : 0;
+      const remainingSessionMs = Number.isFinite(sessionStartedAt)
+        ? Math.max(0, this.maxSessionDurationMs - sessionDuration) : this.maxSessionDurationMs;
       const sessionLimitReason = lifecycle.session_slices >= this.maxSessionSlices
         ? 'session_slice_limit'
         : Number.isFinite(sessionStartedAt) && sessionDuration >= this.maxSessionDurationMs - 1000
-          ? 'session_duration_limit' : null;
+          ? 'session_duration_limit'
+          : Number.isFinite(sessionStartedAt) && remainingSessionMs < settings.timeout_ms
+            ? 'session_inference_budget_reserve' : null;
       if (lifecycle.mode === 'awake' && sessionLimitReason) {
         const restUntil = new Date(nowMs + this.sessionRestMs).toISOString();
         await this.workStack.setMode(resident.id, 'asleep', sessionLimitReason, {
@@ -575,7 +579,12 @@ export class AutonomyScheduler {
           payload: { reason: 'scheduled_wake' },
         });
       }
-      const workItem = await this.workStack.claimNext(resident.id);
+      // A claim must outlive the complete bounded inference timeout plus
+      // transport-drain and scheduler-settlement margin. Otherwise a restart
+      // can make the work appear reclaimable while its original turn is still
+      // inside its configured deadline.
+      const workLeaseMs = Math.max(120_000, settings.timeout_ms + 60_000);
+      const workItem = await this.workStack.claimNext(resident.id, { leaseMs: workLeaseMs });
       if (!workItem) continue;
 
       if (this.workStack.list(resident.id).owner_paused === true) {
@@ -605,14 +614,7 @@ export class AutonomyScheduler {
         const idempotencyKey = workItem.active_attempt_key || `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
         const result = await this.api.runAgencyCycle(
           resident.id,
-          { timeout: Math.min(
-              settings.timeout_ms,
-              Math.max(1000, this.maxSessionDurationMs - (
-                Number.isFinite(Date.parse(lifecycle.session_started_at || ''))
-                  ? Math.max(0, nowMs - Date.parse(lifecycle.session_started_at))
-                  : 0
-              )),
-            ) },
+          { timeout: settings.timeout_ms },
           {
             idempotency_key: idempotencyKey,
             source: 'autonomy',
@@ -757,16 +759,35 @@ export class AutonomyScheduler {
             last_error: cycleError,
           });
         } else if (cycleStatus === 'failed') {
-          // Non-retryable or side-effect-uncertain failures wait for the normal
-          // resident interval and remain visibly failed rather than replaying work.
-          await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
+          const outcomeUncertain = result?.data?.outcome_uncertain === true ||
+            result?.data?.dispatch_state === 'uncertain' ||
+            result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
+            result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
           const current = this.storage.getResidentAutonomySettings(resident.id);
-          this.storage.updateResidentAutonomySettings(resident.id, {
-            ...current,
-            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
-            last_status: cycleStatus,
-            last_error: cycleError,
-          });
+          if (outcomeUncertain) {
+            // Do not launch another autonomous inference while the provider's
+            // previous generation may still be running. Preserve queued work;
+            // an explicit external House event/owner wake may resume later.
+            await this.workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', {
+              allowPending: true,
+            });
+            this.storage.updateResidentAutonomySettings(resident.id, {
+              ...current,
+              next_wake_at: null,
+              last_status: 'blocked_uncertain',
+              last_error: cycleError,
+            });
+          } else {
+            // Non-retryable failures wait for the normal resident interval and
+            // remain visibly failed rather than replaying the same work item.
+            await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
+            this.storage.updateResidentAutonomySettings(resident.id, {
+              ...current,
+              next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+              last_status: cycleStatus,
+              last_error: cycleError,
+            });
+          }
         } else {
           await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
           await this.#releaseResidentModel(resident.id);
@@ -795,6 +816,18 @@ export class AutonomyScheduler {
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...latest,
             last_status: 'resident_resting',
+            last_error: error.message,
+            next_wake_at: null,
+          });
+        } else if (error?.houseRuntimeOutcomeUncertain === true ||
+                   error?.code === 'inference_cancellation_unconfirmed') {
+          await this.workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', {
+            allowPending: true,
+          }).catch(() => {});
+          await this.#releaseResidentModel(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...latest,
+            last_status: 'blocked_uncertain',
             last_error: error.message,
             next_wake_at: null,
           });
