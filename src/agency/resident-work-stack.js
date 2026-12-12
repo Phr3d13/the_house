@@ -758,8 +758,24 @@ export class ResidentWorkStack {
           : item.status === 'claimed' || (item.status === 'pending' && item.active_attempt_key)
             ? 'active' : 'interrupted';
         const existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
+        const prior = existing ? {
+          status: existing.status,
+          session_id: existing.session_id,
+          attempt_number: existing.attempt_number,
+          next_action: existing.next_action,
+          source_event_ids: existing.source_event_ids || [],
+          completed_steps: existing.completed_steps || [],
+        } : null;
         const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, status);
-        if (checkpoint && (!existing || checkpoint.updated_at !== existing.updated_at)) reconciled += 1;
+        if (checkpoint && (!prior ||
+            prior.status !== checkpoint.status ||
+            prior.session_id !== checkpoint.session_id ||
+            prior.attempt_number !== checkpoint.attempt_number ||
+            prior.next_action !== checkpoint.next_action ||
+            JSON.stringify(prior.source_event_ids) !== JSON.stringify(checkpoint.source_event_ids || []) ||
+            JSON.stringify(prior.completed_steps) !== JSON.stringify(checkpoint.completed_steps || []))) {
+          reconciled += 1;
+        }
       }
       return reconciled;
     });
