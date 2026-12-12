@@ -1187,6 +1187,12 @@ export class ResidentWorkStack {
     if (state.owner_paused) return -1;
     const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
     return state.items.reduce((highest, item) => {
+      // Sleeping residents are only admission candidates for a work class
+      // explicitly allowed to interrupt rest. Other queued work stays durable
+      // but must not jump ahead of work that can actually be admitted.
+      if (state.mode === 'asleep' && getWorkItemPolicy(item.type)?.wake !== 'interrupt_rest') {
+        return highest;
+      }
       if (item.status === 'pending') {
         if (item.available_at) {
           const availableAt = Date.parse(item.available_at);
