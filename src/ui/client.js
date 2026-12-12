@@ -85,6 +85,7 @@ let residents = [];
 const residentLifecycleStates = new Map();
 const lifecycleControlInFlight = new Set();
 const residentWorkRecoveryStates = new Map();
+const residentWorkRecoveryOpen = new Set();
 const recoveryActionInFlight = new Set();
 
 let selectedResidentId = null;
@@ -756,50 +757,116 @@ async function refreshResidentWorkRecovery(residentId) {
     residentWorkRecoveryStates.set(residentId, result.data);
 }
 
+function classifyResidentRecoveryRecord(record) {
+    const calls = record.tool_calls || [];
+    if (record.turn?.status === "uncertain" ||
+        calls.some(call => ["uncertain", "executing"].includes(call.status))) {
+        return { key: "uncertain", label: "Outcome uncertain" };
+    }
+    if (record.blockers?.length ||
+        calls.some(call => call.owner_review_required && !call.owner_review_resolved)) {
+        return { key: "review", label: "Review needed" };
+    }
+    return { key: "preserved", label: "Checkpoint preserved" };
+}
+
 function appendResidentWorkRecoveryControls(residentItem, resident) {
     const recovery = residentWorkRecoveryStates.get(resident.id);
     const records = recovery?.items || [];
-    if (!records.length) return;
+    if (!records.length) {
+        residentWorkRecoveryOpen.delete(resident.id);
+        return;
+    }
+
+    const attentionCount = records.filter(record =>
+        classifyResidentRecoveryRecord(record).key !== "preserved"
+    ).length;
+    const panelId = `resident-work-recovery-${resident.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+    const wrapper = document.createElement("div");
+    wrapper.className = "resident-work-recovery";
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "resident-work-recovery-toggle";
+    toggle.setAttribute("aria-expanded", String(residentWorkRecoveryOpen.has(resident.id)));
+    toggle.setAttribute("aria-controls", panelId);
+    toggle.setAttribute("aria-label",
+        `Interrupted work: ${records.length} item${records.length === 1 ? "" : "s"}` +
+        (attentionCount ? `; ${attentionCount} need attention` : ""));
+    toggle.title = attentionCount
+        ? `${records.length} interrupted work item(s); ${attentionCount} need attention`
+        : `${records.length} preserved interrupted work item(s)`;
+    const icon = document.createElement("span");
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "▤";
+    const count = document.createElement("span");
+    count.className = "resident-work-recovery-count";
+    count.textContent = String(records.length);
+    toggle.append(icon, count);
+    if (attentionCount) {
+        const attention = document.createElement("span");
+        attention.className = "resident-work-recovery-attention";
+        attention.textContent = `${attentionCount} need attention`;
+        toggle.appendChild(attention);
+    }
+    toggle.addEventListener("click", event => {
+        event.stopPropagation();
+        const open = !residentWorkRecoveryOpen.has(resident.id);
+        if (open) residentWorkRecoveryOpen.add(resident.id);
+        else residentWorkRecoveryOpen.delete(resident.id);
+        const expanded = String(open);
+        toggle.setAttribute("aria-expanded", expanded);
+        panel.hidden = !open;
+    });
+    wrapper.appendChild(toggle);
+
     const panel = document.createElement("section");
-    panel.style.cssText = "margin-top:8px;padding:8px;border:1px solid #765b3c;border-radius:6px;background:rgba(110,75,35,.12);font-size:.76rem";
-    const heading = document.createElement("strong");
-    heading.textContent = `Interrupted work · ${records.length}`;
-    panel.appendChild(heading);
+    panel.id = panelId;
+    panel.className = "resident-work-recovery-panel";
+    panel.hidden = !residentWorkRecoveryOpen.has(resident.id);
+    panel.setAttribute("aria-label", "Interrupted work details");
+
     for (const record of records) {
-        const card = document.createElement("div");
-        card.style.cssText = "margin-top:7px;padding-top:7px;border-top:1px solid rgba(150,120,80,.35)";
-        const intent = document.createElement("div");
-        intent.style.fontWeight = "600";
-        intent.textContent = record.checkpoint?.intent || "Interrupted work checkpoint";
-        card.appendChild(intent);
+        const classification = classifyResidentRecoveryRecord(record);
+        const card = document.createElement("article");
+        card.className = `resident-work-recovery-record ${classification.key}`;
+        const heading = document.createElement("strong");
+        heading.textContent = record.checkpoint?.intent || "Interrupted work checkpoint";
+        card.appendChild(heading);
+
+        const state = document.createElement("div");
+        state.className = "resident-work-recovery-state";
+        state.textContent = classification.label;
+        card.appendChild(state);
+
         if (record.checkpoint?.next_action) {
             const next = document.createElement("div");
-            next.style.cssText = "margin-top:3px;color:var(--house-muted,#999)";
+            next.className = "resident-work-recovery-meta";
             next.textContent = `Next: ${record.checkpoint.next_action}`;
             card.appendChild(next);
         }
         if (record.turn) {
             const turn = document.createElement("div");
-            turn.style.cssText = "margin-top:3px;color:var(--house-muted,#999)";
+            turn.className = "resident-work-recovery-meta";
             turn.textContent = `Original turn: ${record.turn.status}${record.turn.error ? ` · ${record.turn.error}` : ""}`;
             card.appendChild(turn);
         }
         for (const call of record.tool_calls || []) {
             const callRow = document.createElement("div");
-            callRow.style.cssText = "margin-top:5px;padding-left:6px;border-left:2px solid #92734c";
+            callRow.className = "resident-work-recovery-call";
             const callLabel = document.createElement("div");
             callLabel.textContent = `${call.capability} · ${call.status}${call.effect_class === "house_mutation" ? " · House mutation" : ""}`;
             callRow.appendChild(callLabel);
             if (call.latest_owner_review) {
                 const prior = document.createElement("div");
-                prior.style.cssText = "color:var(--house-muted,#999);margin-top:2px";
+                prior.className = "resident-work-recovery-meta";
                 prior.textContent = `Latest owner review: ${call.latest_owner_review.decision} — ${call.latest_owner_review.evidence_note}`;
                 callRow.appendChild(prior);
             }
             if (call.owner_review_required && !call.owner_review_resolved &&
                 ["failed", "uncertain", "executing"].includes(call.status)) {
                 const reviewButtons = document.createElement("div");
-                reviewButtons.style.cssText = "display:flex;gap:4px;flex-wrap:wrap;margin-top:4px";
+                reviewButtons.className = "resident-work-recovery-actions";
                 for (const [decision, label] of [
                     ["confirmed_applied", "Confirmed applied"],
                     ["confirmed_not_applied", "Confirmed not applied"],
@@ -811,7 +878,6 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
                     button.textContent = label;
                     button.disabled = !record.can_review_tool_calls || recoveryActionInFlight.has(resident.id);
                     button.title = "Owner reconciliation is available only after the originating turn and work lease have settled.";
-                    button.style.cssText = "padding:3px 5px;font-size:.68rem";
                     button.addEventListener("click", event => {
                         event.stopPropagation();
                         void reviewResidentRecoveryToolCall(resident.id, record, call, decision);
@@ -824,18 +890,18 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         }
         if (record.blockers?.length) {
             const blockers = document.createElement("div");
-            blockers.style.cssText = "margin-top:6px;color:#c99b70";
+            blockers.className = "resident-work-recovery-blockers";
             blockers.textContent = record.blockers.join(" ");
             card.appendChild(blockers);
         }
+
         const actions = document.createElement("div");
-        actions.style.cssText = "margin-top:7px";
+        actions.className = "resident-work-recovery-actions";
         const resume = document.createElement("button");
         resume.type = "button";
         resume.textContent = "Continue from checkpoint";
         resume.disabled = !record.safe_to_continue || recoveryActionInFlight.has(resident.id);
         resume.title = "Creates a new bounded continuation. It never replays the original turn or capability calls.";
-        resume.style.cssText = "padding:5px 8px;font-size:.72rem";
         resume.addEventListener("click", event => {
             event.stopPropagation();
             void continueResidentWorkFromCheckpoint(resident.id, record);
@@ -844,7 +910,9 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         card.appendChild(actions);
         panel.appendChild(card);
     }
-    residentItem.appendChild(panel);
+
+    wrapper.appendChild(panel);
+    residentItem.appendChild(wrapper);
 }
 
 async function reviewResidentRecoveryToolCall(residentId, record, call, decision) {
