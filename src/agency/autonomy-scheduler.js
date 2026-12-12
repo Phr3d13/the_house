@@ -746,13 +746,42 @@ export class AutonomyScheduler {
           payload: { reason: 'scheduled_wake' },
         });
       }
-      // A claim must outlive the complete bounded inference timeout plus
-      // transport-drain and scheduler-settlement margin. Otherwise a restart
-      // can make the work appear reclaimable while its original turn is still
-      // inside its configured deadline.
-      const workLeaseMs = Math.max(120_000, settings.timeout_ms + 60_000);
-      const workItem = await this.workStack.claimNext(resident.id, { leaseMs: workLeaseMs });
+      // Explicit long-running work is processed one bounded slice at a time.
+      // When ordinary autonomy is disabled, claim only the selected work-run
+      // item; never consume unrelated resident work from that queue.
+      const selectedItem = pendingWork[0] || null;
+      const selectedRunId = workRunIdFor(selectedItem);
+      let workRun = selectedRunId ? this.storage.getWorkRun?.(selectedRunId) : null;
+      if (selectedRunId && (!workRun || !['queued', 'running'].includes(workRun.status))) continue;
+      const remainingRunMs = workRun
+        ? Date.parse(workRun.deadline_at) - Date.now() : null;
+      if (workRun && (!Number.isFinite(remainingRunMs) || remainingRunMs <= 0)) {
+        await this.workStack.settlePending(resident.id, selectedItem.id, 'failed', {
+          reason: 'work_run_deadline_expired', work_run_id: workRun.id,
+        });
+        this.storage.updateWorkRun(workRun.id, {
+          status: 'expired',
+          error: 'The approved work run reached its total time budget.',
+        });
+        continue;
+      }
+      const sliceTimeoutMs = workRun
+        ? Math.max(1000, Math.min(workRun.slice_timeout_ms, remainingRunMs))
+        : (Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 180000);
+      // A claim must outlive this bounded slice plus transport-drain and
+      // scheduler-settlement margin.
+      const workLeaseMs = Math.max(120_000, sliceTimeoutMs + 60_000);
+      const workItem = await this.workStack.claimNext(resident.id, {
+        leaseMs: workLeaseMs,
+        ...(!autonomyEnabled && selectedItem ? { workItemId: selectedItem.id } : {}),
+      });
       if (!workItem) continue;
+      const claimedRunId = workRunIdFor(workItem);
+      workRun = claimedRunId ? this.storage.getWorkRun?.(claimedRunId) : null;
+      const isWorkRunSlice = Boolean(workRun && ['queued', 'running'].includes(workRun.status));
+      const effectiveSliceTimeoutMs = isWorkRunSlice
+        ? Math.max(1000, Math.min(workRun.slice_timeout_ms, Date.parse(workRun.deadline_at) - Date.now()))
+        : sliceTimeoutMs;
 
       if (this.workStack.list(resident.id).owner_paused === true) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
@@ -766,26 +795,35 @@ export class AutonomyScheduler {
         continue;
       }
 
-      const intervalMs = settings.interval_minutes * 60_000;
+      const intervalMs = Math.max(1, Number(settings.interval_minutes) || 30) * 60_000;
       const nextWakeAt = new Date(nowMs + intervalMs).toISOString();
-      this.storage.updateResidentAutonomySettings(resident.id, {
-        ...this.storage.getResidentAutonomySettings(resident.id),
-        last_wake_at: now.toISOString(),
-        next_wake_at: nextWakeAt,
-        last_status: 'starting',
-        last_error: null,
-      });
+      if (autonomyEnabled) {
+        this.storage.updateResidentAutonomySettings(resident.id, {
+          ...this.storage.getResidentAutonomySettings(resident.id),
+          last_wake_at: now.toISOString(),
+          next_wake_at: nextWakeAt,
+          last_status: 'starting',
+          last_error: null,
+        });
+      } else {
+        this.storage.updateResidentAutonomySettings(resident.id, {
+          ...this.storage.getResidentAutonomySettings(resident.id),
+          last_status: 'work_run_starting',
+          last_error: null,
+        });
+      }
       this.activeResidents.add(resident.id);
 
       try {
         const idempotencyKey = workItem.active_attempt_key || `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
         const result = await this.api.runAgencyCycle(
           resident.id,
-          { timeout: settings.timeout_ms },
+          { timeout: effectiveSliceTimeoutMs },
           {
             idempotency_key: idempotencyKey,
-            source: 'autonomy',
-            wake_reason: workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
+            source: isWorkRunSlice ? 'work_run' : 'autonomy',
+            wake_reason: isWorkRunSlice ? `work_run:${workRun.id}` :
+              workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
             work_item: workItem,
           },
         );
@@ -799,7 +837,7 @@ export class AutonomyScheduler {
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)))).toISOString()
           : null;
-        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
+        const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
           cycleStatus === 'completed' ? 'completed' :
             cycleStatus === 'cancelled' ? 'cancelled' :
               cycleStatus === 'paused' || retryScheduled ? 'pending' : 'failed',
@@ -811,6 +849,21 @@ export class AutonomyScheduler {
             ...(retryAt ? { retry_after_at: retryAt } : {}),
           },
         );
+        if (isWorkRunSlice && workRun) {
+          const checkpoint = settlement?.item?.checkpoint_id
+            ? this.storage.getWorkCheckpoint?.(settlement.item.checkpoint_id)
+            : this.storage.getLatestWorkCheckpointForWorkItem?.(resident.id, workItem.id);
+          const latestTurnId = result?.data?.turn?.id || workRun.last_turn_id || null;
+          this.storage.updateWorkRun(workRun.id, {
+            ...(cycleStatus === 'completed' ? { completed_slices: workRun.completed_slices + 1 } : {}),
+            ...(latestTurnId ? { last_turn_id: latestTurnId } : {}),
+            ...(checkpoint?.id ? { last_checkpoint_id: checkpoint.id } : {}),
+            ...(checkpoint?.next_action ? { next_action: checkpoint.next_action } : {}),
+            status: cycleStatus === 'completed' || retryScheduled ? 'running' :
+              cycleStatus === 'paused' || cycleStatus === 'cancelled' ? 'paused' : 'failed',
+            error: cycleStatus === 'completed' || retryScheduled ? null : cycleError,
+          });
+        }
         let sliceCount = null;
         if (cycleStatus === 'completed') {
           sliceCount = await this.workStack.recordSlice(resident.id);
@@ -827,7 +880,8 @@ export class AutonomyScheduler {
         const ownerPausedAfterSlice = afterSliceLifecycle.owner_paused === true;
         const residentChoseRestAfterSlice = afterSliceLifecycle.mode === 'asleep' &&
           (afterSliceLifecycle.rest_kind === 'resident_choice' || afterSliceLifecycle.reason === 'resident_rest');
-        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator && !ownerPausedAfterSlice && !residentChoseRestAfterSlice) {
+        if (autonomyEnabled && result?.success && cycleStatus === 'completed' &&
+            this.dreamingCoordinator && !ownerPausedAfterSlice && !residentChoseRestAfterSlice) {
           try {
             const dream = await this.dreamingCoordinator.runIfDue(resident.id);
             if (dream?.status === 'completed') {
