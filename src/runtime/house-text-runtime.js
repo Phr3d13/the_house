@@ -660,8 +660,8 @@ export class HouseTextResidentRuntime {
     const timeoutStartedAt = Date.now();
     let deadlineMs = Number.POSITIVE_INFINITY;
     if (options.timeout !== undefined && options.timeout !== null) {
-      if (!Number.isSafeInteger(options.timeout) || options.timeout < 1 || options.timeout > 600000) {
-        throw new TypeError('House turn timeout must be an integer between 1 and 600000 milliseconds');
+      if (!Number.isSafeInteger(options.timeout) || options.timeout < 1 || options.timeout > 24 * 60 * 60 * 1000) {
+        throw new TypeError('House turn timeout must be an integer between 1 and 86400000 milliseconds');
       }
       deadlineMs = Math.min(deadlineMs, timeoutStartedAt + options.timeout);
     }
@@ -671,8 +671,8 @@ export class HouseTextResidentRuntime {
       }
       deadlineMs = Math.min(deadlineMs, Date.parse(options.deadline_at));
     }
-    if (Number.isFinite(deadlineMs) && deadlineMs - timeoutStartedAt > 600000) {
-      throw new TypeError('House turn deadline may not exceed 600000 milliseconds');
+    if (Number.isFinite(deadlineMs) && deadlineMs - timeoutStartedAt > 24 * 60 * 60 * 1000) {
+      throw new TypeError('House turn deadline may not exceed 86400000 milliseconds');
     }
     const turnTimeoutMs = Number.isFinite(deadlineMs)
       ? Math.max(0, deadlineMs - timeoutStartedAt) : null;
