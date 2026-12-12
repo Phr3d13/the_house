@@ -638,6 +638,7 @@ function renderResidentList() {
 function updateResidentLiveActivity(residentId, status) {
     if (typeof residentId !== "string") return;
     const previous = residentLifecycleStates.get(residentId) || {};
+    if ((status || null) === (previous.live_turn_status || null)) return;
     const next = { ...previous };
     if (status) next.live_turn_status = status;
     else delete next.live_turn_status;
@@ -2260,10 +2261,11 @@ function connectHouseEventStream() {
     source.addEventListener("turn.progress", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
-        if (!payload?.resident_id || payload.resident_id !== selectedResidentId ||
-            payload.conversation_id !== activeConversationId) return;
+        if (!payload?.resident_id) return;
         const status = payload.data?.status;
         updateResidentLiveActivity(payload.resident_id, "thinking");
+        if (payload.resident_id !== selectedResidentId ||
+            payload.conversation_id !== activeConversationId) return;
         const labels = {
             preparing_resident_runtime: "Preparing resident runtime…",
             preparing_context: "Preparing conversation context…",
@@ -2287,12 +2289,13 @@ function connectHouseEventStream() {
     source.addEventListener("tool.call.status", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
-        if (!payload?.resident_id || payload.resident_id !== selectedResidentId) return;
+        if (!payload?.resident_id) return;
         const status = payload.data?.status;
         if (status === "awaiting_approval") updateResidentLiveActivity(payload.resident_id, "awaiting_approval");
         else if (["requested", "executing"].includes(status)) updateResidentLiveActivity(payload.resident_id, "using_tool");
         else if (["succeeded", "failed", "not_executed", "uncertain"].includes(status)) updateResidentLiveActivity(payload.resident_id, "thinking");
-        if (!["requested", "awaiting_approval", "executing", "succeeded", "failed", "not_executed", "uncertain"].includes(status)) return;
+        if (payload.resident_id !== selectedResidentId ||
+            !["requested", "awaiting_approval", "executing", "succeeded", "failed", "not_executed", "uncertain"].includes(status)) return;
         const stream = getOrCreateLiveStream(payload);
         if (payload.conversation_id === activeConversationId) {
             liveResidentActivity.set(payload.resident_id, status);
