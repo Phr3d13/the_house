@@ -608,3 +608,50 @@ test('completed attempt turn is reused after restart instead of rerunning infere
   assert.equal(harness.storage.getWorkCheckpoint(checkpointId).status, 'completed');
   assert.equal(harness.storage.getWorkCheckpoint(checkpointId).source_event_ids.includes(created.turn.id), true);
 });
+
+
+test('owner interjections are durable and delivered to the next work-run slice', async t => {
+  const harness = await createHarness(t);
+  const run = harness.storage.createWorkRun({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    title: 'Investigate work-run continuity',
+    objective: 'Trace the work-run scheduler and checkpoints.',
+    max_duration_ms: 2 * 60 * 60 * 1000,
+  });
+
+  const accepted = await harness.api.interjectResidentWorkRun(
+    harness.resident.id,
+    run.id,
+    { content: 'Please also inspect how recovery handles duplicate tool calls.' },
+  );
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.delivery, 'next_slice_boundary');
+  assert.equal(accepted.data.current_slice, 'allowed_to_finish');
+  const [pending] = harness.storage.listPendingWorkRunInterjections(run.id);
+  assert.equal(pending.content, 'Please also inspect how recovery handles duplicate tool calls.');
+
+  const turn = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: 'interjection-delivery-turn',
+    user_message: { id: 'interjection-delivery-turn', content: 'A bounded work slice' },
+  });
+  harness.storage.startConversationTurn(turn.turn.id);
+  assert.equal(harness.storage.markWorkRunInterjectionsDelivered(
+    run.id, [pending.id], turn.turn.id,
+  ), 1);
+  assert.deepEqual(harness.storage.listPendingWorkRunInterjections(run.id), []);
+  const delivered = harness.storage.db.prepare(
+    'SELECT status, delivered_turn_id FROM house_work_run_interjections WHERE id = :id',
+  ).get({ ':id': pending.id });
+  assert.equal(delivered.status, 'delivered');
+  assert.equal(delivered.delivered_turn_id, turn.turn.id);
+
+  const rejected = await harness.api.interjectResidentWorkRun(
+    harness.resident.id,
+    run.id,
+    { content: 'x'.repeat(2001) },
+  );
+  assert.equal(rejected.success, false);
+});
