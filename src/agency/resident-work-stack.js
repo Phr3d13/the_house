@@ -415,6 +415,11 @@ export class ResidentWorkStack {
       );
       if (existing) return { desire: existing, duplicate: true };
       const now = this.now();
+      if (state.mode === 'asleep') {
+        state.session_slices = 0;
+        state.session_started_at = null;
+      }
+      state.rest_until = null;
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
         content: text,
@@ -507,6 +512,11 @@ export class ResidentWorkStack {
           completed_at: null,
         };
         state.intentions.push(intention);
+        if (state.mode === 'asleep') {
+          state.session_slices = 0;
+          state.session_started_at = null;
+        }
+        state.rest_until = null;
         state.current_intention_id = intention.id;
         state.mode = 'awake';
         state.phase = 'considering';
