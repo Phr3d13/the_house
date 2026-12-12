@@ -508,7 +508,6 @@ test('House-native autonomy enforces its mutation budget at the capability execu
     supportsHouseCapabilities: true,
     activeSessions: new Map([['house-resident-1', { resident_id: 'house-resident-1' }]]),
     async executeTurn(request) {
-      const provenance = { turn_id: request.turn_id };
       const first = await request.capability_executor('house_manage_desire', {
         action: 'defer', desire_id: 'desire-1',
       }, request.options.signal, {});
