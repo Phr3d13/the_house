@@ -154,6 +154,37 @@ test('pending and running turns can be explicitly recovered as interrupted', asy
   assert.equal(storage.recoverInterruptedConversationTurns(), 0);
 });
 
+test('restart recovery marks active work checkpoints interrupted for affected conversations', async t => {
+  const storage = await createFixture(t);
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    intent: 'Investigate the interrupted work',
+    completed_steps: ['Read the relevant implementation'],
+    findings: ['The recovery path did not update checkpoint status'],
+    unresolved_questions: ['Does the next step remain safe?'],
+    next_action: 'Resume by verifying the current implementation.',
+  });
+  const unrelated = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    intent: 'Unrelated resident-owned work',
+    next_action: 'Continue independently.',
+  });
+  const turn = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'checkpoint-recovery-turn',
+    user_message: { id: 'checkpoint-recovery-user', content: 'Continue this work' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+
+  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
+  assert.equal(storage.getWorkCheckpoint(unrelated.id).status, 'active');
+  assert.equal(storage.recoverInterruptedConversationTurns(), 0);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
+});
+
 test('a failed turn remains durable and cannot be restarted by a retry', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
