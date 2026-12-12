@@ -131,6 +131,37 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_start_work_run: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_start_work_run',
+      description: 'Request an owner-approved House Long-Running Work Run for a substantial owner-requested objective that needs multiple bounded work cycles. House queues the objective durably and can continue it without scheduled resident autonomy being enabled. Each slice is limited to at most 10 minutes, and the total run defaults to 5 hours (owner may approve up to 24 hours). Use this only when the current owner request genuinely needs sustained multi-step work; do not start runs for ordinary questions or short tasks. The owner must approve the request. You must create or maintain a durable intention with house_manage_intention as the work proceeds, updating next_action at every boundary and completing/abandoning it when appropriate. The run may pause for rest, owner pause, deadline, or unresolved tool side effects.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          title: Object.freeze({ type: 'string', minLength: 1, maxLength: 240 }),
+          objective: Object.freeze({ type: 'string', minLength: 1, maxLength: 6000 }),
+          max_duration_hours: Object.freeze({ type: 'integer', minimum: 1, maximum: 24, description: 'Total run budget in hours. Defaults to five hours.' }),
+        }),
+        required: Object.freeze(['title', 'objective']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_list_work_runs: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_list_work_runs',
+      description: 'List your recent and active House Long-Running Work Runs, including objective, status, deadline, completed slices, and next action.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 50 }),
+        }),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_manage_intention: Object.freeze({
     type: 'function',
     function: Object.freeze({
