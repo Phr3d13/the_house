@@ -1319,52 +1319,33 @@ export class HouseAPI {
     // while that turn is still running. It never starts a second model call.
     const existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey);
     if (existingTurn) {
-      // A completed attempt may be recovered after the process exited before
-      // the checkpoint's turn provenance was persisted. Attach the exact
-      // idempotent turn before returning; do not dispatch inference again.
+      // A retry with the same key returns the durable attempt as-is. Do not
+      // regenerate the work prompt or pass it through message creation: after
+      // restart, the prompt may differ even though this is the same attempt.
       if (workItem?.checkpoint_id && typeof this.storage.getWorkCheckpoint === 'function') {
         const checkpoint = this.storage.getWorkCheckpoint(workItem.checkpoint_id);
         if (checkpoint?.resident_id === residentId) {
-          const sourceEventIds = [...new Set([...(checkpoint.source_event_ids || []), existingTurn.id])].slice(-20);
-          if (sourceEventIds.length !== (checkpoint.source_event_ids || []).length) {
+          const existingSourceEventIds = checkpoint.source_event_ids || [];
+          if (!existingSourceEventIds.includes(existingTurn.id)) {
+            const sourceEventIds = [...existingSourceEventIds, existingTurn.id].slice(-20);
             this.storage.updateWorkCheckpoint(checkpoint.id, { source_event_ids: sourceEventIds });
           }
         }
       }
-      // A completed durable turn is already the result of this attempt.
-      // Do not send a regenerated prompt through createConversationTurn:
-      // prompt text may differ after a restart even though the idempotency key
-      // proves this is the same work attempt.
-      if (existingTurn.status === 'completed') {
-        return {
-          success: true,
-          data: {
-            resident_id: residentId,
-            conversation_id: existingTurn.conversation_id,
-            action_budget: 1,
-            owner_triggered: ownerTriggered,
-            status: 'completed',
-            turn: existingTurn,
-            assistant_message: null,
-            reused_existing_turn: true,
-          },
-          timestamp: new Date().toISOString(),
-        };
-      }
-      const replay = await this.addConversationMessage(
-        existingTurn.conversation_id,
-        { role: 'user', content: prompt, metadata },
-        { idempotency_key: idempotencyKey },
-      );
       return {
-        ...replay,
-        data: replay.data ? {
-          ...replay.data,
+        success: true,
+        data: {
           resident_id: residentId,
           conversation_id: existingTurn.conversation_id,
           action_budget: 1,
           owner_triggered: ownerTriggered,
-        } : replay.data,
+          status: existingTurn.status,
+          turn: existingTurn,
+          assistant_message: null,
+          duplicate: true,
+          reused_existing_turn: existingTurn.status === 'completed',
+        },
+        timestamp: new Date().toISOString(),
       };
     }
 
