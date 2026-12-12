@@ -185,6 +185,9 @@ export class ResidentWorkStack {
     const sourceEventIds = [...new Set([
       item.source_id,
       ...(Array.isArray(item.payload?.source_ids) ? item.payload.source_ids : []),
+      item.payload?.turn_id,
+      item.payload?.message_id,
+      item.payload?.assistant_message_id,
     ].filter(value => typeof value === 'string' && value.trim()))].slice(0, 20);
     const intent = cleanText(
       item.payload?.title || item.payload?.content || item.payload?.reason ||
@@ -218,14 +221,17 @@ export class ResidentWorkStack {
         JSON.stringify(existing.completed_steps || []) === JSON.stringify(provenance.completed_steps);
       return unchanged ? existing : this.storage.updateWorkCheckpoint(existing.id, provenance);
     }
-    const conversationId = typeof item.payload?.conversation_id === 'string' &&
-      typeof this.storage.getConversation === 'function' &&
-      this.storage.getConversation(item.payload.conversation_id)?.resident_id === residentId
-      ? item.payload.conversation_id : null;
+    const ownedReference = (field, getter) => {
+      const id = item.payload?.[field];
+      if (typeof id !== 'string' || typeof this.storage[getter] !== 'function') return null;
+      return this.storage[getter](id)?.resident_id === residentId ? id : null;
+    };
     return this.storage.createWorkCheckpoint({
       resident_id: residentId,
       intent,
-      conversation_id: conversationId,
+      goal_id: ownedReference('goal_id', 'getGoal'),
+      task_id: ownedReference('task_id', 'getTask'),
+      conversation_id: ownedReference('conversation_id', 'getConversation'),
       work_item_id: item.id,
       active_attempt_key: attemptKey,
       ...provenance,
@@ -338,7 +344,7 @@ export class ResidentWorkStack {
       // Persist the claim first. If checkpoint creation then fails or the
       // process exits, the same active_attempt_key recovers the missing record.
       const checkpoint = this.#syncWorkCheckpoint(residentId, next, state, 'active');
-      if (checkpoint && !next.checkpoint_id) {
+      if (checkpoint && next.checkpoint_id !== checkpoint.id) {
         next.checkpoint_id = checkpoint.id;
         this.#write(residentId, settings, state);
       }
@@ -410,7 +416,7 @@ export class ResidentWorkStack {
       const checkpointStatus = outcome === 'completed' ? 'completed'
         : outcome === 'pending' && item.active_attempt_key ? 'active' : 'interrupted';
       const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
-      if (checkpoint && !item.checkpoint_id) {
+      if (checkpoint && item.checkpoint_id !== checkpoint.id) {
         item.checkpoint_id = checkpoint.id;
         this.#write(residentId, settings, state);
       }
@@ -641,6 +647,7 @@ export class ResidentWorkStack {
         if (state.mode === 'asleep') {
           state.session_slices = 0;
           state.session_started_at = null;
+          state.session_id = null;
         }
         state.rest_until = null;
         state.current_intention_id = intention.id;
