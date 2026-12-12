@@ -480,7 +480,12 @@ test('rest interrupts active session checkpoints and preserves the session ident
       settings.set(id, structuredClone(value));
       return this.getResidentAutonomySettings(id);
     },
-    getWorkCheckpointByAttempt: () => null,
+    getWorkCheckpointByAttempt(residentId, workItemId, attemptKey) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId &&
+        checkpoint.work_item_id === workItemId &&
+        checkpoint.active_attempt_key === attemptKey) || null;
+    },
     createWorkCheckpoint(input) {
       const checkpoint = { id: 'rest-checkpoint', ...structuredClone(input) };
       checkpoints.set(checkpoint.id, checkpoint);
@@ -528,7 +533,12 @@ test('intention changes update or close its active work checkpoint', async () =>
       settings.set(id, structuredClone(value));
       return this.getResidentAutonomySettings(id);
     },
-    getWorkCheckpointByAttempt: () => null,
+    getWorkCheckpointByAttempt(residentId, workItemId, attemptKey) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId &&
+        checkpoint.work_item_id === workItemId &&
+        checkpoint.active_attempt_key === attemptKey) || null;
+    },
     getLatestWorkCheckpointForWorkItem(residentId, workItemId) {
       return [...checkpoints.values()].find(checkpoint =>
         checkpoint.resident_id === residentId && checkpoint.work_item_id === workItemId) || null;
@@ -610,6 +620,10 @@ test('checkpoint persistence failures recover without duplicating or replaying w
       const checkpoint = checkpoints.get(id);
       Object.assign(checkpoint, structuredClone(updates));
       return structuredClone(checkpoint);
+    },
+    listWorkCheckpoints(_residentId, { status } = {}) {
+      return [...checkpoints.values()].filter(checkpoint => !status || checkpoint.status === status)
+        .map(checkpoint => structuredClone(checkpoint));
     },
   };
   let now = new Date('2026-12-11T08:00:00.000Z');
