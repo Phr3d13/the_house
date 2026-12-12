@@ -1316,3 +1316,67 @@ test('scheduler holds the resident model while awake and releases it on sleep', 
     event.residentId === 'resident-warmth'));
   assert.equal(settings.lifecycle.mode, 'asleep');
 });
+
+
+test('autonomy scheduler honors resident rest without resuming intentions or running routine dreams', async () => {
+  const clock = fakeClock('2026-12-11T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-11T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-explicit-rest', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const intention = await stack.manageIntention('resident-explicit-rest', {
+    action: 'create', title: 'Long-running resident interest',
+    next_action: 'Continue exploring',
+  });
+  await stack.enqueue('resident-explicit-rest', {
+    id: 'queued-during-rest', type: 'self_directed', payload: { reason: 'preserve this work' },
+  });
+  let calls = 0;
+  let dreams = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      const rest = await stack.setMode('resident-explicit-rest', 'asleep', 'resident_rest', {
+        allowPending: true, residentChoice: true,
+      });
+      assert.equal(rest.success, true);
+      return { success: true, data: { status: 'completed' } };
+    },
+  };
+  const dreamingCoordinator = {
+    async runIfDue() { dreams += 1; return { status: 'completed' }; },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, dreamingCoordinator, now: clock.now,
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+
+  let lifecycle = stack.list('resident-explicit-rest');
+  assert.equal(calls, 1, 'rest must prevent the scheduler from starting another slice');
+  assert.equal(dreams, 0, 'routine dreaming must not override explicit rest');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.intentions.find(item => item.id === intention.intention.id).status, 'active');
+  assert.equal(lifecycle.items.find(item => item.id === 'queued-during-rest').status, 'pending');
+  assert.equal(settings.next_wake_at, null);
+  assert.equal(settings.last_status, 'resident_resting');
+
+  await stack.enqueue('resident-explicit-rest', {
+    id: 'owner-wake-event', type: 'owner_message', source_id: 'owner-wake:1',
+    payload: { content: 'A new owner message' },
+  });
+  lifecycle = stack.list('resident-explicit-rest');
+  assert.equal(lifecycle.mode, 'awake', 'a new external event explicitly wakes the resident');
+  assert.equal(lifecycle.rest_kind, null);
+  assert.equal(lifecycle.items.find(item => item.id === 'queued-during-rest').status, 'pending');
+  await scheduler.stop();
+});
