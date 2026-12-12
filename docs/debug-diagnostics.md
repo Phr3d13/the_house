@@ -123,6 +123,9 @@ history or resident memory.
   `debug_trace_id`; the trace itself is retained in the normal bounded buffer.
 - `/trace last` — display the most recently retained trace as sanitized JSON
   (the chat display is capped at 60,000 characters).
+- `/trace export` — return a download link for the complete retained trace as a
+  JSON attachment. The download uses the owner-authenticated API, disables
+  caching, and returns 404 if the in-memory trace has expired or been evicted.
 - `/debug context` — rebuild the current conversation's bounded context and
   show counts and metadata only, never prompt or conversation contents.
 - `/debug status` — show logger configuration, retention use, and recent trace
