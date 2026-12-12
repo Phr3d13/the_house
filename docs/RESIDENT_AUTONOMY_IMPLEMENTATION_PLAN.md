@@ -208,6 +208,7 @@ Use ideas, not frameworks:
 - [x] Separate desire consideration from pursuit: completing a review marks it considered; a resident-created intention linked by source_desire_id records explicit pursuit.
 - [x] Ensure House cancellation/shutdown does not mark a desire declined; cancelled attempts remain active and recoverable.
 - [x] Add explicit resident desire decisions (consider, decline, defer), pursuit/fulfillment reconciliation, and bounded timestamped decision history.
+- [x] Enforce the one-mutation autonomy-cycle budget at the native capability execution boundary; read-only intention/desire listing does not consume it.
 - [x] Add a durable resident-initiated open-ended rest choice; enforce it in scheduler admission, continuation, dreaming, and failure recovery while preserving queued work.
 - [x] Audit enqueue paths and classify durable work items; keep tool results in turn/tool history and informational activity out of the work queue.
 - [x] Preserve source-event provenance across continuation coalescing and deduplicate replayed merged sources.
