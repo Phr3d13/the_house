@@ -394,3 +394,44 @@ test('awake resident hold keeps a cold Ollama model indefinitely after its first
   assert.equal(retentionCalls.at(-1).keep_alive, 0, 'rest explicitly releases the indefinite provider keep-alive');
   assert.equal(broker.getResidencyStatus().resident_holds.length, 0);
 });
+
+test('broker exposes provider-neutral lifecycle timings for Ollama transport phases', async () => {
+  const lifecycle = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'Observable.' }, done: false },
+      { done: true, done_reason: 'stop', prompt_eval_count: 2, eval_count: 1 },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request(), {
+    onLifecycle: event => lifecycle.push(event),
+  });
+  assert.equal(result.status, 'completed');
+  const phases = lifecycle.map(event => event.phase);
+  for (const phase of [
+    'request.accepted',
+    'admission.waiting',
+    'admission.acquired',
+    'provider.dispatch_started',
+    'transport.request_started',
+    'transport.response_headers',
+    'transport.stream_chunk',
+    'transport.first_content',
+    'provider.terminal',
+    'transport.transport_closed',
+    'execution_handle.closed',
+    'admission.released',
+  ]) assert.ok(phases.includes(phase), `missing lifecycle phase: ${phase}`);
+  const headers = lifecycle.find(event => event.phase === 'transport.response_headers');
+  assert.equal(headers.status, 200);
+  const chunks = lifecycle.filter(event => event.phase === 'transport.stream_chunk');
+  assert.ok(chunks.length >= 1);
+  assert.ok(chunks.every(event => Number.isSafeInteger(event.byte_count) && event.byte_count >= 0));
+  assert.equal(lifecycle.find(event => event.phase === 'transport.first_content').chunk_index, 1);
+  assert.ok(lifecycle.every(event => event.request_id === 'ollama-1'));
+  assert.ok(lifecycle.every(event => Number.isFinite(event.elapsed_ms)));
+});
