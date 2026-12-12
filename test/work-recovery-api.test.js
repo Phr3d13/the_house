@@ -169,6 +169,49 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   );
 });
 
+test('owner capability reconciliation is unavailable until the originating turn is terminal', async t => {
+  const harness = await createHarness(t);
+  const created = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: 'review-active-turn',
+    user_message: { id: 'review-active-turn', content: 'A still-running capability call' },
+  });
+  harness.storage.startConversationTurn(created.turn.id);
+  harness.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id,
+    call_id: 'review-active-call',
+    capability: 'house_create_goal',
+    arguments: { title: 'Possibly applied' },
+    status: 'requested',
+  });
+  harness.storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id,
+    call_id: 'review-active-call',
+    capability: 'house_create_goal',
+    status: 'executing',
+  });
+
+  const premature = harness.api.recordConversationTurnToolCallReview(
+    harness.conversation.id,
+    created.turn.id,
+    'review-active-call',
+    { decision: 'confirmed_not_applied', evidence_note: 'Premature review must be rejected.' },
+  );
+  assert.equal(premature.success, false);
+  assert.match(premature.error, /only after the originating House turn is terminal/i);
+
+  harness.storage.failConversationTurn(created.turn.id, 'Simulated terminal failure');
+  const terminal = harness.api.recordConversationTurnToolCallReview(
+    harness.conversation.id,
+    created.turn.id,
+    'review-active-call',
+    { decision: 'confirmed_not_applied', evidence_note: 'I verified the goal was not created.' },
+  );
+  assert.equal(terminal.success, true);
+  assert.equal(terminal.data.retry_authorized, false);
+});
+
 test('uncertain mutating calls block continuation until owner evidence resolves them', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });
