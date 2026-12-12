@@ -1229,7 +1229,7 @@ export class ToolExecutor {
           status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
         }, required: ['checkpoint_id'],
       }],
-      ['house_manage_intention', 'Create, update, complete, abandon, or list your durable resident-owned intentions. Use an intention when you decide to pursue an objective across multiple bounded work turns. Update its next action as your understanding changes; complete or abandon it when resolved or no longer worthwhile.', {
+      ['house_manage_intention', 'Create, update, complete, abandon, or list your durable resident-owned intentions. Use an intention when you decide to pursue an objective across multiple bounded work turns. Update its next action as your understanding changes. Completing an intention fulfills its linked desire; abandoning an intention ends only this pursuit and returns its linked desire to considered, not declined.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['create', 'update', 'complete', 'abandon', 'list'] },
           intention_id: { type: 'string', minLength: 1, maxLength: 200 },
