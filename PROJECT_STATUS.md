@@ -2,7 +2,7 @@
 
 ## Current state
 
-**Stage: House-native resident autonomy POC. Resident decision/rest semantics, owner lifecycle controls, interrupted-work recovery, and capability revocation safeguards are implemented. The project owner has confirmed the full test suites pass in both repositories, including the latest backend revocation changes.**
+**Stage: House-native resident autonomy POC. Resident decision/rest semantics, owner lifecycle controls, interrupted-work recovery, capability revocation safeguards, and event-based work admission policy are implemented. The project owner confirmed both repositories' suites passed before the latest event-admission changes; those changes are awaiting local verification.**
 
 The House is a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters. Letta is not a runtime authority or required dependency. Any remaining historical compatibility artifacts must not regain ownership of resident state or lifecycle.
 
@@ -51,7 +51,7 @@ The project owner confirmed all tests passed in both repositories after the owne
 
 1. Run the server test suite for the new recovery crash-boundary tests and fix any regressions.
 2. Normalize provider usage accounting before enforcing inference-spend budgets.
-3. Review whether event classifications should influence wake priority or admission policy.
+3. Validate event classification, rest-interruption rules, and cross-resident priority admission with the full local suites.
 
 ## Important constraints
 
