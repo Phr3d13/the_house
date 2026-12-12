@@ -39,8 +39,8 @@ export class HouseAPI {
     const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
       Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 600000);
     if (!Number.isSafeInteger(configuredConversationTimeout) ||
-        configuredConversationTimeout < 1 || configuredConversationTimeout > 600000) {
-      throw new TypeError('House conversation turn timeout must be an integer between 1 and 600000 milliseconds');
+        configuredConversationTimeout < 1 || configuredConversationTimeout > 24 * 60 * 60 * 1000) {
+      throw new TypeError('House conversation turn timeout must be an integer between 1 and 86400000 milliseconds');
     }
     this.conversationTurnTimeoutMs = configuredConversationTimeout;
     this.workStack = options.workStack || (storage?.getResidentAutonomySettings && storage?.updateResidentAutonomySettings ? new ResidentWorkStack({ storage }) : null);
@@ -2353,7 +2353,7 @@ export class HouseAPI {
     const deadlineStartedAt = Date.now();
     const suppliedTimeout = dispatchRuntimeOptions.timeout;
     const validSuppliedTimeout = Number.isSafeInteger(suppliedTimeout) &&
-      suppliedTimeout >= 1 && suppliedTimeout <= 600000;
+      suppliedTimeout >= 1 && suppliedTimeout <= 24 * 60 * 60 * 1000;
     const timeoutBudget = validSuppliedTimeout ? suppliedTimeout : this.conversationTurnTimeoutMs;
     if (dispatchRuntimeOptions.deadline_at == null) {
       dispatchRuntimeOptions.deadline_at = new Date(deadlineStartedAt + timeoutBudget).toISOString();
