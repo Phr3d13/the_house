@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.17.0';
+export const SCHEMA_VERSION = '1.18.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -686,6 +686,20 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_checkpoint_work_item;
       DROP INDEX IF EXISTS idx_house_checkpoint_work_attempt;
       -- SQLite column removal is not portable across supported builds.
+    `,
+  },
+
+  {
+    version: '1.18.0',
+    up: `
+      -- A resident may own only one unfinished long-running objective. Paused
+      -- and uncertain runs also reserve this slot until explicitly resolved.
+      CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+        ON house_work_runs(resident_id)
+        WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_runs_one_active_per_resident;
     `,
   },
 
