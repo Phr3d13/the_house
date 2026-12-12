@@ -113,6 +113,8 @@ Acceptance criteria:
 
 ### Milestone 2 — Bounded wake/work/rest
 
+Current scheduler defaults: at most **3 consecutive work slices**, **30 minutes awake per session**, followed by a **5-minute rest** when work remains. These are constructor-configurable defaults; per-resident owner tuning is intentionally deferred until runtime behavior and UI are validated. Each admitted inference timeout is capped by the remaining session duration (with a 1-second safety margin for the API's minimum timeout).
+
 1. Add durable session start/end metadata to lifecycle state.
 2. Enforce configurable, bounded defaults for maximum consecutive slices and awake duration.
 3. Ensure a session limit is checked before admitting the next slice, not after unbounded work has already begun.
