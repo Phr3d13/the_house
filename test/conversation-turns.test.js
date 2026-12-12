@@ -141,12 +141,17 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
     'House supplies a dispatch-start callback to the adapter');
   assert.equal(typeof onRuntimeDispatchAccepted, 'function',
     'House supplies a dispatch-accepted callback to the adapter');
+  const { deadline_at: deadlineAt, ...adapterNeutralOptions } = runtimeOptions;
+  assert.ok(Number.isFinite(Date.parse(deadlineAt)),
+    'House supplies an absolute deadline through the adapter-neutral contract');
+  assert.ok(Date.parse(deadlineAt) > Date.now(),
+    'the default conversation deadline is in the future');
   assert.deepEqual({
     turn_id: received.turn_id,
     resident_id: received.resident_id,
     conversation_id: received.conversation_id,
     input: received.input,
-    options: runtimeOptions,
+    options: adapterNeutralOptions,
   }, {
     turn_id: result.data.turn.id,
     resident_id: 'house-resident-1',
