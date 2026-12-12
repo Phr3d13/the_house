@@ -212,7 +212,10 @@ export class ResidentWorkStack {
     const existing = knownExisting === undefined
       ? this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey)
       : knownExisting;
+    // Keep previously attached provenance (especially the exact House turn
+    // ID) while merging stable work-item sources. Reconciliation is monotonic.
     const sourceEventIds = [...new Set([
+      ...(Array.isArray(existing?.source_event_ids) ? existing.source_event_ids : []),
       item.source_id,
       ...(Array.isArray(item.payload?.source_ids) ? item.payload.source_ids : []),
       item.payload?.turn_id,
@@ -220,7 +223,7 @@ export class ResidentWorkStack {
       item.payload?.message_id,
       item.payload?.assistant_message_id,
       intention?.source_desire_id,
-    ].filter(value => typeof value === 'string' && value.trim()))].slice(0, 20);
+    ].filter(value => typeof value === 'string' && value.trim()))].slice(-20);
     const intent = cleanText(
       item.payload?.title || item.payload?.content || item.payload?.reason ||
       item.payload?.next_action || `Continue ${item.type.replaceAll('_', ' ')} work`,
@@ -1103,18 +1106,32 @@ export class ResidentWorkStack {
         // durable work item still carries an unexpired claim. Do not reactivate
         // that checkpoint merely because the lease has not expired yet: the
         // originating House turn is already terminal and must be reviewed.
-        if (existing?.conversation_id &&
-            typeof this.storage.listConversationTurns === 'function') {
-          const linkedTurnId = (existing.source_event_ids || []).find(sourceId =>
+        if (existing?.conversation_id) {
+          // The work attempt key is also the autonomy turn's durable
+          // idempotency key. Recover that exact turn if House exited after
+          // creation but before its ID was appended to the checkpoint. Never
+          // infer provenance from conversation chronology.
+          const sourceTurnId = (existing.source_event_ids || []).find(sourceId =>
             typeof sourceId === 'string' && this.storage.getConversationTurn?.(sourceId));
-          const linkedTurn = linkedTurnId
-            ? this.storage.getConversationTurn(linkedTurnId)
-            : this.storage.listConversationTurns(existing.conversation_id, { limit: 20 })
-              .find(turn => Date.parse(turn.created_at) >= Date.parse(existing.created_at));
-          if (linkedTurn && ['failed', 'cancelled', 'interrupted'].includes(linkedTurn.status)) {
-            status = 'interrupted';
-          } else if (linkedTurn?.status === 'completed') {
-            status = 'completed';
+          const sourceTurn = sourceTurnId
+            ? this.storage.getConversationTurn(sourceTurnId)
+            : null;
+          const attemptTurn = !sourceTurn && existing.active_attempt_key &&
+            typeof this.storage.getConversationTurnByIdempotencyKey === 'function'
+            ? this.storage.getConversationTurnByIdempotencyKey(residentId, existing.active_attempt_key)
+            : null;
+          const linkedTurn = sourceTurn || attemptTurn;
+          if (linkedTurn) {
+            if (!(existing.source_event_ids || []).includes(linkedTurn.id)) {
+              existing = this.storage.updateWorkCheckpoint(existing.id, {
+                source_event_ids: [...new Set([...(existing.source_event_ids || []), linkedTurn.id])].slice(-20),
+              });
+            }
+            if (['failed', 'cancelled', 'interrupted'].includes(linkedTurn.status)) {
+              status = 'interrupted';
+            } else if (linkedTurn.status === 'completed') {
+              status = 'completed';
+            }
           }
         }
 
