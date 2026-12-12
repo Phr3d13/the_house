@@ -33,6 +33,25 @@ function event(requestId, sequence, type, data) {
   };
 }
 
+function readNonNegativeSafeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function ollamaGenerationMetrics(chunk) {
+  const metrics = {
+    prompt_eval_count: readNonNegativeSafeInteger(chunk.prompt_eval_count),
+    eval_count: readNonNegativeSafeInteger(chunk.eval_count),
+    total_duration_ns: readNonNegativeSafeInteger(chunk.total_duration),
+    load_duration_ns: readNonNegativeSafeInteger(chunk.load_duration),
+    prompt_eval_duration_ns: readNonNegativeSafeInteger(chunk.prompt_eval_duration),
+    eval_duration_ns: readNonNegativeSafeInteger(chunk.eval_duration),
+  };
+  metrics.generation_tps = metrics.eval_count !== null && metrics.eval_duration_ns > 0
+    ? Number((metrics.eval_count / (metrics.eval_duration_ns / 1e9)).toFixed(2))
+    : null;
+  return metrics;
+}
+
 function mapOptions(options = {}) {
   const mapped = {};
   if (options.temperature !== undefined) mapped.temperature = options.temperature;
@@ -267,7 +286,7 @@ export class OllamaInferenceAdapter {
     if (request.tools?.length) body.tools = request.tools;
     if (request.response_format !== undefined) body.format = request.response_format;
     if (this.think !== undefined) body.think = this.think;
-    reportLifecycle('request_started');
+    reportLifecycle('request_started', { keep_alive: request.options.keep_alive ?? null });
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
@@ -392,9 +411,14 @@ export class OllamaInferenceAdapter {
               });
               return;
             }
+            const generationMetrics = ollamaGenerationMetrics(chunk);
+            if (Object.values(generationMetrics).some(value => value !== null)) {
+              // Operational telemetry only; never expose raw provider frames.
+              reportLifecycle('generation_metrics', generationMetrics);
+            }
             const usage = {};
-            if (Number.isSafeInteger(chunk.prompt_eval_count) && chunk.prompt_eval_count >= 0) usage.input_tokens = chunk.prompt_eval_count;
-            if (Number.isSafeInteger(chunk.eval_count) && chunk.eval_count >= 0) usage.output_tokens = chunk.eval_count;
+            if (generationMetrics.prompt_eval_count !== null) usage.input_tokens = generationMetrics.prompt_eval_count;
+            if (generationMetrics.eval_count !== null) usage.output_tokens = generationMetrics.eval_count;
             if (usage.input_tokens !== undefined && usage.output_tokens !== undefined) {
               usage.total_tokens = usage.input_tokens + usage.output_tokens;
             }

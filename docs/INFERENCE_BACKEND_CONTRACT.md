@@ -20,12 +20,15 @@ The broker emits provider-neutral lifecycle records through its optional `onLife
 
 The Ollama adapter currently reports:
 
-- request start;
+- request start, including the effective `keep_alive` hint sent to Ollama;
 - response headers (status and content type);
 - each received stream chunk (index, byte count, gap since the prior chunk);
 - first assistant content;
+- successful terminal generation metrics when Ollama supplies valid values: `prompt_eval_count`, `eval_count`, `total_duration_ns`, `load_duration_ns`, `prompt_eval_duration_ns`, `eval_duration_ns`, and derived `generation_tps`;
 - transport failure (error and cause names/codes, never response content);
 - local transport closure.
+
+Ollama duration fields are nanoseconds. `generation_tps` is `eval_count / (eval_duration / 1e9)`. Missing or invalid provider metrics do not fail inference. These metrics remain diagnostic telemetry and are not added to resident-visible response events.
 
 The broker adds admission waiting/acquisition, provider dispatch, execution-handle readiness, provider terminal state, request failure, handle closure, and admission release.
 

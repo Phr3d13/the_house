@@ -183,6 +183,52 @@ test('Ollama adapter can explicitly disable thinking for bounded text turns', as
   await handle.close();
 });
 
+test('Ollama adapter reports sanitized generation timing metrics on successful completions', async () => {
+  const lifecycle = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'Measured.' }, done: false },
+      { done: true, done_reason: 'stop', prompt_eval_count: 120, eval_count: 30,
+        total_duration: 9_000_000_000, load_duration: 2_000_000_000,
+        prompt_eval_duration: 3_000_000_000, eval_duration: 4_000_000_000 },
+    ]),
+  });
+  const handle = await adapter.startInference(request({ options: { keep_alive: -1 } }), {
+    onLifecycle: (phase, details) => lifecycle.push({ phase, details }),
+  });
+  const events = [];
+  for await (const item of handle.events) events.push(item);
+  assert.equal(lifecycle.find(item => item.phase === 'request_started').details.keep_alive, -1);
+  assert.deepEqual(lifecycle.find(item => item.phase === 'generation_metrics').details, {
+    prompt_eval_count: 120, eval_count: 30, total_duration_ns: 9_000_000_000,
+    load_duration_ns: 2_000_000_000, prompt_eval_duration_ns: 3_000_000_000,
+    eval_duration_ns: 4_000_000_000, generation_tps: 7.5,
+  });
+  assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  assert.equal(JSON.stringify(events).includes('load_duration_ns'), false);
+  await handle.close();
+});
+
+test('Ollama adapter safely handles absent and invalid generation metrics', async () => {
+  const lifecycle = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'Still works.' }, done: false },
+      { done: true, prompt_eval_count: -1, eval_count: 4, total_duration: 'bad',
+        load_duration: 0, prompt_eval_duration: null, eval_duration: 0 },
+    ]),
+  });
+  const handle = await adapter.startInference(request(), {
+    onLifecycle: (phase, details) => lifecycle.push({ phase, details }),
+  });
+  for await (const item of handle.events) assert.ok(item);
+  assert.deepEqual(lifecycle.find(item => item.phase === 'generation_metrics').details, {
+    prompt_eval_count: null, eval_count: 4, total_duration_ns: null, load_duration_ns: 0,
+    prompt_eval_duration_ns: null, eval_duration_ns: 0, generation_tps: null,
+  });
+  await handle.close();
+});
+
 test('Ollama adapter preserves finish reason and token metadata for empty completions', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([
