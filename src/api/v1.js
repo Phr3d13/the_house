@@ -1765,7 +1765,14 @@ export class HouseAPI {
         },
       );
       const turn = result.data?.turn;
+      // A durable House turn can exist without ever reaching the resident
+      // runtime (for example, cancellation while waiting for FIFO admission).
+      // Consume owner guidance only after provider dispatch was accepted, or
+      // when a duplicate attempt points at a turn that already completed.
+      const interjectionDispatchAccepted = result.data?.dispatch_state === 'accepted' ||
+        result.data?.status === 'completed' || turn?.status === 'completed';
       if (typeof workItem?.payload?.work_run_id === 'string' && turn?.id &&
+          interjectionDispatchAccepted &&
           Array.isArray(workItem.payload.owner_interjections) && workItem.payload.owner_interjections.length) {
         try {
           this.storage.markWorkRunInterjectionsDelivered?.(

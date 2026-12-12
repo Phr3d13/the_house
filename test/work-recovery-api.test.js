@@ -695,6 +695,92 @@ test('completed attempt turn is reused after restart instead of rerunning infere
 });
 
 
+test('work-run interjections remain pending when a turn never reaches provider dispatch', async t => {
+  const harness = await createHarness(t);
+  harness.api.runtime = { isInitialized: true };
+
+  const cases = [
+    { name: 'not-dispatched', dispatchState: 'not_dispatched', turnStatus: 'cancelled', accepted: false },
+    { name: 'accepted-then-failed', dispatchState: 'accepted', turnStatus: 'failed', accepted: true },
+  ];
+
+  for (const scenario of cases) {
+    const run = harness.storage.createWorkRun({
+      resident_id: harness.resident.id,
+      conversation_id: harness.conversation.id,
+      title: `Interjection dispatch ${scenario.name}`,
+      objective: 'Verify owner guidance is consumed only after provider dispatch.',
+      max_duration_ms: 60 * 60 * 1000,
+    });
+    const accepted = await harness.api.interjectResidentWorkRun(
+      harness.resident.id,
+      run.id,
+      { content: `Guidance for ${scenario.name}` },
+    );
+    assert.equal(accepted.success, true);
+    const [pending] = harness.storage.listPendingWorkRunInterjections(run.id);
+    assert.ok(pending);
+
+    harness.api.addConversationMessage = async (_conversationId, _message, options) => {
+      const created = harness.storage.createConversationTurn({
+        resident_id: harness.resident.id,
+        conversation_id: harness.conversation.id,
+        idempotency_key: options.idempotency_key,
+        user_message: { id: `interjection-${scenario.name}-user`, content: 'Bounded slice' },
+      });
+      if (scenario.turnStatus === 'cancelled') {
+        harness.storage.cancelConversationTurn(created.turn.id, 'Cancelled before provider dispatch.');
+      } else {
+        harness.storage.startConversationTurn(created.turn.id);
+        harness.storage.failConversationTurn(created.turn.id, 'Provider failed after accepting the request.');
+      }
+      const turn = harness.storage.getConversationTurn(created.turn.id);
+      return {
+        success: true,
+        data: {
+          status: turn.status,
+          turn,
+          dispatch_state: scenario.dispatchState,
+        },
+      };
+    };
+
+    const result = await harness.api.runAgencyCycle(
+      harness.resident.id,
+      { timeout: 60_000 },
+      {
+        idempotency_key: `interjection-dispatch-${scenario.name}`,
+        source: 'work_run',
+        work_item: {
+          id: `${run.id}:slice:1`,
+          type: 'work_run',
+          payload: {
+            work_run_id: run.id,
+            objective: run.objective,
+            owner_interjections: [pending],
+          },
+        },
+      },
+    );
+    assert.equal(result.success, true);
+    const persisted = harness.storage.db.prepare(
+      'SELECT status, delivered_turn_id FROM house_work_run_interjections WHERE id = :id',
+    ).get({ ':id': pending.id });
+
+    if (scenario.accepted) {
+      assert.equal(persisted.status, 'delivered',
+        'provider acceptance consumes guidance even if the turn later fails');
+      assert.equal(persisted.delivered_turn_id, result.data.turn.id);
+      assert.deepEqual(harness.storage.listPendingWorkRunInterjections(run.id), []);
+    } else {
+      assert.equal(persisted.status, 'pending',
+        'a pre-dispatch cancellation must not consume owner guidance');
+      assert.equal(persisted.delivered_turn_id, null);
+      assert.equal(harness.storage.listPendingWorkRunInterjections(run.id)[0].id, pending.id);
+    }
+  }
+});
+
 test('owner interjections are durable and delivered to the next work-run slice', async t => {
   const harness = await createHarness(t);
   const run = harness.storage.createWorkRun({
