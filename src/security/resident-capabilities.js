@@ -7,6 +7,7 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_request_model_handoff', 'house_return_to_assigned_model',
   'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
   'house_list_goals', 'house_create_goal', 'house_manage_intention', 'house_manage_desire', 'house_rest',
+  'house_start_work_run', 'house_list_work_runs',
   'house_list_tasks', 'house_create_task', 'house_update_task',
   'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint',
   'house_propose_tool', 'house_propose_color_palette', 'house_list_capabilities', 'house_save_memory', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_dream',
@@ -18,7 +19,7 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
 export const RESIDENT_MUTATING_CAPABILITIES = Object.freeze([
   'house_workspace_write', 'house_create_goal', 'house_create_task', 'house_update_task',
   'house_create_checkpoint', 'house_update_checkpoint', 'house_manage_intention',
-  'house_manage_desire', 'house_rest', 'house_propose_tool', 'house_propose_color_palette',
+  'house_manage_desire', 'house_rest', 'house_start_work_run', 'house_propose_tool', 'house_propose_color_palette',
   'house_request_model_residency', 'house_save_memory', 'house_dream',
   'house_save_scratch', 'house_update_scratch', 'house_delete_scratch',
   'house_create_document', 'house_update_document', 'house_delete_document',
