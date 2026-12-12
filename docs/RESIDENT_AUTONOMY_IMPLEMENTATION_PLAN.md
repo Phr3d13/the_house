@@ -212,6 +212,6 @@ Use ideas, not frameworks:
 - [x] Create/reuse checkpoints at work claim, update them at settlement, and preserve one checkpoint per idempotent attempt across crash recovery.
 - [x] Keep intention edits/completion/abandonment reflected in their associated active checkpoints.
 - [x] Mark active session checkpoints interrupted at rest and reconcile checkpoint writes after lifecycle persistence failures without replaying work.
-- [ ] Expand failure-injection coverage across every lifecycle persistence boundary and complete the simulated end-to-end lifecycle suite.
-- [ ] Complete end-to-end simulated lifecycle suite.
+- [x] Add failure-injection coverage for authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. Local test execution is pending.
+- [x] Add a database-backed simulated lifecycle covering owner work, desire consideration and pursuit, intention update/completion, rest, restart, lease recovery, and checkpoint continuity. Local test execution is pending.
 - [ ] Reconcile older autonomy documentation.
