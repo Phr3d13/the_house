@@ -689,10 +689,9 @@ export class HouseTextResidentRuntime {
       timeoutError.code = 'house_turn_timeout';
       turnController.abort(timeoutError);
     }, turnTimeoutMs) : null;
-    // Keep turns bounded, but allow substantial multi-step research and work.
-    // Keep a runaway-loop safeguard, but make it large enough for substantial
-    // multi-hour work. Durable checkpoints and context compaction are the next
-    // layers; this is a safety ceiling, not a session-duration limit.
+    // Keep a generous runaway-loop safeguard for substantial multi-hour work.
+    // Completed older tool exchanges are compacted before continuation; this
+    // is a safety ceiling, not a session-duration limit.
     const maxCapabilityCalls = 100;
     const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
     // UI/event-stream notifications are observational. A disconnected SSE
