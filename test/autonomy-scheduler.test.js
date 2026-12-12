@@ -1367,6 +1367,9 @@ test('autonomy scheduler honors resident rest without resuming intentions or run
   assert.equal(lifecycle.phase, 'asleep');
   assert.equal(lifecycle.current_intention_id, null);
   assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.session_slices, 0);
+  assert.equal(lifecycle.last_session_slices, 1,
+    'the slice that invoked rest belongs to the session that just ended');
   assert.equal(lifecycle.intentions.find(item => item.id === intention.intention.id).status, 'active');
   assert.equal(lifecycle.items.find(item => item.id === 'queued-during-rest').status, 'pending');
   assert.equal(settings.next_wake_at, null);
@@ -1417,6 +1420,8 @@ test('a runtime failure after an explicit rest decision cannot wake the resident
   assert.equal(lifecycle.mode, 'asleep');
   assert.equal(lifecycle.phase, 'asleep');
   assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.session_slices, 0);
+  assert.equal(lifecycle.last_session_slices, 1);
   assert.equal(lifecycle.items.find(item => item.id === 'rest-then-error-work').status, 'failed');
   assert.equal(settings.last_status, 'resident_resting');
   assert.equal(settings.last_error, 'Provider failed after the rest tool completed');
