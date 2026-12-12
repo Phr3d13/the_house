@@ -675,3 +675,188 @@ test('work item payloads are bounded before they enter durable lifecycle state',
   );
   assert.equal(stack.list('resident-payload-limit').items.length, 0);
 });
+
+test('authoritative work lifecycle writes recover cleanly when persistence fails before checkpoint mirroring', async () => {
+  const settings = new Map();
+  const checkpoints = new Map();
+  let nextCheckpointId = 1;
+  let failLifecycleWrites = 0;
+  const storage = {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        lifecycle: { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      if (failLifecycleWrites > 0) {
+        failLifecycleWrites -= 1;
+        throw new Error('simulated lifecycle persistence failure');
+      }
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+    getWorkCheckpointByAttempt(residentId, workItemId, attemptKey) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId &&
+        checkpoint.work_item_id === workItemId &&
+        checkpoint.active_attempt_key === attemptKey) || null;
+    },
+    createWorkCheckpoint(input) {
+      const checkpoint = {
+        id: `fault-checkpoint-${nextCheckpointId++}`,
+        completed_steps: [], findings: [], unresolved_questions: [],
+        ...structuredClone(input),
+      };
+      checkpoints.set(checkpoint.id, checkpoint);
+      return structuredClone(checkpoint);
+    },
+    updateWorkCheckpoint(id, updates) {
+      const checkpoint = checkpoints.get(id);
+      Object.assign(checkpoint, structuredClone(updates));
+      return structuredClone(checkpoint);
+    },
+    listWorkCheckpoints(residentId, { status } = {}) {
+      return [...checkpoints.values()].filter(checkpoint =>
+        checkpoint.resident_id === residentId && (!status || checkpoint.status === status))
+        .map(checkpoint => structuredClone(checkpoint));
+    },
+  };
+  const stack = new ResidentWorkStack({ storage });
+  await stack.enqueue('resident-fault', {
+    id: 'lifecycle-write-fault-work',
+    type: 'continuation',
+    payload: { title: 'Verify authoritative write ordering' },
+  });
+
+  failLifecycleWrites = 1;
+  await assert.rejects(stack.claimNext('resident-fault'), /simulated lifecycle persistence failure/);
+  assert.equal(stack.list('resident-fault').items[0].status, 'pending');
+  assert.equal(checkpoints.size, 0, 'a checkpoint must not be created for an uncommitted claim');
+
+  const claimed = await stack.claimNext('resident-fault');
+  const checkpoint = storage.getWorkCheckpointByAttempt(
+    'resident-fault', claimed.id, claimed.active_attempt_key,
+  );
+  assert.ok(checkpoint);
+  assert.equal(checkpoint.status, 'active');
+
+  failLifecycleWrites = 1;
+  await assert.rejects(
+    stack.settle('resident-fault', claimed.id, claimed.lease_id, 'completed'),
+    /simulated lifecycle persistence failure/,
+  );
+  assert.equal(stack.list('resident-fault').items[0].status, 'claimed');
+  assert.equal(checkpoint.status, 'active');
+
+  const settled = await stack.settle('resident-fault', claimed.id, claimed.lease_id, 'completed', {
+    turn_id: 'lifecycle-write-fault-turn',
+  });
+  assert.equal(settled.success, true);
+  assert.equal(stack.list('resident-fault').items[0].status, 'completed');
+  assert.equal(storage.getWorkCheckpointByAttempt(
+    'resident-fault', claimed.id, claimed.active_attempt_key,
+  ).status, 'completed');
+});
+
+test('intention and rest checkpoint failures reconcile from already committed lifecycle state', async () => {
+  const settings = new Map();
+  const checkpoints = new Map();
+  let failCheckpointUpdates = 0;
+  const storage = {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        lifecycle: { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+    getWorkCheckpointByAttempt(residentId, workItemId, attemptKey) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId &&
+        checkpoint.work_item_id === workItemId &&
+        checkpoint.active_attempt_key === attemptKey) || null;
+    },
+    getLatestWorkCheckpointForWorkItem(residentId, workItemId) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId && checkpoint.work_item_id === workItemId) || null;
+    },
+    createWorkCheckpoint(input) {
+      const checkpoint = {
+        id: `intention-fault-${checkpoints.size + 1}`,
+        completed_steps: [], findings: [], unresolved_questions: [],
+        ...structuredClone(input),
+      };
+      checkpoints.set(checkpoint.id, checkpoint);
+      return structuredClone(checkpoint);
+    },
+    updateWorkCheckpoint(id, updates) {
+      if (failCheckpointUpdates > 0) {
+        failCheckpointUpdates -= 1;
+        throw new Error('simulated checkpoint mirror failure');
+      }
+      const checkpoint = checkpoints.get(id);
+      Object.assign(checkpoint, structuredClone(updates));
+      return structuredClone(checkpoint);
+    },
+    listWorkCheckpoints(residentId, { status } = {}) {
+      return [...checkpoints.values()].filter(checkpoint =>
+        checkpoint.resident_id === residentId && (!status || checkpoint.status === status))
+        .map(checkpoint => structuredClone(checkpoint));
+    },
+  };
+  const stack = new ResidentWorkStack({ storage });
+  const created = await stack.manageIntention('resident-intention-fault', {
+    action: 'create',
+    title: 'Validate intention persistence ordering',
+    next_action: 'Inspect the checkpoint mirror.',
+  });
+  const intentionWork = await stack.claimNext('resident-intention-fault');
+  const checkpoint = storage.getWorkCheckpointByAttempt(
+    'resident-intention-fault', intentionWork.id, intentionWork.active_attempt_key,
+  );
+
+  failCheckpointUpdates = 1;
+  await assert.rejects(stack.manageIntention('resident-intention-fault', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Verify reconciliation after a failed mirror.',
+  }), /simulated checkpoint mirror failure/);
+  assert.equal(stack.list('resident-intention-fault').intentions[0].next_action,
+    'Verify reconciliation after a failed mirror.');
+  assert.notEqual(checkpoint.next_action, 'Verify reconciliation after a failed mirror.');
+  await stack.reconcileCheckpoints('resident-intention-fault');
+  assert.equal(checkpoint.next_action, 'Verify reconciliation after a failed mirror.');
+
+  failCheckpointUpdates = 1;
+  await assert.rejects(stack.manageIntention('resident-intention-fault', {
+    action: 'complete',
+    intention_id: created.intention.id,
+  }), /simulated checkpoint mirror failure/);
+  assert.equal(stack.list('resident-intention-fault').intentions[0].status, 'completed');
+  assert.equal(checkpoint.status, 'active');
+  await stack.reconcileCheckpoints('resident-intention-fault');
+  assert.equal(checkpoint.status, 'completed');
+  assert.equal(checkpoint.next_action, null);
+
+  await stack.enqueue('resident-intention-fault', {
+    id: 'rest-checkpoint-fault-work',
+    type: 'continuation',
+    payload: { title: 'Preserve the rest transition' },
+  });
+  const restWork = await stack.claimNext('resident-intention-fault');
+  const restCheckpoint = storage.getWorkCheckpointByAttempt(
+    'resident-intention-fault', restWork.id, restWork.active_attempt_key,
+  );
+  failCheckpointUpdates = 1;
+  await assert.rejects(stack.setMode('resident-intention-fault', 'asleep', 'test_rest', {
+    allowPending: true,
+    restUntil: '2026-12-11T09:05:00.000Z',
+  }), /simulated checkpoint mirror failure/);
+  assert.equal(stack.list('resident-intention-fault').mode, 'asleep');
+  assert.equal(restCheckpoint.status, 'active');
+  await stack.reconcileCheckpoints('resident-intention-fault');
+  assert.equal(restCheckpoint.status, 'interrupted');
+});
+
