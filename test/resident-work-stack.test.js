@@ -1169,7 +1169,7 @@ test('evidence-only work preserves resident rest while external requests may int
 test('admission priority ignores delayed work and respects owner pause', async () => {
   let now = new Date('2026-12-11T20:00:00.000Z');
   const stack = new ResidentWorkStack({ storage: createStorage(), now: () => now });
-  const delayed = await stack.enqueue('resident-priority', {
+  await stack.enqueue('resident-priority', {
     id: 'delayed-safety-event', type: 'safety_event',
   });
   const claim = await stack.claimNext('resident-priority');
