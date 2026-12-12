@@ -327,6 +327,204 @@ test('a full work stack never evicts pending work and prunes terminal history fi
   assert.equal(afterPrune.filter(item => item.status === 'pending').length, 500);
 });
 
+test('work attempts create one provenance-linked checkpoint and recover it idempotently', async () => {
+  const settings = new Map();
+  const checkpoints = new Map();
+  let nextCheckpoint = 1;
+  const storage = {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        enabled: true,
+        lifecycle: { mode: 'awake', reason: 'initial', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+    getWorkCheckpointByAttempt(residentId, workItemId, activeAttemptKey) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId &&
+        checkpoint.work_item_id === workItemId &&
+        checkpoint.active_attempt_key === activeAttemptKey) || null;
+    },
+    getLatestWorkCheckpointForWorkItem(residentId, workItemId) {
+      return [...checkpoints.values()].filter(checkpoint =>
+        checkpoint.resident_id === residentId && checkpoint.work_item_id === workItemId)
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] || null;
+    },
+    createWorkCheckpoint(input) {
+      const checkpoint = {
+        id: `checkpoint-${nextCheckpoint++}`,
+        completed_steps: [], findings: [], unresolved_questions: [],
+        created_at: '2026-12-11T00:00:00.000Z',
+        updated_at: '2026-12-11T00:00:00.000Z',
+        ...structuredClone(input),
+      };
+      checkpoints.set(checkpoint.id, checkpoint);
+      return structuredClone(checkpoint);
+    },
+    updateWorkCheckpoint(id, updates) {
+      const checkpoint = checkpoints.get(id);
+      if (!checkpoint) return null;
+      Object.assign(checkpoint, structuredClone(updates), {
+        updated_at: '2026-12-11T00:00:01.000Z',
+      });
+      return structuredClone(checkpoint);
+    },
+    listWorkCheckpoints(residentId, { status } = {}) {
+      return [...checkpoints.values()].filter(checkpoint =>
+        checkpoint.resident_id === residentId && (!status || checkpoint.status === status))
+        .map(checkpoint => structuredClone(checkpoint));
+    },
+  };
+  let now = new Date('2026-12-11T07:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+  await stack.enqueue('resident-a', {
+    id: 'checkpointed-work',
+    type: 'continuation',
+    source_id: 'source-event-a',
+    payload: {
+      title: 'Trace the durable work lifecycle',
+      source_ids: ['source-event-b'],
+      next_action: 'Inspect the persistence boundary.',
+    },
+  });
+
+  const first = await stack.claimNext('resident-a');
+  const firstCheckpoint = storage.getWorkCheckpointByAttempt(
+    'resident-a', first.id, first.active_attempt_key,
+  );
+  assert.ok(firstCheckpoint);
+  assert.equal(firstCheckpoint.work_item_id, first.id);
+  assert.equal(firstCheckpoint.active_attempt_key, first.active_attempt_key);
+  assert.equal(firstCheckpoint.attempt_number, 1);
+  assert.ok(firstCheckpoint.session_id);
+  assert.deepEqual(firstCheckpoint.source_event_ids, ['source-event-a', 'source-event-b']);
+  assert.equal(firstCheckpoint.intent, 'Trace the durable work lifecycle');
+  assert.equal(firstCheckpoint.next_action, 'Inspect the persistence boundary.');
+
+  now = new Date('2026-12-11T07:00:02.000Z');
+  const recovered = await stack.claimNext('resident-a');
+  const recoveredCheckpoint = storage.getWorkCheckpointByAttempt(
+    'resident-a', recovered.id, recovered.active_attempt_key,
+  );
+  assert.equal(recoveredCheckpoint.id, firstCheckpoint.id,
+    'crash recovery must reuse the checkpoint for the same active attempt');
+  assert.equal(recoveredCheckpoint.attempt_number, 2);
+  assert.equal(recovered.active_attempt_key, first.active_attempt_key);
+  assert.equal(recoveredCheckpoint.session_id, firstCheckpoint.session_id);
+
+  const settled = await stack.settle('resident-a', recovered.id, recovered.lease_id, 'completed');
+  assert.equal(settled.success, true);
+  const completed = storage.getWorkCheckpointByAttempt(
+    'resident-a', recovered.id, recovered.active_attempt_key,
+  );
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.next_action, null);
+});
+
+test('rest interrupts active session checkpoints and preserves the session identity', async () => {
+  const settings = new Map();
+  const checkpoints = new Map();
+  const storage = {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        lifecycle: { mode: 'awake', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+    getWorkCheckpointByAttempt: () => null,
+    createWorkCheckpoint(input) {
+      const checkpoint = { id: 'rest-checkpoint', ...structuredClone(input) };
+      checkpoints.set(checkpoint.id, checkpoint);
+      return structuredClone(checkpoint);
+    },
+    updateWorkCheckpoint(id, updates) {
+      const checkpoint = checkpoints.get(id);
+      Object.assign(checkpoint, structuredClone(updates));
+      return structuredClone(checkpoint);
+    },
+    listWorkCheckpoints(_residentId, { status } = {}) {
+      return [...checkpoints.values()].filter(checkpoint => !status || checkpoint.status === status);
+    },
+  };
+  const stack = new ResidentWorkStack({ storage });
+  await stack.enqueue('resident-a', { id: 'rest-work', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-a');
+  const sessionId = stack.list('resident-a').session_id;
+  assert.ok(sessionId);
+  assert.equal(checkpoints.get('rest-checkpoint').status, 'active');
+
+  const rested = await stack.setMode('resident-a', 'asleep', 'session_limit', {
+    allowPending: true,
+    restUntil: '2026-12-11T07:05:00.000Z',
+  });
+  assert.equal(rested.success, true);
+  assert.equal(checkpoints.get('rest-checkpoint').status, 'interrupted');
+  assert.equal(rested.state.last_session_id, sessionId);
+  assert.equal(rested.state.session_id, null);
+});
+
+test('intention changes update or close its active work checkpoint', async () => {
+  const settings = new Map();
+  const checkpoints = new Map();
+  const storage = {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        lifecycle: { mode: 'awake', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+    getWorkCheckpointByAttempt: () => null,
+    getLatestWorkCheckpointForWorkItem(residentId, workItemId) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId && checkpoint.work_item_id === workItemId) || null;
+    },
+    createWorkCheckpoint(input) {
+      const checkpoint = { id: 'intention-checkpoint', ...structuredClone(input) };
+      checkpoints.set(checkpoint.id, checkpoint);
+      return structuredClone(checkpoint);
+    },
+    updateWorkCheckpoint(id, updates) {
+      const checkpoint = checkpoints.get(id);
+      Object.assign(checkpoint, structuredClone(updates));
+      return structuredClone(checkpoint);
+    },
+  };
+  const stack = new ResidentWorkStack({ storage });
+  const created = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Study durable execution',
+    next_action: 'Map the lifecycle.',
+  });
+  const item = await stack.claimNext('resident-a');
+  assert.equal(item.type, 'intention');
+  const checkpoint = [...checkpoints.values()][0];
+  assert.equal(checkpoint.work_item_id, item.id);
+
+  await stack.manageIntention('resident-a', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Inspect restart recovery.',
+  });
+  assert.equal(checkpoint.intent, 'Study durable execution');
+  assert.equal(checkpoint.next_action, 'Inspect restart recovery.');
+
+  await stack.manageIntention('resident-a', {
+    action: 'complete',
+    intention_id: created.intention.id,
+  });
+  assert.equal(checkpoint.status, 'completed');
+  assert.equal(checkpoint.next_action, null);
+});
+
 test('work item payloads are bounded before they enter durable lifecycle state', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   await assert.rejects(
