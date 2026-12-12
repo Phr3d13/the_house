@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { loadHouseEnvironment, ensureHouseConfiguration, loadHouseConfiguration } from '../src/config/environment.js';
 
 test('loads House environment values without overriding explicit process values', async (t) => {
