@@ -447,3 +447,25 @@ test('a granted residency lease invalidates a cached cold-model observation', as
   await broker.setResidentAsleep('resident-a', 'fake/fake-model');
   assert.deepEqual(retentionCalls, ['30s', 0]);
 });
+
+
+test('waking a resident invalidates a cached cold-model observation', async () => {
+  const residencyManager = {
+    beginInference() {}, endInference() {}, requestLease() { return { granted: false }; },
+    getKeepAlive() { return '0'; }, getResidentHolds() { return []; },
+    setResidentAwake(residentId, model) { return { resident_id: residentId, model }; },
+    setResidentAsleep() { return true; }, isModelActive() { return false; },
+  };
+  const retentionCalls = [];
+  const adapter = fakeAdapter();
+  adapter.retainModel = async (_model, keepAlive) => {
+    retentionCalls.push(keepAlive);
+    return { retained: true };
+  };
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter], residencyManager });
+  broker.knownUnloadedModels.set('fake/fake-model', Date.now() + 30_000);
+
+  await broker.setResidentAwake({ residentId: 'resident-a', modelKey: 'fake/fake-model' });
+  await broker.setResidentAsleep('resident-a', 'fake/fake-model');
+  assert.deepEqual(retentionCalls, [-1, 0]);
+});
