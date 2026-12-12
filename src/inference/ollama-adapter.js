@@ -213,7 +213,7 @@ export class OllamaInferenceAdapter {
     const reportTransportClosed = () => {
       if (transportClosedReported) return;
       transportClosedReported = true;
-      reportLifecycle('transport_closed', {
+      reportLifecycle('closed', {
         elapsed_ms: Date.now() - requestStartedAt,
         response_headers_received: responseHeadersReceived,
         stream_chunks: chunkCount,
