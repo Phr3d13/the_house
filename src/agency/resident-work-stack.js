@@ -787,8 +787,7 @@ export class ResidentWorkStack {
 
         let existing = activeByAttempt.get(key) || null;
         const mayNeedMissingCheckpoint = item.status === 'claimed' ||
-          (item.status === 'pending' && item.active_attempt_key) ||
-          (!item.checkpoint_id && TERMINAL.has(item.status));
+          (item.status === 'pending' && item.active_attempt_key);
         if (!existing && mayNeedMissingCheckpoint) {
           existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
         }
