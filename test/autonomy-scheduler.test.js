@@ -1116,7 +1116,7 @@ test('autonomy scheduler immediately resumes pending resident work before the sc
   assert.equal(settings.next_wake_at, null, 'a completed continuation sleeps instead of scheduling another routine turn');
 });
 
-test('event-driven wake dispatches pending work without waiting for the polling interval', async () => {
+test('evidence-only work does not wake a resting resident or dispatch autonomously', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
     enabled: true, interval_minutes: 60, timeout_ms: 60000,
