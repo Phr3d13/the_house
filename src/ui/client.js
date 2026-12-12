@@ -638,7 +638,14 @@ function renderResidentList() {
 function residentLifecycleLabel(state) {
     if (!state) return "Lifecycle: loading…";
     if (state.owner_paused) return "Owner paused";
-    if (state.current_action) return "Working";
+    if (state.current_action) {
+        if (state.phase === "reviewing") return "Reviewing";
+        if (state.phase === "saving_memory") return "Saving memory";
+        if (state.phase === "dreaming") return "Dreaming";
+        return "Working";
+    }
+    if (state.phase === "dreaming") return "Dreaming";
+    if (state.phase === "considering" && state.mode === "awake") return "Considering";
     if (state.rest_kind === "resident_choice") return "Resident resting";
     if (state.mode === "awake") return "Awake";
     if (state.mode === "asleep") return "Resting";
@@ -651,7 +658,9 @@ function residentLifecycleTitle(state) {
         state.owner_pause_reason ? `Owner pause: ${state.owner_pause_reason}` : null,
         state.rest_kind ? `Rest: ${state.rest_kind}` : null,
         state.current_action?.summary ? `Current work: ${state.current_action.summary}` : null,
-        state.pending_work?.length ? `Queued work: ${state.pending_work.length}` : null,
+        state.phase ? `Phase: ${state.phase}` : null,
+        Number.isInteger(state.pending_work_count) ? `Queued work: ${state.pending_work_count}` :
+            (state.pending_work?.length ? `Queued work: ${state.pending_work.length}` : null),
         state.last_status ? `Last status: ${state.last_status}` : null,
         state.last_error ? `Last error: ${state.last_error}` : null,
     ].filter(Boolean);
@@ -2193,6 +2202,17 @@ function connectHouseEventStream() {
         maybeReloadForClientUpdate();
     });
 
+    source.addEventListener("resident.lifecycle.changed", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        const residentId = payload?.resident_id;
+        const lifecycle = payload?.data?.lifecycle;
+        if (typeof residentId !== "string" || !lifecycle || typeof lifecycle !== "object") return;
+        const previous = residentLifecycleStates.get(residentId) || {};
+        residentLifecycleStates.set(residentId, { ...previous, ...lifecycle });
+        renderResidentList();
+    });
+
     source.addEventListener("turn.started", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
@@ -2428,6 +2448,7 @@ function connectHouseEventStream() {
         // Reconcile canonical state after initial connect and every reconnect.
         void checkClientVersion(); // Reconcile updates missed while disconnected.
         void syncConversationState();
+        void refreshResidentLifecycles();
         if (selectedResidentId) void syncRuntimeRecovery(selectedResidentId);
     };
 
