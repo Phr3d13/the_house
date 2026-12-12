@@ -1725,3 +1725,101 @@ test('owner activation wakes an idle resident but does not override a timed rest
   assert.equal(storageSettings.get('resting').lifecycle.mode, 'asleep');
 });
 
+
+
+test('owner-approved work runs execute bounded slices while scheduled autonomy is disabled', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-scheduler-'));
+  const databasePath = join(directory, 'house.db');
+  const storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'work-run-scheduler-resident',
+    name: 'Work Run Scheduler Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  storage.updateResidentAutonomySettings('work-run-scheduler-resident', {
+    ...storage.getResidentAutonomySettings('work-run-scheduler-resident'),
+    enabled: false,
+    interval_minutes: 360,
+    timeout_ms: 600000,
+    next_wake_at: null,
+  });
+
+  const run = storage.createWorkRun({
+    resident_id: 'work-run-scheduler-resident',
+    title: 'Long-running test objective',
+    objective: 'Complete a durable objective over independently bounded slices.',
+    max_duration_ms: 5 * 60 * 60 * 1000,
+    slice_timeout_ms: 600000,
+  });
+  const stack = new ResidentWorkStack({ storage });
+  await stack.enqueue('work-run-scheduler-resident', {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    priority: 85,
+    payload: {
+      work_run_id: run.id,
+      title: run.title,
+      objective: run.objective,
+      deadline_at: run.deadline_at,
+      slice_timeout_ms: run.slice_timeout_ms,
+      next_action: 'Start the first bounded step.',
+    },
+  });
+  // An unrelated queued item must not be consumed just because this run is
+  // allowed to execute while ordinary autonomy is disabled.
+  await stack.enqueue('work-run-scheduler-resident', {
+    id: 'unrelated-resident-work',
+    type: 'continuation',
+    payload: { title: 'Unrelated resident work' },
+  });
+
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: {
+      async runAgencyCycle(_residentId, body, options) {
+        dispatched.push({ body, options });
+        return {
+          success: true,
+          data: {
+            status: 'completed',
+            turn: { id: 'work-run-scheduler-turn-1' },
+          },
+        };
+      },
+    },
+    now: () => new Date(),
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    maxSessionSlices: 1,
+    maxSessionDurationMs: 60_000,
+    sessionRestMs: 60_000,
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].body.timeout, 600000);
+  assert.equal(dispatched[0].options.source, 'work_run');
+  assert.equal(dispatched[0].options.work_item.payload.work_run_id, run.id);
+  assert.equal(dispatched[0].options.work_item.id, `${run.id}:slice:1`);
+  const completed = storage.getWorkRun(run.id);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.completed_slices, 1);
+  assert.equal(completed.last_turn_id, 'work-run-scheduler-turn-1');
+  const lifecycle = stack.list('work-run-scheduler-resident');
+  assert.equal(lifecycle.items.find(item => item.id === `${run.id}:slice:1`).status, 'completed');
+  assert.equal(lifecycle.items.find(item => item.id === 'unrelated-resident-work').status, 'pending');
+  assert.equal(lifecycle.session_slices, 0,
+    'explicit work runs have their own budget and do not consume autonomy-session slices');
+});
