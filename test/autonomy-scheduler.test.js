@@ -1883,3 +1883,64 @@ test('owner work run controls pause, resume, cancel, and block uncertain outcome
   const afterCancelResume = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'resume' });
   assert.equal(afterCancelResume.success, false);
 });
+
+
+test('work run cancellation blocks when House cannot confirm the active slice stopped', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-cancel-uncertain-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'work-run-cancel-resident',
+    name: 'Work Run Cancel Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'work-run-cancel-conversation',
+    resident_id: 'work-run-cancel-resident',
+  });
+  const turn = storage.createConversationTurn({
+    resident_id: 'work-run-cancel-resident',
+    conversation_id: conversation.id,
+    idempotency_key: 'work-run-active-turn',
+    user_message: { id: 'work-run-active-turn', content: 'A slice that is still active.' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+  const run = storage.createWorkRun({
+    resident_id: 'work-run-cancel-resident',
+    conversation_id: conversation.id,
+    source_turn_id: turn.turn.id,
+    title: 'Cancel an active run',
+    objective: 'Verify cancellation remains blocked when the provider state cannot be confirmed.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'running',
+    started_at: new Date().toISOString(),
+    last_turn_id: turn.turn.id,
+  });
+  const api = new HouseAPI(storage, {
+    turnCoordinator: {
+      getResidentStats: () => ({ active: 1, queued: 0, turn_ids: [turn.turn.id] }),
+    },
+  });
+  api.cancelAgencyCycle = async () => ({
+    success: false,
+    code: 'AGENCY_CYCLE_NOT_CANCELLED',
+    error: 'The active runtime turn could not be cancelled.',
+  });
+
+  const result = await api.controlResidentWorkRun(
+    'work-run-cancel-resident',
+    run.id,
+    { action: 'cancel' },
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'WORK_RUN_BLOCKED_UNCERTAIN');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+  assert.equal(storage.getConversationTurn(turn.turn.id).status, 'running');
+});
