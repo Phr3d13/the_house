@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.15.0';
+export const SCHEMA_VERSION = '1.16.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -659,6 +659,31 @@ export const DATABASE_MIGRATIONS = [
     down: `
       -- Preserve handoff history; removing the activity type requires a
       -- destructive table rebuild and is intentionally unsupported.
+    `,
+  },,
+
+  {
+    version: '1.16.0',
+    up: `
+      -- Link durable work checkpoints to the exact House work item attempt and
+      -- bounded autonomy session that produced them. Existing resident-created
+      -- checkpoints remain valid and retain NULL provenance.
+      ALTER TABLE house_work_checkpoints ADD COLUMN work_item_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN active_attempt_key TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN session_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN attempt_number INTEGER;
+      ALTER TABLE house_work_checkpoints ADD COLUMN source_event_ids TEXT NOT NULL DEFAULT '[]'
+        CHECK(json_valid(source_event_ids));
+      CREATE UNIQUE INDEX idx_house_checkpoint_work_attempt
+        ON house_work_checkpoints(resident_id, work_item_id, active_attempt_key)
+        WHERE work_item_id IS NOT NULL AND active_attempt_key IS NOT NULL;
+      CREATE INDEX idx_house_checkpoint_work_item
+        ON house_work_checkpoints(resident_id, work_item_id, updated_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoint_work_item;
+      DROP INDEX IF EXISTS idx_house_checkpoint_work_attempt;
+      -- SQLite column removal is not portable across supported builds.
     `,
   },
 ]; 
