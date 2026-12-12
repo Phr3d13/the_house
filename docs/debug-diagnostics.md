@@ -66,6 +66,9 @@ the buffer.
   listening, and startup failures.
 - **runtime** — resident turn start, assigned model selection, model handoff
   activation/return, and turn cleanup.
+- **vision** — image dispatch metadata, selected specialist model, image hashes
+  and sizes, response character counts, delivery status, and failure codes.
+  Image-derived observations and user-supplied image text are deliberately excluded.
 - **inference** — request acceptance, model and request identity, provider
   dispatch, terminal event, failures, event counts, elapsed time, and cleanup.
 - **residency** — resident model holds and temporary lease grant/renew/release.
@@ -87,10 +90,10 @@ the buffer.
 ## Privacy
 
 Debug diagnostics must not contain prompt bodies, conversation text, memory
-contents, image bytes/data URLs, credentials, cookies, authorization headers,
-or raw provider request/response bodies. The logger redacts fields whose names
-look sensitive and truncates unusually long strings, but instrumentation must
-still pass only operational metadata such as IDs, model names, counts, status,
+contents, image bytes/data URLs, image-derived observations, credentials, cookies,
+authorization headers, or raw provider request/response bodies. The logger redacts fields whose names
+look sensitive (including observation text) and truncates unusually long strings,
+but instrumentation must still pass only operational metadata such as IDs, model names, counts, status,
 and durations.
 
 Debug output can contain resident IDs, model names, tool names, request IDs,
