@@ -92,6 +92,8 @@ A desire becoming a work item is not proof that the resident chose to pursue it.
 ### Permissions and privacy
 
 - Capability availability, owner grant, task-level authorization, and environment-level enforcement are separate checks.
+- Newly issued sessions expose only currently enabled capabilities; stale issued tool closures are re-authorized at invocation.
+- Re-check grants after asynchronous approval/journal transitions and immediately before operation dispatch. Revocation blocks work that has not crossed that boundary; already-running operations settle without unsafe forced interruption.
 - House remains the authorization authority.
 - Historical context does not grant permission.
 - Cross-resident data remains excluded unless explicit visibility rules authorize it.
@@ -258,6 +260,6 @@ The first complete recovery pass reuses House's existing work stack, structured 
 - [x] Add deterministic API and UI contract tests for review gates, owner evidence, one-time continuation, pending-item supersession, and restart reconciliation.
 - [ ] Run both local test suites after this recovery implementation and resolve every failure before live-resident testing.
 - [ ] Add broader failure injection around crash boundaries between turn creation, checkpoint linking, work settlement, and owner continuation.
-- [ ] Review capability revocation for work already queued or admitted; recovery must not bypass current capability grants.
+- [x] Review capability revocation for work already queued or admitted; newly constructed sessions receive only current grants, stale tool definitions are rechecked at invocation, and pending approvals cannot override revocation.
 
 Recovery is deliberately a **new continuation from a checkpoint**, not a retry of the old model turn. Successful tool calls remain confirmed historical effects; failed or uncertain calls require owner evidence. The continuation remains queued while owner-paused and is admitted only after an explicit owner resume.
