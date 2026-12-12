@@ -683,6 +683,12 @@ export class AutonomyScheduler {
 
         const afterDream = this.workStack.list(resident.id);
         const ownerPaused = afterDream.owner_paused === true;
+        const outcomeUncertain = cycleStatus === 'failed' && (
+          result?.data?.outcome_uncertain === true ||
+          result?.data?.dispatch_state === 'uncertain' ||
+          result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
+          result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED'
+        );
         const residentChoseRest = afterDream.mode === 'asleep' &&
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
@@ -718,7 +724,22 @@ export class AutonomyScheduler {
             moreWork = true;
           }
         }
-        if (ownerPaused) {
+        if (outcomeUncertain) {
+          // This safety hold outranks ordinary pending-work scheduling. The
+          // provider may still be generating, so no queued item can trigger a
+          // follow-on inference until an explicit House wake changes lifecycle.
+          await this.workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', {
+            allowPending: true,
+          });
+          await this.#releaseResidentModel(resident.id);
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: null,
+            last_status: 'blocked_uncertain',
+            last_error: cycleError,
+          });
+        } else if (ownerPaused) {
           await this.#releaseResidentModel(resident.id);
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
@@ -769,35 +790,16 @@ export class AutonomyScheduler {
             last_error: cycleError,
           });
         } else if (cycleStatus === 'failed') {
-          const outcomeUncertain = result?.data?.outcome_uncertain === true ||
-            result?.data?.dispatch_state === 'uncertain' ||
-            result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
-            result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
+          // Non-retryable failures wait for the normal resident interval and
+          // remain visibly failed rather than replaying the same work item.
           const current = this.storage.getResidentAutonomySettings(resident.id);
-          if (outcomeUncertain) {
-            // Do not launch another autonomous inference while the provider's
-            // previous generation may still be running. Preserve queued work;
-            // an explicit external House event/owner wake may resume later.
-            await this.workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', {
-              allowPending: true,
-            });
-            this.storage.updateResidentAutonomySettings(resident.id, {
-              ...current,
-              next_wake_at: null,
-              last_status: 'blocked_uncertain',
-              last_error: cycleError,
-            });
-          } else {
-            // Non-retryable failures wait for the normal resident interval and
-            // remain visibly failed rather than replaying the same work item.
-            await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
-            this.storage.updateResidentAutonomySettings(resident.id, {
-              ...current,
-              next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
-              last_status: cycleStatus,
-              last_error: cycleError,
-            });
-          }
+          await this.workStack.setMode(resident.id, 'awake', 'retry_after_failure');
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: new Date(this.now().getTime() + intervalMs).toISOString(),
+            last_status: cycleStatus,
+            last_error: cycleError,
+          });
         } else {
           await this.workStack.setMode(resident.id, 'asleep', 'no_pending_work');
           await this.#releaseResidentModel(resident.id);
