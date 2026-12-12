@@ -2320,10 +2320,9 @@ export class HouseAPI {
         });
         ownerWorkItem = queued.item;
         if (queued.duplicate) ownerWorkItem = queued.item;
-        this.autonomyScheduler?.wakeResident?.(residentId, {
-          sourceTurnId: turn.id,
-          externalEvent: queued.item?.classification === 'external_request',
-        });
+        // The owner-facing turn is dispatched immediately below. Its durable
+        // continuation wakes autonomy after that turn settles; waking here
+        // could race the direct turn and admit autonomous inference first.
       } catch (error) {
         console.warn(`[House lifecycle] Could not enqueue owner message ${turn.id}: ${error.message}`);
       }
