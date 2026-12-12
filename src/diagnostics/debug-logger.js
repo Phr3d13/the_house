@@ -26,21 +26,56 @@ function clean(value, key = '', depth = 0) {
   return String(value);
 }
 
+function parseCategories(value) {
+  if (Array.isArray(value)) {
+    return value.map(item => String(item).trim().toLowerCase()).filter(Boolean);
+  }
+  if (typeof value !== 'string') return [];
+  return value.split(',').map(item => item.trim().toLowerCase()).filter(Boolean);
+}
+
 class HouseDebugLogger {
   constructor() {
-    this.enabled = process.env.HOUSE_DEBUG === '1' || process.env.HOUSE_DEBUG === 'true';
+    this.enabled = false;
+    this.categories = null;
+    const configured = process.env.HOUSE_DEBUG;
+    if (configured === '1' || configured === 'true' || configured === '*') {
+      this.setEnabled(true);
+    } else if (typeof configured === 'string' && configured.trim()) {
+      this.setCategories(configured);
+    }
   }
 
-  setEnabled(enabled = true) { this.enabled = Boolean(enabled); }
+  setEnabled(enabled = true) {
+    this.enabled = Boolean(enabled);
+    this.categories = null;
+  }
+
+  setCategories(categories) {
+    const parsed = parseCategories(categories);
+    if (parsed.includes('all') || parsed.includes('*')) {
+      this.setEnabled(true);
+      return;
+    }
+    this.categories = new Set(parsed);
+    this.enabled = this.categories.size > 0;
+  }
+
+  isCategoryEnabled(category) {
+    if (!this.enabled) return false;
+    if (!this.categories) return true;
+    return this.categories.has(String(category || 'house').toLowerCase());
+  }
 
   log(category, event, details = {}, level = 'info') {
-    if (!this.enabled) return;
+    const normalizedCategory = String(category || 'house');
+    if (!this.isCategoryEnabled(normalizedCategory)) return;
     const record = {
+      ...clean(details),
       timestamp: new Date().toISOString(),
       level,
-      category: String(category || 'house'),
+      category: normalizedCategory,
       event: String(event || 'event'),
-      ...clean(details),
     };
     const line = `[House debug] ${JSON.stringify(record)}`;
     const output = level === 'error' ? console.error : level === 'warn' ? console.warn : console.info;

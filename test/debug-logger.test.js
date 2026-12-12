@@ -40,3 +40,31 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
     console.info = originalInfo;
   }
 });
+
+test('House debug logger filters categories without changing global opt-in behavior', () => {
+  const originalInfo = console.info;
+  const lines = [];
+  try {
+    console.info = line => lines.push(String(line));
+    houseDebug.setCategories('context, memory');
+    houseDebug.log('context', 'included', { count: 2 });
+    houseDebug.log('memory', 'also_included', { count: 1 });
+    houseDebug.log('tools', 'filtered', { count: 3 });
+    assert.equal(lines.length, 2);
+    assert.equal(JSON.parse(lines[0].replace(/^\\[House debug\\] /, '')).event, 'included');
+    assert.equal(JSON.parse(lines[1].replace(/^\\[House debug\\] /, '')).event, 'also_included');
+
+    houseDebug.setCategories(['tools']);
+    houseDebug.log('context', 'filtered_again');
+    houseDebug.log('tools', 'selected');
+    assert.equal(lines.length, 3);
+    assert.equal(JSON.parse(lines[2].replace(/^\\[House debug\\] /, '')).event, 'selected');
+
+    houseDebug.setCategories('all');
+    houseDebug.log('context', 'all_enabled');
+    assert.equal(lines.length, 4);
+  } finally {
+    houseDebug.setEnabled(false);
+    console.info = originalInfo;
+  }
+});
