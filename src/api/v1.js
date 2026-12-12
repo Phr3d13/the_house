@@ -1231,7 +1231,7 @@ export class HouseAPI {
       return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
     }
 
-    const timeout = body.timeout === undefined ? 60000 : Number(body.timeout);
+    const timeout = body.timeout === undefined ? 180000 : Number(body.timeout);
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 600000) {
       return { success: false, error: 'timeout must be an integer between 1000 and 600000 milliseconds', timestamp: new Date().toISOString() };
     }
