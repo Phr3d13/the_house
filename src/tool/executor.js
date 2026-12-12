@@ -1422,7 +1422,8 @@ export class ToolExecutor {
           // Count every mutating tool-call attempt, including a prohibited
           // attempt to close work. A rejected mutation still consumes budget.
           const isMutation = mutatingCapabilities.has(name) &&
-            !(name === 'house_manage_intention' && args.action === 'list');
+            !(name === 'house_manage_intention' && args.action === 'list') &&
+            !(name === 'house_manage_desire' && args.action === 'list');
           if (isMutation) {
             if (mutationCount >= maxMutations) {
               return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
