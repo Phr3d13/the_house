@@ -2173,33 +2173,14 @@ export class HouseAPI {
                   !RESIDENT_CAPABILITIES.includes(step.capability)) {
                 throw new Error('House rejected an invalid native tool journal record');
               }
-              const recorded = this.storage.recordConversationTurnToolCall(step);
-              if (this.workStack && this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true &&
-                  ['succeeded', 'failed'].includes(step.status)) {
-                try {
-                  const resultText = step.result === null || step.result === undefined
-                    ? null : JSON.stringify(step.result).slice(0, 6000);
-                  await this.workStack.enqueue(residentId, {
-                    id: `tool-result:${turn.id}:${step.call_id}`,
-                    type: 'tool_result',
-                    source_id: `tool-call:${turn.id}:${step.call_id}`,
-                    payload: {
-                      turn_id: turn.id,
-                      call_id: step.call_id,
-                      capability: step.capability,
-                      status: step.status,
-                      result: resultText,
-                      error: typeof step.error === 'string' ? step.error.slice(0, 1000) : null,
-                    },
-                  });
-                  this.autonomyScheduler?.wakeResident?.(residentId);
-                } catch (error) {
-                  // Tool journaling is authoritative; lifecycle wake bookkeeping
-                  // must not turn a completed capability into an uncertain call.
-                  console.warn(`[House lifecycle] Could not enqueue tool result ${step.call_id}: ${error.message}`);
-                }
-              }
-              return recorded;
+              // The durable tool journal and conversation turn are the
+              // authoritative record of every tool result. Do not enqueue a
+              // second autonomous work item per tool call: the owner-turn
+              // continuation already covers the complete exchange, and
+              // resident intentions resume independently. This avoids
+              // multiplying work for multi-tool turns and prevents raw tool
+              // output from being copied into lifecycle queue payloads.
+              return this.storage.recordConversationTurnToolCall(step);
             },
           } : {}),
           event_reporter: (type, data = {}) => emitRuntimeEvent(type, data, { sourceKind: 'runtime_adapter' }),
