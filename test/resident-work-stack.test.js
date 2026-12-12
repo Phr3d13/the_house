@@ -903,6 +903,9 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
   });
   assert.equal(deferred.desire.status, 'deferred');
   assert.equal(deferred.desire.defer_until, '2027-01-01T00:00:00.000Z');
+  assert.deepEqual(deferred.desire.decisions.at(-1), {
+    action: 'defer', source: 'resident', at: deferred.desire.decisions.at(-1).at, note: 'Not now',
+  });
   assert.equal(stack.list('resident-decisions').items.find(item =>
     item.type === 'desire' && item.payload?.desire_id === added.desire.id).status, 'superseded');
 
@@ -911,6 +914,9 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
     source_desire_id: added.desire.id, next_action: 'Find a starting point',
   });
   assert.equal(stack.list('resident-decisions').desires[0].status, 'pursued');
+  assert.equal(stack.list('resident-decisions').desires[0].decisions.at(-1).action, undefined,
+    'pursuit is represented by the linked intention rather than a desire decline/defer decision');
+  assert.equal(intention.intention.decisions.at(-1).source, 'resident');
   await assert.rejects(
     stack.manageDesire('resident-decisions', { action: 'decline', desire_id: added.desire.id }),
     /Abandon or complete the active intention/,
@@ -928,6 +934,9 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
     action: 'decline', desire_id: added.desire.id, note: 'No longer interested',
   });
   assert.equal(declined.desire.status, 'declined');
+  assert.equal(declined.desire.decisions.at(-1).action, 'decline');
+  assert.equal(declined.desire.decisions.at(-1).source, 'resident');
+  assert.ok(declined.desire.decisions.at(-1).at);
   await assert.rejects(
     stack.manageIntention('resident-decisions', {
       action: 'create', title: 'Revive declined interest', source_desire_id: added.desire.id,
@@ -984,6 +993,7 @@ test('continuation coalescing retains all source event IDs and deduplicates merg
     payload: { reason: 'second' },
   });
   assert.equal(merged.coalesced, true);
+  assert.equal(merged.item.classification, 'continuation');
   assert.equal(merged.item.source_id, 'event:a');
   assert.deepEqual(merged.item.payload.source_ids, ['event:a', 'event:b']);
 
