@@ -1845,10 +1845,10 @@ export class DatabaseStorage {
       INSERT INTO house_work_checkpoints
         (id, resident_id, goal_id, task_id, conversation_id, intent,
          completed_steps, findings, unresolved_questions, next_action, status,
-         work_item_id, active_attempt_key, session_id, attempt_number, source_event_ids)
+         work_item_id, active_attempt_key, session_id, attempt_number, checkpoint_version, source_event_ids)
       VALUES (:id, :resident_id, :goal_id, :task_id, :conversation_id, :intent,
               :completed_steps, :findings, :unresolved_questions, :next_action, :status,
-              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :source_event_ids)
+              :work_item_id, :active_attempt_key, :session_id, :attempt_number, :checkpoint_version, :source_event_ids)
     `).run({
       ':id': id, ':resident_id': input.resident_id, ':goal_id': input.goal_id || null,
       ':task_id': input.task_id || null, ':conversation_id': input.conversation_id || null,
@@ -1859,6 +1859,7 @@ export class DatabaseStorage {
       ':active_attempt_key': input.active_attempt_key || null,
       ':session_id': input.session_id || null,
       ':attempt_number': Number.isInteger(input.attempt_number) ? input.attempt_number : null,
+      ':checkpoint_version': Number.isInteger(input.checkpoint_version) ? input.checkpoint_version : 1,
       ':source_event_ids': encodeList(input.source_event_ids),
     });
     return this.getWorkCheckpoint(id);
@@ -1918,7 +1919,7 @@ export class DatabaseStorage {
     this.#assertResidentReferences(existing.resident_id, updates);
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status', 'work_item_id',
-      'active_attempt_key', 'session_id', 'attempt_number', 'source_event_ids'];
+      'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids'];
     const fields = [];
     const params = { ':id': id };
     for (const key of allowed) {
