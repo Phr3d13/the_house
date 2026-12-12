@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
 
 test('work checkpoints persist work-attempt and source-event provenance across restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-provenance-'));
@@ -212,5 +213,100 @@ test('simulated resident lifecycle preserves checkpoint continuity through inten
     'resumed-autonomy-turn-1',
   ));
   assert.equal(storage.listWorkCheckpoints('lifecycle-resident', { limit: 100 }).length, 4);
+});
+
+test('database-backed scheduler rests at its slice limit without losing queued checkpoint work', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-scheduler-checkpoint-rest-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'scheduler-checkpoint-resident',
+    name: 'Scheduler Checkpoint Resident',
+    system_prompt: 'Deterministic scheduler integration resident',
+    state: {},
+  });
+  let current = new Date('2026-12-11T12:00:00.000Z');
+  const now = () => new Date(current);
+  storage.updateResidentAutonomySettings('scheduler-checkpoint-resident', {
+    ...storage.getResidentAutonomySettings('scheduler-checkpoint-resident'),
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-11T11:59:00.000Z',
+  });
+  const stack = new ResidentWorkStack({ storage, now });
+  await stack.enqueue('scheduler-checkpoint-resident', {
+    id: 'scheduler-slice-1',
+    type: 'continuation',
+    payload: { title: 'Complete the first bounded slice' },
+  });
+  await stack.enqueue('scheduler-checkpoint-resident', {
+    id: 'scheduler-slice-2',
+    type: 'continuation',
+    payload: { title: 'Preserve the next bounded slice' },
+  });
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now,
+    maxSessionSlices: 1,
+    maxSessionDurationMs: 30 * 60_000,
+    sessionRestMs: 5_000,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options.work_item.id);
+        return {
+          success: true,
+          data: {
+            status: 'completed',
+            turn: { id: `turn:${options.work_item.id}` },
+          },
+        };
+      },
+    },
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list('scheduler-checkpoint-resident');
+  assert.deepEqual(dispatched, ['scheduler-slice-1']);
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.reason, 'session_slice_limit');
+  assert.equal(lifecycle.rest_until, '2026-12-11T12:00:05.000Z');
+  assert.equal(lifecycle.items.find(item => item.id === 'scheduler-slice-1').status, 'completed');
+  assert.equal(lifecycle.items.find(item => item.id === 'scheduler-slice-2').status, 'pending');
+
+  const firstCheckpoint = storage.getLatestWorkCheckpointForWorkItem(
+    'scheduler-checkpoint-resident', 'scheduler-slice-1',
+  );
+  assert.ok(firstCheckpoint);
+  assert.equal(firstCheckpoint.status, 'completed');
+  assert.ok(firstCheckpoint.source_event_ids.includes('turn:scheduler-slice-1'));
+  assert.equal(storage.getLatestWorkCheckpointForWorkItem(
+    'scheduler-checkpoint-resident', 'scheduler-slice-2',
+  ), null);
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  const restoredStack = new ResidentWorkStack({ storage, now });
+  await restoredStack.reconcileCheckpoints('scheduler-checkpoint-resident');
+  const restored = restoredStack.list('scheduler-checkpoint-resident');
+  assert.equal(restored.mode, 'asleep');
+  assert.equal(restored.items.find(item => item.id === 'scheduler-slice-2').status, 'pending');
+  assert.equal(storage.getLatestWorkCheckpointForWorkItem(
+    'scheduler-checkpoint-resident', 'scheduler-slice-1',
+  ).status, 'completed');
 });
 
