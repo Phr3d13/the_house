@@ -325,7 +325,7 @@ test('restart reconciliation does not reactivate a checkpoint whose linked turn 
   const turn = harness.storage.createConversationTurn({
     resident_id: harness.resident.id,
     conversation_id: harness.conversation.id,
-    idempotency_key: 'restart-linked-turn',
+    idempotency_key: claimed.active_attempt_key,
     user_message: { id: 'restart-linked-turn', content: 'A turn interrupted by restart' },
   });
   harness.storage.startConversationTurn(turn.turn.id);
