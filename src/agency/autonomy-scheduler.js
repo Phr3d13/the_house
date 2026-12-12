@@ -726,7 +726,7 @@ export class AutonomyScheduler {
       }
       const dueAt = Date.parse(settings.next_wake_at || '');
       const scheduledDue = autonomyEnabled && lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
-      if (!hasPendingWork && !scheduledDue && futureWorkAt === null) continue;
+      if (!hasPendingWork && !scheduledDue) continue;
 
       // Owner-facing turns and resident work share the same per-resident
       // admission lane. Never start an autonomous slice while one is active

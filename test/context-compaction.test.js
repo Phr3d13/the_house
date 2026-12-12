@@ -44,8 +44,8 @@ test('context compaction replaces old completed tool exchanges and preserves rec
   assert.equal(result.messages[1], messages[1]);
   assert.equal(result.messages.at(-2), messages.at(-2), 'the most recent assistant tool call remains intact');
   assert.equal(result.messages.at(-1), messages.at(-1), 'the most recent tool result remains intact');
-  assert.equal(result.messages.filter(message => message.role === 'tool').length, 2,
-    'only results belonging to the preserved recent exchange remain as tool messages');
+  assert.equal(result.messages.filter(message => message.role === 'tool').length, 1,
+    'the final assistant-call/tool-result pair is the only preserved recent exchange');
   assert.ok(result.messages.some(message =>
     message.role === 'assistant' && message.content.includes('house_workspace_read') &&
     message.content.includes('untrusted data') && message.content.includes('compacted')));

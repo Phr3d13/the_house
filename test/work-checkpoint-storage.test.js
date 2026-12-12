@@ -406,6 +406,16 @@ test('long-running work runs and linked attempt checkpoints persist across resta
     system_prompt: 'Long-running work run storage test',
     state: {},
   });
+  const workRunConversation = storage.createConversation({
+    id: 'work-run-storage-conversation',
+    resident_id: 'work-run-resident',
+  });
+  const workRunTurn = storage.createConversationTurn({
+    resident_id: 'work-run-resident',
+    conversation_id: workRunConversation.id,
+    idempotency_key: 'work-run-storage-turn-1',
+    user_message: { id: 'work-run-storage-turn-1', content: 'Start a checkpointed work slice.' },
+  }).turn;
   const run = storage.createWorkRun({
     resident_id: 'work-run-resident',
     title: 'Investigate long-running execution',
@@ -436,14 +446,14 @@ test('long-running work runs and linked attempt checkpoints persist across resta
   assert.equal(checkpoint.work_run_id, run.id);
   assert.equal(checkpoint.work_item_id, item.id);
   await stack.settle('work-run-resident', item.id, item.lease_id, 'completed', {
-    turn_id: 'work-run-turn-1',
+    turn_id: workRunTurn.id,
   });
   const completedCheckpoint = storage.getWorkCheckpoint(item.checkpoint_id);
   const updatedRun = storage.updateWorkRun(run.id, {
     status: 'running',
     started_at: new Date().toISOString(),
     completed_slices: 1,
-    last_turn_id: 'work-run-turn-1',
+    last_turn_id: workRunTurn.id,
     last_checkpoint_id: item.checkpoint_id,
     next_action: 'Review the findings and continue.',
   });
@@ -456,7 +466,7 @@ test('long-running work runs and linked attempt checkpoints persist across resta
   await storage.initialize();
   const reopenedRun = storage.getWorkRun(run.id);
   assert.equal(reopenedRun.status, 'running');
-  assert.equal(reopenedRun.last_turn_id, 'work-run-turn-1');
+  assert.equal(reopenedRun.last_turn_id, workRunTurn.id);
   assert.equal(reopenedRun.completed_slices, 1);
   assert.equal(storage.getWorkCheckpoint(item.checkpoint_id).work_run_id, run.id);
   assert.equal(storage.listWorkRuns('work-run-resident')[0].id, run.id);

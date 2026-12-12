@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { AutonomyScheduler as BaseAutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 
 // Keep scheduler intervals from leaking when an assertion fails before a test's
 // explicit stop(). A leaked interval otherwise makes node --test appear hung.
@@ -1742,6 +1743,16 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
     system_prompt: 'Test resident',
     state: {},
   });
+  const workRunConversation = storage.createConversation({
+    id: 'work-run-scheduler-conversation',
+    resident_id: 'work-run-scheduler-resident',
+  });
+  const workRunTurn = storage.createConversationTurn({
+    resident_id: 'work-run-scheduler-resident',
+    conversation_id: workRunConversation.id,
+    idempotency_key: 'work-run-scheduler-turn-1',
+    user_message: { id: 'work-run-scheduler-turn-1', content: 'Execute one bounded work slice.' },
+  }).turn;
   storage.updateResidentAutonomySettings('work-run-scheduler-resident', {
     ...storage.getResidentAutonomySettings('work-run-scheduler-resident'),
     enabled: false,
@@ -1790,7 +1801,7 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
           success: true,
           data: {
             status: 'completed',
-            turn: { id: 'work-run-scheduler-turn-1' },
+            turn: { id: workRunTurn.id },
           },
         };
       },
@@ -1815,7 +1826,7 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
   const completed = storage.getWorkRun(run.id);
   assert.equal(completed.status, 'completed');
   assert.equal(completed.completed_slices, 1);
-  assert.equal(completed.last_turn_id, 'work-run-scheduler-turn-1');
+  assert.equal(completed.last_turn_id, workRunTurn.id);
   const lifecycle = stack.list('work-run-scheduler-resident');
   assert.equal(lifecycle.items.find(item => item.id === `${run.id}:slice:1`).status, 'completed');
   assert.equal(lifecycle.items.find(item => item.id === 'unrelated-resident-work').status, 'pending');
@@ -1892,8 +1903,14 @@ test('owner work run controls pause, resume, cancel, and block uncertain outcome
   assert.equal(blockedCancel.code, 'WORK_RUN_BLOCKED_UNCERTAIN');
   assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
 
+  storage.createResident({
+    id: 'work-run-cancellable-resident',
+    name: 'Cancellable Work Run Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
   const cancelledRun = storage.createWorkRun({
-    resident_id: 'work-run-controls-resident',
+    resident_id: 'work-run-cancellable-resident',
     title: 'Cancellable run',
     objective: 'Cancel without an active provider turn.',
     max_duration_ms: 60 * 60 * 1000,
@@ -1901,12 +1918,12 @@ test('owner work run controls pause, resume, cancel, and block uncertain outcome
   });
   pendingRunItem.source_id = cancelledRun.id;
   pendingRunItem.payload.work_run_id = cancelledRun.id;
-  const cancelled = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'cancel' });
+  const cancelled = await api.controlResidentWorkRun('work-run-cancellable-resident', cancelledRun.id, { action: 'cancel' });
   assert.equal(cancelled.success, true);
   assert.equal(cancelled.data.run.status, 'cancelled');
   assert.equal(pendingRunItem.status, 'cancelled');
   assert.equal(settledItems.at(-1).outcome, 'cancelled');
-  const afterCancelResume = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'resume' });
+  const afterCancelResume = await api.controlResidentWorkRun('work-run-cancellable-resident', cancelledRun.id, { action: 'resume' });
   assert.equal(afterCancelResume.success, false);
 });
 
