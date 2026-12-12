@@ -94,6 +94,7 @@ export class AutonomyScheduler {
     houseDebug.log('autonomy', 'resident_wake_requested', { resident_id: residentId });
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     const lifecycle = this.workStack.list(residentId);
+    if (lifecycle.owner_paused === true) return false;
     const sameTurnRestEcho = lifecycle.mode === 'asleep' &&
       lifecycle.rest_kind === 'resident_choice' &&
       typeof options.sourceTurnId === 'string' &&
