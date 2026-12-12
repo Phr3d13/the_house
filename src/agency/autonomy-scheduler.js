@@ -726,16 +726,18 @@ export class AutonomyScheduler {
           });
         }
       } catch (error) {
+        // Snapshot the resident's durable choice before settling the work item.
+        // Attribute the admitted slice to the session that the rest transition
+        // just closed; settlement must not be allowed to blur that boundary.
+        const beforeFailure = this.workStack.list(resident.id);
+        const residentChoseRest = beforeFailure.mode === 'asleep' &&
+          (beforeFailure.rest_kind === 'resident_choice' || beforeFailure.reason === 'resident_rest');
+        if (residentChoseRest) await this.workStack.recordSlice(resident.id);
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', { error: error.message }).catch(() => {});
-        const afterFailure = this.workStack.list(resident.id);
-        const residentChoseRest = afterFailure.mode === 'asleep' &&
-          (afterFailure.rest_kind === 'resident_choice' || afterFailure.reason === 'resident_rest');
         const latest = this.storage.getResidentAutonomySettings(resident.id);
         if (residentChoseRest) {
           // A later runtime/provider failure cannot revoke an explicit resident
-          // rest choice that was already durably recorded by a tool call. The
-          // admitted slice still belongs to the session that the choice closed.
-          await this.workStack.recordSlice(resident.id);
+          // rest choice that was already durably recorded by a tool call.
           await this.#releaseResidentModel(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...latest,
