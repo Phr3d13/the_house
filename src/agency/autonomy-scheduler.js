@@ -562,16 +562,15 @@ export class AutonomyScheduler {
         const availableAt = Date.parse(item.available_at);
         return !Number.isFinite(availableAt) || availableAt <= nowMs;
       };
+      const isRunnableWorkItem = item => {
+        if (!isWorkRunWorkItem(item)) return autonomyEnabled;
+        const run = this.storage.getWorkRun?.(workRunIdFor(item));
+        return run && ['queued', 'running'].includes(run.status);
+      };
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
+        .filter(isRunnableWorkItem)
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
-      if (!autonomyEnabled) {
-        pendingWork = pendingWork.filter(item => {
-          if (!isWorkRunWorkItem(item)) return false;
-          const run = this.storage.getWorkRun?.(workRunIdFor(item));
-          return run && ['queued', 'running'].includes(run.status);
-        });
-      }
       // Session-resting residents do not receive routine autonomy turns;
       // they may receive a due dreaming pass that creates a new desire. The
       // explicit resident-choice rest guard above blocks all background
@@ -587,6 +586,7 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(resident.id);
         pendingWork = lifecycle.items
           .filter(isRecoverable)
+          .filter(isRunnableWorkItem)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
         if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
           await this.workStack.setPhase(resident.id, 'asleep', { reason: 'dreaming_complete_no_desire' });
@@ -632,6 +632,7 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(resident.id);
         pendingWork = lifecycle.items
           .filter(isRecoverable)
+          .filter(isRunnableWorkItem)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       }
       // A crash can occur after the work item receives its retry timestamp but
@@ -644,8 +645,8 @@ export class AutonomyScheduler {
       const sessionDuration = Number.isFinite(sessionStartedAt) ? Math.max(0, nowMs - sessionStartedAt) : 0;
       const remainingSessionMs = Number.isFinite(sessionStartedAt)
         ? Math.max(0, this.maxSessionDurationMs - sessionDuration) : this.maxSessionDurationMs;
-      const hasActiveWorkRun = pendingWork.some(item => {
-        if (!isWorkRunWorkItem(item)) return false;
+      const hasActiveWorkRun = lifecycle.items.some(item => {
+        if (!isWorkRunWorkItem(item) || !['pending', 'claimed'].includes(item.status)) return false;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
         return run && ['queued', 'running'].includes(run.status);
       });
@@ -716,6 +717,7 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(resident.id);
         pendingWork = lifecycle.items
           .filter(isRecoverable)
+          .filter(isRunnableWorkItem)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
         hasPendingWork = pendingWork.length > 0;
       }
@@ -958,7 +960,8 @@ export class AutonomyScheduler {
           ['paused', 'cancelled', 'failed', 'expired', 'blocked_uncertain', 'completed']
             .includes(latestWorkRunControl?.status);
         if (isWorkRunSlice && latestWorkRunControl &&
-            !['cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain'].includes(latestWorkRunControl.status)) {
+            (outcomeUncertain ||
+             !['cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain'].includes(latestWorkRunControl.status))) {
           if (outcomeUncertain) {
             this.storage.updateWorkRun(workRun.id, {
               status: 'blocked_uncertain',
@@ -1037,7 +1040,7 @@ export class AutonomyScheduler {
             last_status: retryScheduled ? 'retry_scheduled' : 'work_waiting',
             last_error: retryScheduled ? cycleError : null,
           });
-        } else if (retryScheduled) {
+        } else if (retryScheduled && !workRunControlStopsContinuation) {
           // Defensive fallback for malformed/missing retry timestamps.
           await this.workStack.setMode(resident.id, 'awake', 'retry_after_transient_inference_failure');
           const current = this.storage.getResidentAutonomySettings(resident.id);
