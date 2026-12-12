@@ -6,7 +6,7 @@ const source = await readFile(new URL('../src/ui/client.js', import.meta.url), '
 
 test('browser client subscribes to House normalized runtime events', () => {
   assert.match(source, /new EventSource\("\/api\/v1\/events"/);
-  for (const type of ['turn.started', 'assistant.content.delta', 'turn.completed', 'turn.failed', 'turn.cancelled']) {
+  for (const type of ['resident.lifecycle.changed', 'turn.started', 'assistant.content.delta', 'turn.completed', 'turn.failed', 'turn.cancelled']) {
     assert.ok(source.includes(`addEventListener("${type}"`) || source.includes(`["turn.completed", "turn.failed", "turn.cancelled"]`),
       `expected browser event handling for ${type}`);
   }
@@ -17,6 +17,8 @@ test('resident lifecycle changes update sidebar state live and reconcile after S
   assert.match(source, /residentLifecycleStates\.set\(residentId, \{ \.\.\.previous, \.\.\.lifecycle \}\)/);
   assert.match(source, /void refreshResidentLifecycles\(\)/);
   assert.match(source, /if \(state\.phase === "reviewing"\) return "Reviewing"/);
+  assert.match(source, /waiting_for_model_slot: "Waiting for model slot"/);
+  assert.match(source, /live_turn_status = status/);
 });
 
 test('browser activity labels distinguish thinking from actual assistant content', () => {
