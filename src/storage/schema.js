@@ -690,20 +690,6 @@ export const DATABASE_MIGRATIONS = [
   },
 
   {
-    version: '1.18.0',
-    up: `
-      -- A resident may own only one unfinished long-running objective. Paused
-      -- and uncertain runs also reserve this slot until explicitly resolved.
-      CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
-        ON house_work_runs(resident_id)
-        WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
-    `,
-    down: `
-      DROP INDEX IF EXISTS idx_house_work_runs_one_active_per_resident;
-    `,
-  },
-
-  {
     version: '1.17.0',
     up: `
       -- First-class owner-approved long-running work runs. A run owns a
@@ -752,7 +738,20 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_work_runs;
     `,
   },
-]; 
+
+  {
+    version: '1.18.0',
+    up: `
+      -- A resident may own only one unfinished long-running objective. Paused
+      -- and uncertain runs also reserve this slot until explicitly resolved.
+      CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+        ON house_work_runs(resident_id)
+        WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_runs_one_active_per_resident;
+    `,
+  },]; 
 
 export const INITIAL_DATA = [
   {
