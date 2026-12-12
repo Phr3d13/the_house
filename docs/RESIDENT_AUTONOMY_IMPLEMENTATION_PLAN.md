@@ -237,5 +237,27 @@ Use ideas, not frameworks:
 - [x] Make `stop` pause first, drain scheduler-only inference such as post-slice dreaming, then request cancellation of an active autonomy turn. Report uncertainty rather than claiming a safe stop.
 - [x] Add deterministic work-stack and scheduler tests for pause admission and queue preservation.
 - [ ] Run the full local test suite after these newest changes.
-- [ ] Add owner-visible lifecycle controls and recovery/retry UI.
+- [x] Add owner-visible lifecycle controls and interrupted-work review UI to both the server client and standalone client client; the recovery implementation is awaiting local test verification.
 - [ ] Add explicit owner review/retry semantics for interrupted work, constrained by checkpoint provenance and possible external side effects.
+
+
+## Owner interrupted-work recovery implementation update — 2026-12-11
+
+The first complete recovery pass reuses House's existing work stack, structured checkpoints, durable turn ledger, capability-call journal, and append-only owner reconciliation records. It adds no parallel retry queue and no duplicate tool-call journal.
+
+- [x] Link every claimed autonomy work checkpoint to the internal autonomy conversation before the House turn is created; attach the durable turn ID after turn creation.
+- [x] Recover the originating turn from the checkpoint's conversation when a process exits before scheduler settlement has attached the turn ID.
+- [x] Prevent scheduler checkpoint reconciliation from reactivating an interrupted checkpoint while its stale work lease remains claimed and the originating House turn is terminal.
+- [x] Add an owner-only recovery read model that combines interrupted checkpoints, work item state, originating turn state, capability-call outcomes, and owner reconciliation evidence.
+- [x] Block continuation unless the resident is owner-paused, scheduler/inference work is idle, the original claim is settled, the checkpoint is interrupted, the originating turn is terminal, and all uncertain/failed tool calls have explicit owner reconciliation.
+- [x] Require evidence notes for owner reconciliation decisions. `unable_to_determine` and `deferred` remain blockers; journal states are never rewritten by the review.
+- [x] Add a serialized, idempotent work-stack operation that supersedes a pending original item and queues one new continuation from the checkpoint without coalescing it into unrelated continuation work.
+- [x] Preserve an owner-recovery checkpoint ID ledger so the same checkpoint cannot be continued twice through the owner recovery API.
+- [x] Ground the new continuation as a fresh bounded action, explicitly prohibiting replay of the original turn or already-applied capability effects.
+- [x] Expose interrupted-work cards, tool-call reconciliation decisions, blockers, and the guarded continuation action in both the server client and standalone client client.
+- [x] Add deterministic API and UI contract tests for review gates, owner evidence, one-time continuation, pending-item supersession, and restart reconciliation.
+- [ ] Run both local test suites after this recovery implementation and resolve every failure before live-resident testing.
+- [ ] Add broader failure injection around crash boundaries between turn creation, checkpoint linking, work settlement, and owner continuation.
+- [ ] Review capability revocation for work already queued or admitted; recovery must not bypass current capability grants.
+
+Recovery is deliberately a **new continuation from a checkpoint**, not a retry of the old model turn. Successful tool calls remain confirmed historical effects; failed or uncertain calls require owner evidence. The continuation remains queued while owner-paused and is admitted only after an explicit owner resume.
