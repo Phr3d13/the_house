@@ -1182,6 +1182,28 @@ export class ResidentWorkStack {
     });
   }
 
+  getAdmissionPriority(residentId, now = this.now()) {
+    const { state } = this.#read(residentId);
+    if (state.owner_paused) return -1;
+    const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+    return state.items.reduce((highest, item) => {
+      if (item.status === 'pending') {
+        if (item.available_at) {
+          const availableAt = Date.parse(item.available_at);
+          if (Number.isFinite(availableAt) && availableAt > nowMs) return highest;
+        }
+        return Math.max(highest, item.priority || 0);
+      }
+      if (item.status === 'claimed') {
+        const expiresAt = Date.parse(item.lease_expires_at || '');
+        if (!Number.isFinite(expiresAt) || expiresAt <= nowMs) {
+          return Math.max(highest, item.priority || 0);
+        }
+      }
+      return highest;
+    }, 0);
+  }
+
   list(residentId) {
     const { state } = this.#read(residentId);
     return JSON.parse(JSON.stringify(state));
