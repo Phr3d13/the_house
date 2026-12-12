@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
-  HOUSE_CONVERSATION_TURN_TIMEOUT_MS: 30 * 60 * 1000,
+  HOUSE_CONVERSATION_TURN_TIMEOUT_MS: 0,
   HOUSE_INFERENCE_IDLE_TIMEOUT_MS: 30 * 60 * 1000,
   HOUSE_MAX_CONCURRENT_INFERENCE: 1,
 });
@@ -135,8 +135,8 @@ function validateOperationalSettings(values) {
   const turn = values.HOUSE_CONVERSATION_TURN_TIMEOUT_MS;
   const idle = values.HOUSE_INFERENCE_IDLE_TIMEOUT_MS;
   const concurrent = values.HOUSE_MAX_CONCURRENT_INFERENCE;
-  if (!Number.isSafeInteger(turn) || turn < 1000 || turn > 24 * 60 * 60 * 1000)
-    throw new TypeError('HOUSE_CONVERSATION_TURN_TIMEOUT_MS must be between 1000 and 86400000');
+  if (!Number.isSafeInteger(turn) || turn < 0 || turn > 24 * 60 * 60 * 1000)
+    throw new TypeError('HOUSE_CONVERSATION_TURN_TIMEOUT_MS must be 0 (disabled) or between 1000 and 86400000');
   if (!Number.isSafeInteger(idle) || idle < 1000 || idle > 24 * 60 * 60 * 1000)
     throw new TypeError('HOUSE_INFERENCE_IDLE_TIMEOUT_MS must be between 1000 and 86400000');
   if (!Number.isSafeInteger(concurrent) || concurrent < 1 || concurrent > 16)
