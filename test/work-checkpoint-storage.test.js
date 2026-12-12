@@ -177,6 +177,37 @@ test('simulated resident lifecycle preserves checkpoint continuity through inten
   assert.equal(restored.items.find(item => item.id === 'rest-work-1').status, 'claimed');
   assert.equal(storage.getWorkCheckpoint(restCheckpoint.id).status, 'interrupted');
   assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).status, 'completed');
+
+  // A later wake recovers the interrupted claim under the same attempt key and
+  // checkpoint, but starts a new bounded session.
+  await stack.setMode('lifecycle-resident', 'awake', 'simulated_later_wake');
+  const oldAttemptKey = restored.items.find(item => item.id === 'rest-work-1').active_attempt_key;
+  const oldLeaseExpiry = Date.parse(
+    restored.items.find(item => item.id === 'rest-work-1').lease_expires_at,
+  );
+  const priorCheckpoint = storage.getWorkCheckpoint(restCheckpoint.id);
+  stack = new ResidentWorkStack({
+    storage,
+    now: () => new Date(oldLeaseExpiry + 1000),
+  });
+  const resumed = await stack.claimNext('lifecycle-resident');
+  assert.equal(resumed.id, 'rest-work-1');
+  assert.equal(resumed.active_attempt_key, oldAttemptKey);
+  assert.equal(resumed.attempts, 2);
+  assert.equal(resumed.checkpoint_id, restCheckpoint.id);
+  const resumedCheckpoint = storage.getWorkCheckpoint(restCheckpoint.id);
+  assert.equal(resumedCheckpoint.status, 'active');
+  assert.notEqual(resumedCheckpoint.session_id, sessionId);
+  assert.equal(resumedCheckpoint.attempt_number, 2);
+  assert.equal(priorCheckpoint.id, resumedCheckpoint.id);
+
+  await stack.settle('lifecycle-resident', resumed.id, resumed.lease_id, 'completed', {
+    turn_id: 'resumed-autonomy-turn-1',
+  });
+  assert.equal(storage.getWorkCheckpoint(restCheckpoint.id).status, 'completed');
+  assert.ok(storage.getWorkCheckpoint(restCheckpoint.id).source_event_ids.includes(
+    'resumed-autonomy-turn-1',
+  ));
   assert.equal(storage.listWorkCheckpoints('lifecycle-resident', { limit: 100 }).length, 4);
 });
 
