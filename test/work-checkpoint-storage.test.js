@@ -147,6 +147,9 @@ test('simulated resident lifecycle preserves checkpoint continuity through inten
     intention_id: intention.intention.id,
   });
   assert.equal(storage.getWorkCheckpoint(intentionCheckpoint.id).status, 'completed');
+  await stack.settle('lifecycle-resident', intentionWork.id, intentionWork.lease_id, 'completed', {
+    turn_id: 'intention-turn-1',
+  });
 
   await stack.enqueue('lifecycle-resident', {
     id: 'rest-work-1',
