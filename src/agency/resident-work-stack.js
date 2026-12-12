@@ -273,7 +273,11 @@ export class ResidentWorkStack {
       if (wasAsleep || item.type === 'owner_message') {
         state.session_slices = 0;
         state.session_started_at = null;
-        state.session_id = null;
+        // An owner message can arrive while a claimed slice is still running.
+        // Keep that slice's session identity stable until it settles.
+        if (wasAsleep || !state.items.some(existing => existing.status === 'claimed')) {
+          state.session_id = null;
+        }
       }
       state.rest_until = null;
       state.mode = 'awake';
