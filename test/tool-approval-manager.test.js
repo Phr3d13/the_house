@@ -186,3 +186,95 @@ test('workspace change listing is read-only while every workspace write requires
   assert.equal(approved.success, true);
   assert.equal(writes, 1);
 });
+
+
+test('starting a long-running work run requires owner approval before creating durable work', async () => {
+  const manager = new ToolApprovalManager({ timeoutMs: 5000 });
+  const residentId = 'work-run-approval-resident';
+  const createdRuns = [];
+  const queuedItems = [];
+  const storage = {
+    getResident: id => id === residentId ? { id, name: 'Jarvis', status: 'active' } : null,
+    isResidentCapabilityEnabled: (id, capability) => id === residentId && capability === 'house_start_work_run',
+    createWorkRun: input => {
+      const run = { id: input.id, status: 'queued', ...input };
+      createdRuns.push(run);
+      return run;
+    },
+    getActiveWorkRunForResident: () => null,
+    updateWorkRun: (id, updates) => {
+      const run = createdRuns.find(item => item.id === id);
+      Object.assign(run, updates);
+      return run;
+    },
+    addAgencyActivity: () => {},
+  };
+  const workStack = {
+    async enqueue(_residentId, item) {
+      queuedItems.push(item);
+      return { duplicate: false, item };
+    },
+  };
+  const executor = new ToolExecutor({ storage, approvalManager: manager, workStack });
+  const principal = createResidentPrincipal(residentId);
+  const invocation = executor.executeResidentCapability(
+    residentId,
+    'house_start_work_run',
+    {
+      title: 'Investigate a large problem',
+      objective: 'Research the issue, inspect the implementation, apply a safe fix, and verify it.',
+      max_duration_hours: 5,
+    },
+    principal,
+    null,
+    { turn_id: 'owner-turn-1', conversation_id: 'owner-conversation-1' },
+  );
+  const [pending] = manager.listPending();
+  assert.equal(pending.tool_name, 'house_start_work_run');
+  assert.equal(createdRuns.length, 0, 'no work run exists before the owner approves');
+  assert.equal(queuedItems.length, 0, 'no work is queued before the owner approves');
+
+  assert.equal(
+    manager.decide(pending.id, { decision: 'approve' }, createOwnerPrincipal()).success,
+    true,
+  );
+  const result = await invocation;
+  assert.equal(result.success, true);
+  assert.equal(result.data.owner_approved, true);
+  assert.equal(result.data.scheduled_autonomy_required, false);
+  assert.equal(createdRuns.length, 1);
+  assert.equal(queuedItems.length, 1);
+  assert.equal(queuedItems[0].type, 'work_run');
+  assert.equal(queuedItems[0].payload.work_run_id, createdRuns[0].id);
+  assert.equal(createdRuns[0].source_turn_id, 'owner-turn-1');
+});
+
+test('a resident cannot start a long-running work run from an autonomy planning cycle', async () => {
+  const manager = new ToolApprovalManager({ timeoutMs: 1000 });
+  const residentId = 'work-run-autonomy-resident';
+  let created = false;
+  const storage = {
+    getResident: id => id === residentId ? { id, name: 'Jarvis', status: 'active' } : null,
+    isResidentCapabilityEnabled: () => true,
+    createWorkRun: () => { created = true; return { id: 'never-created' }; },
+    getActiveWorkRunForResident: () => null,
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({
+    storage,
+    approvalManager: manager,
+    workStack: { enqueue: async () => ({ duplicate: false, item: {} }) },
+  });
+  const result = await executor.executeResidentCapability(
+    residentId,
+    'house_start_work_run',
+    { title: 'Not allowed here', objective: 'Autonomous planning must not start an owner-approved run.' },
+    createResidentPrincipal(residentId),
+    null,
+    { agency_cycle: true },
+  );
+  assert.equal(result.success, false);
+  assert.match(result.error, /only be started from an owner-facing conversation/);
+  assert.equal(created, false);
+  assert.equal(manager.listPending().length, 0);
+});
