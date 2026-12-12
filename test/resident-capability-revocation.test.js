@@ -98,14 +98,15 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').enabled, false);
   assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').callable_now, false,
     'the inventory must distinguish a tool originally issued to this turn from one currently callable');
-  const staleNativeInventory = parseSDKToolResult(await new ToolExecutor({ storage }).executeResidentCapability(
+  const staleNativeInventory = await new ToolExecutor({ storage }).executeResidentCapability(
     residentId,
     'house_list_capabilities',
     {},
     (await import('../src/security/authorization.js')).createResidentPrincipal(residentId),
     null,
     { available_capabilities: RESIDENT_CAPABILITIES, house_native_runtime: true },
-  ));
+  );
+  assert.equal(staleNativeInventory.success, true);
   const staleGoal = staleNativeInventory.data.find(item => item.capability === 'house_create_goal');
   assert.equal(staleGoal.exposed_to_session, true,
     'the inventory preserves what the already-admitted native turn was originally given');
