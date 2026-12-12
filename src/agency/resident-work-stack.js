@@ -591,9 +591,17 @@ export class ResidentWorkStack {
   recordSlice(residentId) {
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
-      state.session_slices = (Number.isInteger(state.session_slices) ? state.session_slices : 0) + 1;
+      if (state.mode === 'asleep' && state.rest_kind === 'resident_choice') {
+        // The rest tool can run before the scheduler records completion of
+        // the slice that invoked it. Attribute that final slice to the closed
+        // session rather than starting a phantom session while asleep.
+        state.last_session_slices = (Number.isInteger(state.last_session_slices)
+          ? state.last_session_slices : 0) + 1;
+      } else {
+        state.session_slices = (Number.isInteger(state.session_slices) ? state.session_slices : 0) + 1;
+      }
       this.#write(residentId, settings, state);
-      return state.session_slices;
+      return state.mode === 'asleep' ? state.last_session_slices : state.session_slices;
     });
   }
 
