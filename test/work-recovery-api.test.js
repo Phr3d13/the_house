@@ -159,6 +159,46 @@ test('uncertain mutating calls block continuation until owner evidence resolves 
   assert.equal(harness.storage.getConversationTurnToolCall(interrupted.turn.id, 'uncertain-call').status, 'uncertain');
 });
 
+test('restart reconciliation does not reactivate a checkpoint whose linked turn is terminal', async t => {
+  const harness = await createHarness(t);
+  const queued = await harness.workStack.enqueue(harness.resident.id, {
+    id: 'restart-claimed-work',
+    type: 'intention',
+    source_id: 'restart-claimed-source',
+    payload: {
+      title: 'Recover after process restart',
+      next_action: 'Inspect the interrupted checkpoint.',
+      conversation_id: harness.conversation.id,
+    },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const checkpoint = harness.storage.getWorkCheckpoint(claimed.checkpoint_id);
+  assert.equal(checkpoint.status, 'active');
+  assert.equal(checkpoint.conversation_id, harness.conversation.id);
+
+  const turn = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: 'restart-linked-turn',
+    user_message: { id: 'restart-linked-turn', content: 'A turn interrupted by restart' },
+  });
+  harness.storage.startConversationTurn(turn.turn.id);
+  harness.storage.failConversationTurn(turn.turn.id, 'Simulated restart interruption');
+  harness.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
+
+  await harness.workStack.reconcileCheckpoints(harness.resident.id);
+  assert.equal(
+    harness.storage.getWorkCheckpoint(checkpoint.id).status,
+    'interrupted',
+    'reconciliation must preserve the terminal turn outcome while its work lease remains claimed',
+  );
+  assert.equal(
+    harness.api.listResidentWorkRecovery(harness.resident.id).data.items.length,
+    1,
+    'the interrupted checkpoint must remain visible for owner review',
+  );
+});
+
 test('work recovery refuses active turns, claimed leases, and unpaused residents', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness);
