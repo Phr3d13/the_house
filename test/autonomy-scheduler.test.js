@@ -1427,3 +1427,40 @@ test('a runtime failure after an explicit rest decision cannot wake the resident
   assert.equal(settings.last_error, 'Provider failed after the rest tool completed');
   assert.equal(settings.next_wake_at, null);
 });
+
+
+test('scheduler wake admission ignores a same-turn continuation but accepts a later owner turn', async () => {
+  const settings = new Map();
+  const storage = {
+    listResidents: () => [],
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || { lifecycle: { mode: 'awake', desires: [], intentions: [], items: [] } };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode('resident-wake-admission', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true, restSourceTurnId: 'owner-turn-rested',
+  });
+  const scheduler = new AutonomyScheduler({ storage, api: {}, workStack: stack });
+  scheduler.start();
+
+  assert.equal(scheduler.wakeResident('resident-wake-admission', {
+    sourceTurnId: 'owner-turn-rested',
+  }), false);
+  assert.equal(stack.list('resident-wake-admission').mode, 'asleep');
+
+  assert.equal(scheduler.wakeResident('resident-wake-admission', {
+    sourceTurnId: 'owner-turn-later',
+  }), true);
+  for (let attempt = 0; attempt < 20 && stack.list('resident-wake-admission').mode !== 'awake'; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(stack.list('resident-wake-admission').mode, 'awake');
+  assert.equal(stack.list('resident-wake-admission').rest_kind, null);
+  await scheduler.stop();
+});
