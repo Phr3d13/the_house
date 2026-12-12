@@ -121,9 +121,9 @@ Claim/retry behavior preserves active-attempt identity for lease recovery. A gen
 
 ## Verification and remaining work
 
-The deterministic suite now covers failure injection at authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. A database-backed simulated lifecycle covers owner work, desire consideration/pursuit, intention update/completion, rest, database restart, lease recovery, and checkpoint continuity.
+The deterministic suite covers failure injection at authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. Database-backed simulated lifecycles cover owner work, desire consideration/pursuit/decline, intention update/completion/abandonment, explicit rest provenance, database restart, lease recovery, and checkpoint continuity. New decision/rest regression tests have been added in the current implementation pass; they still require a local full-suite run before this pass can be called verified.
 
-The local test suite was reported passing by the project owner on **2026-12-11**. This is local verification, not a claim of CI verification.
+The project owner reported **523 tests passing on 2026-12-11 before the current decision-semantics changes**. That is a prior local baseline, not verification of the current changes or CI.
 
 Remaining product/design work includes owner-facing lifecycle UI and controls, normalized provider usage accounting before any usage-based inference budget, and a broader policy review of how event classifications should influence wake priority. Do not infer a token budget from elapsed time or slice count.
 
