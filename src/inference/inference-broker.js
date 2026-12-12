@@ -82,10 +82,10 @@ export class HouseInferenceBroker {
   }
 
   async requestResidencyLease(request) {
-    // A successful lease may load and pin a previously cold model.
-    this.knownUnloadedModels.delete(request.modelKey);
     const result = this.residencyManager.requestLease(request);
     if (!result.granted) return result;
+    // A successful lease may load and pin a previously cold model.
+    this.knownUnloadedModels.delete(request.modelKey);
     const [providerId, ...modelParts] = request.modelKey.split('/');
     const adapter = this.adapters.get(providerId);
     if (!adapter || typeof adapter.retainModel !== 'function') {
