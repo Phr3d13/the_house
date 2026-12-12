@@ -58,6 +58,27 @@ Separation does not mean amnesia. Before an autonomous slice, House assembles bo
 
 House-owned resident identity and durable state are authoritative. Provider conversation state is an inference implementation detail and is not the source of truth for resident identity, work, or continuity.
 
+## Owner lifecycle controls
+
+The owner can administratively pause, resume, or stop resident autonomy independently of the resident's own rest decision:
+
+```http
+POST /api/v1/residents/{resident_id}/lifecycle
+Content-Type: application/json
+
+{ "action": "pause", "reason": "maintenance" }
+```
+
+Actions:
+
+- `pause`: closes the durable autonomous-work admission gate. A bounded slice already admitted is allowed to reach its safe boundary; no later slice, routine dream, or event-driven wake is admitted. New work is retained in the queue.
+- `resume`: clears only the owner pause. It does not override a separate resident-chosen rest state. Preserved work becomes eligible again when the resident's existing lifecycle and autonomy settings allow it.
+- `stop`: pauses first, then requests cancellation of the active autonomous cycle. Success is reported only when House can confirm cancellation or establish that no cycle is active. If provider cancellation is uncertain, the resident remains paused and the response reports the uncertainty; House must not claim the model stopped.
+
+Owner pause is an administrative gate on autonomous work, not resident deactivation and not a deletion/cancellation of queued assignments. Normal owner-facing chat remains available; if autonomy is enabled, its follow-up work is queued but held until resume. The durable pause flag lives in the resident lifecycle record and survives House restart. The lifecycle inspection response exposes `owner_paused`, `owner_pause_reason`, and `owner_paused_at`.
+
+Stopping a currently executing work item does not automatically replay it. A cancellation can occur after a capability side effect or after provider execution has crossed its dispatch boundary. The resulting turn/checkpoint outcome remains available for owner review; only separately queued work is preserved for later admission.
+
 ## Work, intentions, and checkpoints
 
 The resident work stack persists queued work, leases, attempts, session metadata, and lifecycle state. A claimed item is processed as a bounded House turn. Work leases and idempotency keys distinguish a safe recovery of the same attempt from a new retry.
