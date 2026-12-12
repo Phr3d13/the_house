@@ -465,8 +465,16 @@ export class AutonomyScheduler {
       }
       if (this.activeResidents.has(resident.id)) continue;
 
+      await this.#reconcileWorkRuns(resident.id);
       let settings = this.storage.getResidentAutonomySettings(resident.id);
-      if (!settings?.enabled) {
+      const admissionLifecycle = this.workStack.list(resident.id);
+      const hasRunnableWorkRun = admissionLifecycle.items.some(item => {
+        if (!isWorkRunWorkItem(item) || !['pending', 'claimed'].includes(item.status)) return false;
+        const run = this.storage.getWorkRun?.(workRunIdFor(item));
+        return run && ['queued', 'running'].includes(run.status);
+      });
+      const autonomyEnabled = settings?.enabled === true;
+      if (!autonomyEnabled && !hasRunnableWorkRun) {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
         continue;
@@ -480,7 +488,7 @@ export class AutonomyScheduler {
       // lifecycle stack existed: give their first bounded self-directed turn
       // immediately rather than waiting out an old long interval.
       const configuredWake = Date.parse(settings.next_wake_at || '');
-      if (!settings.lifecycle && !settings.last_wake_at &&
+      if (autonomyEnabled && !settings.lifecycle && !settings.last_wake_at &&
           (!Number.isFinite(configuredWake) || configuredWake > nowMs)) {
         const updatedSettings = this.storage.updateResidentAutonomySettings(resident.id, {
           ...settings,
@@ -557,12 +565,19 @@ export class AutonomyScheduler {
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
+      if (!autonomyEnabled) {
+        pendingWork = pendingWork.filter(item => {
+          if (!isWorkRunWorkItem(item)) return false;
+          const run = this.storage.getWorkRun?.(workRunIdFor(item));
+          return run && ['queued', 'running'].includes(run.status);
+        });
+      }
       // Session-resting residents do not receive routine autonomy turns;
       // they may receive a due dreaming pass that creates a new desire. The
       // explicit resident-choice rest guard above blocks all background
       // inference, including dreaming. DreamingCoordinator enforces its own
       // interval/threshold for ordinary session rest.
-      if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
+      if (autonomyEnabled && lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
         try {
           await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
           await this.dreamingCoordinator.runIfDue(resident.id);
