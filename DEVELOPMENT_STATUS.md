@@ -2,7 +2,7 @@
 
 ## Current development target
 
-**Resident decision/rest semantics and owner lifecycle controls are verified by the project owner. Interrupted-work review and checkpoint continuation are now implemented in the backend, server client, and standalone client client; this newest pass awaits local test verification.**
+**Resident decision/rest semantics, owner lifecycle controls, interrupted-work recovery, capability revocation, and event-based work admission are verified by the project owner. Live resident activity and working-state updates are now implemented in the backend and both clients; this pass awaits local test verification.**
 
 `main` is the canonical development branch. Work is being done directly on `main`; do not create additional long-lived branches for this sequence.
 
@@ -29,17 +29,15 @@ The implementation direction is House-first:
 
 ## Test status
 
-The project owner reported both repositories' full test suites passing after the owner lifecycle controls were added to both clients. The newer interrupted-work recovery pass adds API, restart-reconciliation, one-time continuation, and UI parity tests. **Both local suites must be run again before this newest pass is considered verified.** GitHub Actions/CI verification is not available. Do not use a live resident or live House database as a substitute for isolated tests.
+The project owner reported both repositories' full test suites passing after owner lifecycle controls, interrupted-work recovery, and capability revocation. The event-classification and wake-admission milestone was then verified with all 562 server tests passing. **Both local suites must be run again to verify the new lifecycle event stream and resident activity UI parity.** GitHub Actions/CI verification is not available. Do not use a live resident or live House database as a substitute for isolated tests.
 
 The default `npm test` command recursively collects every `*.test.js` file under `test/`, including the new regression files.
 
 ## Next engineering sequence
 
-1. Run `npm test` in both repositories and fix every failure before calling interrupted-work recovery verified.
-2. Add broader failure-injection coverage for crashes between turn creation, checkpoint linking, work settlement, and owner continuation.
-3. Complete capability revocation semantics, including work already queued or admitted.
-4. Normalize provider usage accounting before introducing inference-spend budgets.
-5. Review whether event classifications should affect wake priority or admission policy.
+1. Run `npm test` in both repositories and fix every failure before calling live resident activity visibility verified.
+2. Evaluate whether a richer resident activity-history surface is warranted after validating the current live state projection.
+3. Normalize provider usage accounting before introducing inference-spend budgets; cloud-provider accounting remains deferred.
 
 ## Operational rules
 
