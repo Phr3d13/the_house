@@ -1,4 +1,15 @@
+import { Agent } from 'undici';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from './contract.js';
+
+const DEFAULT_HEADERS_TIMEOUT_MS = 30 * 60 * 1000;
+
+function normalizeTimeout(value) {
+  const timeout = Number(value ?? DEFAULT_HEADERS_TIMEOUT_MS);
+  if (!Number.isSafeInteger(timeout) || timeout < 1000 || timeout > 2 * 60 * 60 * 1000) {
+    throw new TypeError('Ollama headersTimeoutMs must be an integer between 1000 and 7200000');
+  }
+  return timeout;
+}
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
 
@@ -67,7 +78,7 @@ async function* readNdjson(response, signal, onChunk = null) {
  * not provide backend-confirmed cancellation.
  */
 export class OllamaInferenceAdapter {
-  constructor({ baseUrl = DEFAULT_BASE_URL, think, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ baseUrl = DEFAULT_BASE_URL, think, headersTimeoutMs = process.env.HOUSE_OLLAMA_HEADERS_TIMEOUT_MS, fetchImpl = globalThis.fetch, dispatcher = null } = {}) {
     if (typeof fetchImpl !== 'function') throw new TypeError('Ollama adapter requires fetch');
     if (think !== undefined && typeof think !== 'boolean') {
       throw new TypeError('Ollama think option must be a boolean when provided');
@@ -77,6 +88,8 @@ export class OllamaInferenceAdapter {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.think = think;
     this.fetch = fetchImpl;
+    this.headersTimeoutMs = normalizeTimeout(headersTimeoutMs);
+    this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
     this.visionCapabilityCache = new Map();
   }
 
@@ -259,6 +272,7 @@ export class OllamaInferenceAdapter {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
       signal: controller.signal,
+      dispatcher: this.dispatcher,
       body: JSON.stringify(body),
     });
     // The stream below will observe and normalize any rejection.
