@@ -678,6 +678,27 @@ export class ResidentWorkStack {
           }
         }
       }
+      if (action !== 'create' && typeof this.storage.getLatestWorkCheckpointForWorkItem === 'function' &&
+          typeof this.storage.updateWorkCheckpoint === 'function') {
+        const relatedItems = state.items.filter(item =>
+          item.type === 'intention' && item.payload?.intention_id === intention.id,
+        );
+        for (const workItem of relatedItems) {
+          const checkpoint = this.storage.getLatestWorkCheckpointForWorkItem(residentId, workItem.id);
+          if (!checkpoint || !['active', 'interrupted'].includes(checkpoint.status)) continue;
+          if (action === 'update') {
+            this.storage.updateWorkCheckpoint(checkpoint.id, {
+              intent: intention.title,
+              next_action: intention.next_action || checkpoint.next_action,
+            });
+          } else {
+            this.storage.updateWorkCheckpoint(checkpoint.id, {
+              status: action === 'complete' ? 'completed' : 'abandoned',
+              next_action: null,
+            });
+          }
+        }
+      }
       this.#write(residentId, settings, state);
       return { intention: JSON.parse(JSON.stringify(intention)), duplicate: false };
     });
