@@ -1443,15 +1443,34 @@ test('scheduler wake admission ignores a same-turn continuation but accepts a la
   };
   const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
   const stack = new ResidentWorkStack({ storage });
+  const residencyEvents = [];
+  const residencyBroker = {
+    async setResidentAwake(input) {
+      residencyEvents.push({ type: 'awake', ...input });
+      return { retained: true };
+    },
+    async setResidentAsleep(residentId) {
+      residencyEvents.push({ type: 'asleep', residentId });
+      return true;
+    },
+  };
   await stack.setMode('resident-wake-admission', 'asleep', 'resident_rest', {
     allowPending: true, residentChoice: true, restSourceTurnId: 'owner-turn-rested',
   });
-  const scheduler = new AutonomyScheduler({ storage, api: {}, workStack: stack });
+  const scheduler = new AutonomyScheduler({
+    storage, api: {}, workStack: stack, residencyBroker,
+    resolveModelKey: () => 'ollama/test-model',
+  });
   scheduler.start();
 
   assert.equal(scheduler.wakeResident('resident-wake-admission', {
-    sourceTurnId: 'owner-turn-rested',
+    sourceTurnId: 'owner-turn-rested', turnCompleted: true,
   }), false);
+  for (let attempt = 0; attempt < 20 && !residencyEvents.some(event => event.type === 'asleep'); attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(residencyEvents.some(event => event.type === 'asleep'), true,
+    'the model is released after the owner turn that requested rest completes');
   assert.equal(stack.list('resident-wake-admission').mode, 'asleep');
 
   assert.equal(scheduler.wakeResident('resident-wake-admission', {
@@ -1462,5 +1481,7 @@ test('scheduler wake admission ignores a same-turn continuation but accepts a la
   }
   assert.equal(stack.list('resident-wake-admission').mode, 'awake');
   assert.equal(stack.list('resident-wake-admission').rest_kind, null);
+  assert.equal(residencyEvents.some(event => event.type === 'awake'), true,
+    'a genuinely new event restores model residency');
   await scheduler.stop();
 });
