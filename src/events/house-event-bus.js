@@ -26,7 +26,8 @@ export class HouseEventBus {
         event.schema_version !== 1 ||
         typeof event.event_id !== 'string' ||
         typeof event.type !== 'string' ||
-        typeof event.turn_id !== 'string' ||
+        !(typeof event.turn_id === 'string' ||
+          (event.type === 'resident.lifecycle.changed' && event.turn_id === null)) ||
         typeof event.resident_id !== 'string') {
       throw new TypeError('House event bus accepts only normalized House runtime events');
     }
