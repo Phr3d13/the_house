@@ -450,6 +450,84 @@ test('autonomy scheduler does not replay work after a transient failure with pos
   assert.equal(settings.last_status, 'failed');
 });
 
+test('autonomy scheduler rests after uncertain provider outcome and preserves queued work', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-provider-uncertain', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-provider-uncertain', { id: 'uncertain-work', type: 'continuation' });
+  let calls = 0;
+  const api = {
+    async runAgencyCycle() {
+      calls += 1;
+      return {
+        success: false,
+        data: {
+          status: 'failed',
+          error: 'Inference cancellation could not be confirmed',
+          error_code: 'inference_cancellation_unconfirmed',
+          outcome_uncertain: true,
+          dispatch_state: 'uncertain',
+        },
+      };
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  clock.advance(31 * 60_000);
+  await scheduler.tick();
+  await scheduler.stop();
+  const lifecycle = stack.list('resident-provider-uncertain');
+  assert.equal(calls, 1, 'uncertain backend outcome blocks further autonomous inference');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(lifecycle.items.find(item => item.id === 'uncertain-work').status, 'failed');
+  assert.equal(settings.last_status, 'blocked_uncertain');
+  assert.equal(settings.next_wake_at, null);
+});
+
+test('autonomy scheduler reserves enough session time for the configured inference deadline', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 180000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-session-reserve', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.setMode('resident-session-reserve', 'awake', 'test_session');
+  const lifecycle = stack.list('resident-session-reserve');
+  // Leave less than the configured 180-second inference deadline.
+  lifecycle.session_started_at = new Date(clock.now().getTime() - (30 * 60_000 - 120000)).toISOString();
+  storage.updateResidentAutonomySettings('resident-session-reserve', {
+    ...settings, lifecycle,
+  });
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage, api: { async runAgencyCycle() { calls += 1; return { success: true, data: { status: 'completed' } }; } },
+    workStack: stack, now: clock.now,
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.equal(calls, 0, 'scheduler rests instead of shortening the inference deadline');
+  assert.equal(stack.list('resident-session-reserve').reason, 'session_inference_budget_reserve');
+  assert.equal(settings.last_status, 'resting_session_limit');
+});
+
 test('autonomy scheduler preserves nested conversation-turn errors', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
