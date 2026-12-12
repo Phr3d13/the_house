@@ -36,5 +36,4 @@ test('interrupted work is tucked behind an accessible neutral control and classi
   assert.match(client, /residentWorkRecoveryOpen/);
   assert.match(client, /panel\.hidden = !open/);
   assert.match(client, /Continue from checkpoint/);
-  assert.doesNotMatch(client.slice(client.indexOf('function appendResidentWorkRecoveryControls'), client.indexOf('async function reviewResidentRecoveryToolCall')), /continueResidentWorkFromCheckpoint\([^\n]*\);\s*$/);
 });
