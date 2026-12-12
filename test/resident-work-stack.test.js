@@ -415,13 +415,35 @@ test('work attempts create one provenance-linked checkpoint and recover it idemp
   assert.equal(recovered.active_attempt_key, first.active_attempt_key);
   assert.equal(recoveredCheckpoint.session_id, firstCheckpoint.session_id);
 
-  const settled = await stack.settle('resident-a', recovered.id, recovered.lease_id, 'completed');
+  const safeRetry = await stack.settle('resident-a', recovered.id, recovered.lease_id, 'pending', {
+    retry_after_at: '2026-12-11T07:00:10.000Z',
+  });
+  assert.equal(safeRetry.success, true);
+  const priorAttempt = storage.getWorkCheckpointByAttempt(
+    'resident-a', recovered.id, recovered.active_attempt_key,
+  );
+  assert.equal(priorAttempt.status, 'interrupted',
+    'a known-safe retry closes the prior attempt checkpoint without calling the work completed');
+
+  now = new Date('2026-12-11T07:00:11.000Z');
+  const nextAttempt = await stack.claimNext('resident-a');
+  assert.notEqual(nextAttempt.active_attempt_key, recovered.active_attempt_key);
+  const nextCheckpoint = storage.getWorkCheckpointByAttempt(
+    'resident-a', nextAttempt.id, nextAttempt.active_attempt_key,
+  );
+  assert.notEqual(nextCheckpoint.id, priorAttempt.id);
+  assert.equal(nextAttempt.checkpoint_id, nextCheckpoint.id);
+
+  const settled = await stack.settle('resident-a', nextAttempt.id, nextAttempt.lease_id, 'completed');
   assert.equal(settled.success, true);
   const completed = storage.getWorkCheckpointByAttempt(
-    'resident-a', recovered.id, recovered.active_attempt_key,
+    'resident-a', nextAttempt.id, nextAttempt.active_attempt_key,
   );
   assert.equal(completed.status, 'completed');
   assert.equal(completed.next_action, null);
+  assert.equal(completed.completed_steps.includes(
+    `House recorded work item ${nextAttempt.id} as completed.`,
+  ), true);
 });
 
 test('rest interrupts active session checkpoints and preserves the session identity', async () => {
