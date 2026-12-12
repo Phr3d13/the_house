@@ -222,3 +222,6 @@ Use ideas, not frameworks:
 - [x] Add failure-injection coverage for authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. Local test suite reported passing by project owner on 2026-12-11 (523 tests).
 - [x] Add a database-backed simulated lifecycle covering owner work, desire consideration and pursuit, intention update/completion, rest, restart, lease recovery, and checkpoint continuity. Local test suite reported passing by project owner on 2026-12-11 (523 tests).
 - [x] Reconcile older autonomy documentation with the House-native runtime and completed checkpoint lifecycle (2026-12-11).
+- [x] Add deterministic tests for desire decision transitions, resident rest enforcement, continuation provenance, and same-turn owner continuation suppression.
+- [x] Add a database-backed restart test for resident decision history and explicit rest provenance.
+- [ ] Run the full local test suite after the current decision-semantics changes. The previously reported 523 passing tests predate this implementation pass.
