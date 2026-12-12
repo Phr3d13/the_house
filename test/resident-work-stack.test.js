@@ -1018,7 +1018,7 @@ test('continuation coalescing retains all source event IDs and deduplicates merg
 });
 
 
-test('a coalesced external continuation wakes an explicitly resting resident', async () => {
+test('a coalesced internal continuation preserves an explicitly resting resident', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   await stack.enqueue('resident-rest-coalesce', {
     id: 'existing-continuation', type: 'continuation', source_id: 'source:old',
@@ -1032,8 +1032,8 @@ test('a coalesced external continuation wakes an explicitly resting resident', a
     payload: { reason: 'new owner follow-up' },
   });
   assert.equal(result.coalesced, true);
-  assert.equal(result.state.mode, 'awake');
-  assert.equal(result.state.rest_kind, null);
+  assert.equal(result.state.mode, 'asleep');
+  assert.equal(result.state.rest_kind, 'resident_choice');
   assert.equal(result.state.session_slices, 0);
   assert.deepEqual(result.item.payload.source_ids, ['source:old', 'source:new']);
 });
