@@ -688,7 +688,7 @@ export class ToolExecutor {
         }
         const maxDurationMs = maxDurationHours * 60 * 60 * 1000;
         const startedAt = new Date();
-        const runId = `work-run:${randomUUID()}`;
+        const runId = `work-run-${randomUUID()}`;
         const deadlineAt = new Date(startedAt.getTime() + maxDurationMs).toISOString();
         const objective = args.objective.trim();
         const title = args.title.trim();
