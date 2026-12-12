@@ -96,6 +96,8 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(revoked.data.enabled, false);
   const updatedInventory = parseSDKToolResult(await inventoryTool.execute('inventory-after-revoke', {}));
   assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').enabled, false);
+  assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').callable_now, false,
+    'the inventory must distinguish a tool originally issued to this turn from one currently callable');
   const denied = parseSDKToolResult(await createGoal.execute('revoked-call', { title: 'Must not be created' }));
   assert.equal(denied.success, false);
   assert.match(denied.error, /revoked/);
