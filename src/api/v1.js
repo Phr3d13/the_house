@@ -2320,7 +2320,10 @@ export class HouseAPI {
         });
         ownerWorkItem = queued.item;
         if (queued.duplicate) ownerWorkItem = queued.item;
-        this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id });
+        this.autonomyScheduler?.wakeResident?.(residentId, {
+          sourceTurnId: turn.id,
+          externalEvent: queued.item?.classification === 'external_request',
+        });
       } catch (error) {
         console.warn(`[House lifecycle] Could not enqueue owner message ${turn.id}: ${error.message}`);
       }
