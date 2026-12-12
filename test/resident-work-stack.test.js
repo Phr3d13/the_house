@@ -476,7 +476,7 @@ test('rest interrupts active session checkpoints and preserves the session ident
   };
   const stack = new ResidentWorkStack({ storage });
   await stack.enqueue('resident-a', { id: 'rest-work', type: 'continuation' });
-  const claimed = await stack.claimNext('resident-a');
+  await stack.claimNext('resident-a');
   const sessionId = stack.list('resident-a').session_id;
   assert.ok(sessionId);
   assert.equal(checkpoints.get('rest-checkpoint').status, 'active');
@@ -489,6 +489,9 @@ test('rest interrupts active session checkpoints and preserves the session ident
   assert.equal(checkpoints.get('rest-checkpoint').status, 'interrupted');
   assert.equal(rested.state.last_session_id, sessionId);
   assert.equal(rested.state.session_id, null);
+  await stack.reconcileCheckpoints('resident-a');
+  assert.equal(checkpoints.get('rest-checkpoint').status, 'interrupted',
+    'scheduler reconciliation must not reactivate a checkpoint during rest');
 });
 
 test('intention changes update or close its active work checkpoint', async () => {
@@ -545,6 +548,9 @@ test('intention changes update or close its active work checkpoint', async () =>
   });
   assert.equal(checkpoint.status, 'completed');
   assert.equal(checkpoint.next_action, null);
+  await stack.reconcileCheckpoints('resident-a');
+  assert.equal(checkpoint.status, 'completed',
+    'reconciliation must not reopen work after the resident completes its intention');
 });
 
 test('checkpoint persistence failures recover without duplicating or replaying work', async () => {
