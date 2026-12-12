@@ -19,6 +19,8 @@ import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
+import { houseDebug } from '../diagnostics/debug-logger.js';
+import { parseOwnerChatDebugCommand, OWNER_CHAT_DEBUG_HELP } from '../diagnostics/chat-commands.js';
 import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
 import {
   getRuntimeAssociation,
@@ -2621,6 +2623,74 @@ export class HouseAPI {
         error: 'Resident is not active',
         timestamp,
       });
+    }
+
+    // Owner diagnostics are intercepted before persistence or inference.
+    if (role === 'user' && options.internalDebugTraceId == null) {
+      const command = parseOwnerChatDebugCommand(content);
+      if (command) {
+        const debugMessage = (textContent, extra = {}) => ({
+          id: createId(), role: 'assistant', content: textContent,
+          metadata: { source: 'house_debug_command', ephemeral: true, ...extra },
+          created_at: new Date().toISOString(),
+        });
+        const response = data => ({ success: true, data: { status: 'debug', ...data }, timestamp: new Date().toISOString() });
+        if (command.type === 'help') {
+          return response({ assistant_message: debugMessage(OWNER_CHAT_DEBUG_HELP), debug_command: 'help' });
+        }
+        if (command.type === 'status') {
+          const status = houseDebug.getStatus();
+          const recent = houseDebug.getRecentTraces(5);
+          const lines = ['House diagnostics', 'Enabled: ' + status.enabled,
+            'Categories: ' + (status.categories.join(', ') || 'none'),
+            'Retained traces: ' + status.retained_trace_count,
+            'Retained records: ' + status.retained_record_count,
+            'Retention: ' + status.retention.maxRecords + ' records / ' + status.retention.maxBytes + ' bytes / ' + status.retention.ttlMs + ' ms',
+            '', 'Recent traces', ...(recent.length ? recent.map(item => '- ' + item.trace_id + ' — ' + item.record_count + ' records') : ['- None retained'])];
+          return response({ assistant_message: debugMessage(lines.join('\n')), debug_command: 'status', diagnostics: status, recent_traces: recent });
+        }
+        if (command.type === 'trace_last') {
+          const recent = houseDebug.getRecentTraces(1);
+          const trace = recent.length ? houseDebug.getTrace(recent[0].trace_id) : null;
+          if (!trace) return response({ assistant_message: debugMessage('No retained trace is available. Use /trace <message> to capture the next turn.'), debug_command: 'trace_last' });
+          const serialized = JSON.stringify(trace, null, 2);
+          const maxOutput = 60000;
+          const output = serialized.length > maxOutput ? serialized.slice(0, maxOutput) + '\n...[trace output truncated]' : serialized;
+          return response({ assistant_message: debugMessage('Trace ' + trace.trace_id + ' — ' + trace.record_count + ' records\n\n' + output), debug_command: 'trace_last', trace_id: trace.trace_id, trace_truncated: serialized.length > maxOutput });
+        }
+        if (command.type === 'context') {
+          const total = typeof this.storage.countConversationMessages === 'function' ? this.storage.countConversationMessages(conversation_id) : null;
+          const offset = Number.isSafeInteger(total) ? Math.max(0, total - 100) : 0;
+          const messages = this.storage.listConversationMessages(conversation_id, { limit: 100, offset });
+          const latestUser = [...(messages || [])].reverse().find(item => item?.role === 'user');
+          if (!latestUser) return response({ assistant_message: debugMessage('No user message is available yet. Send a message first, then request /debug context.'), debug_command: 'context' });
+          const context = buildHouseResidentContext({ storage: this.storage, residentId: conversation.resident_id, conversationId: conversation_id, currentMessageId: latestUser.id });
+          const included = context.included || {};
+          const historyCharacters = context.conversation_history.reduce((sum, item) => sum + item.content.length, 0);
+          const report = ['House context assembly',
+            'Resident: ' + conversationResident.name + ' (' + conversationResident.id + ')',
+            'Conversation: ' + conversation_id,
+            'History messages: ' + (included.history_messages ?? context.conversation_history.length),
+            'History characters: ' + historyCharacters,
+            'Active goals: ' + (included.goals ?? context.goals.length),
+            'Active tasks: ' + (included.tasks ?? context.tasks.length),
+            'Lifecycle work included: ' + Boolean(context.lifecycle_work),
+            'Work run included: ' + Boolean(context.work_run),
+            'Active intentions: ' + context.active_intentions.length,
+            'Recent checkpoints: ' + context.recent_checkpoints.length,
+            '', 'Counts and metadata only; no prompt, conversation, or memory contents are displayed.'].join('\n');
+          return response({ assistant_message: debugMessage(report), debug_command: 'context', context: { included, history_characters: historyCharacters, lifecycle_work: Boolean(context.lifecycle_work), work_run: Boolean(context.work_run), intentions: context.active_intentions.length, checkpoints: context.recent_checkpoints.length } });
+        }
+        if (command.type === 'trace') {
+          const traceId = createId();
+          const traced = await houseDebug.runWithContext(
+            { trace_id: traceId, turn_id: traceId, diagnostics_force: true },
+            () => this.addConversationMessage(conversation_id, { ...body, content: command.message }, { ...options, internalDebugTraceId: traceId }),
+          );
+          if (traced?.data) traced.data.debug_trace_id = traceId;
+          return traced;
+        }
+      }
     }
 
     // Non-user messages are durable transcript entries but do not create a

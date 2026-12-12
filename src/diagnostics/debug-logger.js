@@ -86,6 +86,7 @@ class HouseDebugLogger {
   }
 
   isCategoryEnabled(category) {
+    if (this.context.getStore()?.diagnostics_force === true) return true;
     if (!this.enabled) return false;
     if (!this.categories) return true;
     return this.categories.has(String(category || 'house').toLowerCase());
@@ -215,15 +216,18 @@ class HouseDebugLogger {
   log(category, event, details = {}, level = 'info') {
     const normalizedCategory = String(category || 'house');
     if (!this.isCategoryEnabled(normalizedCategory)) return;
+    const scopedContext = this.context.getStore() || {};
     const record = {
       ...clean(details),
-      ...(this.context.getStore() || {}),
+      ...scopedContext,
       timestamp: new Date().toISOString(),
       level,
       category: normalizedCategory,
       event: String(event || 'event'),
     };
     this.retainRecord(record);
+    // Scoped /trace capture stays out of ordinary server output when global diagnostics are off.
+    if (scopedContext.diagnostics_force === true && !this.enabled) return;
     const line = `[House debug] ${JSON.stringify(record)}`;
     const output = level === 'error' ? console.error : level === 'warn' ? console.warn : console.info;
     output(line);
