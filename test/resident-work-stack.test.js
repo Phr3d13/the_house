@@ -1061,3 +1061,26 @@ test('the continuation from the same owner turn does not undo the rest it just r
   assert.equal(lifecycle.rest_kind, null);
   assert.equal(lifecycle.rest_source_turn_id, null);
 });
+
+
+test('work item classifications are derived from their authoritative work types', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const expected = [
+    ['owner_message', 'external_request'],
+    ['safety_event', 'external_signal'],
+    ['resident_message', 'external_request'],
+    ['continuation', 'continuation'],
+    ['intention', 'resident_intention'],
+    ['desire', 'desire_review'],
+    ['memory_review', 'evidence_review'],
+    ['tool_result', 'evidence_only'],
+    ['self_directed', 'resident_initiated'],
+  ];
+  for (const [type] of expected) {
+    await stack.enqueue('resident-classification', { id: `classification:${type}`, type });
+  }
+  const items = stack.list('resident-classification').items;
+  for (const [type, classification] of expected) {
+    assert.equal(items.find(item => item.type === type).classification, classification);
+  }
+});
