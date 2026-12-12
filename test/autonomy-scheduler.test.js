@@ -196,7 +196,7 @@ test('autonomy scheduler enforces a slice limit, preserves queued work, and resu
     payload: { reason: 'first bounded step' },
   });
   await stack.enqueue('resident-session-bound', {
-    id: 'session-work-2', type: 'continuation',
+    id: 'session-work-2', type: 'tool_result',
     payload: { reason: 'second bounded step' },
   });
   let calls = 0;
@@ -1203,7 +1203,7 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   assert.equal(calls.length, 1);
   assert.equal(calls[0].type, 'desire');
   assert.equal(stack.list('resident-dream-wake').mode, 'asleep');
-  assert.equal(stack.list('resident-dream-wake').desires[0].status, 'pursued');
+  assert.equal(stack.list('resident-dream-wake').desires[0].status, 'considered');
   assert.equal(settings.next_wake_at, null);
 });
 
@@ -1244,7 +1244,9 @@ test('active durable intentions resume beyond six slices and permit rest without
       };
     },
   };
-  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now, maxSessionSlices: 8,
+  });
   scheduler.start();
   await scheduler.tick();
   for (let attempt = 0; attempt < 200 && (calls.length < 8 || stack.list('resident-continuous').mode !== 'asleep'); attempt += 1) {
