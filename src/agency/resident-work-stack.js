@@ -1100,7 +1100,7 @@ export class ResidentWorkStack {
         // durable work item still carries an unexpired claim. Do not reactivate
         // that checkpoint merely because the lease has not expired yet: the
         // originating House turn is already terminal and must be reviewed.
-        if (existing?.status === 'interrupted' && existing.conversation_id &&
+        if (existing?.conversation_id &&
             typeof this.storage.listConversationTurns === 'function') {
           const linkedTurnId = (existing.source_event_ids || []).find(sourceId =>
             typeof sourceId === 'string' && this.storage.getConversationTurn?.(sourceId));
@@ -1110,6 +1110,8 @@ export class ResidentWorkStack {
               .find(turn => Date.parse(turn.created_at) >= Date.parse(existing.created_at));
           if (linkedTurn && ['failed', 'cancelled', 'interrupted'].includes(linkedTurn.status)) {
             status = 'interrupted';
+          } else if (linkedTurn?.status === 'completed') {
+            status = 'completed';
           }
         }
 
