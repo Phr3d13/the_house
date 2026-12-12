@@ -98,6 +98,20 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').enabled, false);
   assert.equal(updatedInventory.data.find(item => item.capability === 'house_create_goal').callable_now, false,
     'the inventory must distinguish a tool originally issued to this turn from one currently callable');
+  const staleNativeInventory = parseSDKToolResult(await new ToolExecutor({ storage }).executeResidentCapability(
+    residentId,
+    'house_list_capabilities',
+    {},
+    (await import('../src/security/authorization.js')).createResidentPrincipal(residentId),
+    null,
+    { available_capabilities: RESIDENT_CAPABILITIES, house_native_runtime: true },
+  ));
+  const staleGoal = staleNativeInventory.data.find(item => item.capability === 'house_create_goal');
+  assert.equal(staleGoal.exposed_to_session, true,
+    'the inventory preserves what the already-admitted native turn was originally given');
+  assert.equal(staleGoal.enabled, false);
+  assert.equal(staleGoal.callable_now, false,
+    'historical exposure must not be confused with current authorization');
   const denied = parseSDKToolResult(await createGoal.execute('revoked-call', { title: 'Must not be created' }));
   assert.equal(denied.success, false);
   assert.match(denied.error, /revoked/);
