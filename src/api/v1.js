@@ -110,7 +110,8 @@ export class HouseAPI {
     const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
       Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 0);
     if (!Number.isSafeInteger(configuredConversationTimeout) ||
-        configuredConversationTimeout < 0 || configuredConversationTimeout > 24 * 60 * 60 * 1000) {
+        (configuredConversationTimeout !== 0 && configuredConversationTimeout < 1000) ||
+        configuredConversationTimeout > 24 * 60 * 60 * 1000) {
       throw new TypeError('House conversation turn timeout must be 0 (disabled) or an integer between 1000 and 86400000 milliseconds');
     }
     this.conversationTurnTimeoutMs = configuredConversationTimeout;
@@ -390,6 +391,10 @@ export class HouseAPI {
       if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || body[key] < min || body[key] > max)) {
         return { success: false, error: `${key} must be an integer between ${min} and ${max}`, timestamp: new Date().toISOString() };
       }
+    }
+    if (body.conversation_turn_timeout_ms !== undefined &&
+        body.conversation_turn_timeout_ms !== 0 && body.conversation_turn_timeout_ms < 1000) {
+      return { success: false, error: 'conversation_turn_timeout_ms must be 0 (disabled) or at least 1000 milliseconds', timestamp: new Date().toISOString() };
     }
     const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
     let operational;
