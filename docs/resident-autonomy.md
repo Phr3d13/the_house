@@ -94,7 +94,7 @@ A structured, versioned work checkpoint is linked to the work item and attempt. 
 
 ## Bounded sessions and rest
 
-The scheduler enforces session limits before admitting another slice. Current defaults are at most **3 consecutive work slices**, **30 minutes awake per session**, followed by a **5-minute rest** when work remains. These are scheduler defaults, not per-resident owner settings.
+The scheduler enforces session limits before admitting another slice. Current defaults are at most **3 consecutive work slices**, **30 minutes awake per session**, followed by a **5-minute rest** when work remains. These are scheduler defaults, not per-resident owner settings. Each autonomous planning cycle also has a House-enforced budget of one mutating capability attempt; read-only intention/desire listing is exempt. This limit is enforced at the native capability execution boundary, not merely described in the prompt.
 
 At a limit, House records the session boundary, preserves pending work, interrupts active checkpoints for that session, and releases model residency as part of the rest transition. A later wake resumes from durable House state. It does not replay completed work or pretend the previous session never happened.
 
