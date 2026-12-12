@@ -1454,6 +1454,14 @@ export class HouseServer {
             offset: Math.max(parseInt(query.offset) || 0, 0),
           }) };
         }
+        match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)\/interjections$/);
+        if (match && method === 'POST') {
+          const result = await this.api.interjectResidentWorkRun(match[1], match[2], body || {});
+          return {
+            statusCode: result.success ? 202 : result.code === 'WORK_RUN_NOT_INTERJECTABLE' ? 409 : 400,
+            body: result,
+          };
+        }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
         if (match && method === 'POST') {
           const result = await this.api.controlResidentWorkRun(match[1], match[2], body || {});

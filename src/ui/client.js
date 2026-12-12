@@ -900,6 +900,16 @@ function appendResidentWorkRunControls(residentItem, resident) {
             actions.appendChild(button);
         };
         if (["queued", "running"].includes(run.status)) {
+            const interject = document.createElement("button");
+            interject.type = "button";
+            interject.textContent = "Interject";
+            interject.title = "Add guidance for the next slice. The current slice is allowed to finish.";
+            interject.disabled = busy;
+            interject.addEventListener("click", event => {
+                event.stopPropagation();
+                void interjectResidentWorkRun(resident.id, run);
+            });
+            actions.appendChild(interject);
             addAction("pause", "Pause", "Finish the current bounded slice, then pause this work run.");
             addAction("cancel", "Cancel", "Cancel this run and attempt to stop its active slice.");
         } else if (run.status === "paused") {
@@ -917,6 +927,28 @@ function appendResidentWorkRunControls(residentItem, resident) {
 
     wrapper.appendChild(panel);
     residentItem.appendChild(wrapper);
+}
+
+async function interjectResidentWorkRun(residentId, run) {
+    const content = window.prompt("Send guidance to incorporate at the next safe work-run boundary (up to 2000 characters):", "");
+    if (content === null || !content.trim()) return;
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-runs/${encodeURIComponent(run.id)}/interjections`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: content.trim() }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not queue interjection");
+        await refreshResidentWorkRuns(residentId);
+        renderResidentList();
+        window.alert("Interjection queued. The current slice will finish; Jarvis will receive your guidance in the next slice.");
+    } catch (error) {
+        window.alert(`Could not interject: ${error.message}`);
+    }
 }
 
 async function controlResidentWorkRun(residentId, run, action) {

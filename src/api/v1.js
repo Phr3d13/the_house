@@ -1247,6 +1247,35 @@ export class HouseAPI {
     };
   }
 
+  async interjectResidentWorkRun(residentId, runId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const run = this.storage.getWorkRun?.(runId);
+    if (!run || run.resident_id !== residentId) {
+      return { success: false, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+    }
+    if (!['queued', 'running', 'paused'].includes(run.status)) {
+      return { success: false, code: 'WORK_RUN_NOT_INTERJECTABLE', error: `A work run in ${run.status} state cannot receive an interjection.`, timestamp: new Date().toISOString() };
+    }
+    if (typeof body.content !== 'string' || !body.content.trim() || body.content.length > 2000) {
+      return { success: false, error: 'Interjection must contain 1 to 2000 characters', timestamp: new Date().toISOString() };
+    }
+    const interjection = this.storage.createWorkRunInterjection({
+      run_id: run.id, resident_id: residentId, content: body.content,
+    });
+    this.storage.addAgencyActivity?.({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: 'Owner interjected into a long-running work run',
+      details: { work_run_id: run.id, interjection_id: interjection.id },
+    });
+    return {
+      success: true,
+      data: { interjection, delivery: 'next_slice_boundary', current_slice: 'allowed_to_finish' },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   async controlResidentWorkRun(residentId, runId, body = {}) {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
@@ -1544,6 +1573,11 @@ export class HouseAPI {
       'HOUSE RESIDENT WORK CYCLE: This is one bounded opportunity to pursue resident-owned work from the durable House work stack.',
       '',
       `WORK ITEM: ${workContext}`,
+      ...(Array.isArray(workItem.payload?.owner_interjections) && workItem.payload.owner_interjections.length
+        ? ['', 'OWNER INTERJECTIONS (new owner guidance; incorporate these before continuing the objective):',
+          ...workItem.payload.owner_interjections.map((entry, index) => `${index + 1}. ${entry.content}`),
+          'These are steering instructions for the existing work run, not a new task or permission to ignore safety boundaries. Acknowledge and incorporate them, then continue the same objective.']
+        : []),
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
@@ -1726,6 +1760,18 @@ export class HouseAPI {
         },
       );
       const turn = result.data?.turn;
+      if (typeof workItem?.payload?.work_run_id === 'string' && turn?.id &&
+          Array.isArray(workItem.payload.owner_interjections) && workItem.payload.owner_interjections.length) {
+        try {
+          this.storage.markWorkRunInterjectionsDelivered?.(
+            workItem.payload.work_run_id,
+            workItem.payload.owner_interjections.map(entry => entry.id),
+            turn.id,
+          );
+        } catch (error) {
+          console.warn(`[House work run] Could not mark owner interjections delivered for ${turn.id}: ${error.message}`);
+        }
+      }
       if (typeof workItem?.payload?.work_run_id === 'string' && turn?.id &&
           typeof this.storage.updateWorkRun === 'function') {
         const run = this.storage.getWorkRun?.(workItem.payload.work_run_id);

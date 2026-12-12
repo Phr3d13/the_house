@@ -815,6 +815,30 @@ export const DATABASE_MIGRATIONS = [
       -- Downgrade is intentionally unsupported because older builds cannot
       -- represent the new slice budget without truncating persisted work.
     `,
+  },
+  {
+    version: '1.20.0',
+    up: `
+      -- Owner interjections are durable notes delivered at the next work-run slice boundary.
+      CREATE TABLE house_work_run_interjections (
+        id TEXT PRIMARY KEY NOT NULL,
+        run_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        content TEXT NOT NULL CHECK(length(trim(content)) BETWEEN 1 AND 2000),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'delivered')),
+        delivered_turn_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        delivered_at TEXT,
+        FOREIGN KEY (run_id) REFERENCES house_work_runs(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_work_run_interjections_pending
+        ON house_work_run_interjections(run_id, status, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_run_interjections_pending;
+      DROP TABLE IF EXISTS house_work_run_interjections;
+    `,
   }
 ]; 
 

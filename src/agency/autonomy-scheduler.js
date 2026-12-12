@@ -159,6 +159,7 @@ export class AutonomyScheduler {
         typeof item.id === 'string' && item.id.startsWith(`${run.id}:resume:`));
       const resumeAttempt = priorResumeItems.length + 1;
       const itemId = `${run.id}:resume:${sequence}:${resumeAttempt}`;
+      const ownerInterjections = this.storage.listPendingWorkRunInterjections?.(run.id) || [];
       const payload = activeIntention
         ? {
             work_run_id: run.id,
@@ -171,6 +172,7 @@ export class AutonomyScheduler {
             max_duration_ms: run.max_duration_ms,
             slice_timeout_ms: run.slice_timeout_ms,
             resume_from_turn_id: previousTurn?.id || null,
+            ...(ownerInterjections.length ? { owner_interjections: ownerInterjections } : {}),
           }
         : {
             work_run_id: run.id,
@@ -181,6 +183,7 @@ export class AutonomyScheduler {
             max_duration_ms: run.max_duration_ms,
             slice_timeout_ms: run.slice_timeout_ms,
             resume_from_turn_id: previousTurn?.id || null,
+            ...(ownerInterjections.length ? { owner_interjections: ownerInterjections } : {}),
           };
       await this.workStack.enqueue(residentId, {
         id: itemId,

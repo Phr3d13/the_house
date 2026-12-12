@@ -1970,6 +1970,60 @@ export class DatabaseStorage {
     `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset });
   }
 
+  createWorkRunInterjection(input = {}) {
+    const run = this.getWorkRun(input.run_id);
+    if (!run || run.resident_id !== input.resident_id) {
+      throw new Error('Work run does not belong to the requested resident');
+    }
+    if (!['queued', 'running', 'paused'].includes(run.status)) {
+      throw new Error(`Cannot interject into a work run in ${run.status} state`);
+    }
+    const content = typeof input.content === 'string' ? input.content.trim() : '';
+    if (!content || content.length > 2000) {
+      throw new TypeError('Interjection must contain 1 to 2000 characters');
+    }
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_work_run_interjections (id, run_id, resident_id, content)
+      VALUES (:id, :run_id, :resident_id, :content)
+    `).run({ ':id': id, ':run_id': run.id, ':resident_id': run.resident_id, ':content': content });
+    return this.db.prepare('SELECT * FROM house_work_run_interjections WHERE id = :id').get({ ':id': id });
+  }
+
+  listPendingWorkRunInterjections(runId) {
+    return this.db.prepare(`
+      SELECT id, run_id, resident_id, content, status, created_at
+      FROM house_work_run_interjections
+      WHERE run_id = :run_id AND status = 'pending'
+      ORDER BY created_at ASC, id ASC
+    `).all({ ':run_id': runId });
+  }
+
+  markWorkRunInterjectionsDelivered(runId, interjectionIds, turnId) {
+    const run = this.getWorkRun(runId);
+    const turn = this.getConversationTurn(turnId);
+    if (!run || !turn || turn.resident_id !== run.resident_id) {
+      throw new Error('Interjection delivery turn does not belong to the work-run resident');
+    }
+    const ids = [...new Set(Array.isArray(interjectionIds) ? interjectionIds.filter(id => typeof id === 'string') : [])];
+    if (!ids.length) return 0;
+    const update = this.db.prepare(`
+      UPDATE house_work_run_interjections
+      SET status = 'delivered', delivered_turn_id = :turn_id, delivered_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND run_id = :run_id AND resident_id = :resident_id AND status = 'pending'
+    `);
+    let changed = 0;
+    const transaction = this.db.transaction(() => {
+      for (const id of ids) {
+        changed += Number(update.run({
+          ':id': id, ':run_id': runId, ':resident_id': run.resident_id, ':turn_id': turnId,
+        }).changes || 0);
+      }
+    });
+    transaction();
+    return changed;
+  }
+
   updateWorkRun(id, updates = {}) {
     const existing = this.getWorkRun(id);
     if (!existing) return null;
