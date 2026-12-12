@@ -371,6 +371,9 @@ export class ResidentWorkStack {
     if (typeof originalWorkItemId !== 'string' || !originalWorkItemId.trim()) {
       throw new TypeError('The originating work item ID is required for owner recovery');
     }
+    if (input?.type !== 'continuation' || input?.payload?.recovery_checkpoint_id !== checkpointId) {
+      throw new TypeError('Owner recovery must enqueue a continuation explicitly linked to its checkpoint');
+    }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
       if (state.owner_paused !== true) {
