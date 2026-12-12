@@ -166,6 +166,26 @@ test('native text runtime converts timeout_ms into an absolute inference deadlin
   await runtime.stop();
 });
 
+test('native text runtime accepts and forwards a two-hour absolute deadline', async () => {
+  const broker = makeBroker({ resultText: 'Extended response.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-long-deadline' });
+  const execution = executionContext();
+  const deadlineAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+  await runtime.executeTurn({
+    turn_id: 'turn-long-deadline',
+    resident_id: 'resident-long-deadline',
+    conversation_id: 'conversation-long-deadline',
+    house_context: houseContext('resident-long-deadline', 'conversation-long-deadline'),
+    input: { role: 'user', content: 'Use a two-hour deadline.' },
+    options: { deadline_at: deadlineAt },
+    execution_context: execution.context,
+  });
+  assert.equal(broker.calls[0].deadline_at, deadlineAt);
+  await runtime.stop();
+});
+
 test('native text runtime honors the resident-specific configured model', async () => {
   const broker = makeBroker({ resultText: 'Configured model response.' });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b-instruct' });
