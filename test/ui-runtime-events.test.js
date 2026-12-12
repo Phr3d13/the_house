@@ -159,7 +159,7 @@ test('the WebUI creates a live message placeholder with content and status regio
   assert.match(source, /message\.className = "message assistant live-stream-message"/);
   assert.match(source, /content\.className = "message-content"/);
   assert.match(source, /status\.className = "live-message-status"/);
-  assert.match(source, /message\.append\(content, status\)/);
+  assert.match(source, /message\.append\(speaker, content, status\)/);
   assert.match(source, /function renderLiveStream\(stream\)/);
   assert.match(source, /const stream = getOrCreateLiveStream\(payload\);[\s\S]*?renderLiveStream\(stream\)/);
 });
