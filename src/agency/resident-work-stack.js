@@ -819,6 +819,8 @@ export class ResidentWorkStack {
           state.session_id = null;
         }
         state.rest_until = null;
+        state.rest_kind = null;
+        state.rest_source_turn_id = null;
         state.current_intention_id = intention.id;
         state.mode = 'awake';
         state.phase = 'considering';
@@ -879,6 +881,9 @@ export class ResidentWorkStack {
               }, now));
             }
           }
+          state.rest_until = null;
+          state.rest_kind = null;
+          state.rest_source_turn_id = null;
           state.mode = 'awake';
           state.phase = 'considering';
         } else {
