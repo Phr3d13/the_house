@@ -1,55 +1,45 @@
-# House turn progress and inference stall protection
+# House turn progress, deadlines, and long-running work
 
-House turns publish a normalized `turn.progress` event in addition to the
-canonical start, tool, content, and terminal events. Progress events contain
-only lifecycle metadata; they never contain model reasoning, prompts, tool
-arguments, or tool results.
+House separates whole-turn deadlines from provider transport and inference inactivity safeguards. These are independent controls.
 
-## Progress states
+## Whole conversation-turn deadline
 
-The native request path reports:
+The default `HOUSE_CONVERSATION_TURN_TIMEOUT_MS` is **0**, which disables the overall wall-clock deadline for ordinary owner-initiated conversation turns.
 
-- `preparing_resident_runtime`: House is restoring or provisioning the resident runtime.
-- `preparing_context`: House is assembling the bounded resident context.
-- `waiting_for_resident_slot`: an earlier turn for this resident is ahead in the FIFO.
-- `waiting_for_model_slot`: the global inference scheduler has not admitted this invocation yet.
-- `model_slot_acquired`: inference capacity has been reserved.
-- `model_processing`: House crossed the provider-dispatch boundary and the model request is underway.
-- `model_thinking`: the provider is actively emitting private reasoning; House reports activity without forwarding reasoning text.
+Set it to a positive number of milliseconds to impose an optional end-to-end budget (maximum 24 hours). The deadline includes resident preparation, FIFO admission, provider startup, tool execution, and every inference continuation. It is applied to new turns; changing the setting does not alter a turn already running.
 
-Tool lifecycle events then distinguish `requested`, `awaiting_approval`,
-`executing`, and the resulting success, failure, non-execution, or uncertain
-outcome. A continuation reports another model-slot wait after a tool finishes.
-Assistant content deltas switch the UI to writing/responding.
+The House Settings control accepts **0** for no overall deadline. An explicit per-turn `timeout` or `deadline_at` supplied by a caller remains authoritative. Scheduled autonomy cycles continue to use their own bounded timeout and session policy; disabling the ordinary conversation deadline does not disable those controls.
 
-The browser's existing canonical-state polling and durable stream checkpoints
-remain in place. SSE progress is supplementary; it does not change turn
-ownership, authorization, execution, or persistence.
+## Provider response-header timeout
 
-## Inference inactivity timeout
+The Ollama adapter uses a dedicated Undici agent. Its default `HOUSE_OLLAMA_HEADERS_TIMEOUT_MS` is **1,800,000 ms (30 minutes)**. This covers the wait for the first HTTP response headers, including long local prompt evaluation before Ollama starts streaming. The supported range is 1 second to 2 hours.
 
-The native House inference broker defaults to a **10-minute provider-stream
-inactivity timeout**. The timer is reset whenever the provider emits a
-normalized event. It therefore measures silence between provider events, not
-total turn duration, and does not count time spent waiting in the scheduler
-queue.
+This is a per-provider-request transport timeout, not an overall resident-turn deadline. House does not automatically replay a failed inference continuation after a tool may have produced a side effect.
+
+## Inference stream inactivity timeout
+
+The native inference broker defaults to a **30-minute provider-stream inactivity timeout**. The timer resets whenever the provider emits a normalized event. It measures silence between provider events, not total turn duration, and does not count time spent waiting in the inference scheduler queue.
 
 Configure it before starting House:
 
 ```bash
-HOUSE_INFERENCE_IDLE_TIMEOUT_MS=600000
+HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000
 ```
 
-The value is milliseconds. Set it to `0` only to disable this safeguard.
-The default is deliberately generous for local models with large contexts.
+The value is milliseconds. Set it to `0` only to disable this safeguard. If the timeout fires after provider dispatch, House asks the adapter to cancel. The current Ollama API does not provide backend-confirmed cancellation, so House marks the turn **uncertain** rather than claiming the model definitely stopped. The original user message and any durable partial assistant output remain available; do not resend an unresolved message until its turn outcome has been checked.
 
-If the timeout fires after provider dispatch, House asks the adapter to cancel.
-The current Ollama API does not provide backend-confirmed cancellation, so
-House marks the turn **uncertain** rather than claiming the model definitely
-stopped. The original user message and any durable partial assistant output
-remain available; do not resend an unresolved message until its turn outcome
-has been checked.
+## Current native execution bounds
 
-This timeout does not impose a maximum total turn duration. Tool approval
-deadlines, resident FIFO admission, inference admission, and provider stream
-inactivity remain distinct parts of the lifecycle.
+The native runtime allows up to **100 House capability calls** and **201 inference invocations** in one turn (including vision-specialist invocations). These are runaway-loop safeguards, not time budgets. They are deliberately separate from the optional wall-clock deadline.
+
+The runtime already persists streamed assistant deltas and journals capability calls, including uncertain outcomes. However, it does **not yet serialize the complete provider-neutral model/tool continuation context as a resumable execution checkpoint**. A process restart therefore does not transparently resume the exact in-flight cognition loop. An interrupted mutating tool call still requires reconciliation; House must never blindly replay it.
+
+Context compaction and resumable long-running work runs are the next runtime layers. Until those are implemented, disabling the overall deadline permits long owner turns but does not make every arbitrarily long task restart-resumable or context-window-safe.
+
+## Autonomy is a separate policy
+
+Scheduled resident autonomy continues to use bounded inference slices, a maximum awake-session duration, a slice count, and rest periods. Those limits govern resident-chosen background activity. They do not impose a wall-clock limit on an ordinary owner-initiated conversation turn when the overall deadline is disabled.
+
+## Progress events
+
+Native turns publish normalized `turn.progress` events for runtime preparation, resident and model slot waits, provider dispatch, model thinking activity, tool approval/execution, and continuations. Progress events are observational only; a disconnected SSE consumer must not cancel inference or tool execution.
