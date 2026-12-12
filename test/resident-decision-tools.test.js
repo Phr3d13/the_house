@@ -91,6 +91,7 @@ test('resident desire capability records explicit decisions and permits read-onl
   assert.equal(decision.success, true);
   assert.equal(decision.data.desire.status, 'deferred');
   assert.equal(decision.data.desire.decisions.at(-1).source, 'resident');
+  assert.equal(decision.data.desire.decisions.at(-1).turn_id, 'turn-desire-decision');
 
   const listing = await executor.executeResidentCapability(
     residentId, 'house_manage_desire', { action: 'list' },
