@@ -1185,3 +1185,20 @@ test('admission priority ignores delayed work and respects owner pause', async (
   assert.equal(stack.getAdmissionPriority('resident-priority'), -1);
 });
 
+
+test('safety signals and resident messages are external wake classes', async () => {
+  for (const type of ['safety_event', 'resident_message']) {
+    const stack = new ResidentWorkStack({ storage: createStorage() });
+    await stack.setMode(`resident-${type}`, 'asleep', 'resident_rest', {
+      allowPending: true, residentChoice: true,
+    });
+    const queued = await stack.enqueue(`resident-${type}`, {
+      id: `external-${type}`, type, source_id: `source-${type}`,
+      payload: { summary: 'A new external event.' },
+    });
+    assert.equal(queued.item.wake_policy, 'interrupt_rest');
+    assert.equal(queued.state.mode, 'awake');
+    assert.equal(queued.state.rest_kind, null);
+  }
+});
+
