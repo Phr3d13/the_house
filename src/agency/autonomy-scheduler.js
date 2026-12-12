@@ -383,6 +383,16 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
+      // An uncertain provider outcome is a safety hold, not an ordinary
+      // session rest. Periodic scheduler ticks must not consume preserved work
+      // or launch another inference while the prior provider generation may
+      // still be running. An explicit external/owner wake changes the lifecycle
+      // reason through wakeResident(), allowing the normal admission path.
+      if (lifecycle.mode === 'asleep' &&
+          lifecycle.reason === 'provider_outcome_uncertain') {
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       if (lifecycle.mode === 'awake') {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
         catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
