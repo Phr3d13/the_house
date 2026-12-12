@@ -63,3 +63,9 @@ test('server UI exposes safe-boundary work-run interjections', () => {
   assert.match(api, /next_slice_boundary/);
   assert.match(api, /OWNER INTERJECTIONS/);
 });
+
+test('server UI allows interjecting paused work runs and explains deferred delivery', () => {
+  assert.match(client, /\["queued", "running", "paused"\]\.includes\(run\.status\)/);
+  assert.match(client, /run\.status === "paused"\s*\?\s*"Queue guidance for the next slice after this work run is resumed\."/);
+  assert.match(client, /\["queued", "running"\]\.includes\(run\.status\)/);
+});

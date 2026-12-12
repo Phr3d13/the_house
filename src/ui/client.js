@@ -923,17 +923,21 @@ function appendResidentWorkRunControls(residentItem, resident) {
             });
             actions.appendChild(button);
         };
-        if (["queued", "running"].includes(run.status)) {
+        if (["queued", "running", "paused"].includes(run.status)) {
             const interject = document.createElement("button");
             interject.type = "button";
             interject.textContent = "Interject";
-            interject.title = "Add guidance for the next slice. The current slice is allowed to finish.";
+            interject.title = run.status === "paused"
+                ? "Queue guidance for the next slice after this work run is resumed."
+                : "Add guidance for the next slice. The current slice is allowed to finish.";
             interject.disabled = busy;
             interject.addEventListener("click", event => {
                 event.stopPropagation();
                 void interjectResidentWorkRun(resident.id, run);
             });
             actions.appendChild(interject);
+        }
+        if (["queued", "running"].includes(run.status)) {
             addAction("pause", "Pause", "Finish the current bounded slice, then pause this work run.");
             addAction("cancel", "Cancel", "Cancel this run and attempt to stop its active slice.");
         } else if (run.status === "paused") {
