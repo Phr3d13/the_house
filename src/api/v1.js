@@ -373,11 +373,14 @@ export class HouseAPI {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return { success: false, error: 'House settings must be an object', timestamp: new Date().toISOString() };
     }
-    const allowed = ['default_model', 'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference'];
+    const allowed = ['default_model', 'owner_display_name', 'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference'];
     const unknown = Object.keys(body).filter(key => !allowed.includes(key));
     if (unknown.length) return { success: false, error: `Unsupported House setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
     if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
       return { success: false, error: 'default_model must be a non-empty model handle', timestamp: new Date().toISOString() };
+    if (body.owner_display_name !== undefined &&
+        (typeof body.owner_display_name !== 'string' || body.owner_display_name.trim().length > 60))
+      return { success: false, error: 'owner_display_name must be text no longer than 60 characters', timestamp: new Date().toISOString() };
     const ranges = {
       conversation_turn_timeout_ms: [1000, 24 * 60 * 60 * 1000],
       inference_idle_timeout_ms: [1000, 24 * 60 * 60 * 1000],
@@ -397,8 +400,11 @@ export class HouseAPI {
     } catch (error) {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
     }
-    const data = body.default_model !== undefined
-      ? this.storage.updateHouseSettings({ default_model: body.default_model })
+    const housePreferenceUpdates = {};
+    if (body.default_model !== undefined) housePreferenceUpdates.default_model = body.default_model;
+    if (body.owner_display_name !== undefined) housePreferenceUpdates.owner_display_name = body.owner_display_name.trim() || 'Owner';
+    const data = Object.keys(housePreferenceUpdates).length
+      ? this.storage.updateHouseSettings(housePreferenceUpdates)
       : this.storage.getHouseSettings();
     if (body.default_model !== undefined && this.runtime) this.runtime.model = data.default_model;
     if (operational.conversation_turn_timeout_ms !== undefined) {
