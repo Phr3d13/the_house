@@ -374,9 +374,11 @@ export class AutonomyScheduler {
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
-      // Sleeping residents do not receive routine autonomy turns. Their only
-      // background inference is a due dreaming pass, which may create a desire
-      // and wake them. DreamingCoordinator enforces its own interval/threshold.
+      // Session-resting residents do not receive routine autonomy turns;
+      // they may receive a due dreaming pass that creates a new desire. The
+      // explicit resident-choice rest guard above blocks all background
+      // inference, including dreaming. DreamingCoordinator enforces its own
+      // interval/threshold for ordinary session rest.
       if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
         try {
           await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
