@@ -1036,7 +1036,7 @@ export class HouseAPI {
     return {
       checkpoint,
       work_item: item,
-      turn: turn ? { id: turn.id, status: turn.status, error: turn.error || null } : null,
+      turn: turn ? { id: turn.id, conversation_id: turn.conversation_id, status: turn.status, error: turn.error || null } : null,
       tool_calls: reviewedCalls,
       safe_to_continue: blockers.length === 0,
       blockers,
@@ -1095,15 +1095,6 @@ export class HouseAPI {
       };
     }
     const original = assessment.work_item;
-    if (original.status === 'pending') {
-      const settled = await this.workStack.settlePending(residentId, original.id, 'cancelled', {
-        reason: 'owner_approved_checkpoint_continuation',
-        checkpoint_id: checkpoint.id,
-      });
-      if (!settled.success) {
-        return { success: false, code: settled.code || 'WORK_RECOVERY_CONFLICT', error: 'The original work item changed while recovery was being prepared', timestamp: new Date().toISOString() };
-      }
-    }
     const sourceId = `owner-recovery:${checkpoint.id}`;
     const toolOutcomes = assessment.tool_calls.map(call => ({
       capability: call.capability,
@@ -1129,6 +1120,21 @@ export class HouseAPI {
         recovery_tool_outcomes: toolOutcomes,
       },
     });
+    if (original.status === 'pending') {
+      const settled = await this.workStack.settlePending(residentId, original.id, 'cancelled', {
+        reason: 'owner_approved_checkpoint_continuation',
+        checkpoint_id: checkpoint.id,
+      });
+      if (!settled.success) {
+        if (!enqueued.duplicate) {
+          await this.workStack.settlePending(residentId, enqueued.item.id, 'cancelled', {
+            reason: 'recovery_enqueue_rolled_back',
+            checkpoint_id: checkpoint.id,
+          }).catch(() => {});
+        }
+        return { success: false, code: settled.code || 'WORK_RECOVERY_CONFLICT', error: 'The original work item changed while recovery was being prepared; the new continuation was held and cancelled', timestamp: new Date().toISOString() };
+      }
+    }
     if (!enqueued.duplicate) {
       this.storage.addAgencyActivity?.({
         resident_id: residentId,
