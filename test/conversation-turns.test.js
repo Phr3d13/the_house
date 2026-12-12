@@ -493,3 +493,54 @@ test('House API assembles resident-scoped context before invoking a context-awar
   assert.equal(received.house_context.conversation_history.some(message => message.content === 'What did I ask before?'), false);
   assert.equal(result.data.assistant_message.content, 'Context-aware response.');
 });
+
+
+test('House-native autonomy enforces its mutation budget at the capability execution boundary', async () => {
+  const executed = [];
+  let budgetError = null;
+  const runtime = {
+    adapterId: 'house-text',
+    supportsHouseCapabilities: true,
+    activeSessions: new Map([['house-resident-1', { resident_id: 'house-resident-1' }]]),
+    async executeTurn(request) {
+      const provenance = { turn_id: request.turn_id };
+      const first = await request.capability_executor('house_manage_desire', {
+        action: 'defer', desire_id: 'desire-1',
+      }, request.options.signal, {});
+      executed.push({ capability: 'house_manage_desire', action: 'defer', result: first });
+
+      const blocked = await request.capability_executor('house_rest', {}, request.options.signal, {});
+      budgetError = blocked.error;
+
+      const readOnly = await request.capability_executor('house_manage_desire', {
+        action: 'list',
+      }, request.options.signal, {});
+      executed.push({ capability: 'house_manage_desire', action: 'list', result: readOnly });
+      return { content: 'Mutation budget verified.' };
+    },
+  };
+  const { api, storage } = createApi(runtime);
+  storage.isResidentCapabilityEnabled = () => true;
+  api.toolExecutor = {
+    dreamingCoordinator: { runManual: async () => ({ status: 'completed' }) },
+    getNativeToolDefinitions: (_residentId, capabilities) => capabilities.map(name => ({
+      type: 'function', function: { name, parameters: { type: 'object' } },
+    })),
+    async executeResidentCapability(_residentId, capability, args) {
+      return { success: true, data: { capability, action: args.action || null } };
+    },
+  };
+
+  const result = await api.addConversationMessage('house-conversation-1', {
+    role: 'user', content: 'Check the autonomy action budget.',
+  }, {
+    runtime_options: { agencyCycle: true, maxToolMutations: 1 },
+  });
+
+  assert.equal(result.data.status, 'completed');
+  assert.equal(executed.length, 2);
+  assert.equal(executed[0].result.success, true);
+  assert.match(budgetError, /permitted action limit/);
+  assert.equal(executed[1].result.success, true,
+    'read-only listing remains available after the mutation budget is consumed');
+});
