@@ -630,7 +630,10 @@ export class ToolExecutor {
         if (!['list', 'consider', 'decline', 'defer'].includes(args.action)) {
           throw new Error('Desire action must be list, consider, decline, or defer');
         }
-        data = await this.workStack.manageDesire(residentId, args);
+        data = await this.workStack.manageDesire(residentId, {
+          ...args,
+          decision_turn_id: typeof provenance.turn_id === 'string' ? provenance.turn_id : null,
+        });
         if (args.action !== 'list') {
           recordActivity('decision', 'succeeded', 'Resident recorded a desire decision', {
             action: args.action, desire_id: data?.desire?.id || args.desire_id || null,
@@ -675,6 +678,7 @@ export class ToolExecutor {
             } : null);
         data = await this.workStack.manageIntention(residentId, {
           ...args,
+          decision_turn_id: typeof provenance.turn_id === 'string' ? provenance.turn_id : null,
           ...(!args.source_desire_id && typeof sourceWorkPayload?.desire_id === 'string'
             ? { source_desire_id: sourceWorkPayload.desire_id } : {}),
           ...(sourceContext ? { source_context: sourceContext } : {}),
