@@ -544,3 +544,67 @@ test('owner continuation remains exactly-once when the response is lost after du
     item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length, 1);
   assert.ok(state.recovered_checkpoint_ids.includes(interrupted.checkpoint.id));
 });
+
+
+test('completed attempt turn is reused after restart instead of rerunning inference before work settlement', async t => {
+  const harness = await createCrashHarness(t);
+  const autonomyConversation = harness.storage.createConversation({
+    id: 'crash-autonomy-conversation',
+    resident_id: harness.resident.id,
+    kind: 'autonomy',
+  });
+  harness.storage.updateResidentAutonomySettings(harness.resident.id, {
+    ...harness.storage.getResidentAutonomySettings(harness.resident.id),
+    enabled: true,
+    conversation_id: autonomyConversation.id,
+  });
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: 'completed-turn-unsettled-work',
+    type: 'intention',
+    source_id: 'completed-turn-unsettled-source',
+    payload: {
+      title: 'Do not repeat completed inference',
+      next_action: 'Settle the already completed attempt.',
+      conversation_id: autonomyConversation.id,
+    },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const checkpointId = claimed.checkpoint_id;
+  const created = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: autonomyConversation.id,
+    idempotency_key: claimed.active_attempt_key,
+    user_message: { id: 'completed-attempt-user', content: 'Original bounded work attempt.' },
+  });
+  harness.storage.startConversationTurn(created.turn.id);
+  harness.storage.completeConversationTurn(created.turn.id, {
+    id: 'completed-attempt-assistant',
+    content: 'The original attempt completed before the scheduler settled its work item.',
+  });
+
+  let inferenceCalls = 0;
+  harness.api.runtime = {
+    isInitialized: true,
+    async executeTurn() {
+      inferenceCalls += 1;
+      return { content: 'This must never be generated.' };
+    },
+  };
+  const resumed = await harness.api.runAgencyCycle(harness.resident.id, { timeout: 1000 }, {
+    idempotency_key: claimed.active_attempt_key,
+    source: 'autonomy',
+    work_item: claimed,
+  });
+  assert.equal(resumed.success, true);
+  assert.equal(resumed.data.status, 'completed');
+  assert.equal(resumed.data.turn.id, created.turn.id);
+  assert.equal(inferenceCalls, 0, 'the existing completed turn must satisfy the attempt');
+
+  const settled = await harness.workStack.settle(
+    harness.resident.id, claimed.id, claimed.lease_id, 'completed',
+    { turn_id: created.turn.id, status: 'completed' },
+  );
+  assert.equal(settled.success, true);
+  assert.equal(harness.storage.getWorkCheckpoint(checkpointId).status, 'completed');
+  assert.equal(harness.storage.getWorkCheckpoint(checkpointId).source_event_ids.includes(created.turn.id), true);
+});
