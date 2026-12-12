@@ -1019,7 +1019,7 @@ export class ResidentWorkStack {
         if (!attemptKey) continue;
         const key = checkpointKey(item.id, attemptKey);
         retainedAttempts.add(key);
-        const status = item.status === 'completed' ? 'completed'
+        let status = item.status === 'completed' ? 'completed'
           : item.status === 'superseded' ? 'abandoned'
           : state.mode === 'asleep' ? 'interrupted'
           : item.status === 'claimed' || (item.status === 'pending' && item.active_attempt_key)
@@ -1032,6 +1032,23 @@ export class ResidentWorkStack {
           existing = this.storage.getWorkCheckpointByAttempt(residentId, item.id, attemptKey);
         }
         if (!existing && !mayNeedMissingCheckpoint) continue;
+
+        // A server restart can mark the checkpoint interrupted while the
+        // durable work item still carries an unexpired claim. Do not reactivate
+        // that checkpoint merely because the lease has not expired yet: the
+        // originating House turn is already terminal and must be reviewed.
+        if (existing?.status === 'interrupted' && existing.conversation_id &&
+            typeof this.storage.listConversationTurns === 'function') {
+          const linkedTurnId = (existing.source_event_ids || []).find(sourceId =>
+            typeof sourceId === 'string' && this.storage.getConversationTurn?.(sourceId));
+          const linkedTurn = linkedTurnId
+            ? this.storage.getConversationTurn(linkedTurnId)
+            : this.storage.listConversationTurns(existing.conversation_id, { limit: 20 })
+              .find(turn => Date.parse(turn.created_at) >= Date.parse(existing.created_at));
+          if (linkedTurn && ['failed', 'cancelled', 'interrupted'].includes(linkedTurn.status)) {
+            status = 'interrupted';
+          }
+        }
 
         const prior = existing ? {
           status: existing.status,
