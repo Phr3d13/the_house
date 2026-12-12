@@ -732,7 +732,7 @@ export class HouseServer {
     });
 
     // Start only after storage/runtime initialization and the HTTP listener.
-    // The scheduler is inert unless a resident has owner-enabled autonomy.
+    // The scheduler runs for owner-enabled autonomy and explicit durable work runs.
     this.autonomyScheduler.start();
     houseDebug.log('server', 'autonomy_scheduler_started');
 
