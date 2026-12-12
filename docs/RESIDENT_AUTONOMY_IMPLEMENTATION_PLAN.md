@@ -41,7 +41,7 @@ These systems are to be extended, not replaced.
 3. The work stack distinguishes desires and intentions, but a successfully completed desire work item is currently recorded as `pursued`; that does not necessarily mean the resident explicitly chose to pursue it.
 4. Owner-turn continuations and tool-result events can both create durable work. Deduplication/coalescing exists, but event relevance and duplicate follow-up behavior need a full call-path audit before changing policy.
 5. The current inference event contract does not yet provide a consistently persisted, normalized per-session token/cost budget. A hard inference expenditure budget must not be fabricated from elapsed time or slice count. First add reliable usage accounting; then enforce a budget using that accounting.
-6. Structured work checkpoints already exist and are available in resident context. They are not yet linked to a specific work item/attempt or automatically maintained at every slice boundary; recovery must make interrupted checkpoints explicit and preserve replay safety.
+6. Structured work checkpoints are now versioned and linked to House work-item attempts, bounded autonomy sessions, and source-event IDs. Claim/settlement, intention changes, session rest, and scheduler recovery maintain them. The remaining reliability work is broader failure-injection coverage and verifying every lifecycle edge under simulated end-to-end operation.
 7. Existing documentation includes historical descriptions that may no longer match the House-native architecture. Update it only after the new lifecycle contract is implemented and verified.
 
 ## Design invariants
@@ -208,6 +208,10 @@ Use ideas, not frameworks:
 - [x] Audit existing checkpoint schema, storage, resident tool access, context projection, and conversation/work recovery paths; do not introduce a duplicate checkpoint model.
 - [x] Atomically mark active checkpoints interrupted when restart recovery interrupts a turn in their conversation; preserve unrelated checkpoints.
 - [x] Recover claimed work whose lease expiry is missing or malformed while preserving its active attempt idempotency key.
-- [ ] Connect checkpoint creation/update to work-item, intention, and session boundaries; add source-event/attempt provenance and full failure-injection coverage.
+- [x] Version structured checkpoints and persist work-item ID, active attempt key, session ID, attempt number, and bounded source-event provenance.
+- [x] Create/reuse checkpoints at work claim, update them at settlement, and preserve one checkpoint per idempotent attempt across crash recovery.
+- [x] Keep intention edits/completion/abandonment reflected in their associated active checkpoints.
+- [x] Mark active session checkpoints interrupted at rest and reconcile checkpoint writes after lifecycle persistence failures without replaying work.
+- [ ] Expand failure-injection coverage across every lifecycle persistence boundary and complete the simulated end-to-end lifecycle suite.
 - [ ] Complete end-to-end simulated lifecycle suite.
 - [ ] Reconcile older autonomy documentation.
