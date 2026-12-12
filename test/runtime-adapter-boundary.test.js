@@ -10,7 +10,7 @@ test('House Core uses only its native runtime and House-owned turn execution',as
  assert.doesNotMatch(server+api+factory+runtime,/@letta-ai|LettaRuntime|letta server|generateResponse|resumeResident\([^)]*agent/i);
  assert.match(factory,/HouseTextResidentRuntime/);
  assert.match(runtime,/adapterId = ['"]house-text['"]/);
- assert.deepEqual(Object.keys(pkg.dependencies).sort(),['uuid','zod']);
+ assert.deepEqual(Object.keys(pkg.dependencies).sort(),['undici','uuid','zod']);
  await assert.rejects(readFile(new URL('runtime/index.js',src)),{code:'ENOENT'});
  await assert.rejects(readFile(new URL('runtime/processManager.js',src)),{code:'ENOENT'});
 });
