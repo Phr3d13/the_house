@@ -415,10 +415,8 @@ export class ResidentWorkStack {
       );
       if (existing) return { desire: existing, duplicate: true };
       const now = this.now();
-      if (state.mode === 'asleep') {
-        state.session_slices = 0;
-        state.session_started_at = null;
-      }
+      state.session_slices = 0;
+      state.session_started_at = null;
       state.rest_until = null;
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
