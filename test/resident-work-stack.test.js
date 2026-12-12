@@ -525,6 +525,79 @@ test('intention changes update or close its active work checkpoint', async () =>
   assert.equal(checkpoint.next_action, null);
 });
 
+test('checkpoint persistence failures recover without duplicating or replaying work', async () => {
+  const settings = new Map();
+  const checkpoints = new Map();
+  let createFailures = 1;
+  let updateFailures = 1;
+  const storage = {
+    getResidentAutonomySettings(id) {
+      return settings.get(id) || {
+        lifecycle: { mode: 'awake', desires: [], intentions: [], items: [] },
+      };
+    },
+    updateResidentAutonomySettings(id, value) {
+      settings.set(id, structuredClone(value));
+      return this.getResidentAutonomySettings(id);
+    },
+    getWorkCheckpointByAttempt(residentId, workItemId, attemptKey) {
+      return [...checkpoints.values()].find(checkpoint =>
+        checkpoint.resident_id === residentId &&
+        checkpoint.work_item_id === workItemId &&
+        checkpoint.active_attempt_key === attemptKey) || null;
+    },
+    createWorkCheckpoint(input) {
+      if (createFailures-- > 0) throw new Error('simulated checkpoint insert failure');
+      const checkpoint = {
+        id: 'failure-injection-checkpoint',
+        completed_steps: [], findings: [], unresolved_questions: [],
+        ...structuredClone(input),
+      };
+      checkpoints.set(checkpoint.id, checkpoint);
+      return structuredClone(checkpoint);
+    },
+    updateWorkCheckpoint(id, updates) {
+      if (updateFailures-- > 0) throw new Error('simulated checkpoint update failure');
+      const checkpoint = checkpoints.get(id);
+      Object.assign(checkpoint, structuredClone(updates));
+      return structuredClone(checkpoint);
+    },
+  };
+  let now = new Date('2026-12-11T08:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+  await stack.enqueue('resident-a', {
+    id: 'failure-injection-work',
+    type: 'continuation',
+    payload: { title: 'Recover checkpoint persistence' },
+  });
+
+  await assert.rejects(stack.claimNext('resident-a'), /simulated checkpoint insert failure/);
+  const persistedClaim = stack.list('resident-a').items.find(item => item.id === 'failure-injection-work');
+  const activeAttemptKey = persistedClaim.active_attempt_key;
+  assert.equal(persistedClaim.status, 'claimed');
+
+  now = new Date('2026-12-11T08:00:02.000Z');
+  const recovered = await stack.claimNext('resident-a');
+  assert.equal(recovered.active_attempt_key, activeAttemptKey);
+  assert.equal(checkpoints.size, 1);
+
+  await assert.rejects(
+    stack.settle('resident-a', recovered.id, recovered.lease_id, 'completed'),
+    /simulated checkpoint update failure/,
+  );
+  assert.equal(stack.list('resident-a').items.find(item => item.id === recovered.id).status, 'completed');
+
+  const reconciled = await stack.reconcileCheckpoints('resident-a');
+  assert.equal(reconciled, 1);
+  const checkpoint = storage.getWorkCheckpointByAttempt(
+    'resident-a', recovered.id, activeAttemptKey,
+  );
+  assert.equal(checkpoint.status, 'completed');
+  assert.equal(checkpoint.completed_steps.includes(
+    `House recorded work item ${recovered.id} as completed.`,
+  ), true);
+});
+
 test('work item payloads are bounded before they enter durable lifecycle state', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   await assert.rejects(
