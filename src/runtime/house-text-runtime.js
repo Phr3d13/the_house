@@ -150,6 +150,38 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_manage_desire: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_manage_desire',
+      description: 'Record your explicit decision about one of your own durable desires. Use list to inspect desires and their IDs; consider when you have reviewed an interest but have not chosen to pursue it; decline when you do not want it; defer when you may want to revisit it later. Deferring is not declining, and neither decision creates an intention.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          action: Object.freeze({ type: 'string', enum: Object.freeze(['list', 'consider', 'decline', 'defer']) }),
+          desire_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          note: Object.freeze({ type: 'string', maxLength: 1000 }),
+          defer_until: Object.freeze({ type: 'string', maxLength: 40, description: 'Optional ISO-8601 date/time for reconsideration. Deferral does not automatically wake you.' }),
+        }),
+        required: Object.freeze(['action']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_rest: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_rest',
+      description: 'Choose to stop autonomous activity and rest. This is an explicit, durable, open-ended choice. Queued work and active intentions are preserved, not discarded; routine scheduling and dreaming will not wake you. A new external House event can wake you.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          reason: Object.freeze({ type: 'string', maxLength: 500 }),
+        }),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_list_autonomy_sessions: Object.freeze({
     type: 'function',
     function: Object.freeze({ name: 'house_list_autonomy_sessions', description: 'List your persisted scheduled autonomy planning sessions, including status, timestamps, and wake reason. Results are bounded to recent House history.',
