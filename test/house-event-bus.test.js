@@ -51,6 +51,26 @@ test('House event bus rejects provider-shaped and malformed events', async () =>
   assert.throws(() => bus.subscribe(null), /subscriber/);
 });
 
+test('House event bus accepts resident lifecycle events without inventing a turn ID', async () => {
+  const bus = new HouseEventBus();
+  const received = [];
+  bus.subscribe(event => received.push(event));
+  const lifecycle = {
+    schema_version: 1,
+    event_id: 'resident-lifecycle:resident-1:change-1',
+    turn_id: null,
+    resident_id: 'resident-1',
+    type: 'resident.lifecycle.changed',
+    occurred_at: '2026-12-11T20:00:00.000Z',
+    source: { kind: 'house', adapter_id: 'resident-work-stack' },
+    data: { lifecycle: { mode: 'awake', phase: 'acting' } },
+  };
+  await bus.publish(lifecycle);
+  assert.deepEqual(received, [lifecycle]);
+  await assert.rejects(() => bus.publish({ ...lifecycle, type: 'turn.started' }),
+    /normalized House runtime events/);
+});
+
 test('House event bus clear removes all subscribers', () => {
   const bus = new HouseEventBus();
   bus.subscribe(() => {});
