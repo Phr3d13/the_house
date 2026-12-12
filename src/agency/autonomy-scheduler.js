@@ -721,7 +721,7 @@ export class AutonomyScheduler {
       }
       const dueAt = Date.parse(settings.next_wake_at || '');
       const scheduledDue = autonomyEnabled && lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
-      if (!hasPendingWork && !scheduledDue) continue;
+      if (!hasPendingWork && !scheduledDue && futureWorkAt === null) continue;
 
       // Owner-facing turns and resident work share the same per-resident
       // admission lane. Never start an autonomous slice while one is active
@@ -751,26 +751,25 @@ export class AutonomyScheduler {
       // item; never consume unrelated resident work from that queue.
       const selectedItem = pendingWork[0] || null;
       const selectedRunId = workRunIdFor(selectedItem);
-      let workRun = selectedRunId ? this.storage.getWorkRun?.(selectedRunId) : null;
-      if (selectedRunId && (!workRun || !['queued', 'running'].includes(workRun.status))) continue;
-      const remainingRunMs = workRun
-        ? Date.parse(workRun.deadline_at) - Date.now() : null;
-      if (workRun && (!Number.isFinite(remainingRunMs) || remainingRunMs <= 0)) {
+      let selectedRun = selectedRunId ? this.storage.getWorkRun?.(selectedRunId) : null;
+      if (selectedRunId && (!selectedRun || !['queued', 'running'].includes(selectedRun.status))) continue;
+      const selectedRunRemainingMs = selectedRun
+        ? Date.parse(selectedRun.deadline_at) - Date.now() : null;
+      if (selectedRun && (!Number.isFinite(selectedRunRemainingMs) || selectedRunRemainingMs <= 0)) {
         await this.workStack.settlePending(resident.id, selectedItem.id, 'failed', {
-          reason: 'work_run_deadline_expired', work_run_id: workRun.id,
+          reason: 'work_run_deadline_expired', work_run_id: selectedRun.id,
         });
-        this.storage.updateWorkRun(workRun.id, {
+        this.storage.updateWorkRun(selectedRun.id, {
           status: 'expired',
           error: 'The approved work run reached its total time budget.',
         });
         continue;
       }
-      const sliceTimeoutMs = workRun
-        ? Math.max(1000, Math.min(workRun.slice_timeout_ms, remainingRunMs))
-        : (Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 180000);
+      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 180000;
       // A claim must outlive this bounded slice plus transport-drain and
       // scheduler-settlement margin.
-      const workLeaseMs = Math.max(120_000, sliceTimeoutMs + 60_000);
+      const workLeaseMs = Math.max(120_000,
+        (selectedRun ? Math.min(selectedRun.slice_timeout_ms, selectedRunRemainingMs) : defaultSliceTimeoutMs) + 60_000);
       const workItem = await this.workStack.claimNext(resident.id, {
         leaseMs: workLeaseMs,
         ...(!autonomyEnabled && selectedItem ? { workItemId: selectedItem.id } : {}),
@@ -779,9 +778,21 @@ export class AutonomyScheduler {
       const claimedRunId = workRunIdFor(workItem);
       workRun = claimedRunId ? this.storage.getWorkRun?.(claimedRunId) : null;
       const isWorkRunSlice = Boolean(workRun && ['queued', 'running'].includes(workRun.status));
+      const claimedRunRemainingMs = isWorkRunSlice
+        ? Date.parse(workRun.deadline_at) - Date.now() : null;
+      if (isWorkRunSlice && (!Number.isFinite(claimedRunRemainingMs) || claimedRunRemainingMs <= 0)) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'failed', {
+          reason: 'work_run_deadline_expired', work_run_id: workRun.id,
+        });
+        this.storage.updateWorkRun(workRun.id, {
+          status: 'expired',
+          error: 'The approved work run reached its total time budget.',
+        });
+        continue;
+      }
       const effectiveSliceTimeoutMs = isWorkRunSlice
-        ? Math.max(1000, Math.min(workRun.slice_timeout_ms, Date.parse(workRun.deadline_at) - Date.now()))
-        : sliceTimeoutMs;
+        ? Math.max(1000, Math.min(workRun.slice_timeout_ms, claimedRunRemainingMs))
+        : defaultSliceTimeoutMs;
 
       if (this.workStack.list(resident.id).owner_paused === true) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
@@ -865,7 +876,7 @@ export class AutonomyScheduler {
           });
         }
         let sliceCount = null;
-        if (cycleStatus === 'completed') {
+        if (cycleStatus === 'completed' && !isWorkRunSlice) {
           sliceCount = await this.workStack.recordSlice(resident.id);
         }
         this.storage.updateResidentAutonomySettings(resident.id, {
@@ -903,21 +914,25 @@ export class AutonomyScheduler {
         const residentChoseRest = afterDream.mode === 'asleep' &&
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
-        let moreWork = !residentChoseRest && afterDream.items.some(item => item.status === 'pending' &&
+        const belongsToCurrentRun = item => !isWorkRunSlice || workRunIdFor(item) === workRun.id;
+        const admittedWorkItem = item => autonomyEnabled || (isWorkRunSlice && belongsToCurrentRun(item));
+        let moreWork = !residentChoseRest && afterDream.items.some(item =>
+          admittedWorkItem(item) && item.status === 'pending' &&
           (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
         const nextDelayedWorkAt = residentChoseRest ? null : afterDream.items
-          .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
+          .filter(item => admittedWorkItem(item) && item.status === 'pending' && typeof item.available_at === 'string')
           .map(item => Date.parse(item.available_at))
           .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
           .sort((a, b) => a - b)[0] ?? null;
         const pendingIntentionWork = afterDream.items.some(item =>
-          item.type === 'intention' && item.status === 'pending'
+          admittedWorkItem(item) && item.type === 'intention' && item.status === 'pending'
         );
         if (!residentChoseRest && !moreWork && !pendingIntentionWork && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
           // the model to emit a private scheduler marker.
-          const intention = afterDream.intentions.find(item => item.status === 'active');
+          const intention = afterDream.intentions.find(item =>
+            item.status === 'active' && (!isWorkRunSlice || item.source_context?.work_run_id === workRun.id));
           if (intention) {
             const sequence = sliceCount ?? afterDream.session_slices ?? 0;
             await this.workStack.enqueue(resident.id, {
