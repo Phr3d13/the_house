@@ -964,6 +964,10 @@ export class AutonomyScheduler {
           .map(item => Date.parse(item.available_at))
           .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
           .sort((a, b) => a - b)[0] ?? null;
+        const pendingInterjections = isWorkRunSlice
+          ? (this.storage.listPendingWorkRunInterjections?.(workRun.id) || [])
+          : [];
+        if (pendingInterjections.length) moreWork = true;
         const pendingIntentionWork = afterDream.items.some(item =>
           admittedWorkItem(item) && item.type === 'intention' && item.status === 'pending'
         );
@@ -1021,6 +1025,13 @@ export class AutonomyScheduler {
           } else if (cycleStatus === 'completed' && !moreWork &&
                      nextDelayedWorkAt === null && !pendingIntentionWork) {
             this.storage.updateWorkRun(workRun.id, { status: 'completed', error: null });
+            // Close the narrow race where an owner interjects between the
+            // pending-note check above and terminal run settlement.
+            const lateInterjections = this.storage.listPendingWorkRunInterjections?.(workRun.id) || [];
+            if (lateInterjections.length) {
+              this.storage.updateWorkRun(workRun.id, { status: 'running', error: null });
+              moreWork = true;
+            }
           } else {
             this.storage.updateWorkRun(workRun.id, { status: 'running', error: null });
           }
