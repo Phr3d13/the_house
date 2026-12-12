@@ -1160,6 +1160,21 @@ export class DatabaseStorage {
     ).get({ ':id': id }) || null;
   }
 
+  listConversationTurns(conversation_id, { limit = 100, offset = 0 } = {}) {
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 1000)) : 100;
+    const boundedOffset = Number.isInteger(offset) ? Math.max(0, offset) : 0;
+    return this.db.prepare(`
+      SELECT * FROM conversation_turns
+      WHERE conversation_id = :conversation_id
+      ORDER BY created_at DESC, rowid DESC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':conversation_id': conversation_id,
+      ':limit': boundedLimit,
+      ':offset': boundedOffset,
+    });
+  }
+
   listActiveConversationTurns(conversation_id) {
     return this.db.prepare(
       `SELECT id, resident_id, conversation_id, user_message_id, status, error,
