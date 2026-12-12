@@ -2,7 +2,7 @@
 
 ## Current state
 
-**Stage: House-native resident autonomy POC. Resident decision/rest semantics, owner lifecycle controls, interrupted-work recovery, capability revocation safeguards, and event-based work admission policy are implemented. The project owner confirmed both repositories' suites passed before the latest event-admission changes; those changes are awaiting local verification.**
+**Stage: House-native resident autonomy POC. Resident decision/rest semantics, owner lifecycle controls, interrupted-work recovery, capability revocation safeguards, and event-based work admission policy are implemented and locally verified by the project owner. Live resident activity and working-state updates are implemented in both clients and are awaiting local verification.**
 
 The House is a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters. Letta is not a runtime authority or required dependency. Any remaining historical compatibility artifacts must not regain ownership of resident state or lifecycle.
 
@@ -45,13 +45,14 @@ The project owner confirmed all tests passed in both repositories after the owne
 - The project owner reported both repositories' test suites passing after the owner lifecycle controls and lifecycle UI were implemented.
 - The interrupted-work recovery pass adds backend, persistence/restart, and UI contract tests. The project owner confirmed both local suites pass.
 - Capability revocation adds coverage for stale tool definitions, pending-approval revocation, the final pre-dispatch race, and safe settlement of already-running operations. The project owner confirmed the updated server suite passes; the standalone client was unchanged and its suite had already passed.
+- Event classification, rest-interruption rules, and cross-resident priority admission were verified by the project owner with all 562 server tests passing. The new lifecycle event stream and both-client UI updates are not yet locally verified.
 - No CI pass is claimed. Live resident/model testing is not a substitute for deterministic tests and is not required for this milestone.
 
 ## Remaining milestones
 
-1. Run the server test suite for the new recovery crash-boundary tests and fix any regressions.
-2. Normalize provider usage accounting before enforcing inference-spend budgets.
-3. Validate event classification, rest-interruption rules, and cross-resident priority admission with the full local suites.
+1. Verify live resident activity and working-state updates in both local repositories.
+2. Consider further activity-history presentation only after the live state projection is validated.
+3. Normalize provider usage accounting before enforcing inference-spend budgets; cloud-provider accounting remains deferred.
 
 ## Important constraints
 
