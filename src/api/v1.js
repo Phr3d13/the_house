@@ -1952,7 +1952,7 @@ export class HouseAPI {
         });
         ownerWorkItem = queued.item;
         if (queued.duplicate) ownerWorkItem = queued.item;
-        this.autonomyScheduler?.wakeResident?.(residentId);
+        this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id });
       } catch (error) {
         console.warn(`[House lifecycle] Could not enqueue owner message ${turn.id}: ${error.message}`);
       }
@@ -1989,7 +1989,7 @@ export class HouseAPI {
 
     const started = this.storage.startConversationTurn(turn.id);
     if (!started.started) {
-      this.autonomyScheduler?.wakeResident?.(residentId);
+      this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id });
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -2013,7 +2013,7 @@ export class HouseAPI {
       this.turnEventEmitters.set(turn.id, emit);
       await emit('turn.started', { user_message: userMessage });
       const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
-      this.autonomyScheduler?.wakeResident?.(residentId);
+      this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || 'No runtime is currently attached',
       });
@@ -2240,7 +2240,7 @@ export class HouseAPI {
                 has_images: Boolean(images?.length),
               },
             });
-            this.autonomyScheduler?.wakeResident?.(residentId);
+            this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id });
           } catch (error) {
             console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
           }
@@ -2315,7 +2315,7 @@ export class HouseAPI {
         });
       }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
-      this.autonomyScheduler?.wakeResident?.(residentId);
+      this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
       });
