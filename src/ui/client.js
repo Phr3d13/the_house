@@ -87,6 +87,9 @@ const lifecycleControlInFlight = new Set();
 const residentWorkRecoveryStates = new Map();
 const residentWorkRecoveryOpen = new Set();
 const recoveryActionInFlight = new Set();
+const residentWorkRunStates = new Map();
+const residentWorkRunsOpen = new Set();
+const workRunControlInFlight = new Set();
 
 let selectedResidentId = null;
 let conversations = [];
@@ -665,6 +668,7 @@ function renderResidentList() {
             <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
         appendResidentLifecycleControls(residentItem, resident);
+        appendResidentWorkRunControls(residentItem, resident);
         appendResidentWorkRecoveryControls(residentItem, resident);
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
@@ -749,6 +753,8 @@ async function refreshResidentLifecycles() {
         residentLifecycleStates.set(resident.id, next);
         try { await refreshResidentWorkRecovery(resident.id); }
         catch (error) { console.warn("Resident work recovery unavailable:", error.message); }
+        try { await refreshResidentWorkRuns(resident.id); }
+        catch (error) { console.warn("Resident long-running work status unavailable:", error.message); }
     }));
     renderResidentList();
 }
@@ -791,6 +797,155 @@ async function refreshResidentWorkRecovery(residentId) {
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Work recovery unavailable");
     residentWorkRecoveryStates.set(residentId, result.data);
+}
+
+async function refreshResidentWorkRuns(residentId) {
+    const response = await apiFetch(
+        `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-runs?limit=20`,
+        { cache: "no-store" },
+    );
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Work runs unavailable");
+    residentWorkRunStates.set(residentId, result.data);
+}
+
+function appendResidentWorkRunControls(residentItem, resident) {
+    const runs = residentWorkRunStates.get(resident.id)?.runs || [];
+    const visibleRuns = runs.filter(run =>
+        ["queued", "running", "paused", "blocked_uncertain"].includes(run.status)
+    ).concat(runs.filter(run =>
+        ["completed", "failed", "cancelled", "expired"].includes(run.status)
+    ).slice(0, 2));
+    if (!visibleRuns.length) {
+        residentWorkRunsOpen.delete(resident.id);
+        return;
+    }
+
+    const blockedCount = visibleRuns.filter(run => run.status === "blocked_uncertain").length;
+    const panelId = `resident-work-runs-${resident.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+    const wrapper = document.createElement("div");
+    wrapper.className = "resident-work-runs";
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "resident-work-recovery-toggle";
+    const open = residentWorkRunsOpen.has(resident.id);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-controls", panelId);
+    toggle.textContent = `Long-running work · ${visibleRuns.length}${blockedCount ? ` · ${blockedCount} need review` : ""}`;
+    if (blockedCount) toggle.classList.add("resident-work-recovery-attention");
+    toggle.addEventListener("click", event => {
+        event.stopPropagation();
+        const nextOpen = !residentWorkRunsOpen.has(resident.id);
+        if (nextOpen) residentWorkRunsOpen.add(resident.id);
+        else residentWorkRunsOpen.delete(resident.id);
+        toggle.setAttribute("aria-expanded", String(nextOpen));
+        panel.hidden = !nextOpen;
+    });
+    wrapper.appendChild(toggle);
+
+    const panel = document.createElement("section");
+    panel.id = panelId;
+    panel.className = "resident-work-runs-panel";
+    panel.hidden = !open;
+    panel.setAttribute("aria-label", "Long-running work runs");
+    panel.addEventListener("click", event => event.stopPropagation());
+
+    for (const run of visibleRuns) {
+        const card = document.createElement("article");
+        card.className = `resident-work-run ${run.status}`;
+        const heading = document.createElement("strong");
+        heading.textContent = run.title || "Long-running work";
+        card.appendChild(heading);
+
+        const status = document.createElement("div");
+        status.className = "resident-work-run-status";
+        status.textContent = run.status === "blocked_uncertain"
+            ? "Blocked · outcome needs reconciliation"
+            : run.status.replaceAll("_", " ");
+        card.appendChild(status);
+
+        const deadline = Number.isFinite(Date.parse(run.deadline_at))
+            ? new Date(run.deadline_at).toLocaleString() : "Unknown";
+        const meta = document.createElement("div");
+        meta.className = "resident-work-run-meta";
+        meta.textContent = `Slices completed: ${Number(run.completed_slices) || 0} · Deadline: ${deadline}`;
+        card.appendChild(meta);
+        if (run.next_action) {
+            const next = document.createElement("div");
+            next.className = "resident-work-run-meta";
+            next.textContent = `Next: ${run.next_action}`;
+            card.appendChild(next);
+        }
+        if (run.error) {
+            const error = document.createElement("div");
+            error.className = "resident-work-run-meta";
+            error.textContent = run.error;
+            card.appendChild(error);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "resident-work-run-actions";
+        const busy = workRunControlInFlight.has(resident.id);
+        const addAction = (action, label, title) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = label;
+            button.title = title;
+            button.disabled = busy;
+            button.addEventListener("click", event => {
+                event.stopPropagation();
+                void controlResidentWorkRun(resident.id, run, action);
+            });
+            actions.appendChild(button);
+        };
+        if (["queued", "running"].includes(run.status)) {
+            addAction("pause", "Pause", "Finish the current bounded slice, then pause this work run.");
+            addAction("cancel", "Cancel", "Cancel this run and attempt to stop its active slice.");
+        } else if (run.status === "paused") {
+            addAction("resume", "Resume", "Resume this run from its latest durable checkpoint.");
+            addAction("cancel", "Cancel", "Cancel this paused work run.");
+        } else if (run.status === "blocked_uncertain") {
+            const note = document.createElement("div");
+            note.className = "resident-work-run-meta";
+            note.textContent = "Automatic resume is disabled because a prior operation may have an unresolved outcome. Review interrupted work before continuing.";
+            actions.appendChild(note);
+        }
+        if (actions.childElementCount) card.appendChild(actions);
+        panel.appendChild(card);
+    }
+
+    wrapper.appendChild(panel);
+    residentItem.appendChild(wrapper);
+}
+
+async function controlResidentWorkRun(residentId, run, action) {
+    if (workRunControlInFlight.has(residentId)) return;
+    if (action === "cancel" &&
+        !window.confirm("Cancel this long-running work run? The current bounded slice will be asked to stop; an uncertain provider outcome will block further work.")) return;
+    workRunControlInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-runs/${encodeURIComponent(run.id)}`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || `Could not ${action} work run`);
+        }
+        await refreshResidentWorkRuns(residentId);
+        await refreshResidentLifecycles();
+    } catch (error) {
+        window.alert(`Could not ${action} work run: ${error.message}`);
+    } finally {
+        workRunControlInFlight.delete(residentId);
+        renderResidentList();
+    }
 }
 
 function classifyResidentRecoveryRecord(record) {
