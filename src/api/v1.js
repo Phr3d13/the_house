@@ -1217,8 +1217,10 @@ export class HouseAPI {
       '',
       `WORK ITEM: ${workContext}`,
       '',
-      workItem.type === 'owner_message'
-        ? 'Recover and thoughtfully process this owner message because its original turn did not reach a confirmed completed state. Do not pretend this is the original live conversation. If a reply is appropriate, leave a concise response in this internal cycle and identify any follow-up work.'
+      workItem.payload?.recovery_checkpoint_id
+        ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
+        : workItem.type === 'owner_message'
+          ? 'Recover and thoughtfully process this owner message because its original turn did not reach a confirmed completed state. Do not pretend this is the original live conversation. If a reply is appropriate, leave a concise response in this internal cycle and identify any follow-up work.'
         : workItem.type === 'tool_result'
           ? 'Ingest this completed tool result as a new experience. Check whether it changes your understanding, answers an open question, creates a useful next step, or reveals an error worth investigating. Do not repeat the tool call without a reason.'
           : workItem.type === 'memory_review'
