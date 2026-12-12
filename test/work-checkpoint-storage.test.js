@@ -34,6 +34,7 @@ test('work checkpoints persist work-attempt and source-event provenance across r
 
   assert.equal(checkpoint.work_item_id, 'work-item-1');
   assert.equal(checkpoint.attempt_number, 2);
+  assert.equal(checkpoint.checkpoint_version, 1);
   assert.deepEqual(checkpoint.source_event_ids, ['event-1', 'event-2']);
   assert.equal(storage.getWorkCheckpointByAttempt(
     'checkpoint-resident',
