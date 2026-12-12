@@ -327,6 +327,25 @@ test('a full work stack never evicts pending work and prunes terminal history fi
   assert.equal(afterPrune.filter(item => item.status === 'pending').length, 500);
 });
 
+test('owner work arriving during a claimed slice does not replace its session identity', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-session-owner', {
+    id: 'active-self-work', type: 'continuation',
+  });
+  await stack.claimNext('resident-session-owner');
+  const before = stack.list('resident-session-owner');
+
+  await stack.enqueue('resident-session-owner', {
+    id: 'arriving-owner-work',
+    type: 'owner_message',
+    payload: { content: 'A new owner message arrived.' },
+  });
+  const after = stack.list('resident-session-owner');
+  assert.equal(after.session_id, before.session_id);
+  assert.equal(after.session_started_at, before.session_started_at);
+  assert.equal(after.session_slices, before.session_slices);
+});
+
 test('work attempts create one provenance-linked checkpoint and recover it idempotently', async () => {
   const settings = new Map();
   const checkpoints = new Map();
