@@ -872,6 +872,8 @@ async function controlResidentLifecycle(residentId, action) {
         const refreshed = await refresh.json();
         if (!refresh.ok || !refreshed.success) throw new Error(refreshed.error || "Could not refresh lifecycle state");
         residentLifecycleStates.set(residentId, refreshed.data);
+        await refreshResidentWorkRecovery(residentId).catch(error =>
+            console.warn("Resident work recovery refresh failed:", error.message));
     } catch (error) {
         window.alert(`Could not ${action} resident: ${error.message}`);
     } finally {
