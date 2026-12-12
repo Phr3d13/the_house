@@ -186,6 +186,7 @@ export class ResidentWorkStack {
       item.source_id,
       ...(Array.isArray(item.payload?.source_ids) ? item.payload.source_ids : []),
       item.payload?.turn_id,
+      item.result?.turn_id,
       item.payload?.message_id,
       item.payload?.assistant_message_id,
       intention?.source_desire_id,
