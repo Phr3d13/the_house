@@ -108,9 +108,9 @@ export class HouseAPI {
     this.operationalSettings = options.operationalSettings || null;
     this.inferenceScheduler = options.inferenceScheduler || null;
     const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
-      Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 30 * 60 * 1000);
+      Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 0);
     if (!Number.isSafeInteger(configuredConversationTimeout) ||
-        configuredConversationTimeout < 1 || configuredConversationTimeout > 24 * 60 * 60 * 1000) {
+        configuredConversationTimeout < 0 || configuredConversationTimeout > 24 * 60 * 60 * 1000) {
       throw new TypeError('House conversation turn timeout must be an integer between 1 and 86400000 milliseconds');
     }
     this.conversationTurnTimeoutMs = configuredConversationTimeout;
@@ -382,7 +382,7 @@ export class HouseAPI {
         (typeof body.owner_display_name !== 'string' || body.owner_display_name.trim().length > 60))
       return { success: false, error: 'owner_display_name must be text no longer than 60 characters', timestamp: new Date().toISOString() };
     const ranges = {
-      conversation_turn_timeout_ms: [1000, 24 * 60 * 60 * 1000],
+      conversation_turn_timeout_ms: [0, 24 * 60 * 60 * 1000],
       inference_idle_timeout_ms: [1000, 24 * 60 * 60 * 1000],
       max_concurrent_inference: [1, 16],
     };
@@ -2489,11 +2489,13 @@ export class HouseAPI {
     const deadlineStartedAt = Date.now();
     const suppliedTimeout = dispatchRuntimeOptions.timeout;
     const validSuppliedTimeout = Number.isSafeInteger(suppliedTimeout) &&
-      suppliedTimeout >= 1 && suppliedTimeout <= 24 * 60 * 60 * 1000;
+      suppliedTimeout >= 0 && suppliedTimeout <= 24 * 60 * 60 * 1000;
     const timeoutBudget = validSuppliedTimeout ? suppliedTimeout : this.conversationTurnTimeoutMs;
     if (dispatchRuntimeOptions.deadline_at == null) {
-      dispatchRuntimeOptions.deadline_at = new Date(deadlineStartedAt + timeoutBudget).toISOString();
-    } else if (validSuppliedTimeout && Number.isFinite(Date.parse(dispatchRuntimeOptions.deadline_at))) {
+      dispatchRuntimeOptions.deadline_at = timeoutBudget > 0
+        ? new Date(deadlineStartedAt + timeoutBudget).toISOString()
+        : null;
+    } else if (validSuppliedTimeout && suppliedTimeout > 0 && Number.isFinite(Date.parse(dispatchRuntimeOptions.deadline_at))) {
       dispatchRuntimeOptions.deadline_at = new Date(Math.min(
         Date.parse(dispatchRuntimeOptions.deadline_at),
         deadlineStartedAt + suppliedTimeout,
