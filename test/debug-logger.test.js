@@ -157,3 +157,31 @@ test('House debug trace retention enforces record and byte bounds', () => {
     console.info = originalInfo;
   }
 });
+
+
+test('one-turn diagnostic capture works while global diagnostics remain disabled', async () => {
+  const originalInfo = console.info;
+  const lines = [];
+  try {
+    console.info = line => lines.push(String(line));
+    houseDebug.clearTraces();
+    houseDebug.setEnabled(false);
+    await houseDebug.runWithContext({
+      trace_id: 'scoped-trace', turn_id: 'scoped-turn', diagnostics_force: true,
+    }, async () => {
+      await Promise.resolve();
+      houseDebug.log('context', 'scoped_capture', { safe_count: 2 });
+    });
+    const trace = houseDebug.getTrace('scoped-trace');
+    assert.equal(trace.record_count, 1);
+    assert.equal(trace.records[0].turn_id, 'scoped-turn');
+    assert.equal(trace.records[0].safe_count, 2);
+    assert.equal(Object.hasOwn(trace.records[0], 'diagnostics_force'), false);
+    assert.equal(lines.length, 0, 'scoped trace capture must not turn on global console logging');
+    assert.equal(houseDebug.getStatus().enabled, false);
+  } finally {
+    houseDebug.clearTraces();
+    houseDebug.setEnabled(false);
+    console.info = originalInfo;
+  }
+});

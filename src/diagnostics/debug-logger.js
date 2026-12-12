@@ -217,9 +217,10 @@ class HouseDebugLogger {
     const normalizedCategory = String(category || 'house');
     if (!this.isCategoryEnabled(normalizedCategory)) return;
     const scopedContext = this.context.getStore() || {};
+    const { diagnostics_force: _diagnosticsForce, ...traceContext } = scopedContext;
     const record = {
       ...clean(details),
-      ...scopedContext,
+      ...traceContext,
       timestamp: new Date().toISOString(),
       level,
       category: normalizedCategory,
