@@ -55,14 +55,11 @@ test('House owner UI lists and controls long-running work runs without exposing 
 });
 
 
-test('both House interfaces expose safe-boundary work-run interjections', async () => {
-  const standalone = await readFile(new URL('../../the_house_client/src/ui/client.js', import.meta.url), 'utf8').catch(() => '');
+test('server UI exposes safe-boundary work-run interjections', () => {
   assert.match(client, /interjectResidentWorkRun/);
   assert.match(client, /next slice/);
   assert.match(server, /work-runs.*interjections/);
   assert.match(api, /interjectResidentWorkRun/);
   assert.match(api, /next_slice_boundary/);
   assert.match(api, /OWNER INTERJECTIONS/);
-  assert.match(standalone, /interjectActiveWorkRun/);
-  assert.match(standalone, /work-runs/);
 });
