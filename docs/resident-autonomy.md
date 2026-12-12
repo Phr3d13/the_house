@@ -1,26 +1,22 @@
-# Resident autonomy: first wake loop
+# Resident autonomy: House-native lifecycle
 
-The first autonomy loop is deliberately conservative. It gives an opted-in resident a periodic opportunity to review their own House goals and tasks, decide whether one useful planning step is warranted, and either make one bounded planning mutation or choose to wait.
+**Current architecture:** House-native `house-text` runtime. House owns resident identity, conversations, work state, scheduling, checkpoints, permissions, and recovery. Inference providers are replaceable; no external agent framework owns resident state.
 
-It is not continuous inference, background execution of arbitrary work, or unrestricted agent access.
+Resident autonomy is an opt-in, bounded opportunity for a resident to consider House events and their own interests, decide what merits attention, and take permitted work in finite slices. It is not continuous inference, unrestricted background execution, or a scheduler inventing resident intent.
 
-## Safety defaults
+## Safety and scheduling
 
-- Autonomy is **OFF for every resident by default**.
-- The default interval is six hours. The owner may choose 60–1440 minutes.
-- Each opportunity has a 60-second default timeout; the owner may choose 1–600 seconds (up to ten minutes). The timeout covers provider send/stream processing, not House queue wait or session setup. Slow local models may need a longer value; a timeout is recorded as a failed cycle and is not automatically retried before the next scheduled wake.
-- Each cycle gets at most one mutating House-tool attempt. A failed mutation attempt consumes the budget.
-- The resident may choose to do nothing.
-- Cycles use the canonical House conversation pipeline and the existing inference admission scheduler.
-- Residents are considered one at a time by the autonomy scheduler.
-- No shell, filesystem, arbitrary network, or custom-code capability is added.
-- Disabling autonomy prevents future scheduled opportunities. It does not forcibly interrupt a cycle that is already running; use the existing agency-cycle cancellation endpoint for that.
+- Autonomy is off by default for every resident.
+- The owner controls whether autonomy is enabled, its wake interval, and its inference timeout.
+- The scheduler admits one resident work slice at a time. The autonomy scheduler decides when work may be considered; the inference scheduler separately controls access to model resources.
+- A resident may wait, rest, or choose not to continue. A bounded session ending is a normal lifecycle outcome.
+- Work is durable and resident-scoped. Owner messages, continuations, desires, and intentions are represented as House work rather than injected as synthetic owner messages into the resident's ordinary chat.
+- Tool availability and execution remain subject to House capability grants, authorization, approval, and revocation. A model response cannot grant itself authority.
+- Disabling future autonomy prevents new scheduled opportunities. Cancellation of an in-flight turn is a separate explicit operation and must be confirmed by the runtime before the lifecycle is reported as safely stopped.
 
-The scheduler is separate from the inference scheduler: the autonomy scheduler decides *when* to offer a wake opportunity; inference scheduling decides *when an accepted model turn may use inference resources*.
+## Owner settings API
 
-## Owner API
-
-All endpoints below are under the existing authenticated `/api/v1` owner boundary.
+All endpoints are under the authenticated owner boundary.
 
 Read settings:
 
@@ -28,7 +24,7 @@ Read settings:
 GET /api/v1/residents/{resident_id}/autonomy
 ```
 
-Enable autonomy and set a two-hour interval:
+Update settings:
 
 ```http
 PATCH /api/v1/residents/{resident_id}/autonomy
@@ -52,70 +48,69 @@ Content-Type: application/json
 }
 ```
 
-The first wake is scheduled *after* the configured interval; enabling autonomy does not immediately start a model turn. Settings and the next wake time are persisted in House storage.
+Enabling autonomy schedules the next opportunity according to the configured interval; it does not itself imply an immediate resident turn. Settings and wake metadata are persisted by House. The response exposes the enabled state, interval, timeout, last wake/status/error, and next wake where available.
 
-The response includes:
+## Separate conversations, shared continuity
 
-- `enabled`
-- `interval_minutes`
-- `timeout_ms`
-- `last_wake_at`
-- `next_wake_at`
-- `last_status`
-- `last_error`
+Owner-facing conversation history and autonomous work transcripts remain separate House conversations. Autonomous work does not append prompts or responses to the owner's active chat.
 
-## Conversation isolation
+Separation does not mean amnesia. Before an autonomous slice, House assembles bounded, resident-scoped context from the work item's provenance and relevant House records. When work follows an owner interaction, the original owner message and the resident's completed response may be included as explicitly historical source context, subject to ownership checks. Relevant persisted image attachments can be rehydrated ephemerally for that follow-up; image bytes are not copied into the autonomy transcript.
 
-Autonomy uses a dedicated House conversation per resident, persisted in that resident's autonomy settings and excluded from ordinary chat listings. It does not append autonomy prompts or responses to the owner's active chat.
+House-owned resident identity and durable state are authoritative. Provider conversation state is an inference implementation detail and is not the source of truth for resident identity, work, or continuity.
 
-The Letta adapter also maps that House autonomy conversation to its own Letta conversation. This second boundary matters because the provider's message history is separate from House's canonical transcript. The isolated Letta conversation belongs to the same resident agent, so the resident's identity and shared memory blocks remain available, but the autonomy prompt history is not part of the owner's ordinary chat context. The mapping is stored in the resident's Letta runtime association and survives House restarts.
+## Work, intentions, and checkpoints
 
-Owner-triggered planning cycles use the same isolation. They are planning operations, not ordinary chat messages.
+The resident work stack persists queued work, leases, attempts, session metadata, and lifecycle state. A claimed item is processed as a bounded House turn. Work leases and idempotency keys distinguish a safe recovery of the same attempt from a new retry.
 
-Every ordinary House owner chat also receives its own dedicated Letta conversation, not just chats where House can detect a legacy autonomy prompt. This avoids relying on the House transcript as a complete record of provider-side history: an old or otherwise unrecorded provider turn could contaminate the shared default Letta conversation without being detectable in the current House chat records. On the first dispatch for each House chat, House bootstraps a bounded excerpt of that chat's recent owner/resident messages into the new provider conversation, excluding autonomy prompts and their replies. The bootstrap is recorded only after the provider accepts the dispatch. Subsequent turns resume that chat's dedicated provider conversation. The original House transcripts and the old default Letta conversation are retained; no history is silently rewritten or deleted.
+These concepts are intentionally distinct:
 
-## Prompt delivery versus message history
+- **Event:** something that happened.
+- **Desire:** an interest the resident may want to consider.
+- **Intention:** an objective the resident has explicitly chosen to pursue.
+- **Work item:** a bounded unit of attention or execution.
+- **Checkpoint:** a durable account of progress and what remains.
 
-A durable House user message is not, by itself, evidence that the resident runtime received the prompt. House now tracks the provider dispatch boundary separately on the completed/failed turn response and in the autonomy activity details:
+Completing a desire review records it as considered; it does not by itself mean the resident chose to pursue it. Pursuit is recorded when the resident creates an intention linked to that desire. Cancellation or interruption is not interpreted as decline.
 
-- `not_dispatched`: the runtime failed before the provider send boundary (for example, a preflight/busy rejection).
-- `dispatching`: the provider send was initiated, but acceptance has not yet been confirmed.
-- `accepted`: the Letta SDK send operation resolved successfully; the prompt was accepted for processing. This does not guarantee that the resident produced a response.
-- `uncertain`: send began but did not reach confirmed acceptance, so House cannot safely say whether the provider received it.
-- `not_reported`: an adapter did not report dispatch lifecycle callbacks; House does not infer delivery from transcript persistence alone.
-
-The dispatch callbacks are emitted by the Letta adapter at the actual send boundary. The House conversation record remains durable even when dispatch fails, so the owner can see what was attempted without mistaking it for a delivered prompt. A turn can be accepted and still fail later because of a timeout, provider error, or missing assistant response.
-
-## Durable continuity and lifecycle inspection
-
-The current lifecycle implementation extends the original periodic planning loop with a durable resident work stack. Owner messages, tool results, continuations, desires, and intentions are persisted in the resident autonomy settings record. Each claimed item receives a lease and is processed as one bounded House turn.
-
-Autonomous turns remain in a separate internal conversation, but House assembles the work item's source context before inference. When work follows an owner-facing turn, the context package includes the original owner message and the resident's completed response, subject to resident/conversation ownership checks. Persisted image attachments from that exact owner message are also rehydrated ephemerally for relevant follow-up turns; the database remains the durable source and image bytes are not copied into the autonomy transcript.
-
-Residents can manage durable intentions through the House-native `house_manage_intention` capability:
+Residents can manage intentions through the House-native `house_manage_intention` capability:
 
 - `create`: establish an objective with a title, description, and next action.
-- `update`: revise the objective or next action; House queues another bounded intention slice.
-- `complete` / `abandon`: settle the objective and supersede its pending work.
+- `update`: revise the objective or next action and queue the next bounded slice.
+- `complete` / `abandon`: settle the intention and supersede its pending work.
 - `list`: inspect active and historical intentions.
 
-The owner can inspect the live lifecycle through the authenticated endpoint:
+A structured, versioned work checkpoint is linked to the work item and attempt. It carries intent, completed steps, findings, unresolved questions, next action, session/attempt provenance, source-event IDs, status, and timestamps. Checkpoints are updated as work is claimed and settled, when intentions change, and when a session rests. They are projected as bounded shared continuity into House-assembled resident context; the full memory archive is not injected into every prompt.
+
+## Bounded sessions and rest
+
+The scheduler enforces session limits before admitting another slice. Current defaults are at most **3 consecutive work slices**, **30 minutes awake per session**, followed by a **5-minute rest** when work remains. These are scheduler defaults, not per-resident owner settings.
+
+At a limit, House records the session boundary, preserves pending work, interrupts active checkpoints for that session, and releases model residency as part of the rest transition. A later wake resumes from durable House state. It does not replay completed work or pretend the previous session never happened.
+
+The work stack remains authoritative for lifecycle state. The authenticated owner inspection endpoint is:
 
 ```http
 GET /api/v1/residents/{resident_id}/lifecycle
 ```
 
-The response includes awake/asleep mode, current phase (considering, acting, reviewing, saving_memory, dreaming, or asleep), current action, active intentions, desires, pending/recent work, session slice counts, wake timestamps, and scheduler admission state. This is an inspection endpoint; it does not change resident state.
+It reports lifecycle mode/phase, current action, intentions, desires, pending/recent work, session counters and timestamps, and scheduler admission state. It is an inspection endpoint and does not mutate resident state.
 
-The work stack remains authoritative for lifecycle state. The internal autonomy conversation remains separate from owner chat history. Owner interaction and persisted attachments are supplied as bounded context only when a queued work item references that interaction.
+## Checkpoint recovery and reconciliation
 
-## Remaining limitations
+Checkpoint writes and lifecycle writes are separate persistence operations, so the implementation treats the lifecycle/work stack as authoritative and checkpoints as a durable continuity projection that must be reconciled. Ordering is deliberate:
 
-- Each inference opportunity is still one bounded work slice. The resident must explicitly choose continuation or sleep; the continuation decision is still parsed from the final response marker and should eventually become a structured runtime result.
-- Durable intentions now preserve multi-slice objectives, but there is not yet a full project-management lifecycle that automatically reconciles every task, checkpoint, and intention.
-- The memory checkpoint is resident-directed guidance inside a turn. A separate automatically scheduled memory-consolidation phase is not yet implemented.
-- Lifecycle state is inspectable through the owner API, but there is not yet a dedicated owner UI showing awake/asleep, current intention, action, and work queue.
-- There is not yet a daily inference/action quota. The owner controls autonomy frequency and timeout, and each slice has a bounded tool-mutation allowance.
-- Shutdown recovery safely retains durable work and leases, but full semantic checkpoint/resume of a partially completed objective remains an area for further work.
+1. Persist the authoritative work, intention, or session lifecycle transition.
+2. Mirror the corresponding checkpoint state.
+3. If checkpoint creation, update, or attachment fails, retain the authoritative lifecycle transition and let reconciliation repair the checkpoint.
+4. Reconciliation is idempotent, repairs missing checkpoint records/links, and marks orphaned active checkpoints interrupted. It does not replay work or repeat external side effects.
 
-These boundaries keep the current implementation conservative while leaving the resident in control of which objectives are worth pursuing.
+Claim/retry behavior preserves active-attempt identity for lease recovery. A genuinely new attempt receives its own attempt provenance. Missing or malformed lease-expiry data is recoverable rather than treated as a permanent live lease.
+
+## Verification and remaining work
+
+The deterministic suite now covers failure injection at authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. A database-backed simulated lifecycle covers owner work, desire consideration/pursuit, intention update/completion, rest, database restart, lease recovery, and checkpoint continuity.
+
+The local test suite was reported passing by the project owner on **2026-12-11**. This is local verification, not a claim of CI verification.
+
+Remaining product/design work is tracked separately and includes explicit decline/defer semantics, owner-facing lifecycle UI and controls, and any future usage-based inference budget once normalized provider usage is durably available. Do not infer a token budget from elapsed time or slice count.
+
