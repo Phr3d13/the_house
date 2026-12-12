@@ -212,6 +212,6 @@ Use ideas, not frameworks:
 - [x] Create/reuse checkpoints at work claim, update them at settlement, and preserve one checkpoint per idempotent attempt across crash recovery.
 - [x] Keep intention edits/completion/abandonment reflected in their associated active checkpoints.
 - [x] Mark active session checkpoints interrupted at rest and reconcile checkpoint writes after lifecycle persistence failures without replaying work.
-- [x] Add failure-injection coverage for authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. Local test execution is pending.
-- [x] Add a database-backed simulated lifecycle covering owner work, desire consideration and pursuit, intention update/completion, rest, restart, lease recovery, and checkpoint continuity. Local test execution is pending.
-- [ ] Reconcile older autonomy documentation.
+- [x] Add failure-injection coverage for authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. Local test suite reported passing by project owner on 2026-12-11 (523 tests).
+- [x] Add a database-backed simulated lifecycle covering owner work, desire consideration and pursuit, intention update/completion, rest, restart, lease recovery, and checkpoint continuity. Local test suite reported passing by project owner on 2026-12-11 (523 tests).
+- [x] Reconcile older autonomy documentation with the House-native runtime and completed checkpoint lifecycle (2026-12-11).
