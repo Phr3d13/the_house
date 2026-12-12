@@ -98,6 +98,31 @@ test('completed work can be followed by sleep without losing desire history', as
   assert.equal(stack.list('resident-a').desires[0].content, 'Explore a useful topic');
 });
 
+test('a new owner event can interrupt a bounded rest without discarding queued work', async () => {
+  const clock = () => new Date('2026-12-11T12:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage: createStorage(), now: clock });
+  await stack.enqueue('resident-a', {
+    id: 'deferred-work', type: 'continuation', payload: { reason: 'preserve this work' },
+  });
+  const rested = await stack.setMode('resident-a', 'asleep', 'session_slice_limit', {
+    allowPending: true,
+    restUntil: '2026-12-11T12:05:00.000Z',
+  });
+  assert.equal(rested.success, true);
+  assert.equal(stack.list('resident-a').items[0].status, 'pending');
+
+  await stack.enqueue('resident-a', {
+    id: 'new-owner-event', type: 'owner_message', source_id: 'owner-turn-new',
+    payload: { content: 'I have something new to ask.' },
+  });
+  const lifecycle = stack.list('resident-a');
+  assert.equal(lifecycle.mode, 'awake');
+  assert.equal(lifecycle.rest_until, null);
+  assert.equal(lifecycle.session_slices, 0);
+  assert.equal(lifecycle.items.find(item => item.id === 'deferred-work').status, 'pending');
+  assert.equal(lifecycle.items.find(item => item.id === 'new-owner-event').status, 'pending');
+});
+
 test('memory review is a distinct work phase and deduplicates by experience source', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   const first = await stack.enqueueMemoryReview('resident-a', {
