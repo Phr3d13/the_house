@@ -1840,7 +1840,24 @@ test('owner work run controls pause, resume, cancel, and block uncertain outcome
     state: {},
   });
   const wakes = [];
+  const settledItems = [];
+  const pendingRunItem = {
+    id: 'cancelled-run-pending-slice',
+    type: 'work_run',
+    source_id: 'pending-cancel-run',
+    status: 'pending',
+    payload: { work_run_id: 'pending-cancel-run' },
+  };
+  const workStack = {
+    list: () => ({ items: [pendingRunItem] }),
+    async settlePending(_residentId, itemId, outcome, details) {
+      settledItems.push({ itemId, outcome, details });
+      pendingRunItem.status = outcome;
+      return { success: true };
+    },
+  };
   const api = new HouseAPI(storage, {
+    workStack,
     autonomyScheduler: {
       wakeResident: (residentId, options) => wakes.push({ residentId, options }),
     },
@@ -1883,9 +1900,13 @@ test('owner work run controls pause, resume, cancel, and block uncertain outcome
     max_duration_ms: 60 * 60 * 1000,
     slice_timeout_ms: 600000,
   });
+  pendingRunItem.source_id = cancelledRun.id;
+  pendingRunItem.payload.work_run_id = cancelledRun.id;
   const cancelled = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'cancel' });
   assert.equal(cancelled.success, true);
   assert.equal(cancelled.data.run.status, 'cancelled');
+  assert.equal(pendingRunItem.status, 'cancelled');
+  assert.equal(settledItems.at(-1).outcome, 'cancelled');
   const afterCancelResume = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'resume' });
   assert.equal(afterCancelResume.success, false);
 });
