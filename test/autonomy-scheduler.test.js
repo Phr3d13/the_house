@@ -1606,9 +1606,11 @@ test('cross-resident admission serves higher-priority queued events before routi
 
 
 test('owner activation wakes an idle resident but does not override a timed rest', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
   const storageSettings = new Map([
-    ['idle', { enabled: true, lifecycle: { mode: 'asleep', phase: 'asleep', items: [], desires: [], intentions: [] } }],
-    ['resting', { enabled: true, lifecycle: {
+    ['idle', { enabled: true, next_wake_at: '2026-12-11T20:10:00.000Z',
+      lifecycle: { mode: 'asleep', phase: 'asleep', items: [], desires: [], intentions: [] } }],
+    ['resting', { enabled: true, next_wake_at: '2026-12-11T20:10:00.000Z', lifecycle: {
       mode: 'asleep', phase: 'asleep', rest_kind: 'session_limit',
       rest_until: '2026-12-11T20:05:00.000Z', items: [], desires: [], intentions: [],
     } }],
@@ -1621,8 +1623,11 @@ test('owner activation wakes an idle resident but does not override a timed rest
     getResidentAutonomySettings: id => structuredClone(storageSettings.get(id)),
     updateResidentAutonomySettings: (id, value) => { storageSettings.set(id, structuredClone(value)); return value; },
   };
-  const scheduler = new AutonomyScheduler({ storage, api: {} });
-  scheduler.start();
+  const scheduler = new AutonomyScheduler({ storage, api: {}, now: clock.now });
+  // Avoid the startup sweep: this test isolates explicit activation from
+  // ordinary due-work polling. The idle resident is woken by the request;
+  // the timed-rest resident is deliberately not due.
+  scheduler.isRunning = true;
 
   assert.equal(scheduler.wakeResident('idle', { ownerActivation: true }), true);
   assert.equal(scheduler.wakeResident('resting', { ownerActivation: true }), false);
