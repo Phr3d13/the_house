@@ -764,6 +764,8 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
                     const button = document.createElement("button");
                     button.type = "button";
                     button.textContent = label;
+                    button.disabled = !record.can_review_tool_calls || recoveryActionInFlight.has(resident.id);
+                    button.title = "Owner reconciliation is available only after the originating turn and work lease have settled.";
                     button.style.cssText = "padding:3px 5px;font-size:.68rem";
                     button.addEventListener("click", event => {
                         event.stopPropagation();
