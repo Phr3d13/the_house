@@ -445,5 +445,5 @@ test('a granted residency lease invalidates a cached cold-model observation', as
   });
   assert.equal(lease.granted, true);
   await broker.setResidentAsleep('resident-a', 'fake/fake-model');
-  assert.deepEqual(retentionCalls, [-1, 0]);
+  assert.deepEqual(retentionCalls, ['30s', 0]);
 });
