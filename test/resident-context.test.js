@@ -88,6 +88,48 @@ test('House context includes conversation and resident-owned work context withou
   assert.equal(Object.isFrozen(context.conversation_history), true);
 });
 
+test('House context carries bounded resident-owned checkpoints across conversation types', () => {
+  const checkpoints = [
+    {
+      id: 'checkpoint-current', resident_id: 'resident-a', status: 'in_progress',
+      intent: 'Investigate the persistence boundary.',
+      completed_steps: ['Mapped the write path.', 'Confirmed restart recovery.'],
+      findings: ['Lifecycle settings are durable.', 'Conversation transcripts remain separate.'],
+      unresolved_questions: ['Does the client need a status indicator?'],
+      next_action: 'Trace the UI status consumer.',
+      updated_at: '2026-12-11T12:00:00.000Z',
+      // Raw conversation content is deliberately not part of checkpoint projection.
+      owner_message: 'PRIVATE OWNER TRANSCRIPT MUST NOT BE COPIED',
+    },
+    {
+      id: 'checkpoint-other', resident_id: 'resident-b', status: 'in_progress',
+      intent: 'Other resident private work.',
+    },
+  ];
+  const storage = makeStorage({
+    listWorkCheckpoints: (id, options = {}) => {
+      assert.equal(id, 'resident-a');
+      assert.equal(options.limit, 8);
+      return checkpoints;
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(context.recent_checkpoints.length, 1);
+  assert.equal(context.recent_checkpoints[0].id, 'checkpoint-current');
+  assert.equal(context.recent_checkpoints[0].intent, 'Investigate the persistence boundary.');
+  assert.deepEqual(context.recent_checkpoints[0].completed_steps, [
+    'Mapped the write path.', 'Confirmed restart recovery.',
+  ]);
+  assert.equal(context.recent_checkpoints[0].next_action, 'Trace the UI status consumer.');
+  assert.equal(JSON.stringify(context).includes('PRIVATE OWNER TRANSCRIPT'), false);
+  assert.equal(JSON.stringify(context).includes('Other resident private work'), false);
+  assert.equal(Object.isFrozen(context.recent_checkpoints), true);
+  assert.equal(Object.isFrozen(context.recent_checkpoints[0]), true);
+});
+
 test('House context rejects a conversation belonging to another resident', () => {
   const storage = makeStorage({
     getConversation: () => ({ id: 'conversation-a', resident_id: 'resident-b' }),
