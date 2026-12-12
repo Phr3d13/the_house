@@ -609,7 +609,7 @@ export class ResidentWorkStack {
       state.owner_paused = paused;
       state.owner_pause_reason = paused ? cleanText(reason, 500) : null;
       state.owner_paused_at = paused ? this.now().toISOString() : null;
-      state.reason = paused ? 'owner_paused' : (state.mode === 'asleep' ? state.reason : 'owner_resumed');
+      // Keep resident lifecycle reason/mode intact; owner pause is orthogonal state.
       this.#write(residentId, settings, state);
       houseDebug.log('work_stack', paused ? 'owner_pause_enabled' : 'owner_pause_cleared', {
         resident_id: residentId, reason: paused ? state.owner_pause_reason : null,
