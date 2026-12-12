@@ -112,6 +112,10 @@ export class ResidentWorkStack {
         reason: cleanText(stored.reason || 'initial', 500),
         session_slices: Number.isInteger(stored.session_slices) ? Math.max(0, stored.session_slices) : 0,
         last_session_slices: Number.isInteger(stored.last_session_slices) ? Math.max(0, stored.last_session_slices) : 0,
+        session_started_at: typeof stored.session_started_at === 'string' ? stored.session_started_at : null,
+        last_session_started_at: typeof stored.last_session_started_at === 'string' ? stored.last_session_started_at : null,
+        last_session_ended_at: typeof stored.last_session_ended_at === 'string' ? stored.last_session_ended_at : null,
+        rest_until: typeof stored.rest_until === 'string' ? stored.rest_until : null,
         desires: Array.isArray(stored.desires) ? stored.desires : [],
         intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
         items: Array.isArray(stored.items) ? stored.items : [],
@@ -145,6 +149,10 @@ export class ResidentWorkStack {
         reason: cleanText(state.reason, 500),
         session_slices: Number.isInteger(state.session_slices) ? Math.max(0, state.session_slices) : 0,
         last_session_slices: Number.isInteger(state.last_session_slices) ? Math.max(0, state.last_session_slices) : 0,
+        session_started_at: typeof state.session_started_at === 'string' ? state.session_started_at : null,
+        last_session_started_at: typeof state.last_session_started_at === 'string' ? state.last_session_started_at : null,
+        last_session_ended_at: typeof state.last_session_ended_at === 'string' ? state.last_session_ended_at : null,
+        rest_until: typeof state.rest_until === 'string' ? state.rest_until : null,
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
         intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
@@ -159,6 +167,7 @@ export class ResidentWorkStack {
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
       const item = normalizeItem(input, this.now());
+      const wasAsleep = state.mode === 'asleep';
       const duplicate = state.items.find(existing =>
         existing.id === item.id ||
         (item.source_id && existing.source_id === item.source_id && !TERMINAL.has(existing.status)),
@@ -185,7 +194,11 @@ export class ResidentWorkStack {
         }
       }
       state.items.push(item);
-      if (item.type === 'owner_message') state.session_slices = 0;
+      if (wasAsleep || item.type === 'owner_message') {
+        state.session_slices = 0;
+        state.session_started_at = null;
+      }
+      state.rest_until = null;
       state.mode = 'awake';
       state.phase = 'considering';
       state.current_action = null;
@@ -223,6 +236,8 @@ export class ResidentWorkStack {
       }
       next.status = 'claimed';
       next.available_at = null;
+      if (!state.session_started_at) state.session_started_at = now.toISOString();
+      state.rest_until = null;
       state.mode = 'awake';
       state.phase = 'acting';
       state.current_action = {
@@ -327,17 +342,32 @@ export class ResidentWorkStack {
     });
   }
 
-  setMode(residentId, mode, reason = mode) {
+  setMode(residentId, mode, reason = mode, options = {}) {
     if (!['awake', 'asleep'].includes(mode)) throw new TypeError('Lifecycle mode must be awake or asleep');
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('Lifecycle mode options must be an object');
+    }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
-      if (mode === 'asleep' && state.items.some(item =>
+      if (mode === 'asleep' && options.allowPending !== true && state.items.some(item =>
         ['pending', 'claimed'].includes(item.status))) {
         return { success: false, code: 'WORK_REMAINS_PENDING', state };
       }
       if (mode === 'asleep') {
         state.last_session_slices = state.session_slices || 0;
+        state.last_session_started_at = state.session_started_at;
+        state.last_session_ended_at = this.now().toISOString();
         state.session_slices = 0;
+        state.session_started_at = null;
+        state.rest_until = typeof options.restUntil === 'string' ? options.restUntil : null;
+      } else {
+        if (state.mode === 'asleep') {
+          // A fresh wake starts a fresh bounded session. Pending work remains
+          // durable and is not discarded by the transition.
+          state.session_slices = 0;
+          state.session_started_at = null;
+        }
+        state.rest_until = null;
       }
       state.mode = mode;
       state.phase = mode === 'asleep' ? 'asleep' : 'considering';
@@ -347,7 +377,7 @@ export class ResidentWorkStack {
       }
       state.reason = reason;
       this.#write(residentId, settings, state);
-      houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase });
+      houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase, rest_until: state.rest_until });
       return { success: true, state };
     });
   }
