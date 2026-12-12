@@ -133,7 +133,7 @@ test('work-run API accepts the configured 30-minute slice timeout', async t => {
   harness.api.runtime = { isInitialized: true };
   let receivedTimeout;
   harness.api.addConversationMessage = async (conversationId, message, options) => {
-    receivedTimeout = options.timeout;
+    receivedTimeout = options.runtime_options.timeout;
     const created = harness.storage.createConversationTurn({
       resident_id: harness.resident.id,
       conversation_id: conversationId,
