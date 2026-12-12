@@ -297,8 +297,11 @@ export class HouseAPI {
             activeRequestId &&
             typeof this.runtime.cancelResidentTurn === 'function') {
           const cancellation = await this.runtime.cancelResidentTurn(residentId, activeRequestId);
-          if (!cancellation?.cancelled) {
-            throw new Error(cancellation?.reason || `Could not confirm active turn cancellation for resident ${residentId}`);
+          if (!cancellation?.cancelled || cancellation?.outcome_uncertain === true) {
+            const reason = cancellation?.tool_outcome_uncertain === true
+              ? `A mutating capability operation for resident ${residentId} has an uncertain outcome; owner reconciliation is required.`
+              : cancellation?.reason || `Could not confirm active turn cancellation for resident ${residentId}`;
+            throw new Error(reason);
           }
         }
 
@@ -1920,7 +1923,8 @@ export class HouseAPI {
         code: 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED',
         error: reason,
         outcome_uncertain: true,
-        backend_confirmed: false,
+        backend_confirmed: result?.backend_confirmed === true,
+        tool_outcome_uncertain: toolOutcomeUncertain,
       };
     }
     if (!result?.cancelled) {
