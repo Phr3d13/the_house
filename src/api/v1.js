@@ -760,17 +760,40 @@ export class HouseAPI {
     });
 
     let cancellation = null;
-    if (action === 'stop' && this.agencyCyclesInFlight.has(residentId)) {
-      cancellation = await this.cancelAgencyCycle(residentId, { reason: 'Stopped by House owner' });
-      if (!cancellation?.success) {
-        const state = this.workStack.list(residentId);
+    if (action === 'stop') {
+      // The scheduler also owns post-cycle dreaming and the small interval
+      // between claiming work and persisting its House turn. Drain that
+      // boundary until the operation either settles or exposes a cancellable
+      // agency turn; never report "stopped" while hidden inference is running.
+      const scheduler = this.autonomyScheduler;
+      const deadline = Date.now() + Math.max(1000, scheduler?.stopTimeoutMs || 15000);
+      while (scheduler?.activeResidents?.has?.(residentId) &&
+             !this.agencyCyclesInFlight.has(residentId) &&
+             Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      if (scheduler?.activeResidents?.has?.(residentId) &&
+          !this.agencyCyclesInFlight.has(residentId)) {
         return {
           success: false,
-          code: cancellation?.code || 'RESIDENT_STOP_UNCONFIRMED',
-          error: cancellation?.error || 'The active resident cycle could not be safely stopped',
-          data: { owner_paused: true, cancellation, lifecycle: state },
+          code: 'RESIDENT_STOP_DRAIN_TIMEOUT',
+          error: 'Resident autonomy remains paused, but its active scheduler operation did not reach a safe stop boundary.',
+          data: { owner_paused: true, lifecycle: this.workStack.list(residentId) },
           timestamp: new Date().toISOString(),
         };
+      }
+      if (this.agencyCyclesInFlight.has(residentId)) {
+        cancellation = await this.cancelAgencyCycle(residentId, { reason: 'Stopped by House owner' });
+        if (!cancellation?.success) {
+          const state = this.workStack.list(residentId);
+          return {
+            success: false,
+            code: cancellation?.code || 'RESIDENT_STOP_UNCONFIRMED',
+            error: cancellation?.error || 'The active resident cycle could not be safely stopped',
+            data: { owner_paused: true, cancellation, lifecycle: state },
+            timestamp: new Date().toISOString(),
+          };
+        }
       }
     }
 
