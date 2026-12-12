@@ -36,6 +36,8 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
+    this.operationalSettings = options.operationalSettings || null;
+    this.inferenceScheduler = options.inferenceScheduler || null;
     const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
       Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 30 * 60 * 1000);
     if (!Number.isSafeInteger(configuredConversationTimeout) ||
@@ -275,13 +277,57 @@ export class HouseAPI {
     }
   }
 
-  getHouseSettings() { return { success: true, data: this.storage.getHouseSettings(), timestamp: new Date().toISOString() }; }
+  getHouseSettings() {
+    const data = this.storage.getHouseSettings();
+    const operational = this.operationalSettings?.get?.() || {
+      conversation_turn_timeout_ms: this.conversationTurnTimeoutMs,
+      inference_idle_timeout_ms: this.runtime?.broker?.idleTimeoutMs ?? 30 * 60 * 1000,
+      max_concurrent_inference: this.inferenceScheduler?.maxConcurrent ?? 1,
+    };
+    return { success: true, data: { ...data, ...operational }, timestamp: new Date().toISOString() };
+  }
   updateHouseSettings(body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { success: false, error: 'House settings must be an object', timestamp: new Date().toISOString() };
+    }
+    const allowed = ['default_model', 'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference'];
+    const unknown = Object.keys(body).filter(key => !allowed.includes(key));
+    if (unknown.length) return { success: false, error: `Unsupported House setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
     if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
       return { success: false, error: 'default_model must be a non-empty model handle', timestamp: new Date().toISOString() };
-    const data = this.storage.updateHouseSettings(body);
+    const ranges = {
+      conversation_turn_timeout_ms: [1000, 24 * 60 * 60 * 1000],
+      inference_idle_timeout_ms: [1000, 24 * 60 * 60 * 1000],
+      max_concurrent_inference: [1, 16],
+    };
+    for (const [key, [min, max]] of Object.entries(ranges)) {
+      if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || body[key] < min || body[key] > max)) {
+        return { success: false, error: `${key} must be an integer between ${min} and ${max}`, timestamp: new Date().toISOString() };
+      }
+    }
+    const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
+    let operational;
+    try {
+      operational = Object.keys(operationalUpdates).length
+        ? this.operationalSettings?.update?.(operationalUpdates)
+        : (this.operationalSettings?.get?.() || {});
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+    const data = body.default_model !== undefined
+      ? this.storage.updateHouseSettings({ default_model: body.default_model })
+      : this.storage.getHouseSettings();
     if (body.default_model !== undefined && this.runtime) this.runtime.model = data.default_model;
-    return { success: true, data, timestamp: new Date().toISOString() };
+    if (operational.conversation_turn_timeout_ms !== undefined) {
+      this.conversationTurnTimeoutMs = operational.conversation_turn_timeout_ms;
+    }
+    if (operational.inference_idle_timeout_ms !== undefined && this.runtime?.broker) {
+      this.runtime.broker.idleTimeoutMs = operational.inference_idle_timeout_ms;
+    }
+    if (operational.max_concurrent_inference !== undefined && this.inferenceScheduler?.setMaxConcurrent) {
+      this.inferenceScheduler.setMaxConcurrent(operational.max_concurrent_inference);
+    }
+    return { success: true, data: { ...data, ...operational }, timestamp: new Date().toISOString() };
   }
   async listAvailableModels() {
     try { return { success: true, data: await this.runtime.listAvailableModels(), timestamp: new Date().toISOString() }; }
