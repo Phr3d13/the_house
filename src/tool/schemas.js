@@ -34,15 +34,15 @@ export const ToolSchema = z.object({
    */
   parameters: z.object({
     type: z.literal('object'),
-    properties: z.record(z.any()),
-    required: z.array(z.string()).optional()
+    properties: z.record(z.string(), z.any()),
+    required: z.array(z.string()).max(100).optional()
   }).optional(),
   
   /**
    * Which residents are allowed to use this tool
    * null = all residents, array of resident IDs = specific residents only
    */
-  allowedResidentIds: z.array(z.string()).nullable().default([]),
+  allowedResidentIds: z.array(z.string()).max(1000).nullable().default([]),
   
   /**
    * When the tool was created (ISO timestamp)
@@ -109,7 +109,7 @@ export const ToolCallRequestSchema = z.object({
   /**
    * Tool arguments
    */
-  arguments: z.record(z.any()).optional()
+  arguments: z.record(z.string(), z.any()).optional()
 });
 
 /**
@@ -136,10 +136,10 @@ export const CreateToolInputSchema = z.object({
   description: z.string().min(10),
   parameters: z.object({
     type: z.literal('object'),
-    properties: z.record(z.any()),
-    required: z.array(z.string()).optional()
+    properties: z.record(z.string(), z.any()),
+    required: z.array(z.string()).max(100).optional()
   }).optional(),
-  allowedResidentIds: z.array(z.string()).nullable().default([]),
+  allowedResidentIds: z.array(z.string()).max(1000).nullable().default([]),
   enabled: z.boolean().optional()
 });
 
@@ -151,8 +151,8 @@ export const UpdateToolInputSchema = z.object({
   description: z.string().min(10).optional(),
   parameters: z.object({
     type: z.literal('object'),
-    properties: z.record(z.any()),
-    required: z.array(z.string()).optional()
+    properties: z.record(z.string(), z.any()),
+    required: z.array(z.string()).max(100).optional()
   }).optional(),
   allowedResidentIds: z.array(z.string()).nullable().optional(),
   enabled: z.boolean().optional()
@@ -169,7 +169,7 @@ export function validateTool(rawData) {
     return ToolSchema.parse(rawData);
   } catch (error) {
     if (error instanceof z.ZodError) {
-      throw new Error(`Tool validation failed: ${error.errors.map(e => e.message).join(', ')}`);
+      throw new Error(`Tool validation failed: ${error.issues.map(e => e.message).join(', ')}`);
     }
     throw error;
   }
@@ -252,7 +252,7 @@ const ProposalJsonValueSchema = z.custom(
 
 const ToolProposalParametersSchema = z.object({
   type: z.literal('object'),
-  properties: z.record(ProposalJsonValueSchema),
+  properties: z.record(z.string(), ProposalJsonValueSchema),
   required: z.array(z.string().max(100)).max(100).optional(),
 }).strict();
 
@@ -291,7 +291,7 @@ export function validateToolProposal(rawData) {
     return proposal;
   } catch (error) {
     if (error instanceof z.ZodError) {
-      throw new Error(`Tool proposal validation failed: ${error.errors.map(e => e.message).join(', ')}`);
+      throw new Error(`Tool proposal validation failed: ${error.issues.map(e => e.message).join(', ')}`);
     }
     throw error;
   }
