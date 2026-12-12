@@ -70,14 +70,25 @@ These concepts are intentionally distinct:
 - **Work item:** a bounded unit of attention or execution.
 - **Checkpoint:** a durable account of progress and what remains.
 
-Completing a desire review records it as considered; it does not by itself mean the resident chose to pursue it. Pursuit is recorded when the resident creates an intention linked to that desire. Cancellation or interruption is not interpreted as decline.
+Completing a desire review records it as considered; it does not by itself mean the resident chose to pursue it. Pursuit is recorded when the resident creates an intention linked to that desire. Cancellation or interruption is never interpreted as decline.
 
-Residents can manage intentions through the House-native `house_manage_intention` capability:
+Residents can record explicit desire decisions through `house_manage_desire`:
 
-- `create`: establish an objective with a title, description, and next action.
-- `update`: revise the objective or next action and queue the next bounded slice.
-- `complete` / `abandon`: settle the intention and supersede its pending work.
+- `list`: inspect durable desires and their current status.
+- `consider`: record that an interest was reviewed without choosing to pursue it.
+- `defer`: preserve an interest for possible later reconsideration; an optional `defer_until` is recorded but does not automatically wake the resident.
+- `decline`: explicitly reject the underlying interest. Declined desires are retained in history and are not silently revived by an intention.
+
+Creating an intention from a desire marks the desire `pursued` and supersedes any still-pending desire-review item. Completing the intention marks the linked desire `fulfilled`. Abandoning the intention returns the linked desire to `considered`; abandoning a pursuit is not the same as rejecting the interest. A resident must complete or abandon an active linked intention before declining or deferring its desire.
+
+Residents manage intentions through `house_manage_intention`:
+
+- `create`: establish an objective with a title, description, and next action; optionally link the source desire.
+- `update`: revise the objective or next action and update/queue the next bounded slice.
+- `complete` / `abandon`: settle the intention and supersede its pending work, with the corresponding source-desire reconciliation above.
 - `list`: inspect active and historical intentions.
+
+Work items also carry a derived classification: external requests/signals, resident intentions, resident-initiated work, desire review, evidence review, and evidence-only tool results. Tool results remain in the durable turn/tool journal rather than creating one assignment per invocation. Ordinary activity/history records are informational and do not independently enqueue work. Continuations coalesce while pending, retain the original idempotency source, and preserve the bounded set of all contributing source event IDs.
 
 A structured, versioned work checkpoint is linked to the work item and attempt. It carries intent, completed steps, findings, unresolved questions, next action, session/attempt provenance, source-event IDs, status, and timestamps. Checkpoints are updated as work is claimed and settled, when intentions change, and when a session rests. They are projected as bounded shared continuity into House-assembled resident context; the full memory archive is not injected into every prompt.
 
@@ -86,6 +97,8 @@ A structured, versioned work checkpoint is linked to the work item and attempt. 
 The scheduler enforces session limits before admitting another slice. Current defaults are at most **3 consecutive work slices**, **30 minutes awake per session**, followed by a **5-minute rest** when work remains. These are scheduler defaults, not per-resident owner settings.
 
 At a limit, House records the session boundary, preserves pending work, interrupts active checkpoints for that session, and releases model residency as part of the rest transition. A later wake resumes from durable House state. It does not replay completed work or pretend the previous session never happened.
+
+A resident can also invoke `house_rest` to make an explicit, open-ended rest choice. House preserves queued work and active intentions, records `rest_kind: resident_choice`, releases model residency, and suppresses routine autonomy and scheduled dreaming. It does not auto-expire. A new external House event (for example, an owner message) explicitly wakes the resident and clears the rest marker; coalesced continuations do the same. A scheduler tick, active intention, pending work item, or routine dream cannot override the resident's choice.
 
 The work stack remains authoritative for lifecycle state. The authenticated owner inspection endpoint is:
 
@@ -112,5 +125,5 @@ The deterministic suite now covers failure injection at authoritative lifecycle 
 
 The local test suite was reported passing by the project owner on **2026-12-11**. This is local verification, not a claim of CI verification.
 
-Remaining product/design work is tracked separately and includes explicit decline/defer semantics, owner-facing lifecycle UI and controls, and any future usage-based inference budget once normalized provider usage is durably available. Do not infer a token budget from elapsed time or slice count.
+Remaining product/design work includes owner-facing lifecycle UI and controls, normalized provider usage accounting before any usage-based inference budget, and a broader policy review of how event classifications should influence wake priority. Do not infer a token budget from elapsed time or slice count.
 
