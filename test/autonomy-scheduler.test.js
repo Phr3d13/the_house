@@ -1823,3 +1823,63 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
   assert.equal(lifecycle.session_slices, 0,
     'explicit work runs have their own budget and do not consume autonomy-session slices');
 });
+
+
+test('owner work run controls pause, resume, cancel, and block uncertain outcomes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-controls-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'work-run-controls-resident',
+    name: 'Work Run Controls Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const wakes = [];
+  const api = new HouseAPI(storage, {
+    autonomyScheduler: {
+      wakeResident: (residentId, options) => wakes.push({ residentId, options }),
+    },
+  });
+  const run = storage.createWorkRun({
+    resident_id: 'work-run-controls-resident',
+    title: 'Controllable run',
+    objective: 'Exercise pause, resume, cancel, and uncertain-state protection.',
+    max_duration_ms: 5 * 60 * 60 * 1000,
+    slice_timeout_ms: 600000,
+  });
+  assert.equal(api.listResidentWorkRuns('work-run-controls-resident').data.runs[0].id, run.id);
+  const paused = await api.controlResidentWorkRun('work-run-controls-resident', run.id, { action: 'pause' });
+  assert.equal(paused.success, true);
+  assert.equal(paused.data.run.status, 'paused');
+  assert.equal(paused.data.current_slice, 'allowed_to_finish');
+
+  const resumed = await api.controlResidentWorkRun('work-run-controls-resident', run.id, { action: 'resume' });
+  assert.equal(resumed.success, true);
+  assert.equal(resumed.data.run.status, 'running');
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].options.externalEvent, true);
+
+  storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: 'Unresolved tool operation.' });
+  const blocked = await api.controlResidentWorkRun('work-run-controls-resident', run.id, { action: 'resume' });
+  assert.equal(blocked.success, false);
+  assert.equal(blocked.code, 'WORK_RUN_BLOCKED_UNCERTAIN');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+
+  const cancelledRun = storage.createWorkRun({
+    resident_id: 'work-run-controls-resident',
+    title: 'Cancellable run',
+    objective: 'Cancel without an active provider turn.',
+    max_duration_ms: 60 * 60 * 1000,
+    slice_timeout_ms: 600000,
+  });
+  const cancelled = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'cancel' });
+  assert.equal(cancelled.success, true);
+  assert.equal(cancelled.data.run.status, 'cancelled');
+  const afterCancelResume = await api.controlResidentWorkRun('work-run-controls-resident', cancelledRun.id, { action: 'resume' });
+  assert.equal(afterCancelResume.success, false);
+});
