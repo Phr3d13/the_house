@@ -2626,7 +2626,7 @@ export class HouseAPI {
     }
 
     // Owner diagnostics are intercepted before persistence or inference.
-    if (role === 'user' && options.internalDebugTraceId == null) {
+    if (role === 'user' && options.internalDebugTrace !== true) {
       const command = parseOwnerChatDebugCommand(content);
       if (command) {
         const debugMessage = (textContent, extra = {}) => ({
@@ -2684,10 +2684,10 @@ export class HouseAPI {
         if (command.type === 'trace') {
           const traceId = createId();
           const traced = await houseDebug.runWithContext(
-            { trace_id: traceId, turn_id: traceId, diagnostics_force: true },
-            () => this.addConversationMessage(conversation_id, { ...body, content: command.message }, { ...options, internalDebugTraceId: traceId }),
+            { diagnostics_force: true },
+            () => this.addConversationMessage(conversation_id, { ...body, content: command.message }, { ...options, internalDebugTrace: true }),
           );
-          if (traced?.data) traced.data.debug_trace_id = traceId;
+          if (traced?.data) traced.data.debug_trace_id = traced.data.turn?.id || null;
           return traced;
         }
       }
@@ -2962,6 +2962,7 @@ export class HouseAPI {
             residentId,
             conversationId: conversation_id,
             currentMessageId: userMessage.id,
+            turnId: turn.id,
             lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
           })
         : null;

@@ -108,3 +108,29 @@ log file, log rotation, live diagnostics dashboard, or provider-specific GPU
 utilization telemetry. A model being resident is not evidence that it is actively
 computing. Use inference dispatch and terminal events to distinguish active
 requests from warm residency.
+
+
+## Owner chat commands
+
+The authenticated owner conversation endpoint intercepts these commands before
+creating a user message or invoking a resident. The command output is returned
+as an ephemeral assistant message for the UI; it is not written to conversation
+history or resident memory.
+
+- `/trace <message>` — send the remaining text as the actual resident message
+  while forcing diagnostic capture for that turn, even when global debug mode
+  is disabled. The returned response includes the durable turn ID as
+  `debug_trace_id`; the trace itself is retained in the normal bounded buffer.
+- `/trace last` — display the most recently retained trace as sanitized JSON
+  (the chat display is capped at 60,000 characters).
+- `/debug context` — rebuild the current conversation's bounded context and
+  show counts and metadata only, never prompt or conversation contents.
+- `/debug status` — show logger configuration, retention use, and recent trace
+  summaries.
+- `/debug help` — show command help.
+
+All commands are owner-only because the conversation API is behind the existing
+owner-authenticated API boundary. A traced turn uses its durable House turn ID
+as the trace ID, so it joins the same cross-subsystem correlation used by
+ordinary turn diagnostics. Scoped capture does not enable global diagnostics or
+write debug records to normal console output when global diagnostics are off.
