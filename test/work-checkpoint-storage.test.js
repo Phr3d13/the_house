@@ -693,4 +693,10 @@ test('only one unfinished work run can exist per resident, including paused and 
     max_duration_ms: 60 * 60 * 1000,
   });
   assert.equal(next.status, 'queued');
+
+  const completed = storage.updateWorkRun(next.id, { status: 'completed' });
+  assert.ok(completed.finished_at, 'terminal runs record when they finished');
+  const reopened = storage.updateWorkRun(next.id, { status: 'running' });
+  assert.equal(reopened.finished_at, null,
+    'reopening a terminal run clears its previous finished_at timestamp');
 });

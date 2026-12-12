@@ -2053,7 +2053,13 @@ export class DatabaseStorage {
         params[`:${key}`] = updates[key];
       }
     }
-    if (updates.status && terminal.has(updates.status)) fields.push('finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)');
+    if (updates.status && terminal.has(updates.status)) {
+      fields.push('finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)');
+    } else if (updates.status) {
+      // A nonterminal transition reopens the run; its previous terminal
+      // timestamp must not continue to describe the current lifecycle.
+      fields.push('finished_at = NULL');
+    }
     if (fields.length) {
       fields.push('updated_at = CURRENT_TIMESTAMP');
       this.db.prepare(`UPDATE house_work_runs SET ${fields.join(', ')} WHERE id = :id`).run(params);
