@@ -20,6 +20,18 @@ const PRIORITY = Object.freeze({
   self_directed: 10,
 });
 const TERMINAL = new Set(['completed', 'cancelled', 'failed', 'superseded']);
+const CLASSIFICATION = Object.freeze({
+  owner_message: 'external_request',
+  safety_event: 'external_signal',
+  resident_message: 'external_request',
+  continuation: 'continuation',
+  intention: 'resident_intention',
+  desire: 'desire_review',
+  memory_review: 'evidence_review',
+  tool_result: 'evidence_only',
+  self_directed: 'resident_initiated',
+});
+
 const MAX_ITEMS = 500;
 const MAX_PAYLOAD_CHARS = 16000;
 
@@ -47,6 +59,7 @@ function normalizeItem(input, now) {
   return {
     id,
     type,
+    classification: CLASSIFICATION[type] || 'unclassified',
     priority: Number.isFinite(input.priority)
       ? Math.max(0, Math.min(100, Math.trunc(input.priority)))
       : PRIORITY[type],
@@ -122,7 +135,12 @@ export class ResidentWorkStack {
         rest_kind: typeof stored.rest_kind === 'string' ? stored.rest_kind : null,
         desires: Array.isArray(stored.desires) ? stored.desires : [],
         intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
-        items: Array.isArray(stored.items) ? stored.items : [],
+        // Derive classification for legacy lifecycle items written before
+        // this field existed; the work type remains the authoritative source.
+        items: Array.isArray(stored.items) ? stored.items.map(item => ({
+          ...item,
+          classification: CLASSIFICATION[item.type] || 'unclassified',
+        })) : [],
       },
     };
   }
