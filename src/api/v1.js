@@ -775,9 +775,15 @@ export class HouseAPI {
     }
 
     if (action === 'resume') {
-      const resumedState = this.workStack.list(residentId);
+      let resumedState = this.workStack.list(residentId);
       // Resume clears only the administrative gate. It does not override an
-      // independent resident-chosen rest decision.
+      // independent resident-chosen rest decision or an active session rest.
+      if (resumedState.mode === 'asleep' &&
+          resumedState.rest_kind !== 'resident_choice' &&
+          !resumedState.rest_until) {
+        await this.workStack.setMode(residentId, 'awake', 'owner_resumed');
+        resumedState = this.workStack.list(residentId);
+      }
       if (resumedState.mode === 'awake') this.autonomyScheduler?.wakeResident?.(residentId);
     }
     else if (action === 'pause' || action === 'stop') {
