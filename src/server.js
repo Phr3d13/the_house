@@ -103,6 +103,8 @@ function watchUiAssets(onChange) {
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
 const houseConfiguration = loadHouseConfiguration();
+// Apply HOUSE_DEBUG after server.env has been loaded.
+houseDebug.configure(process.env.HOUSE_DEBUG);
 
 export class HouseServer {
   /**
