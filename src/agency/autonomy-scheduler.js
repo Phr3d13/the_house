@@ -294,8 +294,21 @@ export class AutonomyScheduler {
     const roundRobinResidents = lastIndex >= 0
       ? [...residents.slice(lastIndex + 1), ...residents.slice(0, lastIndex + 1)]
       : residents;
+    // Work priority applies across residents as well as within each resident's
+    // queue. Preserve round-robin order for equal priorities so urgent work is
+    // admitted first without sacrificing fairness among peers.
+    const admissionOrder = roundRobinResidents
+      .map((resident, index) => ({
+        resident,
+        index,
+        priority: resident?.id && typeof this.workStack.getAdmissionPriority === 'function'
+          ? this.workStack.getAdmissionPriority(resident.id, now)
+          : 0,
+      }))
+      .sort((a, b) => b.priority - a.priority || a.index - b.index)
+      .map(entry => entry.resident);
 
-    for (const resident of roundRobinResidents) {
+    for (const resident of admissionOrder) {
       if (!this.isRunning || this.isStopping) break;
       if (!resident) continue;
       if (houseDebug.enabled) houseDebug.log('autonomy', 'resident_evaluated', { resident_id: resident.id, status: resident.status, enabled: this.storage.getResidentAutonomySettings(resident.id)?.enabled === true });
