@@ -159,20 +159,27 @@ class HouseDebugLogger {
     const boundedLimit = Math.max(1, Math.min(100, Number.isSafeInteger(Number(limit)) ? Number(limit) : 20));
     this.pruneRecords();
     const traces = new Map();
-    for (const item of this.records) {
+    this.records.forEach((item, index) => {
       const record = item.record;
       let trace = traces.get(record.trace_id);
       if (!trace) {
-        trace = { trace_id: record.trace_id, record_count: 0, started_at: record.timestamp, last_event_at: record.timestamp };
+        trace = {
+          trace_id: record.trace_id,
+          record_count: 0,
+          started_at: record.timestamp,
+          last_event_at: record.timestamp,
+          last_seen_index: index,
+        };
         traces.set(record.trace_id, trace);
       }
       trace.record_count += 1;
       trace.last_event_at = record.timestamp;
-    }
+      trace.last_seen_index = index;
+    });
     return [...traces.values()]
-      .sort((left, right) => right.last_event_at.localeCompare(left.last_event_at))
+      .sort((left, right) => right.last_seen_index - left.last_seen_index)
       .slice(0, boundedLimit)
-      .map(trace => ({ ...trace }));
+      .map(({ last_seen_index, ...trace }) => ({ ...trace }));
   }
 
   exportTrace(traceId, { pretty = true } = {}) {
