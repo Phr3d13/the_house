@@ -211,6 +211,7 @@ export class HouseServer {
       storage: this.storage,
       api: this.api,
       turnCoordinator: this.turnCoordinator,
+      eventBus: this.eventBus,
     });
     this.api.autonomyScheduler = this.autonomyScheduler;
     this.api.workStack = this.autonomyScheduler.workStack;
