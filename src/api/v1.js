@@ -1403,6 +1403,16 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
+        : workItem.type === 'work_run'
+          ? [
+              'HOUSE LONG-RUNNING WORK RUN: This is one bounded slice of an owner-approved durable objective. The run has its own finite total deadline and continues through separately persisted slices; scheduled resident autonomy does not need to be enabled.',
+              `OBJECTIVE: ${workItem.payload?.objective || workItem.payload?.title || 'Review the work run objective'}`,
+              `RUN ID: ${workItem.payload?.work_run_id || 'unknown'}`,
+              `TOTAL DEADLINE: ${workItem.payload?.deadline_at || 'not recorded'}`,
+              `CURRENT NEXT ACTION: ${workItem.payload?.next_action || 'Inspect the objective and choose a concrete first step.'}`,
+              'Work only within this bounded slice. If the objective needs more than one slice, create a durable intention with house_manage_intention; House automatically links intentions created during this run. Update the intention next_action before yielding. When the objective is fully achieved, complete the linked intention; do not create more work merely to keep the run alive.',
+              'At every slice, re-check current House state and prior work checkpoints. Treat completed tool calls as historical facts; never repeat them merely to reproduce a previous attempt. A failed, executing, or uncertain prior mutating operation requires reconciliation before any retry.',
+            ].join('\\n')
         : workItem.type === 'owner_message'
           ? 'Recover and thoughtfully process this owner message because its original turn did not reach a confirmed completed state. Do not pretend this is the original live conversation. If a reply is appropriate, leave a concise response in this internal cycle and identify any follow-up work.'
         : workItem.type === 'tool_result'
@@ -1570,6 +1580,17 @@ export class HouseAPI {
         },
       );
       const turn = result.data?.turn;
+      if (typeof workItem?.payload?.work_run_id === 'string' && turn?.id &&
+          typeof this.storage.updateWorkRun === 'function') {
+        const run = this.storage.getWorkRun?.(workItem.payload.work_run_id);
+        if (run?.resident_id === residentId && !['completed', 'failed', 'cancelled', 'expired'].includes(run.status)) {
+          this.storage.updateWorkRun(run.id, {
+            status: 'running',
+            started_at: run.started_at || new Date().toISOString(),
+            last_turn_id: turn.id,
+          });
+        }
+      }
       if (workItem?.checkpoint_id && turn?.id && typeof this.storage.getWorkCheckpoint === 'function') {
         const checkpoint = this.storage.getWorkCheckpoint(workItem.checkpoint_id);
         if (checkpoint?.resident_id === residentId) {
