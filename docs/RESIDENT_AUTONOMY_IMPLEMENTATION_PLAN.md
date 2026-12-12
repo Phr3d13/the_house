@@ -76,7 +76,7 @@ Keep these concepts distinct:
 - **Task/work item:** a bounded unit of execution.
 - **Decision:** the resident's choice about what to do, including declining or deferring.
 
-A desire becoming a work item is not proof that the resident chose to pursue it. Record explicit decisions separately from execution outcomes. Declining one task must not automatically erase the underlying interest unless the resident chooses that.
+A desire becoming a work item is not proof that the resident chose to pursue it. A completed review records considered; a resident-created intention linked to the desire records pursued. A cancelled work attempt does not record decline. A dedicated explicit decline/defer operation remains to be implemented. Declining one task must not automatically erase the underlying interest unless the resident chooses that.
 
 ### Recovery and checkpoints
 
@@ -197,7 +197,9 @@ Use ideas, not frameworks:
 - [x] Persist session start/end metadata, consecutive slice counts, and a rest-until timestamp in the existing resident lifecycle record.
 - [x] Enforce scheduler-level maximum consecutive slices and awake duration before admitting another slice; preserve pending work during a durable rest window and release model residency.
 - [ ] Add owner-visible per-resident tuning for session limits after defaults and UX are validated.
-- [ ] Correct desire decision semantics and event classification.
+- [x] Separate desire consideration from pursuit: completing a review marks it considered; a resident-created intention linked by source_desire_id records explicit pursuit.
+- [x] Ensure House cancellation/shutdown does not mark a desire declined; cancelled attempts remain active and recoverable.
+- [ ] Add a dedicated explicit decline/defer control and audit event classification/coalescing.
 - [ ] Add structured session checkpoints and recovery verification.
 - [ ] Complete end-to-end simulated lifecycle suite.
 - [ ] Reconcile older autonomy documentation.
