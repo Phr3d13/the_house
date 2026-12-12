@@ -379,6 +379,13 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_start_work_run' && provenance.agency_cycle === true) {
+      return {
+        success: false,
+        error: 'A long-running work run can only be started from an owner-facing conversation, not an autonomous planning cycle',
+        not_executed: true,
+      };
+    }
     if (capability !== 'house_rest' && typeof provenance.turn_id === 'string' &&
         typeof this.workStack?.list === 'function') {
       const lifecycle = this.workStack.list(residentId);
