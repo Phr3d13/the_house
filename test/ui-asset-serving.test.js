@@ -85,3 +85,18 @@ test('approval polling reauthenticates expired owner sessions and prevents overl
   assert.match(clientSource, /finally \{\s*toolApprovalPollInFlight = false;\s*\}/);
   assert.match(clientSource, /startToolApprovalWatch\(\);/);
 });
+
+
+test('disabled autonomy is not rendered as an active lifecycle phase', () => {
+  assert.match(clientSource, /if \(state\.enabled !== true\) return "Autonomy disabled"/);
+  assert.ok(
+    clientSource.indexOf('if (state.live_turn_status && liveLabels[state.live_turn_status])') <
+    clientSource.indexOf('if (state.enabled !== true) return "Autonomy disabled"'),
+    'real live turn activity must remain visible when autonomy is disabled',
+  );
+  assert.ok(
+    clientSource.indexOf('if (state.enabled !== true) return "Autonomy disabled"') <
+    clientSource.indexOf('if (state.phase === "considering" && state.mode === "awake") return "Considering"'),
+    'stale considering state must not override disabled autonomy',
+  );
+});
