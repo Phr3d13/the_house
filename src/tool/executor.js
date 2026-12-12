@@ -378,6 +378,14 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability !== 'house_rest' && typeof provenance.turn_id === 'string' &&
+        typeof this.workStack?.list === 'function') {
+      const lifecycle = this.workStack.list(residentId);
+      if (lifecycle.mode === 'asleep' && lifecycle.rest_kind === 'resident_choice' &&
+          lifecycle.rest_source_turn_id === provenance.turn_id) {
+        throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
+      }
+    }
     const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (['house_manage_intention', 'house_manage_desire'].includes(capability) && args.action === 'list');
