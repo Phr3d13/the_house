@@ -576,6 +576,27 @@ test('ordinary owner conversation receives a configurable House absolute deadlin
   assert.ok(deadline <= before + timeoutMs + 1000);
 });
 
+test('House accepts a two-hour configured conversation deadline', async () => {
+  let received;
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'runtime-conversation-1' }]]),
+    async executeTurn(request) {
+      received = request;
+      return { content: 'Extended deadline accepted.' };
+    },
+  };
+  const timeoutMs = 2 * 60 * 60 * 1000;
+  const before = Date.now();
+  const { api } = createApi(runtime, { conversationTurnTimeoutMs: timeoutMs });
+  const result = await api.addConversationMessage('house-conversation-1', {
+    role: 'user', content: 'Use an extended deadline.',
+  });
+  assert.equal(result.data.status, 'completed');
+  const deadline = Date.parse(received.options.deadline_at);
+  assert.ok(deadline >= before + timeoutMs - 1000);
+  assert.ok(deadline <= before + timeoutMs + 1000);
+});
+
 test('explicit conversation timeout remains authoritative over the default deadline', async () => {
   let received;
   const runtime = {
@@ -599,6 +620,6 @@ test('explicit conversation timeout remains authoritative over the default deadl
 test('House rejects an invalid configured conversation deadline', () => {
   assert.throws(
     () => createApi(null, { conversationTurnTimeoutMs: 0 }),
-    /between 1 and 600000 milliseconds/,
+    /between 1 and 86400000 milliseconds/,
   );
 });
