@@ -206,7 +206,7 @@ test('tool results stay in the canonical journal instead of multiplying autonomy
     adapterId: 'house-text',
     activeSessions: new Map([['house-resident-1', { resident_id: 'house-resident-1' }]]),
     async executeTurn(request) {
-      await request.options.tool_step_reporter({
+      await request.tool_step_reporter({
         turn_id: request.turn_id,
         call_id: 'tool-call-1',
         capability: 'house_web_search',
