@@ -1028,6 +1028,9 @@ export class HouseAPI {
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
+    if ((lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id)) {
+      blockers.push('This checkpoint already has an owner-approved continuation.');
+    }
     if (schedulerActive || inferenceActive || this.agencyCyclesInFlight.has(residentId)) {
       blockers.push('The resident still has active autonomous or inference work.');
     }
@@ -1112,34 +1115,31 @@ export class HouseAPI {
         external_reference: call.latest_owner_review.external_reference,
       } : null,
     }));
-    const enqueued = await this.workStack.enqueue(residentId, {
-      id: sourceId,
-      type: 'continuation',
-      source_id: sourceId,
-      payload: {
-        title: `Owner-reviewed continuation: ${checkpoint.intent}`,
-        next_action: checkpoint.next_action || 'Review the interrupted checkpoint and determine the next safe step.',
-        recovery_checkpoint_id: checkpoint.id,
-        recovery_from_work_item_id: original.id,
-        recovery_from_turn_id: assessment.turn.id,
-        recovery_owner_note: body.owner_note.trim(),
-        recovery_tool_outcomes: toolOutcomes,
+    const enqueued = await this.workStack.enqueueRecovery(residentId, {
+      checkpointId: checkpoint.id,
+      originalWorkItemId: original.id,
+      item: {
+        id: sourceId,
+        type: 'continuation',
+        source_id: sourceId,
+        payload: {
+          title: `Owner-reviewed continuation: ${checkpoint.intent}`,
+          next_action: checkpoint.next_action || 'Review the interrupted checkpoint and determine the next safe step.',
+          recovery_checkpoint_id: checkpoint.id,
+          recovery_from_work_item_id: original.id,
+          recovery_from_turn_id: assessment.turn.id,
+          recovery_owner_note: body.owner_note.trim(),
+          recovery_tool_outcomes: toolOutcomes,
+        },
       },
     });
-    if (original.status === 'pending') {
-      const settled = await this.workStack.settlePending(residentId, original.id, 'cancelled', {
-        reason: 'owner_approved_checkpoint_continuation',
-        checkpoint_id: checkpoint.id,
-      });
-      if (!settled.success) {
-        if (!enqueued.duplicate) {
-          await this.workStack.settlePending(residentId, enqueued.item.id, 'cancelled', {
-            reason: 'recovery_enqueue_rolled_back',
-            checkpoint_id: checkpoint.id,
-          }).catch(() => {});
-        }
-        return { success: false, code: settled.code || 'WORK_RECOVERY_CONFLICT', error: 'The original work item changed while recovery was being prepared; the new continuation was held and cancelled', timestamp: new Date().toISOString() };
-      }
+    if (!enqueued.success) {
+      return {
+        success: false,
+        code: enqueued.code || 'WORK_RECOVERY_CONFLICT',
+        error: 'The checkpoint could not be queued for continuation.',
+        timestamp: new Date().toISOString(),
+      };
     }
     if (!enqueued.duplicate) {
       this.storage.addAgencyActivity?.({
@@ -1163,7 +1163,7 @@ export class HouseAPI {
         checkpoint_id: checkpoint.id,
         previous_work_item_id: original.id,
         previous_turn_id: assessment.turn.id,
-        work_item: enqueued.item,
+        work_item: enqueued.item || null,
         duplicate: enqueued.duplicate,
         original_turn_replayed: false,
         owner_paused: lifecycle.owner_paused === true,
