@@ -313,15 +313,52 @@ test('broker detects an inactive provider stream and preserves cancellation unce
     broker.execute(request()),
     error => error.code === 'inference_cancellation_unconfirmed' &&
       error.cancellationConfirmed === false &&
-      /no activity for 20ms/.test(error.message),
+      /no meaningful progress for 20ms/.test(error.message),
   );
   assert.equal(cancelled, 1);
   assert.equal(closed, 1);
   assert.equal(broker.getStats().scheduler.active, 0);
 });
 
-test('broker resets the inactivity timer when private-safe provider activity arrives', async () => {
-  const requestId = 'activity-timeout-reset';
+test('broker does not let private thinking activity reset meaningful-progress timeout', async () => {
+  const requestId = 'thinking-does-not-reset-progress-timeout';
+  let cancelled = 0;
+  let closed = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      return {
+        events: (async function* () {
+          for (let sequence = 1; sequence <= 5; sequence++) {
+            await new Promise(resolve => setTimeout(resolve, 8));
+            yield event(requestId, sequence, 'activity', { kind: 'thinking' });
+          }
+          yield event(requestId, 6, 'content.delta', { text: 'Eventually finished.' });
+          yield event(requestId, 7, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { cancelled++; return false; },
+        async close() { closed++; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    idleTimeoutMs: 25,
+  });
+  await assert.rejects(
+    broker.execute(request({ request_id: requestId })),
+    error => error.code === 'inference_cancellation_unconfirmed' &&
+      error.cancellationConfirmed === false &&
+      /no meaningful progress for 25ms/.test(error.message),
+  );
+  assert.equal(cancelled, 1);
+  assert.equal(closed, 1);
+});
+
+test('broker resets meaningful-progress timeout when content arrives', async () => {
+  const requestId = 'content-resets-progress-timeout';
   const adapter = {
     providerId: 'fake',
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
@@ -330,10 +367,9 @@ test('broker resets the inactivity timer when private-safe provider activity arr
         events: (async function* () {
           for (let sequence = 1; sequence <= 3; sequence++) {
             await new Promise(resolve => setTimeout(resolve, 10));
-            yield event(requestId, sequence, 'activity', { kind: 'thinking' });
+            yield event(requestId, sequence, 'content.delta', { text: `Part ${sequence}. ` });
           }
-          yield event(requestId, 4, 'content.delta', { text: 'Finished.' });
-          yield event(requestId, 5, 'completed', { finish_reason: 'stop' });
+          yield event(requestId, 4, 'completed', { finish_reason: 'stop' });
         })(),
         async cancel() { return false; },
         async close() { return true; },
@@ -347,7 +383,7 @@ test('broker resets the inactivity timer when private-safe provider activity arr
   });
   const result = await broker.execute(request({ request_id: requestId }));
   assert.equal(result.status, 'completed');
-  assert.equal(result.events.filter(item => item.type === 'activity').length, 3);
+  assert.equal(result.events.filter(item => item.type === 'content.delta').length, 3);
 });
 
 

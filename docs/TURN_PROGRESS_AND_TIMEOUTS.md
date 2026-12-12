@@ -18,7 +18,7 @@ This is a per-provider-request transport timeout, not an overall resident-turn d
 
 ## Inference stream inactivity timeout
 
-The native inference broker defaults to a **30-minute provider-stream inactivity timeout**. The timer resets whenever the provider emits a normalized event. It measures silence between provider events, not total turn duration, and does not count time spent waiting in the inference scheduler queue.
+The native inference broker defaults to a **30-minute meaningful-progress timeout** for each provider invocation. Content deltas, tool calls, usage, and terminal events reset the timer. Private model-thinking activity does not: it is not user-visible output or a House action, so a model cannot keep an otherwise stalled turn alive indefinitely by emitting thinking tokens. The timer measures time without meaningful progress, not total turn duration, and does not count time spent waiting in the inference scheduler queue.
 
 Configure it before starting House:
 
@@ -26,7 +26,7 @@ Configure it before starting House:
 HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000
 ```
 
-The value is milliseconds. Set it to `0` only to disable this safeguard. If the timeout fires after provider dispatch, House asks the adapter to cancel. The current Ollama API does not provide backend-confirmed cancellation, so House marks the turn **uncertain** rather than claiming the model definitely stopped. The original user message and any durable partial assistant output remain available; do not resend an unresolved message until its turn outcome has been checked.
+The value is milliseconds (the supported Settings range is 1 second to 24 hours). If the timeout fires after provider dispatch, House asks the adapter to cancel. The current Ollama API does not provide backend-confirmed cancellation, so House marks the turn **uncertain** rather than claiming the model definitely stopped. The original user message and any durable partial assistant output remain available; do not resend an unresolved message until its turn outcome has been checked.
 
 ## Native execution bounds and context compaction
 

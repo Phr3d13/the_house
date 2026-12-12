@@ -464,17 +464,26 @@ export class HouseInferenceBroker {
       }));
       reportLifecycle('provider.execution_handle_ready');
       iterator = handle.events[Symbol.asyncIterator]();
+      // Private thinking activity proves the provider is emitting tokens, but
+      // it does not advance the resident's response or perform a House action.
+      // Keep the inactivity budget running until content, a tool call, usage,
+      // or a terminal event arrives.
+      let lastMeaningfulProgressAt = Date.now();
 
       while (true) {
-        const next = await nextOrAbort(iterator, controller.signal, this.idleTimeoutMs, () => {
+        const idleRemainingMs = this.idleTimeoutMs > 0
+          ? Math.max(1, this.idleTimeoutMs - (Date.now() - lastMeaningfulProgressAt))
+          : 0;
+        const next = await nextOrAbort(iterator, controller.signal, idleRemainingMs, () => {
           if (!controller.signal.aborted) {
-            const timeout = new Error(`Inference stream produced no activity for ${this.idleTimeoutMs}ms`);
+            const timeout = new Error(`Inference stream produced no meaningful progress for ${this.idleTimeoutMs}ms`);
             timeout.code = 'inference_idle_timeout';
             controller.abort(timeout);
           }
         });
         if (next.done) break;
         const event = validate(next.value);
+        if (event.type !== 'activity') lastMeaningfulProgressAt = Date.now();
         emitted.push(event);
         if (onEvent) await onEvent(event);
         if (['completed', 'failed', 'cancelled'].includes(event.type)) {
