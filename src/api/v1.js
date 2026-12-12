@@ -1229,6 +1229,113 @@ export class HouseAPI {
     };
   }
 
+  listResidentWorkRuns(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    return {
+      success: true,
+      data: {
+        resident_id: residentId,
+        runs: this.storage.listWorkRuns?.(residentId, {
+          limit: Math.min(Math.max(Number(query.limit) || 50, 1), 200),
+          offset: Math.max(Number(query.offset) || 0, 0),
+        }) || [],
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  async controlResidentWorkRun(residentId, runId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const run = this.storage.getWorkRun?.(runId);
+    if (!run || run.resident_id !== residentId) {
+      return { success: false, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const action = body.action;
+    if (!['pause', 'resume', 'cancel'].includes(action)) {
+      return { success: false, error: 'Work run action must be pause, resume, or cancel', timestamp: new Date().toISOString() };
+    }
+    const terminal = new Set(['completed', 'failed', 'cancelled', 'expired']);
+    if (action === 'pause') {
+      if (terminal.has(run.status) || run.status === 'blocked_uncertain') {
+        return { success: false, code: 'WORK_RUN_NOT_PAUSABLE', error: `A work run in ${run.status} state cannot be paused.`, timestamp: new Date().toISOString() };
+      }
+      const updated = this.storage.updateWorkRun(run.id, { status: 'paused', error: null });
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'decision',
+        summary: 'Owner paused a long-running work run',
+        details: { work_run_id: run.id },
+      });
+      return { success: true, data: { run: updated, current_slice: 'allowed_to_finish' }, timestamp: new Date().toISOString() };
+    }
+    if (action === 'resume') {
+      if (run.status === 'blocked_uncertain') {
+        return {
+          success: false,
+          code: 'WORK_RUN_BLOCKED_UNCERTAIN',
+          error: 'This run has unresolved tool/provider outcomes. Review the interrupted work and reconcile side effects before continuing.',
+          timestamp: new Date().toISOString(),
+        };
+      }
+      if (run.status !== 'paused') {
+        return { success: false, code: 'WORK_RUN_NOT_PAUSED', error: `A work run in ${run.status} state cannot be resumed.`, timestamp: new Date().toISOString() };
+      }
+      if (Date.parse(run.deadline_at) <= Date.now()) {
+        const expired = this.storage.updateWorkRun(run.id, { status: 'expired', error: 'The approved work run reached its total time budget.' });
+        return { success: false, code: 'WORK_RUN_EXPIRED', error: 'The work run deadline has elapsed.', data: { run: expired }, timestamp: new Date().toISOString() };
+      }
+      const updated = this.storage.updateWorkRun(run.id, { status: 'running', error: null });
+      this.autonomyScheduler?.wakeResident?.(residentId, { externalEvent: true });
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'decision',
+        summary: 'Owner resumed a long-running work run',
+        details: { work_run_id: run.id },
+      });
+      return { success: true, data: { run: updated }, timestamp: new Date().toISOString() };
+    }
+
+    if (terminal.has(run.status)) {
+      return { success: false, code: 'WORK_RUN_TERMINAL', error: `A work run in ${run.status} state cannot be cancelled again.`, timestamp: new Date().toISOString() };
+    }
+    // Mark the durable run cancelled before attempting transport cancellation.
+    // This prevents the scheduler from admitting another slice if the active
+    // slice settles concurrently with this owner action.
+    this.storage.updateWorkRun(run.id, { status: 'cancelled', error: 'Cancelled by House owner.' });
+    const activeTurn = run.last_turn_id
+      ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
+    const turnStats = this.turnCoordinator?.getResidentStats?.(residentId);
+    let cancellation = null;
+    if (activeTurn?.status === 'running' && turnStats?.turn_ids?.includes(activeTurn.id)) {
+      cancellation = await this.cancelAgencyCycle(residentId, { reason: 'Owner cancelled the long-running work run' });
+      if (cancellation?.outcome_uncertain === true ||
+          cancellation?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED') {
+        const blocked = this.storage.updateWorkRun(run.id, {
+          status: 'blocked_uncertain',
+          error: cancellation.error || 'The active slice cancellation could not be confirmed.',
+        });
+        return {
+          success: false,
+          code: 'WORK_RUN_BLOCKED_UNCERTAIN',
+          error: 'The current slice may still be running; the work run is blocked pending reconciliation.',
+          data: { run: blocked, cancellation },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+    const updated = this.storage.getWorkRun(run.id);
+    this.storage.addAgencyActivity?.({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: 'Owner cancelled a long-running work run',
+      details: { work_run_id: run.id, active_slice_cancelled: cancellation?.success === true },
+    });
+    return { success: true, data: { run: updated, cancellation }, timestamp: new Date().toISOString() };
+  }
+
   async continueResidentWorkFromCheckpoint(residentId, checkpointId, body = {}) {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
