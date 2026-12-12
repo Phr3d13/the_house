@@ -1306,23 +1306,34 @@ export class HouseAPI {
     // This prevents the scheduler from admitting another slice if the active
     // slice settles concurrently with this owner action.
     this.storage.updateWorkRun(run.id, { status: 'cancelled', error: 'Cancelled by House owner.' });
-    const activeTurn = run.last_turn_id
+    let activeTurn = run.last_turn_id
       ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
     const turnStats = this.turnCoordinator?.getResidentStats?.(residentId);
     let cancellation = null;
-    if (activeTurn?.status === 'running' && turnStats?.turn_ids?.includes(activeTurn.id)) {
-      cancellation = await this.cancelAgencyCycle(residentId, { reason: 'Owner cancelled the long-running work run' });
-      if (cancellation?.outcome_uncertain === true ||
-          cancellation?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED') {
+    if (activeTurn?.status === 'running') {
+      if (turnStats?.turn_ids?.includes(activeTurn.id)) {
+        cancellation = await this.cancelAgencyCycle(residentId, {
+          reason: 'Owner cancelled the long-running work run',
+        });
+        // The agency wrapper can settle between our initial status read and
+        // cancelAgencyCycle(). Re-read durable House state before deciding
+        // whether the provider outcome is safe.
+        activeTurn = this.storage.getConversationTurn?.(activeTurn.id) || activeTurn;
+      }
+      if (activeTurn.status === 'running' &&
+          (cancellation?.success !== true ||
+           cancellation?.outcome_uncertain === true ||
+           cancellation?.backend_confirmed === false)) {
         const blocked = this.storage.updateWorkRun(run.id, {
           status: 'blocked_uncertain',
-          error: cancellation.error || 'The active slice cancellation could not be confirmed.',
+          error: cancellation?.error ||
+            'House could not confirm that the active slice had stopped. Reconcile its provider/tool outcome before continuing.',
         });
         return {
           success: false,
           code: 'WORK_RUN_BLOCKED_UNCERTAIN',
-          error: 'The current slice may still be running; the work run is blocked pending reconciliation.',
-          data: { run: blocked, cancellation },
+          error: 'House cannot confirm that the active slice stopped; the work run is blocked pending reconciliation.',
+          data: { run: blocked, cancellation, active_turn: activeTurn },
           timestamp: new Date().toISOString(),
         };
       }
