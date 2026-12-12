@@ -36,5 +36,6 @@ test('owner lifecycle inspection reports phase, intentions, and queued work', as
   assert.equal(response.data.phase, 'considering');
   assert.equal(response.data.active_intentions[0].id, created.intention.id);
   assert.equal(response.data.pending_work[0].type, 'intention');
+  assert.equal(response.data.pending_work_count, 1);
   assert.equal(response.data.scheduler.running, true);
 });
