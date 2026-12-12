@@ -439,7 +439,6 @@ export class ToolExecutor {
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       await provenance.onExecutionStarting?.();
-      executionStarted = true;
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       // The journal/approval transition above is asynchronous. Re-check the
       // capability after that await so a concurrent owner revocation cannot
@@ -447,6 +446,10 @@ export class ToolExecutor {
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) {
         throw new Error(`Resident capability has been revoked: ${capability}`);
       }
+      // From this point the operation is admitted and may have side effects.
+      // A later revocation blocks subsequent calls but does not tear down work
+      // that has already crossed this boundary.
+      executionStarted = true;
       let data;
       let ephemeralImages = [];
       if (capability === 'house_save_scratch') {
