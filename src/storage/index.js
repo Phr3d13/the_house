@@ -1988,6 +1988,10 @@ export class DatabaseStorage {
   createWorkCheckpoint(input) {
     if (!this.getResident(input.resident_id)) throw new Error('Checkpoint owner resident does not exist');
     this.#assertResidentReferences(input.resident_id, input);
+    if (input.work_run_id) {
+      const run = this.getWorkRun(input.work_run_id);
+      if (!run || run.resident_id !== input.resident_id) throw new Error('Checkpoint work run does not belong to this resident');
+    }
     const id = input.id || createId();
     const encodeList = value => JSON.stringify(Array.isArray(value) ? value : []);
     this.db.prepare(`
@@ -2067,6 +2071,10 @@ export class DatabaseStorage {
     const existing = this.getWorkCheckpoint(id);
     if (!existing) return null;
     this.#assertResidentReferences(existing.resident_id, updates);
+    if (updates.work_run_id) {
+      const run = this.getWorkRun(updates.work_run_id);
+      if (!run || run.resident_id !== existing.resident_id) throw new Error('Checkpoint work run does not belong to this resident');
+    }
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status', 'work_item_id',
       'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids', 'work_run_id'];
