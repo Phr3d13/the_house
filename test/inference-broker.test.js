@@ -377,3 +377,73 @@ test('resident rest reconciliation suppresses repeated releases for a model conf
   await broker.setResidentAsleep('resident-b', 'fake/fake-model');
   assert.equal(releaseCalls, 1, 'one cold-model check should cover residents sharing the same model');
 });
+
+
+test('cold-model observation expires and permits a fresh provider release check', async () => {
+  const residencyManager = {
+    beginInference() {}, endInference() {}, requestLease() { return { granted: false }; },
+    getKeepAlive() { return '0'; }, getResidentHolds() { return []; },
+    setResidentAsleep() { return true; }, isModelActive() { return false; },
+  };
+  let releaseCalls = 0;
+  const adapter = fakeAdapter();
+  adapter.retainModel = async () => {
+    releaseCalls++;
+    return { retained: false, reason: 'model_not_loaded' };
+  };
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter], residencyManager });
+  broker.knownUnloadedModels.set('fake/fake-model', Date.now() - 1);
+
+  await broker.setResidentAsleep('resident-a', 'fake/fake-model');
+  assert.equal(releaseCalls, 1);
+});
+
+test('inference dispatch invalidates a cached cold-model observation', async () => {
+  const residencyManager = {
+    beginInference() {}, endInference() {}, requestLease() { return { granted: false }; },
+    getKeepAlive() { return '0'; }, getResidentHolds() { return []; },
+    setResidentAsleep() { return true; }, isModelActive() { return false; },
+  };
+  let releaseCalls = 0;
+  const adapter = fakeAdapter();
+  adapter.retainModel = async (_model, keepAlive) => {
+    if (keepAlive === 0) releaseCalls++;
+    return keepAlive === 0
+      ? { retained: false, reason: 'model_not_loaded' }
+      : { retained: true };
+  };
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter], residencyManager });
+  broker.knownUnloadedModels.set('fake/fake-model', Date.now() + 30_000);
+
+  const result = await broker.execute(request());
+  assert.equal(result.status, 'completed');
+  await broker.setResidentAsleep('resident-a', 'fake/fake-model');
+  assert.equal(releaseCalls, 1, 'rest reconciliation should re-check after inference loaded the model');
+});
+
+test('a granted residency lease invalidates a cached cold-model observation', async () => {
+  const residencyManager = {
+    beginInference() {}, endInference() {},
+    requestLease() { return { granted: true, lease: { id: 'lease-1' } }; },
+    releaseLease() {},
+    getKeepAlive() { return '0'; }, getResidentHolds() { return []; },
+    setResidentAsleep() { return true; }, isModelActive() { return false; },
+  };
+  const retentionCalls = [];
+  const adapter = fakeAdapter();
+  adapter.retainModel = async (_model, keepAlive) => {
+    retentionCalls.push(keepAlive);
+    return keepAlive === 0
+      ? { retained: false, reason: 'model_not_loaded' }
+      : { retained: true };
+  };
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter], residencyManager });
+  broker.knownUnloadedModels.set('fake/fake-model', Date.now() + 30_000);
+
+  const lease = await broker.requestResidencyLease({
+    modelKey: 'fake/fake-model', residentId: 'resident-a', reason: 'test lease',
+  });
+  assert.equal(lease.granted, true);
+  await broker.setResidentAsleep('resident-a', 'fake/fake-model');
+  assert.deepEqual(retentionCalls, [-1, 0]);
+});
