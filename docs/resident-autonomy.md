@@ -140,11 +140,48 @@ Checkpoint writes and lifecycle writes are separate persistence operations, so t
 
 Claim/retry behavior preserves active-attempt identity for lease recovery. A genuinely new attempt receives its own attempt provenance. Missing or malformed lease-expiry data is recoverable rather than treated as a permanent live lease.
 
+## Owner interrupted-work review and continuation
+
+The owner recovery inspection endpoint is:
+
+```http
+GET /api/v1/residents/{resident_id}/work-recovery
+```
+
+It returns interrupted checkpoints with their originating work item, House turn, capability-call outcomes, latest owner reconciliation evidence, and explicit blockers. It does not mutate work or schedule retries.
+
+Before a checkpoint can be continued:
+
+- The resident must be owner-paused.
+- No autonomous scheduler or inference turn may still be active.
+- The originating work item must no longer hold a live claim.
+- The checkpoint must be interrupted and its originating House turn terminal.
+- Capability calls in `executing`, `uncertain`, `failed`, or unrecognized states must have an owner reconciliation decision of `confirmed_applied` or `confirmed_not_applied`. `unable_to_determine` and `deferred` remain blockers. Pending one-shot approvals must be resolved through the approval workflow.
+
+Owner reconciliation remains append-only evidence. It does not alter the original tool journal and does not itself authorize replay.
+
+To continue, the owner submits a non-empty review note:
+
+```http
+POST /api/v1/residents/{resident_id}/checkpoints/{checkpoint_id}/continue
+Content-Type: application/json
+
+{
+  "owner_note": "I inspected the target state and confirmed the previous operation's outcome."
+}
+```
+
+This creates one new bounded continuation work item from the checkpoint's `next_action`. It never replays the original conversation turn or reissues its capability calls. The continuation receives the original capability outcomes and owner evidence as provenance, and is explicitly instructed to treat confirmed effects as already applied and re-check current state before acting. The original pending work item, if any, is superseded in the same serialized work-stack transition. A checkpoint can be continued only once through this path.
+
+The new continuation remains queued while the owner pause is active. The owner must explicitly resume the resident before it can be admitted. There is no automatic retry, no automatic resolution of uncertain effects, and no “retry original turn” control.
+
+Both the server client and standalone client client expose the same interrupted-work cards, tool-call evidence review decisions, blockers, and checkpoint-continuation action. They use the same authenticated House API; the client client does not implement recovery locally.
+
 ## Verification and remaining work
 
 The deterministic suite covers failure injection at authoritative lifecycle writes, checkpoint creation/update/ID attachment, reconciliation retry, intention mirroring, and session-rest mirroring. Database-backed simulated lifecycles cover owner work, desire consideration/pursuit/decline, intention update/completion/abandonment, explicit rest provenance, database restart, lease recovery, and checkpoint continuity. New decision/rest regression tests have been added in the current implementation pass; they still require a local full-suite run before this pass can be called verified.
 
-The project owner reported **523 tests passing on 2026-12-11 before the current decision-semantics changes**. That is a prior local baseline, not verification of the current changes or CI.
+The project owner subsequently reported the full suite passing in both repositories after the owner lifecycle controls/UI milestone. The interrupted-work recovery implementation and its new tests are newer and still require local execution; no CI pass is claimed.
 
-Remaining product/design work includes owner-facing lifecycle UI and controls, normalized provider usage accounting before any usage-based inference budget, and a broader policy review of how event classifications should influence wake priority. Do not infer a token budget from elapsed time or slice count.
+Remaining product/design work includes broader failure-injection and end-to-end recovery coverage, capability revocation semantics for already-queued/admitted work, normalized provider usage accounting before any usage-based inference budget, and a broader policy review of how event classifications should influence wake priority. Do not infer a token budget from elapsed time or slice count.
 
