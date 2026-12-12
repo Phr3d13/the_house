@@ -274,17 +274,30 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
 test('native runtime preserves mutating capability uncertainty when cancellation happens after inference', async () => {
   let capabilityStartedResolve;
   const capabilityStarted = new Promise(resolve => { capabilityStartedResolve = resolve; });
+  let inferenceInvocation = 0;
   const broker = {
     async execute(request, options) {
       options.onDispatch?.();
-      await options.onEvent({
-        schema_version: 1,
-        request_id: request.request_id,
-        sequence: 1,
-        type: 'tool.call',
-        occurred_at: new Date().toISOString(),
-        data: { id: 'call-write-1', name: 'house_workspace_write', arguments: { path: 'notes.txt', content: 'change' } },
-      });
+      inferenceInvocation += 1;
+      if (inferenceInvocation === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: { id: 'call-write-1', name: 'house_workspace_write', arguments: { path: 'notes.txt', content: 'change' } },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'The write outcome is unresolved.' },
+        });
+      }
       return { status: 'completed' };
     },
   };
