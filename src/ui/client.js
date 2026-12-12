@@ -692,7 +692,14 @@ async function refreshResidentLifecycles() {
         const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(resident.id)}/lifecycle`, { cache: "no-store" });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Lifecycle unavailable");
-        residentLifecycleStates.set(resident.id, result.data);
+        const previous = residentLifecycleStates.get(resident.id) || {};
+        const next = { ...previous, ...result.data };
+        if ((result.data.scheduler?.inference_active || 0) > 0) {
+            next.live_turn_status = previous.live_turn_status || "thinking";
+        } else {
+            delete next.live_turn_status;
+        }
+        residentLifecycleStates.set(resident.id, next);
         try { await refreshResidentWorkRecovery(resident.id); }
         catch (error) { console.warn("Resident work recovery unavailable:", error.message); }
     }));
