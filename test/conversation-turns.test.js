@@ -588,3 +588,10 @@ test('explicit conversation timeout remains authoritative over the default deadl
   assert.equal(received.options.timeout, 12_000);
   assert.equal(received.options.deadline_at, undefined);
 });
+
+test('House rejects an invalid configured conversation deadline', () => {
+  assert.throws(
+    () => createApi(null, { conversationTurnTimeoutMs: 0 }),
+    /between 1 and 600000 milliseconds/,
+  );
+});
