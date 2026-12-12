@@ -1331,6 +1331,26 @@ export class HouseAPI {
           }
         }
       }
+      // A completed durable turn is already the result of this attempt.
+      // Do not send a regenerated prompt through createConversationTurn:
+      // prompt text may differ after a restart even though the idempotency key
+      // proves this is the same work attempt.
+      if (existingTurn.status === 'completed') {
+        return {
+          success: true,
+          data: {
+            resident_id: residentId,
+            conversation_id: existingTurn.conversation_id,
+            action_budget: 1,
+            owner_triggered: ownerTriggered,
+            status: 'completed',
+            turn: existingTurn,
+            assistant_message: null,
+            reused_existing_turn: true,
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
       const replay = await this.addConversationMessage(
         existingTurn.conversation_id,
         { role: 'user', content: prompt, metadata },
