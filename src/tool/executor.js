@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
-import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
@@ -1146,7 +1146,7 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(['house_workspace_write', 'house_create_goal', 'house_create_task', 'house_update_task', 'house_create_checkpoint', 'house_update_checkpoint', 'house_manage_intention', 'house_manage_desire', 'house_rest', 'house_propose_tool', 'house_propose_color_palette', 'house_request_model_residency', 'house_save_memory', 'house_dream', 'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document', 'house_update_document', 'house_delete_document', 'house_publish_to_house_space']);
+    const mutatingCapabilities = new Set(RESIDENT_MUTATING_CAPABILITIES);
     const definitions = [
       ['house_request_model_residency', 'Request a short-lived warm lease for your currently assigned model before an intentional resident-initiated temporary handoff. This only asks House/provider to keep that assigned model warm; it does not select, load, or switch to another model. Do not use this for image inspection or vision: House automatically selects and runs a vision-capable specialist when needed. Explain why you expect to return soon and provide an estimated return time. Wait for the actual grant/denial result. A grant does not guarantee VRAM placement or mean that a model handoff occurred.', {
         type: 'object', properties: {
