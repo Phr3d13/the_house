@@ -2,11 +2,11 @@
 
 ## Current state
 
-**Stage: House-native resident autonomy POC. Resident decision/rest semantics are implemented and the owner reports the full test suite passing. Owner lifecycle pause/resume/stop controls are now implemented in the backend and require local verification.**
+**Stage: House-native resident autonomy POC. Resident decision/rest semantics and owner lifecycle controls are implemented. The owner reported both repositories' test suites passing after the lifecycle UI milestone. Interrupted-work review and checkpoint continuation are now implemented across the backend and both clients; this newest pass awaits local verification.**
 
 The House is a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters. Letta is not a runtime authority or required dependency. Any remaining historical compatibility artifacts must not regain ownership of resident state or lifecycle.
 
-The project owner confirmed all tests passed after the resident decision/rest fixes. The owner lifecycle-control changes add further deterministic and database-backed tests; these changes have not yet been run locally. GitHub Actions/CI verification is not available.
+The project owner confirmed all tests passed in both repositories after the owner lifecycle controls were added to the server client and standalone client client. The newer interrupted-work recovery changes add further deterministic tests and have not yet been run locally. GitHub Actions/CI verification is not available.
 
 ## Implemented foundations
 
@@ -43,15 +43,15 @@ The project owner confirmed all tests passed after the resident decision/rest fi
 
 - Prior local baseline: 523 tests passed, reported by the project owner on 2026-12-11.
 - Current decision-semantics pass adds tests for desire transitions, intention reconciliation, resident rest, same-turn wake suppression, capability execution, mutation-budget enforcement, continuation provenance, and database restart persistence.
-- **The current full suite is awaiting local execution.** Do not treat the previous 523-test result as validation of these new changes.
+- The previously completed lifecycle milestone was reported green by the project owner in both repositories.
+- **The current interrupted-work recovery implementation is awaiting local execution in both repositories.** Do not treat the prior green result as validation of these newest changes.
 - No CI pass is claimed. Live resident/model testing is not a substitute for deterministic tests and is not required for this milestone.
 
 ## Remaining milestones
 
 1. Run `npm test` on the target Arch Linux environment and fix every regression before declaring the current milestone verified.
-2. Backend owner lifecycle controls are implemented: durable pause/resume/stop, work-admission gating, and queue preservation. Owner-facing UI and richer recovery/retry controls remain.
+2. Owner lifecycle controls and interrupted-work review/continuation are implemented in the backend, server client, and standalone client client; run both local suites and fix regressions.
 3. Finish capability revocation semantics, including enforcement against work already queued or admitted.
-4. Add owner-visible autonomy and lifecycle controls in the UI.
 6. Normalize provider usage accounting before enforcing inference-spend budgets.
 7. Review whether event classifications should influence wake priority or admission policy.
 
