@@ -110,6 +110,19 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
   assert.equal(harness.workStack.list(harness.resident.id).items.find(item =>
     item.id === continued.data.work_item.id).status, 'pending');
+
+  const repeated = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'A duplicate request must not enqueue a second continuation.' },
+  );
+  assert.equal(repeated.success, false);
+  assert.equal(repeated.code, 'WORK_RECOVERY_BLOCKED');
+  assert.equal(
+    harness.workStack.list(harness.resident.id).items.filter(item =>
+      item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length,
+    1,
+  );
 });
 
 test('uncertain mutating calls block continuation until owner evidence resolves them', async t => {
