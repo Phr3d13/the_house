@@ -111,7 +111,22 @@ export class HouseAPI {
             });
           }
         }
-        if (this.eventBus) await this.eventBus.publish(event);
+        if (this.eventBus) {
+          if (event.type === 'tool.call.status' && typeof this.storage?.getConversationTurnToolCall === 'function') {
+            const callId = event.data?.call_id || event.data?.tool_call_id;
+            const call = callId && event.turn_id
+              ? this.storage.getConversationTurnToolCall(event.turn_id, callId)
+              : null;
+            if (call && ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search'].includes(call.capability)) {
+              const displayTarget = String(
+                call.arguments?.path || call.arguments?.directory ||
+                call.arguments?.relative_path || call.arguments?.query || ''
+              ).slice(0, 180);
+              event = { ...event, data: { ...event.data, display_target: displayTarget } };
+            }
+          }
+          await this.eventBus.publish(event);
+        }
       },
     });
   }
