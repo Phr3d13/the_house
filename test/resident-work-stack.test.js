@@ -939,6 +939,8 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
   const pursuit = await stack.manageIntention('resident-decisions', {
     action: 'create', title: 'Finish the project', source_desire_id: second.desire.id,
   });
+  assert.equal(stack.list('resident-decisions').items.find(item =>
+    item.type === 'desire' && item.payload?.desire_id === second.desire.id).status, 'superseded');
   await stack.manageIntention('resident-decisions', {
     action: 'complete', intention_id: pursuit.intention.id,
   });
