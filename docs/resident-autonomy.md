@@ -73,7 +73,7 @@ Actions:
 
 - `pause`: closes the durable autonomous-work admission gate. A bounded slice already admitted is allowed to reach its safe boundary; no later slice, routine dream, or event-driven wake is admitted. New work is retained in the queue.
 - `resume`: clears only the owner pause. It does not override a separate resident-chosen rest state. Preserved work becomes eligible again when the resident's existing lifecycle and autonomy settings allow it.
-- `stop`: pauses first, then requests cancellation of the active autonomous cycle. Success is reported only when House can confirm cancellation or establish that no cycle is active. If provider cancellation is uncertain, the resident remains paused and the response reports the uncertainty; House must not claim the model stopped.
+- `stop`: pauses first, drains any already-running scheduler operation (including a post-slice dream), then requests cancellation if an autonomous House turn is active. Success is reported only when House can confirm cancellation or establish that no inference operation remains active. If the drain times out or provider cancellation is uncertain, the resident remains paused and the response reports the uncertainty; House must not claim the model stopped.
 
 Owner pause is an administrative gate on autonomous work, not resident deactivation and not a deletion/cancellation of queued assignments. Normal owner-facing chat remains available; if autonomy is enabled, its follow-up work is queued but held until resume. The durable pause flag lives in the resident lifecycle record and survives House restart. The lifecycle inspection response exposes `owner_paused`, `owner_pause_reason`, and `owner_paused_at`.
 
