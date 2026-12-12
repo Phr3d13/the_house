@@ -402,7 +402,7 @@ export class OllamaInferenceAdapter {
       } catch (error) {
         if (controller.signal.aborted) throw error;
         const cause = error && typeof error.cause === 'object' ? error.cause : null;
-        reportLifecycle('transport_failed', {
+        reportLifecycle('failed', {
           error_name: typeof error?.name === 'string' ? error.name.slice(0, 100) : null,
           error_code: typeof error?.code === 'string' ? error.code.slice(0, 100) : null,
           cause_name: typeof cause?.name === 'string' ? cause.name.slice(0, 100) : null,
