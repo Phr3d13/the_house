@@ -35,6 +35,18 @@ export class AutonomyScheduler {
     this.dreamingCoordinator = options.dreamingCoordinator || null;
     this.residencyBroker = options.residencyBroker || null;
     this.resolveModelKey = options.resolveModelKey || null;
+    this.maxSessionSlices = options.maxSessionSlices ?? 3;
+    this.maxSessionDurationMs = options.maxSessionDurationMs ?? 30 * 60_000;
+    this.sessionRestMs = options.sessionRestMs ?? 5 * 60_000;
+    if (!Number.isSafeInteger(this.maxSessionSlices) || this.maxSessionSlices < 1 || this.maxSessionSlices > 100) {
+      throw new TypeError('maxSessionSlices must be an integer between 1 and 100');
+    }
+    if (!Number.isSafeInteger(this.maxSessionDurationMs) || this.maxSessionDurationMs < 1000 || this.maxSessionDurationMs > 24 * 60 * 60_000) {
+      throw new TypeError('maxSessionDurationMs must be between 1000ms and 24 hours');
+    }
+    if (!Number.isSafeInteger(this.sessionRestMs) || this.sessionRestMs < 1000 || this.sessionRestMs > 24 * 60 * 60_000) {
+      throw new TypeError('sessionRestMs must be between 1000ms and 24 hours');
+    }
   }
 
   setResidencyBroker(broker, resolveModelKey) {
@@ -304,6 +316,18 @@ export class AutonomyScheduler {
         };
       }
       let lifecycle = this.workStack.list(resident.id);
+      // A bounded session rest is durable. Pending work stays queued, but it
+      // cannot bypass the rest timer; a fresh external event can explicitly
+      // wake the resident through the normal House work-stack path.
+      if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
+        const restUntil = Date.parse(lifecycle.rest_until);
+        if (Number.isFinite(restUntil) && restUntil > nowMs) {
+          await this.#releaseResidentModel(resident.id);
+          continue;
+        }
+        await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
+        lifecycle = this.workStack.list(resident.id);
+      }
       if (lifecycle.mode === 'awake') {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
         catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
@@ -391,6 +415,38 @@ export class AutonomyScheduler {
       // A crash can occur after the work item receives its retry timestamp but
       // before autonomy settings are updated. Reconstruct the wake from the
       // durable work stack instead of waiting for the ordinary long interval.
+      // Enforce both hard session limits before admitting another slice.
+      // A bounded rest preserves queued/claimed work and never treats it as
+      // declined or completed.
+      const sessionStartedAt = Date.parse(lifecycle.session_started_at || '');
+      const sessionDuration = Number.isFinite(sessionStartedAt) ? Math.max(0, nowMs - sessionStartedAt) : 0;
+      const sessionLimitReason = lifecycle.session_slices >= this.maxSessionSlices
+        ? 'session_slice_limit'
+        : Number.isFinite(sessionStartedAt) && sessionDuration >= this.maxSessionDurationMs
+          ? 'session_duration_limit' : null;
+      if (lifecycle.mode === 'awake' && sessionLimitReason) {
+        const restUntil = new Date(nowMs + this.sessionRestMs).toISOString();
+        await this.workStack.setMode(resident.id, 'asleep', sessionLimitReason, {
+          allowPending: true,
+          restUntil,
+        });
+        const current = this.storage.getResidentAutonomySettings(resident.id);
+        this.storage.updateResidentAutonomySettings(resident.id, {
+          ...current,
+          next_wake_at: restUntil,
+          last_status: 'resting_session_limit',
+          last_error: null,
+        });
+        await this.#releaseResidentModel(resident.id);
+        houseDebug.log('autonomy', 'session_limit_rest_started', {
+          resident_id: resident.id,
+          reason: sessionLimitReason,
+          session_slices: lifecycle.session_slices,
+          session_duration_ms: sessionDuration,
+          rest_until: restUntil,
+        });
+        continue;
+      }
       const futureWorkAt = lifecycle.items
         .filter(item => item.status === 'pending' && typeof item.available_at === 'string')
         .map(item => Date.parse(item.available_at))
@@ -476,7 +532,14 @@ export class AutonomyScheduler {
         const idempotencyKey = workItem.active_attempt_key || `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
         const result = await this.api.runAgencyCycle(
           resident.id,
-          { timeout: settings.timeout_ms },
+          { timeout: Math.min(
+              settings.timeout_ms,
+              Math.max(1000, this.maxSessionDurationMs - (
+                Number.isFinite(Date.parse(lifecycle.session_started_at || ''))
+                  ? Math.max(0, nowMs - Date.parse(lifecycle.session_started_at))
+                  : 0
+              )),
+            ) },
           {
             idempotency_key: idempotencyKey,
             source: 'autonomy',
