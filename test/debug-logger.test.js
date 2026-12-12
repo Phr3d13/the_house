@@ -51,14 +51,14 @@ test('House debug logger filters categories without changing global opt-in behav
     houseDebug.log('memory', 'also_included', { count: 1 });
     houseDebug.log('tools', 'filtered', { count: 3 });
     assert.equal(lines.length, 2);
-    assert.equal(JSON.parse(lines[0].replace(/^\\[House debug\\] /, '')).event, 'included');
-    assert.equal(JSON.parse(lines[1].replace(/^\\[House debug\\] /, '')).event, 'also_included');
+    assert.equal(JSON.parse(lines[0].replace(/^\[House debug\] /, '')).event, 'included');
+    assert.equal(JSON.parse(lines[1].replace(/^\[House debug\] /, '')).event, 'also_included');
 
     houseDebug.setCategories(['tools']);
     houseDebug.log('context', 'filtered_again');
     houseDebug.log('tools', 'selected');
     assert.equal(lines.length, 3);
-    assert.equal(JSON.parse(lines[2].replace(/^\\[House debug\\] /, '')).event, 'selected');
+    assert.equal(JSON.parse(lines[2].replace(/^\[House debug\] /, '')).event, 'selected');
 
     houseDebug.setCategories('all');
     houseDebug.log('context', 'all_enabled');
