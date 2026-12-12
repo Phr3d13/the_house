@@ -200,6 +200,7 @@ test('Ollama adapter reports sanitized generation timing metrics on successful c
   for await (const item of handle.events) events.push(item);
   assert.equal(lifecycle.find(item => item.phase === 'request_started').details.keep_alive, -1);
   assert.deepEqual(lifecycle.find(item => item.phase === 'generation_metrics').details, {
+    provider_id: 'ollama', model_id: 'qwen3:4b',
     prompt_eval_count: 120, eval_count: 30, total_duration_ns: 9_000_000_000,
     load_duration_ns: 2_000_000_000, prompt_eval_duration_ns: 3_000_000_000,
     eval_duration_ns: 4_000_000_000, generation_tps: 7.5,
@@ -223,6 +224,7 @@ test('Ollama adapter safely handles absent and invalid generation metrics', asyn
   });
   for await (const item of handle.events) assert.ok(item);
   assert.deepEqual(lifecycle.find(item => item.phase === 'generation_metrics').details, {
+    provider_id: 'ollama', model_id: 'qwen3:4b',
     prompt_eval_count: null, eval_count: 4, total_duration_ns: null, load_duration_ns: 0,
     prompt_eval_duration_ns: null, eval_duration_ns: 0, generation_tps: null,
   });
