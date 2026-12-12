@@ -1589,7 +1589,7 @@ function appendInlineMarkdown(parent, source) {
         } else if (match[2] !== undefined) {
             let safeUrl = null;
             try {
-                const parsed = new URL(match[3]);
+                const parsed = new URL(match[3], window.location.origin);
                 if (["http:", "https:", "mailto:"].includes(parsed.protocol)) safeUrl = parsed.href;
                 else if (match[3].startsWith("/api/v1/diagnostics/traces/") && parsed.origin === window.location.origin) safeUrl = parsed.href;
             } catch {}
