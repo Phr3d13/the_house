@@ -13,7 +13,7 @@ import {
 } from '../types/index.js';
 import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
-import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createResidentPrincipal } from '../security/authorization.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -2136,6 +2136,10 @@ export class HouseAPI {
                 typeof this.toolExecutor?.dreamingCoordinator?.runManual === 'function') &&
               !(runtimeOptions.agencyCycle === true && capability === 'house_dream')
             );
+            const mutatingCapabilities = new Set(RESIDENT_MUTATING_CAPABILITIES);
+            const mutationLimit = Number.isInteger(runtimeOptions.maxToolMutations)
+              ? Math.max(0, runtimeOptions.maxToolMutations) : Infinity;
+            let mutationAttempts = 0;
             return {
               available_capabilities: availableCapabilities,
               capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
@@ -2145,6 +2149,17 @@ export class HouseAPI {
                 }
                 if (turnSignal?.aborted) {
                   return { success: false, error: 'Turn cancelled before capability execution' };
+                }
+                const isMutation = mutatingCapabilities.has(capability) &&
+                  !(capability === 'house_manage_intention' && args.action === 'list') &&
+                  !(capability === 'house_manage_desire' && args.action === 'list');
+                if (runtimeOptions.agencyCycle === true && isMutation) {
+                  if (mutationAttempts >= mutationLimit) {
+                    return { success: false, error: 'This agency cycle has reached its permitted action limit.' };
+                  }
+                  // Count every mutating attempt before execution, including
+                  // an attempt that later fails or is denied by the capability.
+                  mutationAttempts += 1;
                 }
                 return this.toolExecutor.executeResidentCapability(
                   residentId,
