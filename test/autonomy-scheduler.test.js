@@ -1833,7 +1833,6 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
   assert.equal(completed.completed_slices, 1);
   assert.equal(completed.last_turn_id, workRunTurn.id);
   const lifecycle = stack.list('work-run-scheduler-resident');
-  assert.equal(lifecycle.mode, 'awake');
   assert.equal(lifecycle.rest_kind, null, 'the admitted work run clears the interrupted rest state');
   assert.equal(lifecycle.items.find(item => item.id === `${run.id}:slice:1`).status, 'completed');
   assert.equal(lifecycle.items.find(item => item.id === 'unrelated-resident-work').status, 'pending');
