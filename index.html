@@ -414,12 +414,14 @@
         .input-container {
             max-width: 800px;
             margin: 0 auto;
-            position: relative;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
         }
 
         .message-input {
             width: 100%;
-            padding: 14px 48px 14px 16px;
+            padding: 14px 16px;
             border-radius: 8px;
             border: 1px solid var(--house-border, #444);
             background: var(--house-user-message, #2a2a2a);
@@ -436,21 +438,35 @@
             border-color: var(--house-link, #4a90d9);
         }
 
+        .composer-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .composer-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
         .send-btn {
-            position: absolute;
-            right: 8px;
-            bottom: 8px;
+            position: static;
+            flex: 0 0 auto;
             background: var(--house-primary, #4a90d9);
             border: none;
-            border-radius: 4px;
-            width: 32px;
-            height: 32px;
+            border-radius: 6px;
+            min-width: 38px;
+            height: 36px;
+            padding: 0 10px;
             cursor: pointer;
-            display: flex;
+            display: inline-flex;
             align-items: center;
             justify-content: center;
             color: var(--house-bg, white);
             transition: filter 0.2s;
+            font: inherit;
         }
 
         .send-btn:hover {
@@ -460,6 +476,19 @@
         .send-btn:disabled {
             background: var(--house-border, #444);
             cursor: not-allowed;
+        }
+
+        .send-btn[hidden] {
+            display: none;
+        }
+
+        #attachImageBtn {
+            background: #35485c;
+        }
+
+        #stopBtn {
+            background: #8b3030;
+            min-width: 72px;
         }
 
         /* Modal Styles */
@@ -689,20 +718,24 @@
             <div class="input-area">
                 <div class="input-container">
                     <input id="imageInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
-                    <button class="send-btn" id="attachImageBtn" type="button" style="background:#35485c;min-width:108px">Attach image</button>
                     <textarea
                         class="message-input"
                         id="messageInput"
                         placeholder="Type your message..."
                         rows="1"
                     ></textarea>
-                    <button class="send-btn" id="sendBtn">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <line x1="22" y1="2" x2="11" y2="13"></line>
-                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-                        </svg>
-                    </button>
-                    <button class="send-btn" id="stopBtn" type="button" style="background:#8b3030;min-width:88px" hidden>Stop</button>
+                    <div class="composer-toolbar">
+                        <button class="send-btn" id="attachImageBtn" type="button">Attach image</button>
+                        <div class="composer-actions">
+                            <button class="send-btn" id="sendBtn" type="button" aria-label="Send message" title="Send message">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <line x1="22" y1="2" x2="11" y2="13"></line>
+                                    <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                                </svg>
+                            </button>
+                            <button class="send-btn" id="stopBtn" type="button" hidden>Stop</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </main>
