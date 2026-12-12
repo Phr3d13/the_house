@@ -219,6 +219,7 @@ test('uncertain mutating calls block continuation until owner evidence resolves 
 
   const before = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
   assert.equal(before.safe_to_continue, false);
+  assert.equal(before.can_review_tool_calls, true);
   assert.match(before.blockers.join(' '), /capability calls still require owner reconciliation/i);
 
   const blocked = await harness.api.continueResidentWorkFromCheckpoint(
