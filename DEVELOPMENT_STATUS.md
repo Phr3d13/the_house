@@ -2,7 +2,7 @@
 
 ## Current development target
 
-**Resident decision/rest semantics are verified by the project owner. Backend owner pause/resume/stop controls are implemented and awaiting local test verification; UI controls and permission/recovery hardening remain.**
+**Resident decision/rest semantics and owner lifecycle controls are verified by the project owner. Interrupted-work review and checkpoint continuation are now implemented in the backend, server client, and standalone client client; this newest pass awaits local test verification.**
 
 `main` is the canonical development branch. Work is being done directly on `main`; do not create additional long-lived branches for this sequence.
 
@@ -29,21 +29,17 @@ The implementation direction is House-first:
 
 ## Test status
 
-The project owner reported **523 tests passing on 2026-12-11 before the current decision-semantics changes**.
-
-The current pass adds deterministic tests for decision transitions, rest and scheduler enforcement, same-turn wake suppression, native capability execution, mutation-budget enforcement, event provenance, and a database-backed restart lifecycle. **The updated full suite has not yet been run.** GitHub Actions/CI verification is not available. Do not use a live resident or live House database as a substitute for isolated tests.
+The project owner reported both repositories' full test suites passing after the owner lifecycle controls were added to both clients. The newer interrupted-work recovery pass adds API, restart-reconciliation, one-time continuation, and UI parity tests. **Both local suites must be run again before this newest pass is considered verified.** GitHub Actions/CI verification is not available. Do not use a live resident or live House database as a substitute for isolated tests.
 
 The default `npm test` command recursively collects every `*.test.js` file under `test/`, including the new regression files.
 
 ## Next engineering sequence
 
-1. Run `npm test` locally and fix every failure before calling the current milestone verified.
-2. Reconcile any test findings without using Jarvis or another live resident as a debugging instrument.
-3. Implement owner lifecycle controls: general pause/stop, prevention of new work admission, and deterministic recovery of already-queued/in-flight work.
-4. Complete capability revocation semantics, including already-queued/admitted work.
-5. Add owner-visible autonomy and lifecycle controls to the UI.
-6. Normalize provider usage accounting before introducing inference-spend budgets.
-7. Review whether event classifications should affect wake priority or admission policy.
+1. Run `npm test` in both repositories and fix every failure before calling interrupted-work recovery verified.
+2. Add broader failure-injection coverage for crashes between turn creation, checkpoint linking, work settlement, and owner continuation.
+3. Complete capability revocation semantics, including work already queued or admitted.
+4. Normalize provider usage accounting before introducing inference-spend budgets.
+5. Review whether event classifications should affect wake priority or admission policy.
 
 ## Operational rules
 
