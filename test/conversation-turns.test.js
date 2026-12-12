@@ -241,10 +241,10 @@ test('tool results stay in the canonical journal instead of multiplying autonomy
   assert.equal(journaled[0].call_id, 'tool-call-1');
   assert.deepEqual(queued.map(item => item.type), ['owner_message', 'continuation']);
   assert.equal(queued.some(item => item.type === 'tool_result'), false);
-  assert.equal(wakeCount, 2, 'only the owner event and completed-turn continuation request a wake');
+  assert.equal(wakeCount, 1,
+    'the completed-turn continuation requests the wake after the direct owner turn settles');
   assert.equal(wakeRequests[0][1].sourceTurnId, result.data.turn.id);
-  assert.equal(wakeRequests[1][1].sourceTurnId, result.data.turn.id);
-  assert.equal(wakeRequests[1][1].turnCompleted, true,
+  assert.equal(wakeRequests[0][1].turnCompleted, true,
     'the continuation wake is also the completed-turn rest/model-release boundary');
 });
 
