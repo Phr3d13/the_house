@@ -1897,7 +1897,7 @@ export class DatabaseStorage {
     const row = this.db.prepare(`
       SELECT id FROM house_work_checkpoints
       WHERE resident_id = :resident_id AND work_item_id = :work_item_id
-      ORDER BY updated_at DESC, created_at DESC LIMIT 1
+      ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1
     `).get({ ':resident_id': residentId, ':work_item_id': workItemId });
     return row ? this.getWorkCheckpoint(row.id) : null;
   }
