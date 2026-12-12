@@ -2,11 +2,11 @@
 
 ## Current state
 
-**Stage: House-native resident autonomy POC. Checkpoint/recovery reliability is complete; the current decision-semantics implementation is awaiting a full local test run.**
+**Stage: House-native resident autonomy POC. Resident decision/rest semantics are implemented and the owner reports the full test suite passing. Owner lifecycle pause/resume/stop controls are now implemented in the backend and require local verification.**
 
 The House is a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters. Letta is not a runtime authority or required dependency. Any remaining historical compatibility artifacts must not regain ownership of resident state or lifecycle.
 
-The project owner reported 523 local tests passing on 2026-12-11 before the current decision-semantics changes. New deterministic and database-backed tests have since been added; the updated suite has not yet been run. GitHub Actions/CI verification is not available.
+The project owner confirmed all tests passed after the resident decision/rest fixes. The owner lifecycle-control changes add further deterministic and database-backed tests; these changes have not yet been run locally. GitHub Actions/CI verification is not available.
 
 ## Implemented foundations
 
@@ -49,11 +49,11 @@ The project owner reported 523 local tests passing on 2026-12-11 before the curr
 ## Remaining milestones
 
 1. Run `npm test` on the target Arch Linux environment and fix every regression before declaring the current milestone verified.
-2. Complete resident lifecycle controls: owner pause/stop, prevention of new work admission, recovery controls, and clear behavior for already-queued work.
+2. Backend owner lifecycle controls are implemented: durable pause/resume/stop, work-admission gating, and queue preservation. Owner-facing UI and richer recovery/retry controls remain.
 3. Finish capability revocation semantics, including enforcement against work already queued or admitted.
 4. Add owner-visible autonomy and lifecycle controls in the UI.
-5. Normalize provider usage accounting before enforcing inference-spend budgets.
-6. Review whether event classifications should influence wake priority or admission policy.
+6. Normalize provider usage accounting before enforcing inference-spend budgets.
+7. Review whether event classifications should influence wake priority or admission policy.
 
 ## Important constraints
 
