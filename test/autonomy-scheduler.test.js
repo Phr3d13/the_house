@@ -1485,3 +1485,73 @@ test('scheduler wake admission ignores a same-turn continuation but accepts a la
     'a genuinely new event restores model residency');
   await scheduler.stop();
 });
+
+
+test('owner pause prevents scheduler admission and preserves queued work until resume', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-11T19:59:00.000Z',
+    lifecycle: {
+      version: 1, mode: 'awake', phase: 'considering', reason: 'startup',
+      owner_paused: true, owner_pause_reason: 'owner maintenance',
+      desires: [], intentions: [], items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-paused', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-paused', {
+    id: 'paused-work', type: 'continuation', source_id: 'event:paused',
+    payload: { reason: 'must remain queued' },
+  });
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage, api: { async runAgencyCycle() { calls += 1; return { success: true, data: { status: 'completed' } }; } },
+    workStack: stack, now: clock.now,
+  });
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls, 0);
+  assert.equal(stack.list('resident-paused').items.find(item => item.id === 'paused-work').status, 'pending');
+  assert.equal(scheduler.wakeResident('resident-paused'), false);
+
+  await stack.setOwnerPaused('resident-paused', false);
+  scheduler.wakeResident('resident-paused');
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.equal(calls, 1);
+  assert.equal(stack.list('resident-paused').items.find(item => item.id === 'paused-work').status, 'completed');
+});
+
+test('owner lifecycle pause and resume are durable and do not override resident rest', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-owner-lifecycle-control-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-owner-control', name: 'Owner Control', system_prompt: 'Test', state: {} });
+  const api = new HouseAPI(storage);
+  assert.equal((await api.controlResidentLifecycle('resident-owner-control', { action: 'pause', reason: 'maintenance' })).success, true);
+  let lifecycle = api.getResidentLifecycle('resident-owner-control').data;
+  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(lifecycle.owner_pause_reason, 'maintenance');
+
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode('resident-owner-control', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+  assert.equal((await api.controlResidentLifecycle('resident-owner-control', { action: 'resume' })).success, true);
+  lifecycle = api.getResidentLifecycle('resident-owner-control').data;
+  assert.equal(lifecycle.owner_paused, false);
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal((await api.controlResidentLifecycle('resident-owner-control', { action: 'restart' })).success, false);
+});
