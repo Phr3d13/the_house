@@ -927,6 +927,7 @@ test('desire decisions distinguish consideration, deferral, pursuit, abandonment
   });
   let desire = stack.list('resident-decisions').desires[0];
   assert.equal(desire.status, 'considered');
+  assert.ok(desire.considered_at);
   assert.equal(desire.intention_id, null);
   assert.equal(desire.last_intention_id, intention.intention.id);
   assert.equal(desire.decisions.at(-1).action, 'pursuit_abandoned');
