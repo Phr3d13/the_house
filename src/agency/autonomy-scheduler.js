@@ -782,7 +782,26 @@ export class AutonomyScheduler {
       if (!workItem) continue;
       const claimedRunId = workRunIdFor(workItem);
       workRun = claimedRunId ? this.storage.getWorkRun?.(claimedRunId) : null;
-      const isWorkRunSlice = Boolean(workRun && ['queued', 'running'].includes(workRun.status));
+      if (claimedRunId && (!workRun || !['queued', 'running'].includes(workRun.status))) {
+        if (workRun?.status === 'paused' || workRun?.status === 'blocked_uncertain') {
+          // The owner may pause/cancel while this item is crossing the claim
+          // boundary. Return the lease to pending without dispatching a turn.
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            retry_after_at: this.now().toISOString(),
+            reason: workRun.status === 'paused'
+              ? 'work_run_paused_before_dispatch'
+              : 'work_run_blocked_uncertain_before_dispatch',
+            work_run_id: claimedRunId,
+          });
+        } else {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'cancelled', {
+            reason: workRun ? `work_run_${workRun.status}_before_dispatch` : 'work_run_record_missing_before_dispatch',
+            work_run_id: claimedRunId,
+          });
+        }
+        continue;
+      }
+      const isWorkRunSlice = Boolean(claimedRunId && workRun);
       const claimedRunRemainingMs = isWorkRunSlice
         ? Date.parse(workRun.deadline_at) - Date.now() : null;
       if (isWorkRunSlice && (!Number.isFinite(claimedRunRemainingMs) || claimedRunRemainingMs < 1000)) {
