@@ -133,6 +133,12 @@ export function buildHouseResidentContext({
   let ownerInteraction = null;
   const workPayload = lifecycleWorkItem?.payload && typeof lifecycleWorkItem.payload === 'object'
     ? lifecycleWorkItem.payload : {};
+  const requestedWorkRunId = typeof workPayload.work_run_id === 'string'
+    ? workPayload.work_run_id : null;
+  const candidateWorkRun = requestedWorkRunId && typeof storage.getWorkRun === 'function'
+    ? storage.getWorkRun(requestedWorkRunId) : null;
+  const workRun = candidateWorkRun?.resident_id === residentId ? candidateWorkRun : null;
+  const workRunId = workRun?.id || null;
   let sourceTurn = typeof workPayload.turn_id === 'string' &&
       typeof storage.getConversationTurn === 'function'
     ? storage.getConversationTurn(workPayload.turn_id) : null;
@@ -164,7 +170,8 @@ export function buildHouseResidentContext({
   const lifecycle = autonomySettings.lifecycle && typeof autonomySettings.lifecycle === 'object'
     ? autonomySettings.lifecycle : {};
   const activeIntentions = (Array.isArray(lifecycle.intentions) ? lifecycle.intentions : [])
-    .filter(item => item?.status === 'active')
+    .filter(item => item?.status === 'active' &&
+      (!workRunId || item.source_context?.work_run_id === workRunId))
     .slice(-12)
     .map(item => ({
       id: item.id,
@@ -177,13 +184,15 @@ export function buildHouseResidentContext({
   // Unlike conversation transcripts, they carry task findings and next steps
   // without importing private owner chat into unrelated turns.
   const recentCheckpoints = typeof storage.listWorkCheckpoints === 'function'
-    ? storage.listWorkCheckpoints(residentId, { limit: 5, offset: 0 })
-      .filter(item => item && item.resident_id === residentId)
-      .slice(0, 5)
+    ? storage.listWorkCheckpoints(residentId, { limit: workRunId ? 100 : 5, offset: 0 })
+      .filter(item => item && item.resident_id === residentId &&
+        (!workRunId || item.work_run_id === workRunId))
+      .slice(0, workRunId ? 20 : 5)
       .map(item => ({
         id: boundedText(item.id, 200),
         status: boundedText(item.status, 40),
         intent: boundedText(item.intent, 500),
+        ...(item.work_run_id ? { work_run_id: boundedText(item.work_run_id, 200) } : {}),
         ...(item.work_item_id ? { work_item_id: boundedText(item.work_item_id, 200) } : {}),
         ...(item.session_id ? { session_id: boundedText(item.session_id, 200) } : {}),
         ...(Number.isInteger(item.attempt_number) ? { attempt_number: item.attempt_number } : {}),
@@ -208,6 +217,19 @@ export function buildHouseResidentContext({
     payload: workPayload,
     owner_interaction: ownerInteraction,
   } : null;
+  const workRunContext = workRun ? Object.freeze({
+    id: boundedText(workRun.id, 200),
+    title: boundedText(workRun.title, 240),
+    objective: boundedText(workRun.objective, 6000),
+    status: boundedText(workRun.status, 40),
+    deadline_at: boundedText(workRun.deadline_at, 40),
+    max_duration_ms: workRun.max_duration_ms,
+    slice_timeout_ms: workRun.slice_timeout_ms,
+    completed_slices: Number.isSafeInteger(workRun.completed_slices) ? workRun.completed_slices : 0,
+    next_action: boundedText(workRun.next_action, 1000),
+    last_turn_id: boundedText(workRun.last_turn_id, 200),
+    last_checkpoint_id: boundedText(workRun.last_checkpoint_id, 200),
+  }) : null;
 
   return Object.freeze({
     version: 1,
@@ -227,6 +249,7 @@ export function buildHouseResidentContext({
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
     lifecycle_work: lifecycleWork,
+    work_run: workRunContext,
     active_intentions: freezeRows(activeIntentions),
     recent_checkpoints: freezeRows(recentCheckpoints),
     included: Object.freeze({
