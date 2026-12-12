@@ -245,6 +245,14 @@ Use ideas, not frameworks:
 
 ## Owner interrupted-work recovery implementation update — 2026-12-11
 
+### Recovery crash-boundary hardening — 2026-12-12
+
+- [x] Make checkpoint-to-turn reconciliation exact: an autonomy work attempt's active_attempt_key is the turn's idempotency key, so restart recovery can find the exact turn even if the process exits before appending its turn ID to the checkpoint.
+- [x] Remove chronology-based turn guessing for checkpoints with attempt provenance. A later turn in the same long-lived autonomy conversation must never be mistaken for the interrupted attempt.
+- [x] Preserve already attached checkpoint source-event IDs during subsequent work-stack/checkpoint reconciliation.
+- [x] Add failure-injection tests for all four requested persistence boundaries and a completed-turn idempotency test. The tests are committed but have not yet been run locally.
+
+
 The first complete recovery pass reuses House's existing work stack, structured checkpoints, durable turn ledger, capability-call journal, and append-only owner reconciliation records. It adds no parallel retry queue and no duplicate tool-call journal.
 
 - [x] Link every claimed autonomy work checkpoint to the internal autonomy conversation before the House turn is created; attach the durable turn ID after turn creation.
@@ -259,7 +267,7 @@ The first complete recovery pass reuses House's existing work stack, structured 
 - [x] Expose interrupted-work cards, tool-call reconciliation decisions, blockers, and the guarded continuation action in both the server client and standalone client client.
 - [x] Add deterministic API and UI contract tests for review gates, owner evidence, one-time continuation, pending-item supersession, and restart reconciliation.
 - [x] Run both local test suites after this recovery implementation and resolve every failure before live-resident testing.
-- [ ] Add broader failure injection around crash boundaries between turn creation, checkpoint linking, work settlement, and owner continuation.
+- [x] Add failure-injection coverage for recovery crash boundaries: checkpoint linked before turn creation with no false association to later turns; turn created before checkpoint turn-ID persistence and exact attempt-key reconciliation; completed turn reused without repeating inference when work settlement was interrupted; lifecycle settlement committed before checkpoint mirroring; and owner continuation committed before its response was lost. Reconciliation now uses the checkpoint's exact active-attempt idempotency key rather than guessing from conversation chronology. Local verification pending.
 - [x] Review capability revocation for work already queued or admitted; newly constructed sessions receive only current grants, stale tool definitions are rechecked at invocation, and pending approvals cannot override revocation.
 - [x] Verify capability revocation safeguards with the full server test suite; project owner confirmed the latest suite passes (2026-12-11).
 
