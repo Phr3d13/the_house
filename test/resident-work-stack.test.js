@@ -18,6 +18,23 @@ function createStorage() {
   };
 }
 
+test('resident lifecycle observer receives a persisted snapshot after each work-stack write', async () => {
+  const storage = createStorage();
+  const observed = [];
+  const stack = new ResidentWorkStack({
+    storage,
+    onChange: (residentId, lifecycle) => observed.push({ residentId, lifecycle }),
+  });
+  await stack.enqueue('resident-a', { id: 'activity-1', type: 'continuation', payload: { title: 'Review findings' } });
+  const latest = observed.at(-1);
+  assert.equal(latest.residentId, 'resident-a');
+  assert.equal(latest.lifecycle.items[0].id, 'activity-1');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').lifecycle.items[0].id, 'activity-1');
+  await stack.claimNext('resident-a');
+  assert.equal(observed.at(-1).lifecycle.phase, 'acting');
+  assert.equal(observed.at(-1).lifecycle.current_action.summary, 'Review findings');
+});
+
 test('resident work stack prioritizes owner messages while preserving FIFO within priority', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   await stack.enqueue('resident-a', { id: 'desire-1', type: 'desire', payload: { text: 'research' } });
