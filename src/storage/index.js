@@ -397,10 +397,13 @@ export class DatabaseStorage {
     const rows = this.db.prepare('SELECT key, value FROM house_settings').all();
     const settings = {};
     for (const row of rows) { try { settings[row.key] = JSON.parse(row.value); } catch {} }
-    return { default_model: settings.default_model || 'ollama/qwen3:0.6b' };
+    return {
+      default_model: settings.default_model || 'ollama/qwen3:0.6b',
+      owner_display_name: settings.owner_display_name || 'Owner',
+    };
   }
   updateHouseSettings(updates = {}) {
-    for (const key of ['default_model']) if (updates[key] !== undefined)
+    for (const key of ['default_model', 'owner_display_name']) if (updates[key] !== undefined)
       this.db.prepare(`INSERT INTO house_settings (key, value, updated_at) VALUES (:key, :value, CURRENT_TIMESTAMP)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`)
       .run({ ':key': key, ':value': JSON.stringify(updates[key]) });
