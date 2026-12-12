@@ -1604,3 +1604,33 @@ test('cross-resident admission serves higher-priority queued events before routi
   assert.deepEqual(calls.map(call => call.type), ['owner_message', 'continuation']);
 });
 
+
+test('owner activation wakes an idle resident but does not override a timed rest', async () => {
+  const storageSettings = new Map([
+    ['idle', { enabled: true, lifecycle: { mode: 'asleep', phase: 'asleep', items: [], desires: [], intentions: [] } }],
+    ['resting', { enabled: true, lifecycle: {
+      mode: 'asleep', phase: 'asleep', rest_kind: 'session_limit',
+      rest_until: '2026-12-11T20:05:00.000Z', items: [], desires: [], intentions: [],
+    } }],
+  ]);
+  const storage = {
+    listResidents: () => [
+      { id: 'idle', status: 'active' },
+      { id: 'resting', status: 'active' },
+    ],
+    getResidentAutonomySettings: id => structuredClone(storageSettings.get(id)),
+    updateResidentAutonomySettings: (id, value) => { storageSettings.set(id, structuredClone(value)); return value; },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api: {} });
+  scheduler.start();
+
+  assert.equal(scheduler.wakeResident('idle', { ownerActivation: true }), true);
+  assert.equal(scheduler.wakeResident('resting', { ownerActivation: true }), false);
+  for (let attempt = 0; attempt < 20 && storageSettings.get('idle').lifecycle.mode !== 'awake'; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await scheduler.stop();
+  assert.equal(storageSettings.get('idle').lifecycle.mode, 'awake');
+  assert.equal(storageSettings.get('resting').lifecycle.mode, 'asleep');
+});
+
