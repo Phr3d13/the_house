@@ -1315,12 +1315,14 @@ export class HouseServer {
         }
       }
 
-      // Owner-readable resident lifecycle state: phase, intention, current
-      // action, pending work, and scheduler admission status.
+      // Owner-readable resident lifecycle state and explicit lifecycle controls.
       {
         const match = path.match(/^residents\/([^/]+)\/lifecycle$/);
         if (match && method === 'GET') {
           return { statusCode: 200, body: this.api.getResidentLifecycle(match[1]) };
+        }
+        if (match && method === 'POST') {
+          return { statusCode: 200, body: await this.api.controlResidentLifecycle(match[1], body || {}) };
         }
       }
 
