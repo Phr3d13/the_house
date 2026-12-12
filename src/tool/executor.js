@@ -963,6 +963,7 @@ export class ToolExecutor {
               registered: true,
               enabled,
               exposed_to_session: exposed,
+              callable_now: enabled && exposed,
               availability: !enabled ? 'disabled_by_owner' : exposed ? 'available' : 'not_exposed_to_this_turn',
               request_via: registeredCapability,
               requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability),
@@ -1462,7 +1463,13 @@ export class ToolExecutor {
         },
       });
     }
-    return tools;
+    // A newly created SDK session must not be handed disabled capabilities.
+    // Previously issued closures remain safe: executeResidentCapability checks
+    // the durable grant again immediately before crossing the operation boundary.
+    return tools.filter(tool =>
+      typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+      this.storage.isResidentCapabilityEnabled(residentId, tool.name)
+    );
   }
 
   /**
