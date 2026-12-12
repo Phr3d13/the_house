@@ -1552,9 +1552,16 @@ export class HouseAPI {
       return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
     }
 
+    const workItem = options.work_item && typeof options.work_item === 'object'
+      ? options.work_item : null;
     const timeout = body.timeout === undefined ? 180000 : Number(body.timeout);
-    if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 600000) {
-      return { success: false, error: 'timeout must be an integer between 1000 and 600000 milliseconds', timestamp: new Date().toISOString() };
+    const maxTimeout = workItem?.type === 'work_run' ? 30 * 60 * 1000 : 600000;
+    if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
+      return {
+        success: false,
+        error: `timeout must be an integer between 1000 and ${maxTimeout} milliseconds`,
+        timestamp: new Date().toISOString(),
+      };
     }
     const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
@@ -1562,8 +1569,6 @@ export class HouseAPI {
     }
 
     const ownerTriggered = options.source !== 'autonomy';
-    const workItem = options.work_item && typeof options.work_item === 'object'
-      ? options.work_item : null;
     const workContext = workItem ? JSON.stringify({
       type: workItem.type,
       source_id: workItem.source_id,

@@ -81,6 +81,25 @@ export class AutonomyScheduler {
       if (!['queued', 'running'].includes(run.status)) continue;
       const deadlineMs = Date.parse(run.deadline_at || '');
       const related = lifecycle.items.filter(item => workRunIdFor(item) === run.id);
+
+      // The total run deadline is authoritative even when its lifecycle item
+      // is still pending or holds an unexpired lease. Check it before deciding
+      // that outstanding work should keep the run queued.
+      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
+        for (const item of this.workStack.list(residentId).items.filter(entry =>
+          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
+          await this.workStack.settlePending(residentId, item.id, 'failed', {
+            reason: 'work_run_deadline_expired', work_run_id: run.id,
+          });
+        }
+        this.storage.updateWorkRun(run.id, {
+          status: 'expired',
+          error: 'The approved work run reached its total time budget.',
+        });
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
+
       const outstanding = related.filter(item =>
         item.status === 'pending' ||
         (item.status === 'claimed' &&
@@ -97,20 +116,6 @@ export class AutonomyScheduler {
           reason: 'worker_lease_expired_during_work_run_recovery',
           work_run_id: run.id,
         });
-      }
-      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
-        for (const item of this.workStack.list(residentId).items.filter(entry =>
-          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
-          await this.workStack.settlePending(residentId, item.id, 'failed', {
-            reason: 'work_run_deadline_expired', work_run_id: run.id,
-          });
-        }
-        this.storage.updateWorkRun(run.id, {
-          status: 'expired',
-          error: 'The approved work run reached its total time budget.',
-        });
-        lifecycle = this.workStack.list(residentId);
-        continue;
       }
 
       let previousTurn = run.last_turn_id
@@ -526,7 +531,11 @@ export class AutonomyScheduler {
       // A resident's explicit rest is open-ended. Pending work and routine
       // dreaming cannot override it; only a new external House event wakes them.
       if (lifecycle.mode === 'asleep' &&
-          (lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest')) {
+          (lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest') &&
+          !hasRunnableWorkRun) {
+        // Explicit owner-authorized work runs carry the work-stack policy
+        // wake=interrupt_rest. Preserve resident rest for ordinary background
+        // work, but do not silently strand an already-approved work run.
         await this.#releaseResidentModel(resident.id);
         continue;
       }

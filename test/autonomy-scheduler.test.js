@@ -1790,6 +1790,11 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
     payload: { title: 'Unrelated resident work' },
   });
 
+  // An explicitly approved work run is classified to interrupt resident rest.
+  await stack.setMode('work-run-scheduler-resident', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+
   const dispatched = [];
   const scheduler = new AutonomyScheduler({
     storage,
@@ -1834,6 +1839,58 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
     'explicit work runs have their own budget and do not consume autonomy-session slices');
 });
 
+
+test('expired work runs are settled even when their lifecycle item is still pending', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-expiry-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'expired-work-run-resident',
+    name: 'Expired Work Run Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  storage.updateResidentAutonomySettings('expired-work-run-resident', {
+    ...storage.getResidentAutonomySettings('expired-work-run-resident'),
+    enabled: false,
+    next_wake_at: null,
+  });
+  const run = storage.createWorkRun({
+    resident_id: 'expired-work-run-resident',
+    title: 'Expired queued objective',
+    objective: 'This run must expire before any queued slice can dispatch.',
+    max_duration_ms: 5 * 60 * 1000,
+  });
+  const stack = new ResidentWorkStack({ storage });
+  const queued = await stack.enqueue('expired-work-run-resident', {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: { work_run_id: run.id, title: run.title },
+  });
+  assert.equal(queued.item.status, 'pending');
+
+  let dispatches = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: { async runAgencyCycle() { dispatches += 1; return { success: true, data: { status: 'completed' } }; } },
+    now: () => new Date('2099-01-01T00:00:00.000Z'),
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatches, 0);
+  assert.equal(storage.getWorkRun(run.id).status, 'expired');
+  assert.equal(stack.list('expired-work-run-resident').items.find(item => item.id === queued.item.id).status, 'failed');
+});
 
 test('owner work run controls pause, resume, cancel, and block uncertain outcomes', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-controls-'));

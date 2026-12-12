@@ -128,6 +128,42 @@ test('autonomy turn creation links its checkpoint before inference and records t
   assert.ok(checkpointAfter.source_event_ids.includes(result.data.turn.id));
 });
 
+test('work-run API accepts the configured 30-minute slice timeout', async t => {
+  const harness = await createHarness(t);
+  harness.api.runtime = { isInitialized: true };
+  let receivedTimeout;
+  harness.api.addConversationMessage = async (conversationId, message, options) => {
+    receivedTimeout = options.timeout;
+    const created = harness.storage.createConversationTurn({
+      resident_id: harness.resident.id,
+      conversation_id: conversationId,
+      idempotency_key: options.idempotency_key,
+      user_message: { id: 'work-run-timeout-user', content: message.content },
+    });
+    harness.storage.startConversationTurn(created.turn.id);
+    const completed = harness.storage.completeConversationTurn(created.turn.id, {
+      id: 'work-run-timeout-assistant',
+      content: 'Completed bounded work-run test slice.',
+    });
+    return { success: true, data: { status: 'completed', turn: completed.turn } };
+  };
+  const result = await harness.api.runAgencyCycle(
+    harness.resident.id,
+    { timeout: 30 * 60 * 1000 },
+    {
+      idempotency_key: 'work-run-thirty-minute-timeout',
+      source: 'work_run',
+      work_item: {
+        id: 'work-run-timeout-slice',
+        type: 'work_run',
+        payload: { work_run_id: 'work-run-timeout', objective: 'Exercise the maximum slice timeout.' },
+      },
+    },
+  );
+  assert.equal(result.success, true);
+  assert.equal(receivedTimeout, 30 * 60 * 1000);
+});
+
 test('work recovery is owner-paused, checkpoint-bound, and never replays the originating turn', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness);
