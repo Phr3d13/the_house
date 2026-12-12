@@ -704,18 +704,29 @@ export class HouseTextResidentRuntime {
     const seenCallIds = new Set();
     const executeCapabilityCall = async call => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
-          !exposedToolNames.has(call.name) ||
-          !availableCapabilities.includes(call.name) ||
+          typeof call.name !== 'string' || !call.name.trim() ||
           typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
-        throw new Error(`House native runtime refused unsupported capability call: ${call?.name || 'unknown'}`);
+        throw new Error('House native runtime refused a malformed capability call');
       }
       if (seenCallIds.has(call.id)) {
         throw new Error(`House native runtime refused duplicate capability call ID: ${call.id}`);
       }
+      seenCallIds.add(call.id);
+      if (!exposedToolNames.has(call.name) || !availableCapabilities.includes(call.name)) {
+        // Models occasionally emit stale or hallucinated function names. This
+        // is a failed tool result, not a reason to discard the whole resident
+        // turn. Do not pass unknown names to the capability executor or the
+        // durable capability journal: neither recognizes nor authorizes them.
+        const error = `Unsupported House capability: ${call.name}. Use only the exact capability names exposed in this turn.`;
+        await reportEvent('tool.call.status', {
+          call_id: call.id, capability: call.name, status: 'not_executed', error,
+        });
+        toolCalls.push(call.name);
+        return { success: false, error };
+      }
       if (call.name === 'house_datetime' && Object.keys(call.arguments).length !== 0) {
         throw new Error('House native runtime refused unsupported arguments for house_datetime');
       }
-      seenCallIds.add(call.id);
       const reportToolStep = async step => {
         if (typeof request.tool_step_reporter === 'function') {
           await request.tool_step_reporter({
