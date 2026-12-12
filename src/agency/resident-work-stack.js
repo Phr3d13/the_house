@@ -623,6 +623,10 @@ export class ResidentWorkStack {
       if (linkedIntention && ['decline', 'defer'].includes(action)) {
         throw new Error('Abandon or complete the active intention before changing its underlying desire');
       }
+      if (action === 'defer' && input.defer_until !== undefined &&
+          (typeof input.defer_until !== 'string' || !Number.isFinite(Date.parse(input.defer_until)))) {
+        throw new TypeError('defer_until must be a valid ISO-8601 date/time');
+      }
       const now = this.now().toISOString();
       desire.updated_at = now;
       desire.decision_note = cleanText(input.note, 1000).trim() || null;
@@ -732,6 +736,14 @@ export class ResidentWorkStack {
             sourceDesire.status = 'pursued';
             sourceDesire.intention_id = intention.id;
             sourceDesire.pursued_at = now.toISOString();
+            sourceDesire.updated_at = now.toISOString();
+            for (const workItem of state.items) {
+              if (workItem.type === 'desire' && workItem.payload?.desire_id === sourceDesire.id &&
+                  workItem.status === 'pending') {
+                workItem.status = 'superseded';
+                workItem.updated_at = now.toISOString();
+              }
+            }
           }
         }
         if (state.mode === 'asleep') {
