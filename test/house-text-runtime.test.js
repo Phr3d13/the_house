@@ -238,11 +238,15 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
   }), error => error.houseRuntimeOutcomeUncertain === true);
 
   assert.equal(runtime.unconfirmedBackendTurns.size, 1);
-  assert.throws(() => runtime.assertShutdownReady(), /cannot confirm backend termination/);
-  await assert.rejects(runtime.stop(), /cannot confirm backend termination/);
-  assert.equal(runtime.stopped, false);
-  assert.equal(runtime.isInitialized, true);
-  assert.equal(runtime.activeSessions.has('resident-1'), true);
+  const shutdownStatus = runtime.assertShutdownReady();
+  assert.equal(shutdownStatus.ready, true);
+  assert.equal(shutdownStatus.backend_outcome_uncertain, true);
+  assert.equal(shutdownStatus.unconfirmed_backend_turns[0].turn_id, 'turn-uncertain');
+  await runtime.stop();
+  assert.equal(runtime.stopped, true);
+  assert.equal(runtime.isInitialized, false);
+  assert.equal(runtime.activeSessions.has('resident-1'), false);
+  assert.equal(runtime.unconfirmedBackendTurns.size, 1, 'uncertainty remains recorded; shutdown does not relabel it as confirmed');
 });
 
 test('native text runtime validates its bounded text-only contract', async () => {
@@ -1105,11 +1109,11 @@ test('native runtime cancels an active provider turn and reports backend uncerta
   assert.equal(cancellation.outcome_uncertain, true);
   await assert.rejects(turn, error => error.houseRuntimeOutcomeUncertain === true);
   assert.equal(runtime.activeTurns.has('resident-cancel'), false);
-  assert.throws(
-    () => runtime.assertShutdownReady(),
-    /cannot confirm backend termination/i,
-  );
-  await assert.rejects(runtime.stop(), /cannot confirm backend termination/i);
+  const shutdownStatus = runtime.assertShutdownReady();
+  assert.equal(shutdownStatus.backend_outcome_uncertain, true);
+  await runtime.stop();
+  assert.equal(runtime.activeTurns.size, 0);
+  assert.equal(runtime.stopped, true);
 });
 
 
