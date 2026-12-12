@@ -334,15 +334,19 @@ export class AutonomyScheduler {
       } else {
         await this.#releaseResidentModel(resident.id);
       }
-      const hasUnexpiredClaim = lifecycle.items.some(item =>
-        item.status === 'claimed' && Date.parse(item.lease_expires_at || '') > nowMs,
-      );
+      const hasUnexpiredClaim = lifecycle.items.some(item => {
+        const expiresAt = Date.parse(item.lease_expires_at || '');
+        return item.status === 'claimed' && Number.isFinite(expiresAt) && expiresAt > nowMs;
+      });
       // A still-live lease belongs to the previous bounded worker. Wait for
       // expiry before recovering it; never start a second slice alongside it.
       if (hasUnexpiredClaim) continue;
       const isRecoverable = item => {
         if (item.status === 'claimed') {
-          return Date.parse(item.lease_expires_at || '') <= nowMs;
+          const expiresAt = Date.parse(item.lease_expires_at || '');
+          // Missing or malformed expiry data cannot prove that a worker still
+          // owns the lease. Recover it rather than strand the item forever.
+          return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
         }
         if (item.status !== 'pending') return false;
         if (!item.available_at) return true;
