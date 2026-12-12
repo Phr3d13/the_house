@@ -184,8 +184,36 @@
 
         .chat-container {
             flex: 1;
+            min-height: 0;
             overflow-y: auto;
             padding: 20px;
+            overscroll-behavior: contain;
+        }
+
+        .chat-latest-button {
+            position: absolute;
+            z-index: 6;
+            right: 28px;
+            bottom: 112px;
+            display: none;
+            align-items: center;
+            gap: 7px;
+            padding: 8px 13px;
+            border: 1px solid var(--house-border, #526174);
+            border-radius: 999px;
+            background: var(--house-surface, #252d36);
+            color: var(--house-text, #eee);
+            box-shadow: 0 3px 14px rgba(0,0,0,.3);
+            font: inherit;
+            font-size: .82rem;
+            cursor: pointer;
+        }
+        .chat-latest-button.visible { display: inline-flex; }
+        .chat-latest-button:hover { border-color: var(--house-primary, #6685a5); }
+        .chat-latest-button:focus-visible { outline: 2px solid var(--house-primary, #6685a5); outline-offset: 2px; }
+
+        @media (max-width: 600px) {
+            .chat-latest-button { right: 14px; bottom: 104px; }
         }
 
         .house-event-stream-status {
@@ -654,6 +682,10 @@
                     Select a resident to start chatting
                 </div>
             </div>
+            <button class="chat-latest-button" id="chatLatestButton" type="button"
+                aria-label="Return to latest messages" title="Return to latest messages">
+                <span aria-hidden="true">↓</span> Latest
+            </button>
             <div class="input-area">
                 <div class="input-container">
                     <input id="imageInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>

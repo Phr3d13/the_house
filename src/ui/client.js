@@ -198,6 +198,30 @@ async function checkClientVersion() {
 // DOM Elements
 const residentList = document.getElementById("residentList");
 const chatContainer = document.getElementById("chatContainer");
+const chatLatestButton = document.getElementById("chatLatestButton");
+let chatFollowingLatest = true;
+const CHAT_BOTTOM_THRESHOLD_PX = 96;
+
+function isChatNearBottom() {
+    return chatContainer.scrollHeight - chatContainer.scrollTop - chatContainer.clientHeight <= CHAT_BOTTOM_THRESHOLD_PX;
+}
+
+function updateChatLatestButton() {
+    const awayFromLatest = !isChatNearBottom();
+    chatLatestButton?.classList.toggle("visible", awayFromLatest);
+    chatLatestButton?.setAttribute("aria-hidden", awayFromLatest ? "false" : "true");
+}
+
+function handleChatScroll() {
+    chatFollowingLatest = isChatNearBottom();
+    updateChatLatestButton();
+}
+
+chatContainer.addEventListener("scroll", handleChatScroll, { passive: true });
+chatLatestButton?.addEventListener("click", () => {
+    chatFollowingLatest = true;
+    scrollToBottom({ force: true });
+});
 const messageInput = document.getElementById("messageInput");
 const imageInput = document.getElementById("imageInput");
 const attachImageBtn = document.getElementById("attachImageBtn");
@@ -1421,6 +1445,8 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     // is asynchronous, so do not rely on an undeclared/global residentId.
     const residentId = selectedResidentId;
     activeConversationId = conversationId;
+    chatFollowingLatest = true;
+    updateChatLatestButton();
     chatContainer.innerHTML = "";
 
     if (!conversationId) {
@@ -1455,7 +1481,8 @@ async function loadConversationHistory(conversationId, revision = residentSelect
             Boolean(activeTurn),
             liveResidentActivity.get(selectedResidentId) || "thinking"
         );
-        scrollToBottom();
+        chatFollowingLatest = true;
+        scrollToBottom({ force: true });
         console.info("[House UI timing] Conversation history", {
             messageCount: messages.length,
             historyFetchMs: Math.round(historyFetchMs),
@@ -2202,8 +2229,14 @@ function escapeHtml(text) {
 /**
  * Scroll chat to the bottom
  */
-function scrollToBottom() {
+function scrollToBottom({ force = false } = {}) {
+    if (!force && !chatFollowingLatest) {
+        updateChatLatestButton();
+        return;
+    }
     chatContainer.scrollTop = chatContainer.scrollHeight;
+    chatFollowingLatest = true;
+    updateChatLatestButton();
 }
 
 /**
