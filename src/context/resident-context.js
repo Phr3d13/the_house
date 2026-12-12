@@ -173,6 +173,28 @@ export function buildHouseResidentContext({
       next_action: boundedText(item.next_action, 500),
       created_at: item.created_at || null,
     }));
+  // Work checkpoints are House-owned, resident-scoped continuity records.
+  // Unlike conversation transcripts, they carry task findings and next steps
+  // without importing private owner chat into unrelated turns.
+  const recentCheckpoints = typeof storage.listWorkCheckpoints === 'function'
+    ? storage.listWorkCheckpoints(residentId, { limit: 8, offset: 0 })
+      .filter(item => item && item.resident_id === residentId)
+      .slice(0, 8)
+      .map(item => ({
+        id: boundedText(item.id, 200),
+        status: boundedText(item.status, 40),
+        intent: boundedText(item.intent, 1000),
+        completed_steps: (Array.isArray(item.completed_steps) ? item.completed_steps : [])
+          .slice(-8).map(step => boundedText(typeof step === 'string' ? step : step?.description || step?.content || JSON.stringify(step), 500)),
+        findings: (Array.isArray(item.findings) ? item.findings : [])
+          .slice(-8).map(finding => boundedText(typeof finding === 'string' ? finding : finding?.description || finding?.content || JSON.stringify(finding), 500)),
+        unresolved_questions: (Array.isArray(item.unresolved_questions) ? item.unresolved_questions : [])
+          .slice(-8).map(question => boundedText(typeof question === 'string' ? question : question?.question || question?.content || JSON.stringify(question), 500)),
+        next_action: boundedText(item.next_action, 500),
+        ...(item.updated_at || item.created_at
+          ? { updated_at: item.updated_at || item.created_at } : {}),
+      }))
+    : [];
   const lifecycleWork = lifecycleWorkItem ? {
     id: boundedText(lifecycleWorkItem.id, 200),
     type: boundedText(lifecycleWorkItem.type, 80),
@@ -200,6 +222,7 @@ export function buildHouseResidentContext({
     tasks: freezeRows(tasks),
     lifecycle_work: lifecycleWork,
     active_intentions: freezeRows(activeIntentions),
+    recent_checkpoints: freezeRows(recentCheckpoints),
     included: Object.freeze({
       history_messages: history.length,
       goals: goals.length,
