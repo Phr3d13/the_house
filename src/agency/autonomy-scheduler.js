@@ -334,6 +334,12 @@ export class AutonomyScheduler {
         };
       }
       let lifecycle = this.workStack.list(resident.id);
+      // Owner pause is a durable administrative admission gate. It is
+      // independent of resident-chosen rest and preserves all queued work.
+      if (lifecycle.owner_paused === true) {
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       // A bounded session rest is durable. Pending work stays queued, but it
       // cannot bypass the rest timer; a fresh external event can explicitly
       // wake the resident through the normal House work-stack path.
@@ -613,9 +619,10 @@ export class AutonomyScheduler {
         // Dreaming runs after the bounded slice, not inside its prompt. A
         // dream may enqueue a new desire; otherwise the resident can sleep.
         const afterSliceLifecycle = this.workStack.list(resident.id);
+        const ownerPausedAfterSlice = afterSliceLifecycle.owner_paused === true;
         const residentChoseRestAfterSlice = afterSliceLifecycle.mode === 'asleep' &&
           (afterSliceLifecycle.rest_kind === 'resident_choice' || afterSliceLifecycle.reason === 'resident_rest');
-        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator && !residentChoseRestAfterSlice) {
+        if (result?.success && cycleStatus === 'completed' && this.dreamingCoordinator && !ownerPausedAfterSlice && !residentChoseRestAfterSlice) {
           try {
             const dream = await this.dreamingCoordinator.runIfDue(resident.id);
             if (dream?.status === 'completed') {
@@ -627,6 +634,7 @@ export class AutonomyScheduler {
         }
 
         const afterDream = this.workStack.list(resident.id);
+        const ownerPaused = afterDream.owner_paused === true;
         const residentChoseRest = afterDream.mode === 'asleep' &&
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
@@ -662,7 +670,16 @@ export class AutonomyScheduler {
             moreWork = true;
           }
         }
-        if (residentChoseRest) {
+        if (ownerPaused) {
+          await this.#releaseResidentModel(resident.id);
+          const current = this.storage.getResidentAutonomySettings(resident.id);
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...current,
+            next_wake_at: null,
+            last_status: 'owner_paused',
+            last_error: null,
+          });
+        } else if (residentChoseRest) {
           await this.#releaseResidentModel(resident.id);
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
