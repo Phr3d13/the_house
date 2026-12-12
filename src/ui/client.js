@@ -1584,6 +1584,9 @@ function renderToolCallNotice(call) {
     notice.dataset.toolCallId = call.call_id;
     notice.dataset.toolTurnId = call.turn_id;
     const capability = String(call.capability || "unknown capability");
+    const target = typeof call.display_target === "string" && call.display_target.trim()
+        ? call.display_target.trim()
+        : "";
     const labels = {
         awaiting_approval: `Jarvis requested ${capability}; waiting for approval.`,
         requested: `Jarvis requested ${capability}.`,
@@ -1593,7 +1596,8 @@ function renderToolCallNotice(call) {
         not_executed: `Jarvis did not execute ${capability}.`,
         uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
     };
-    notice.textContent = labels[call.status] || `Jarvis requested ${capability}; status: ${String(call.status || "unknown")}.`;
+    const summary = labels[call.status] || `Jarvis requested ${capability}; status: ${String(call.status || "unknown")}.`;
+    notice.textContent = target ? `${summary} · ${target}` : summary;
     notice.title = call.error ? String(call.error) : `House tool record · ${call.status || "unknown"}`;
     if (existing) return;
 
@@ -2106,7 +2110,8 @@ function renderLiveStream(stream) {
                 uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
             };
             const label = labels[item.notice.status] || `Jarvis requested ${capability}.`;
-            if (content) content.textContent = label;
+            const target = typeof item.notice.displayTarget === "string" ? item.notice.displayTarget : "";
+            if (content) content.textContent = target ? `${label} · ${target}` : label;
             if (status) status.hidden = true;
         } else {
             if (content) renderMarkdown(content, item.text);
@@ -2433,6 +2438,10 @@ function connectHouseEventStream() {
             // that same notice through approval, execution, and its final outcome.
             // This keeps pending calls visible and avoids duplicate bubbles.
             const capability = payload.data?.capability || "unknown capability";
+            const rawTarget = payload.data?.display_target || payload.data?.arguments?.path ||
+                payload.data?.arguments?.directory || payload.data?.arguments?.relative_path ||
+                payload.data?.arguments?.query || "";
+            const target = typeof rawTarget === "string" ? rawTarget.trim().slice(0, 180) : "";
             const callId = String(payload.data?.call_id || payload.data?.tool_call_id || `missing-call-id:${capability}`);
             const notices = stream.toolNotices || (stream.toolNotices = []);
             let notice = notices.find(item => item.callId === callId);
@@ -2440,6 +2449,7 @@ function connectHouseEventStream() {
                 notice = {
                     callId,
                     capability,
+                    displayTarget: target,
                     afterSegmentIndex: Math.max(0, (stream.segments?.length || 1) - 1),
                     status,
                 };
@@ -2447,6 +2457,7 @@ function connectHouseEventStream() {
             } else {
                 notice.status = status;
                 notice.capability = capability || notice.capability;
+                notice.displayTarget = target || notice.displayTarget;
             }
             // Defer the split until assistant text resumes, but never hide the
             // individual call while it is waiting for approval or execution.
