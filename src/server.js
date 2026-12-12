@@ -179,6 +179,10 @@ export class HouseServer {
     this.turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: this.inferenceScheduler });
     this.api.turnCoordinator = this.turnCoordinator;
     this.api.inferenceScheduler = this.inferenceScheduler;
+    this.api.onOperationalSettingsUpdated = settings => {
+      this.maxConcurrentInference = settings.max_concurrent_inference;
+      this.inferenceIdleTimeoutMs = settings.inference_idle_timeout_ms;
+    };
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
     
     // Tool and action system integration
