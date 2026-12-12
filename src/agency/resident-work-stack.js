@@ -83,7 +83,7 @@ function normalizeItem(input, now) {
  * durable and resident-scoped, so this adds no schema migration.
  */
 export class ResidentWorkStack {
-  constructor({ storage, now = () => new Date(), leaseMs = 120000 } = {}) {
+  constructor({ storage, now = () => new Date(), leaseMs = 120000, onChange = null } = {}) {
     if (!storage?.getResidentAutonomySettings || !storage?.updateResidentAutonomySettings) {
       throw new TypeError('ResidentWorkStack requires House autonomy settings storage');
     }
@@ -93,6 +93,7 @@ export class ResidentWorkStack {
     this.storage = storage;
     this.now = now;
     this.leaseMs = leaseMs;
+    this.onChange = typeof onChange === 'function' ? onChange : null;
     this.tails = new Map();
   }
 
@@ -196,6 +197,13 @@ export class ResidentWorkStack {
       },
     };
     this.storage.updateResidentAutonomySettings(residentId, next);
+    // Lifecycle notifications are an observation channel, never part of the
+    // durable write's success condition. A disconnected UI cannot roll back
+    // resident state or fail a work-stack operation.
+    if (this.onChange) {
+      try { this.onChange(residentId, JSON.parse(JSON.stringify(next.lifecycle))); }
+      catch { /* observers must not affect durable lifecycle writes */ }
+    }
     return next.lifecycle;
   }
 
