@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseAPI } from '../src/api/v1.js';
 
-function createApi(runtime) {
+function createApi(runtime, apiOptions = {}) {
   const messages = [];
   const turns = new Map();
   const storage = {
@@ -72,7 +72,7 @@ function createApi(runtime) {
       return saved;
     },
   };
-  return { api: new HouseAPI(storage, { runtime }), messages, storage };
+  return { api: new HouseAPI(storage, { runtime, ...apiOptions }), messages, storage };
 }
 
 test('conversation state exposes active House turns to other connected clients', () => {
@@ -547,4 +547,44 @@ test('House-native autonomy enforces its mutation budget at the capability execu
   assert.match(budgetError, /permitted action limit/);
   assert.equal(executed[1].result.success, true,
     'read-only listing remains available after the mutation budget is consumed');
+});
+
+test('ordinary owner conversation receives a configurable House absolute deadline', async () => {
+  let received;
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'runtime-conversation-1' }]]),
+    async executeTurn(request) {
+      received = request;
+      return { content: 'Deadline configured.' };
+    },
+  };
+  const timeoutMs = 45_000;
+  const before = Date.now();
+  const { api } = createApi(runtime, { conversationTurnTimeoutMs: timeoutMs });
+  const result = await api.addConversationMessage('house-conversation-1', {
+    role: 'user', content: 'Check the owner-turn deadline.',
+  });
+  assert.equal(result.data.status, 'completed');
+  assert.ok(received?.options?.deadline_at);
+  const deadline = Date.parse(received.options.deadline_at);
+  assert.ok(deadline >= before + timeoutMs - 1000);
+  assert.ok(deadline <= before + timeoutMs + 1000);
+});
+
+test('explicit conversation timeout remains authoritative over the default deadline', async () => {
+  let received;
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'runtime-conversation-1' }]]),
+    async executeTurn(request) {
+      received = request;
+      return { content: 'Explicit timeout preserved.' };
+    },
+  };
+  const { api } = createApi(runtime, { conversationTurnTimeoutMs: 45_000 });
+  const result = await api.addConversationMessage('house-conversation-1', {
+    role: 'user', content: 'Keep my explicit timeout.',
+  }, { runtime_options: { timeout: 12_000 } });
+  assert.equal(result.data.status, 'completed');
+  assert.equal(received.options.timeout, 12_000);
+  assert.equal(received.options.deadline_at, undefined);
 });
