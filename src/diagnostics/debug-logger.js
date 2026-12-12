@@ -169,7 +169,10 @@ class HouseDebugLogger {
       trace.record_count += 1;
       trace.last_event_at = record.timestamp;
     }
-    return [...traces.values()].reverse().slice(0, boundedLimit).map(trace => ({ ...trace }));
+    return [...traces.values()]
+      .sort((left, right) => right.last_event_at.localeCompare(left.last_event_at))
+      .slice(0, boundedLimit)
+      .map(trace => ({ ...trace }));
   }
 
   exportTrace(traceId, { pretty = true } = {}) {
