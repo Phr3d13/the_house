@@ -196,7 +196,7 @@ test('autonomy scheduler enforces a slice limit, preserves queued work, and resu
     payload: { reason: 'first bounded step' },
   });
   await stack.enqueue('resident-session-bound', {
-    id: 'session-work-2', type: 'tool_result',
+    id: 'session-work-2', type: 'self_directed',
     payload: { reason: 'second bounded step' },
   });
   let calls = 0;
