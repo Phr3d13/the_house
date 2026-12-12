@@ -16,7 +16,7 @@ import { resolveResidentModelSelection } from '../inference/resident-model-selec
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
-const OWNER_APPROVAL_CAPABILITIES = new Set(['house_system_resources', 'house_process_snapshot', 'house_workspace_write']);
+const OWNER_APPROVAL_CAPABILITIES = new Set(['house_system_resources', 'house_process_snapshot', 'house_workspace_write', 'house_start_work_run']);
 export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
   'builtin-datetime': 'house_datetime',
   datetime: 'house_datetime',
@@ -386,7 +386,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (['house_manage_intention', 'house_manage_desire'].includes(capability) && args.action === 'list');
     const authorization = authorize(
@@ -427,6 +427,7 @@ export class ToolExecutor {
             house_system_resources: 'Read CPU, memory, House data-directory disk space, and available NVIDIA GPU metrics. No system settings are changed.',
             house_model_inventory: 'Read the configured local Ollama model inventory and currently loaded model resource usage. No models are loaded or unloaded.',
             house_process_snapshot: 'Read a bounded process-name/resource snapshot and listening TCP ports. No processes are started, stopped, or modified.',
+            house_start_work_run: 'Queue a resident-owned multi-slice work run with a finite time budget. House processes it in bounded slices and preserves checkpoints. This does not enable scheduled autonomy.',
           }[capability]),
           arguments: args, signal,
         });
@@ -654,6 +655,99 @@ export class ToolExecutor {
         });
         if (!data?.success) throw new Error('House could not record the resident rest decision');
         recordActivity('decision', 'succeeded', 'Resident chose to rest', { reason });
+      } else if (capability === 'house_list_work_runs') {
+        if (typeof this.storage?.listWorkRuns !== 'function') {
+          throw new Error('House long-running work history is unavailable');
+        }
+        data = {
+          runs: this.storage.listWorkRuns(residentId, {
+            limit: Number.isInteger(args.limit) ? args.limit : 20,
+          }),
+        };
+      } else if (capability === 'house_start_work_run') {
+        if (provenance.agency_cycle === true) {
+          throw new Error('A long-running work run can only be started from an owner-facing conversation, not an autonomous planning cycle');
+        }
+        if (!this.workStack || typeof this.workStack.enqueue !== 'function' ||
+            typeof this.storage?.createWorkRun !== 'function') {
+          throw new Error('House long-running work is unavailable');
+        }
+        if (typeof args.title !== 'string' || !args.title.trim() || args.title.trim().length > 240) {
+          throw new Error('Work run title must contain 1 to 240 characters');
+        }
+        if (typeof args.objective !== 'string' || !args.objective.trim() || args.objective.trim().length > 6000) {
+          throw new Error('Work run objective must contain 1 to 6000 characters');
+        }
+        const maxDurationHours = args.max_duration_hours ?? 5;
+        if (!Number.isSafeInteger(maxDurationHours) || maxDurationHours < 1 || maxDurationHours > 24) {
+          throw new Error('max_duration_hours must be an integer between 1 and 24');
+        }
+        const existingRun = this.storage.getActiveWorkRunForResident?.(residentId);
+        if (existingRun) {
+          throw new Error(`This resident already has an active long-running work run (${existingRun.id}, status ${existingRun.status}). Finish, pause, or cancel it before starting another.`);
+        }
+        const maxDurationMs = maxDurationHours * 60 * 60 * 1000;
+        const startedAt = new Date();
+        const runId = `work-run:${randomUUID()}`;
+        const deadlineAt = new Date(startedAt.getTime() + maxDurationMs).toISOString();
+        const objective = args.objective.trim();
+        const title = args.title.trim();
+        const nextAction = 'Review the objective, inspect relevant resident context, and choose the first concrete step.';
+        const run = this.storage.createWorkRun({
+          id: runId,
+          resident_id: residentId,
+          conversation_id: provenance.conversation_id || null,
+          source_turn_id: provenance.turn_id || null,
+          title,
+          objective,
+          max_duration_ms: maxDurationMs,
+          slice_timeout_ms: 600000,
+          deadline_at: deadlineAt,
+          next_action: nextAction,
+        });
+        try {
+          const queued = await this.workStack.enqueue(residentId, {
+            id: `${runId}:slice:1`,
+            type: 'work_run',
+            source_id: runId,
+            priority: 85,
+            payload: {
+              work_run_id: runId,
+              title,
+              objective,
+              next_action: nextAction,
+              deadline_at: deadlineAt,
+              max_duration_ms: maxDurationMs,
+              slice_timeout_ms: 600000,
+              source_turn_id: provenance.turn_id || null,
+              conversation_id: provenance.conversation_id || null,
+              slice_number: 1,
+            },
+          });
+          if (queued.duplicate) {
+            throw new Error('House already has a queued item for this work run');
+          }
+          data = {
+            run,
+            work_item: queued.item,
+            queued: true,
+            scheduled_autonomy_required: false,
+            owner_approved: true,
+            slice_timeout_ms: 600000,
+          };
+          recordActivity('checkpoint', 'queued', 'Resident requested a bounded long-running work run', {
+            work_run_id: runId,
+            title,
+            deadline_at: deadlineAt,
+            max_duration_ms: maxDurationMs,
+          });
+        } catch (error) {
+          this.storage.updateWorkRun(runId, {
+            status: 'failed',
+            error: `Work run could not be queued: ${error.message}`,
+          });
+          throw error;
+        }
       } else if (capability === 'house_manage_intention') {
         if (!this.workStack || typeof this.workStack.manageIntention !== 'function') {
           throw new Error('House resident intention management is unavailable');
@@ -673,6 +767,7 @@ export class ToolExecutor {
               owner_message: sourceWorkPayload.owner_message || null,
               assistant_response: sourceWorkPayload.assistant_response || null,
               has_images: sourceWorkPayload.has_images === true,
+              work_run_id: sourceWorkPayload.work_run_id || null,
             }
           : (!provenance.agency_cycle ? {
               turn_id: provenance.turn_id || null,
