@@ -672,6 +672,8 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_work_checkpoints ADD COLUMN active_attempt_key TEXT;
       ALTER TABLE house_work_checkpoints ADD COLUMN session_id TEXT;
       ALTER TABLE house_work_checkpoints ADD COLUMN attempt_number INTEGER;
+      ALTER TABLE house_work_checkpoints ADD COLUMN checkpoint_version INTEGER NOT NULL DEFAULT 1
+        CHECK(checkpoint_version >= 1);
       ALTER TABLE house_work_checkpoints ADD COLUMN source_event_ids TEXT NOT NULL DEFAULT '[]'
         CHECK(json_valid(source_event_ids));
       CREATE UNIQUE INDEX idx_house_checkpoint_work_attempt
