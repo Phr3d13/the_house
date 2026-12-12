@@ -73,6 +73,27 @@ test('expired work leases are recovered after a process interruption', async () 
     'a confirmed safe retry must receive a new idempotency key');
 });
 
+test('claimed work with a missing or malformed lease expiry is recoverable', async () => {
+  for (const leaseExpiry of [null, 'not-a-date']) {
+    const storage = createStorage();
+    let now = new Date('2026-12-11T07:00:00.000Z');
+    const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+    await stack.enqueue('resident-a', { id: 'recover-corrupt-lease', type: 'continuation' });
+    const claimed = await stack.claimNext('resident-a');
+
+    const settings = storage.getResidentAutonomySettings('resident-a');
+    const item = settings.lifecycle.items.find(entry => entry.id === claimed.id);
+    item.lease_expires_at = leaseExpiry;
+    storage.updateResidentAutonomySettings('resident-a', settings);
+
+    now = new Date('2026-12-11T07:00:00.500Z');
+    const recovered = await stack.claimNext('resident-a');
+    assert.equal(recovered.id, claimed.id);
+    assert.notEqual(recovered.lease_id, claimed.lease_id);
+    assert.equal(recovered.active_attempt_key, claimed.active_attempt_key);
+  }
+});
+
 test('desires wake a sleeping resident and prevent sleeping with pending work', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   assert.equal((await stack.setMode('resident-a', 'asleep', 'no worthwhile work')).success, true);
