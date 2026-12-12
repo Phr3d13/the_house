@@ -117,7 +117,6 @@ export class AutonomyScheduler {
       // completed rather than recording a false failure. The completed item
       // result is the durable per-slice evidence used to make the run counter
       // update idempotent across another crash during recovery.
-      let recoveredCompletedSlice = false;
       if (previousTurn?.status === 'completed') {
         const staleForCompletedTurn = related.filter(item =>
           item.status === 'claimed' &&
@@ -129,11 +128,10 @@ export class AutonomyScheduler {
             recovered_after_restart: true,
             work_run_id: run.id,
           });
-          if (settlement?.success) recoveredCompletedSlice = true;
         }
       }
 
-      if (recoveredCompletedSlice) {
+      if (previousTurn?.status === 'completed') {
         lifecycle = this.workStack.list(residentId);
         const completedRunSlices = lifecycle.items.filter(item =>
           workRunIdFor(item) === run.id &&
