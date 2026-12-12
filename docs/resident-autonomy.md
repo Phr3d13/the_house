@@ -12,6 +12,14 @@ Resident autonomy is an opt-in, bounded opportunity for a resident to consider H
 - A resident may wait, rest, or choose not to continue. A bounded session ending is a normal lifecycle outcome.
 - Work is durable and resident-scoped. Owner messages, continuations, desires, and intentions are represented as House work rather than injected as synthetic owner messages into the resident's ordinary chat.
 - Tool availability and execution remain subject to House capability grants, authorization, approval, and revocation. A model response cannot grant itself authority.
+
+### Capability revocation boundary
+
+- A newly constructed resident session receives only capabilities currently enabled for that resident. The native runtime likewise builds each new turn's tool definitions from the current grant state.
+- Previously issued SDK tool closures and already-admitted native tool calls are not trusted as durable grants. Every invocation checks the current durable grant again at the execution boundary.
+- For protected operations that wait on owner approval or a journal transition, House checks the grant again after that asynchronous wait and immediately before dispatch. If the owner revoked the capability while approval was pending, approval does not override the revocation and the operation is recorded as not executed.
+- Revocation prevents later calls, including calls from an older tool definition. It does not forcibly cancel an operation that has already crossed the execution boundary; tearing down an in-progress filesystem, database, or external operation could leave partial effects. That operation is allowed to settle and its actual outcome remains journaled.
+- The capability inventory distinguishes whether a capability was exposed to the current session from whether it is callable now. A previously issued definition may remain visible in historical turn context while `callable_now` becomes false.
 - Disabling future autonomy prevents new scheduled opportunities. Cancellation of an in-flight turn is a separate explicit operation and must be confirmed by the runtime before the lifecycle is reported as safely stopped.
 
 ## Owner settings API
