@@ -310,3 +310,81 @@ test('database-backed scheduler rests at its slice limit without losing queued c
   ).status, 'completed');
 });
 
+
+
+test('resident decisions and explicit rest provenance survive a database restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-decisions-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({
+    id: 'decision-persistence-resident',
+    name: 'Decision Persistence Resident',
+    system_prompt: 'Deterministic resident decision persistence test',
+    state: {},
+  });
+  let stack = new ResidentWorkStack({ storage });
+
+  const desire = await stack.addDesire('decision-persistence-resident', {
+    content: 'Explore an idea worth revisiting',
+  });
+  await stack.manageDesire('decision-persistence-resident', {
+    action: 'defer', desire_id: desire.desire.id, note: 'Return to this later',
+    defer_until: '2027-01-01T00:00:00.000Z',
+  });
+  const intention = await stack.manageIntention('decision-persistence-resident', {
+    action: 'create', title: 'Investigate the idea', source_desire_id: desire.desire.id,
+  });
+  await stack.manageIntention('decision-persistence-resident', {
+    action: 'abandon', intention_id: intention.intention.id,
+  });
+  await stack.manageDesire('decision-persistence-resident', {
+    action: 'decline', desire_id: desire.desire.id, note: 'I no longer want to pursue this',
+  });
+
+  await stack.enqueue('decision-persistence-resident', {
+    id: 'owner-turn-work', type: 'owner_message', source_id: 'owner-turn-rest',
+    payload: { turn_id: 'owner-turn-rest', content: 'A message whose response requests rest.' },
+  });
+  const ownerWork = await stack.claimNext('decision-persistence-resident');
+  await stack.setMode('decision-persistence-resident', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true, restSourceTurnId: 'owner-turn-rest',
+  });
+  await stack.settle('decision-persistence-resident', ownerWork.id, ownerWork.lease_id, 'completed');
+  await stack.enqueue('decision-persistence-resident', {
+    id: 'same-turn-continuation', type: 'continuation',
+    source_id: 'owner-turn:owner-turn-rest',
+    payload: { turn_id: 'owner-turn-rest', reason: 'owner_turn_completed' },
+  });
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  stack = new ResidentWorkStack({ storage });
+
+  let lifecycle = stack.list('decision-persistence-resident');
+  const restoredDesire = lifecycle.desires.find(item => item.id === desire.desire.id);
+  assert.equal(restoredDesire.status, 'declined');
+  assert.deepEqual(restoredDesire.decisions.map(item => item.action), [
+    'defer', 'pursue', 'pursuit_abandoned', 'decline',
+  ]);
+  assert.ok(restoredDesire.decisions.every(item => item.source === 'resident' && Number.isFinite(Date.parse(item.at))));
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.phase, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.rest_source_turn_id, 'owner-turn-rest');
+  assert.equal(lifecycle.items.find(item => item.id === 'same-turn-continuation').status, 'pending');
+
+  await stack.enqueue('decision-persistence-resident', {
+    id: 'later-owner-turn', type: 'owner_message', source_id: 'owner-turn-new',
+    payload: { turn_id: 'owner-turn-new', content: 'A genuinely new message.' },
+  });
+  lifecycle = stack.list('decision-persistence-resident');
+  assert.equal(lifecycle.mode, 'awake');
+  assert.equal(lifecycle.rest_kind, null);
+  assert.equal(lifecycle.rest_source_turn_id, null);
+});
