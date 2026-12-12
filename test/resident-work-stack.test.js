@@ -680,7 +680,8 @@ test('authoritative work lifecycle writes recover cleanly when persistence fails
   const settings = new Map();
   const checkpoints = new Map();
   let nextCheckpointId = 1;
-  let failLifecycleWrites = 0;
+  let lifecycleWriteCount = 0;
+  let failOnLifecycleWrite = 0;
   const storage = {
     getResidentAutonomySettings(id) {
       return settings.get(id) || {
@@ -688,8 +689,9 @@ test('authoritative work lifecycle writes recover cleanly when persistence fails
       };
     },
     updateResidentAutonomySettings(id, value) {
-      if (failLifecycleWrites > 0) {
-        failLifecycleWrites -= 1;
+      lifecycleWriteCount += 1;
+      if (lifecycleWriteCount === failOnLifecycleWrite) {
+        failOnLifecycleWrite = 0;
         throw new Error('simulated lifecycle persistence failure');
       }
       settings.set(id, structuredClone(value));
@@ -728,7 +730,7 @@ test('authoritative work lifecycle writes recover cleanly when persistence fails
     payload: { title: 'Verify authoritative write ordering' },
   });
 
-  failLifecycleWrites = 1;
+  failOnLifecycleWrite = lifecycleWriteCount + 1;
   await assert.rejects(stack.claimNext('resident-fault'), /simulated lifecycle persistence failure/);
   assert.equal(stack.list('resident-fault').items[0].status, 'pending');
   assert.equal(checkpoints.size, 0, 'a checkpoint must not be created for an uncommitted claim');
@@ -740,7 +742,7 @@ test('authoritative work lifecycle writes recover cleanly when persistence fails
   assert.ok(checkpoint);
   assert.equal(checkpoint.status, 'active');
 
-  failLifecycleWrites = 1;
+  failOnLifecycleWrite = lifecycleWriteCount + 1;
   await assert.rejects(
     stack.settle('resident-fault', claimed.id, claimed.lease_id, 'completed'),
     /simulated lifecycle persistence failure/,
@@ -756,6 +758,26 @@ test('authoritative work lifecycle writes recover cleanly when persistence fails
   assert.equal(storage.getWorkCheckpointByAttempt(
     'resident-fault', claimed.id, claimed.active_attempt_key,
   ).status, 'completed');
+
+  await stack.enqueue('resident-fault', {
+    id: 'checkpoint-attachment-fault-work',
+    type: 'continuation',
+    payload: { title: 'Recover checkpoint ID attachment' },
+  });
+  failOnLifecycleWrite = lifecycleWriteCount + 2;
+  await assert.rejects(stack.claimNext('resident-fault'), /simulated lifecycle persistence failure/);
+  const attachmentItem = stack.list('resident-fault').items.find(item =>
+    item.id === 'checkpoint-attachment-fault-work');
+  assert.equal(attachmentItem.status, 'claimed');
+  assert.equal(attachmentItem.checkpoint_id, undefined);
+  const attachmentCheckpoint = storage.getWorkCheckpointByAttempt(
+    'resident-fault', attachmentItem.id, attachmentItem.active_attempt_key,
+  );
+  assert.ok(attachmentCheckpoint);
+  await stack.reconcileCheckpoints('resident-fault');
+  assert.equal(stack.list('resident-fault').items.find(item =>
+    item.id === attachmentItem.id).checkpoint_id, attachmentCheckpoint.id,
+  'reconciliation must repair a failed checkpoint ID attachment write');
 });
 
 test('intention and rest checkpoint failures reconcile from already committed lifecycle state', async () => {
