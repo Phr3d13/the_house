@@ -116,7 +116,8 @@ export class HouseServer {
    * @param {string} options.workspaceRoot - Resident workspace root for bounded inspection and owner-approved file changes (default: HOUSE_WORKSPACE_ROOT or the House repository root)
    */
   constructor(options = {}) {
-    if (options.debug !== undefined) houseDebug.setEnabled(options.debug);
+    if (options.debugCategories !== undefined) houseDebug.setCategories(options.debugCategories);
+    else if (options.debug !== undefined) houseDebug.configure(options.debug);
     houseDebug.log('server', 'constructed', { port: options.port ?? 8000, runtime_profile: options.runtimeProfile ?? 'house-text' });
     this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
@@ -2039,6 +2040,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--debug') {
       options.debug = true;
+    } else if (args[i].startsWith('--debug=')) {
+      options.debugCategories = args[i].slice('--debug='.length);
     } else if (args[i] === '--port' && args[i + 1]) {
       options.port = parseInt(args[i + 1], 10);
       i++;
@@ -2053,7 +2056,9 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   }
   
   // Enable before constructing the server so startup is observable.
-  houseDebug.setEnabled(options.debug || process.env.HOUSE_DEBUG === '1' || process.env.HOUSE_DEBUG === 'true');
+  if (options.debugCategories !== undefined) houseDebug.setCategories(options.debugCategories);
+  else if (options.debug) houseDebug.setEnabled(true);
+  // Otherwise retain the logger configuration loaded from HOUSE_DEBUG.
   houseDebug.log('server', 'process_start', { node_version: process.version, platform: process.platform, debug_enabled: houseDebug.enabled });
   const server = new HouseServer(options);
   try {

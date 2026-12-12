@@ -11,7 +11,20 @@ Start the server with:
 npm start -- --debug
 ```
 
-Or set `HOUSE_DEBUG=1` in the server environment. Debug output is written to
+To limit output to selected categories, use a comma-separated list:
+
+```bash
+npm start -- --debug=context,memory,tools
+```
+
+The equivalent environment configuration is:
+
+```bash
+HOUSE_DEBUG=context,memory,tools npm start
+```
+
+Use `HOUSE_DEBUG=1` or `--debug` to enable all categories. Use `all` or `*`
+in a category list to enable everything. Debug output is written to
 the server's standard output/error alongside normal logs. Each diagnostic is
 one JSON record prefixed with `[House debug]` and includes an ISO-8601
 timestamp, severity, category, and event name.

@@ -46,6 +46,18 @@ class HouseDebugLogger {
     }
   }
 
+  configure(value) {
+    if (value === true || value === 1 || value === '1' || value === 'true' || value === '*' || value === 'all') {
+      this.setEnabled(true);
+      return;
+    }
+    if (value === false || value === 0 || value === '0' || value === 'false' || value === null || value === undefined || value === '') {
+      this.setEnabled(false);
+      return;
+    }
+    this.setCategories(value);
+  }
+
   setEnabled(enabled = true) {
     this.enabled = Boolean(enabled);
     this.categories = null;
