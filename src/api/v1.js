@@ -30,7 +30,7 @@ import {
 
 function summarizeToolTarget(value, maxLength = 120) {
   if (typeof value !== 'string') return '';
-  const normalized = value.replace(/[\\r\\n\\t]+/g, ' ').replace(/\\s{2,}/g, ' ').trim();
+  const normalized = value.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   if (!normalized) return '';
   return normalized.length > maxLength ? `${normalized.slice(0, maxLength - 1).trimEnd()}…` : normalized;
 }
