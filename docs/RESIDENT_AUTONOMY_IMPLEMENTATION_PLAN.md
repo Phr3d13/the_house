@@ -189,7 +189,10 @@ Use ideas, not frameworks:
 - [x] Research comparison and House architecture review.
 - [x] Correct autonomous-turn speaker grounding in the native runtime.
 - [x] Add regression coverage for autonomous speaker grounding.
-- [ ] Complete Milestone 1 continuity record and context tests.
+- [x] Add bounded shared work-checkpoint continuity to the resident context package and autonomy guidance.
+- [x] Expose bounded, resident-scoped work checkpoints as shared continuity in every House-assembled turn context; preserve separate transcripts and exclude raw owner conversation history.
+- [x] Add regression coverage for checkpoint scoping, provenance fields, and bounded projection.
+- [ ] Define whether a separate editable continuity summary is needed after evaluating checkpoint continuity in practice.
 - [ ] Enforce session slice and duration limits.
 - [ ] Correct desire decision semantics and event classification.
 - [ ] Add structured session checkpoints and recovery verification.
