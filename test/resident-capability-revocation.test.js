@@ -100,6 +100,12 @@ test('owner capability revocation persists and disables already-issued resident 
   assert.equal(denied.success, false);
   assert.match(denied.error, /revoked/);
 
+  const freshToolsAfterRevoke = new ToolExecutor({ storage }).getSDKTools(residentId);
+  assert.equal(freshToolsAfterRevoke.some(tool => tool.name === 'house_create_goal'), false,
+    'new SDK sessions must not receive a capability that the owner revoked');
+  assert.equal(freshToolsAfterRevoke.some(tool => tool.name === 'house_dream'), false,
+    'new SDK sessions must not receive any other revoked capability');
+
   api.setResidentCapability(residentId, 'house_datetime', { enabled: false });
   const deniedDate = parseSDKToolResult(await dateTool.execute('revoked-date', {}));
   assert.equal(deniedDate.success, false);
@@ -161,4 +167,83 @@ test('capability revocation during the journal transition blocks the operation',
   assert.equal(result.success, false);
   assert.match(result.error, /revoked/);
   assert.equal(mutations, 0);
+});
+
+
+test('revocation while a one-shot approval is pending prevents the approved operation from starting', async () => {
+  const residentId = '00000000-0000-4000-8000-0000000000a2';
+  let enabled = true;
+  let approvalRequested;
+  const requested = new Promise(resolve => { approvalRequested = resolve; });
+  let resolveApproval;
+  const approval = new Promise(resolve => { resolveApproval = resolve; });
+  let writes = 0;
+  const resident = { id: residentId, name: 'Approval Revocation', status: 'active' };
+  const storage = {
+    getResident: id => id === residentId ? resident : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === residentId && capability === 'house_workspace_write' && enabled,
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({
+    storage,
+    approvalManager: {
+      request: () => { approvalRequested(); return approval; },
+    },
+    workspace: {
+      write: async () => { writes += 1; return { success: true }; },
+    },
+  });
+  const invocation = executor.executeResidentCapability(
+    residentId,
+    'house_workspace_write',
+    { operation: 'create', path: 'revocation-test.txt', content: 'must not be written' },
+    (await import('../src/security/authorization.js')).createResidentPrincipal(residentId),
+  );
+  await requested;
+  enabled = false;
+  resolveApproval({ approved: true });
+  const result = await invocation;
+  assert.equal(result.success, false);
+  assert.match(result.error, /revoked/);
+  assert.equal(result.not_executed, true);
+  assert.equal(writes, 0, 'owner approval cannot override a capability revocation');
+});
+
+test('revocation does not interrupt an operation that already crossed the execution boundary', async () => {
+  const residentId = '00000000-0000-4000-8000-0000000000a3';
+  let enabled = true;
+  let markEntered;
+  const entered = new Promise(resolve => { markEntered = resolve; });
+  let finishOperation;
+  const operation = new Promise(resolve => { finishOperation = resolve; });
+  const resident = { id: residentId, name: 'In-flight Revocation', status: 'active' };
+  const storage = {
+    getResident: id => id === residentId ? resident : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === residentId && capability === 'house_propose_tool' && enabled,
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({
+    storage,
+    toolRegistry: {
+      createToolProposal: async () => {
+        markEntered();
+        return operation;
+      },
+    },
+  });
+  const invocation = executor.executeResidentCapability(
+    residentId,
+    'house_propose_tool',
+    { name: 'test', description: 'A test capability proposal', rationale: 'Test the safe boundary' },
+    (await import('../src/security/authorization.js')).createResidentPrincipal(residentId),
+  );
+  await entered;
+  enabled = false;
+  finishOperation({ id: 'proposal-finished' });
+  const result = await invocation;
+  assert.equal(result.success, true,
+    'revocation takes effect for subsequent calls without cancelling an operation already in progress');
+  assert.equal(result.data.id, 'proposal-finished');
 });
