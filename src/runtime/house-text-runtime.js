@@ -14,6 +14,7 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
+import { RESIDENT_MUTATING_CAPABILITIES } from '../security/resident-capabilities.js';
 
 // Opt-in, structured diagnostics for tracing image perception end to end.
 // Never log image bytes. The raw specialist text is included only when explicitly enabled.
@@ -712,7 +713,9 @@ export class HouseTextResidentRuntime {
       ? new Date(deadlineMs).toISOString() : null;
     const active = {
       turnId, residentId, controller: turnController, signal: turnSignal,
-      dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false, finished, resolveFinished,
+      dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false,
+      capabilityInFlight: false, capabilityOutcomeUncertain: false, capabilityOutcomeReason: null,
+      finished, resolveFinished,
     };
     this.activeTurns.set(residentId, active);
     const turnTimeout = turnTimeoutMs !== null ? setTimeout(() => {
@@ -805,9 +808,13 @@ export class HouseTextResidentRuntime {
         },
       };
       let capabilityResult;
+      active.capabilityInFlight = true;
       try {
         capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal, lifecycle);
       } catch (error) {
+        active.capabilityInFlight = false;
+        active.capabilityOutcomeUncertain = true;
+        active.capabilityOutcomeReason = error?.message || 'Capability executor threw before reporting an outcome';
         try {
           await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
         } catch (journalError) {
@@ -825,9 +832,20 @@ export class HouseTextResidentRuntime {
           error: durableCapabilityResult?.success === true ? null : durableCapabilityResult?.error || 'execution was denied',
         });
       } catch (error) {
+        active.capabilityInFlight = false;
+        active.capabilityOutcomeUncertain = true;
+        active.capabilityOutcomeReason = `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
         error.houseRuntimeOutcomeUncertain = true;
-        error.message = `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
+        error.message = active.capabilityOutcomeReason;
         throw error;
+      }
+      active.capabilityInFlight = false;
+      if (durableCapabilityResult?.success !== true &&
+          durableCapabilityResult?.not_executed !== true &&
+          RESIDENT_MUTATING_CAPABILITIES.includes(call.name)) {
+        active.capabilityOutcomeUncertain = true;
+        active.capabilityOutcomeReason = durableCapabilityResult?.error ||
+          `Mutating capability ${call.name} failed after crossing its execution boundary.`;
       }
       if (durableCapabilityResult?.success === true) {
         executedCapabilities.push(Object.freeze({ name: call.name, call_id: call.id, status: 'succeeded' }));
@@ -1521,12 +1539,18 @@ export class HouseTextResidentRuntime {
     // cannot dispatch another capability or continuation. Ollama's HTTP API
     // does not acknowledge backend cancellation, so report that uncertainty.
     await active.finished;
+    const backendOutcomeUncertain = active.dispatched &&
+      (active.inferenceInFlight || !active.backendCancellationConfirmed);
+    const toolOutcomeUncertain = active.capabilityOutcomeUncertain === true ||
+      active.capabilityInFlight === true;
     return {
       cancelled: true,
       backend_confirmed: !active.dispatched ||
         (!active.inferenceInFlight && active.backendCancellationConfirmed),
-      outcome_uncertain: active.dispatched &&
-        (active.inferenceInFlight || !active.backendCancellationConfirmed),
+      tool_outcome_uncertain: toolOutcomeUncertain,
+      ...(toolOutcomeUncertain && active.capabilityOutcomeReason
+        ? { tool_outcome_reason: active.capabilityOutcomeReason } : {}),
+      outcome_uncertain: backendOutcomeUncertain || toolOutcomeUncertain,
     };
   }
 

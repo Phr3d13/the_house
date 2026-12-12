@@ -271,6 +271,62 @@ test('native text runtime marks unconfirmed provider cancellation as uncertain H
   assert.equal(runtime.unconfirmedBackendTurns.size, 1, 'uncertainty remains recorded; shutdown does not relabel it as confirmed');
 });
 
+test('native runtime preserves mutating capability uncertainty when cancellation happens after inference', async () => {
+  let capabilityStartedResolve;
+  const capabilityStarted = new Promise(resolve => { capabilityStartedResolve = resolve; });
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'tool.call',
+        occurred_at: new Date().toISOString(),
+        data: { id: 'call-write-1', name: 'house_workspace_write', arguments: { path: 'notes.txt', content: 'change' } },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-tool-cancel' });
+  const execution = executionContext();
+  const turn = runtime.executeTurn({
+    turn_id: 'turn-tool-cancel',
+    resident_id: 'resident-tool-cancel',
+    conversation_id: 'conversation-tool-cancel',
+    house_context: houseContext('resident-tool-cancel', 'conversation-tool-cancel'),
+    input: { role: 'user', content: 'Write the file.' },
+    available_capabilities: ['house_workspace_write'],
+    capability_executor: async (_name, _args, signal) => {
+      capabilityStartedResolve();
+      await new Promise((resolve, reject) => {
+        if (signal.aborted) {
+          const error = new Error('Write outcome could not be determined after cancellation.');
+          reject(error);
+          return;
+        }
+        signal.addEventListener('abort', () => {
+          reject(new Error('Write outcome could not be determined after cancellation.'));
+        }, { once: true });
+      });
+    },
+    execution_context: execution.context,
+  });
+
+  await capabilityStarted;
+  const cancellation = await runtime.cancelResidentTurn('resident-tool-cancel', 'turn-tool-cancel');
+  assert.equal(cancellation.cancelled, true);
+  assert.equal(cancellation.backend_confirmed, true,
+    'the inference request had completed before the capability was cancelled');
+  assert.equal(cancellation.tool_outcome_uncertain, true);
+  assert.equal(cancellation.outcome_uncertain, true);
+  assert.match(cancellation.tool_outcome_reason, /could not be determined/i);
+  await assert.rejects(turn, error => error.houseRuntimeOutcomeUncertain === true);
+  await runtime.stop();
+});
+
 test('native text runtime validates its bounded text-only contract', async () => {
   const broker = makeBroker();
   assert.throws(() => new HouseTextResidentRuntime({ broker, model: 'qwen3:4b' }), /provider\/model/);

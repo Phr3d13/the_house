@@ -1908,7 +1908,10 @@ export class HouseAPI {
       ? { cancelled: true, requestId: turn.id, dispatched: false }
       : await this.runtime.cancelResidentTurn(residentId, turn.id, reason);
     if (result?.outcome_uncertain === true || result?.backend_confirmed === false) {
-      const reason = 'House interrupted this agency turn, but the inference provider did not confirm that backend generation stopped. Shutdown must not treat this as a completed cancellation.';
+      const toolOutcomeUncertain = result?.tool_outcome_uncertain === true;
+      const reason = toolOutcomeUncertain
+        ? `House stopped the agency turn, but a mutating capability operation has an uncertain outcome${result.tool_outcome_reason ? `: ${result.tool_outcome_reason}` : '.'} Owner reconciliation is required before retrying.`
+        : 'House interrupted this agency turn, but the inference provider did not confirm that backend generation stopped. Shutdown must not treat this as a completed cancellation.';
       if (typeof this.storage.markConversationTurnUncertain === 'function') {
         this.storage.markConversationTurnUncertain(turn.id, reason);
       }
