@@ -422,7 +422,7 @@ export class AutonomyScheduler {
       const sessionDuration = Number.isFinite(sessionStartedAt) ? Math.max(0, nowMs - sessionStartedAt) : 0;
       const sessionLimitReason = lifecycle.session_slices >= this.maxSessionSlices
         ? 'session_slice_limit'
-        : Number.isFinite(sessionStartedAt) && sessionDuration >= this.maxSessionDurationMs
+        : Number.isFinite(sessionStartedAt) && sessionDuration >= this.maxSessionDurationMs - 1000
           ? 'session_duration_limit' : null;
       if (lifecycle.mode === 'awake' && sessionLimitReason) {
         const restUntil = new Date(nowMs + this.sessionRestMs).toISOString();
@@ -709,6 +709,11 @@ export class AutonomyScheduler {
       pending_wake_residents: [...this.pendingWakeResidents],
       last_served_resident_id: this.lastServedResidentId,
       interval_ms: this.intervalMs,
+      session_limits: {
+        max_slices: this.maxSessionSlices,
+        max_awake_duration_ms: this.maxSessionDurationMs,
+        rest_duration_ms: this.sessionRestMs,
+      },
     };
   }
 }
