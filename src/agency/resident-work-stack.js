@@ -188,10 +188,18 @@ export class ResidentWorkStack {
     const nextAction = status === 'completed' || status === 'abandoned'
       ? null
       : cleanText(item.payload?.next_action || intent, 2000);
+    const completedSteps = Array.isArray(existing?.completed_steps)
+      ? existing.completed_steps.slice() : [];
+    const completionNote = `House recorded work item ${item.id} as completed.`;
+    if (status === 'completed' && !completedSteps.includes(completionNote)) {
+      completedSteps.push(completionNote);
+    }
     const provenance = {
       session_id: state.session_id || state.last_session_id || null,
       attempt_number: item.attempts,
+      checkpoint_version: 1,
       source_event_ids: sourceEventIds,
+      completed_steps: completedSteps,
       status,
       next_action: nextAction,
     };
