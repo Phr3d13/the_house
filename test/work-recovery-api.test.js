@@ -242,7 +242,7 @@ test('restart reconciliation does not reactivate a checkpoint whose linked turn 
   });
   harness.storage.startConversationTurn(turn.turn.id);
   harness.storage.failConversationTurn(turn.turn.id, 'Simulated restart interruption');
-  harness.storage.updateWorkCheckpoint(checkpoint.id, { status: 'interrupted' });
+  assert.equal(harness.storage.getWorkCheckpoint(checkpoint.id).status, 'active');
 
   await harness.workStack.reconcileCheckpoints(harness.resident.id);
   assert.equal(
