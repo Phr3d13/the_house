@@ -172,6 +172,51 @@ test('uncertain mutating calls block continuation until owner evidence resolves 
   assert.equal(harness.storage.getConversationTurnToolCall(interrupted.turn.id, 'uncertain-call').status, 'uncertain');
 });
 
+test('checkpoint continuation atomically supersedes pending work without dropping the checkpoint', async t => {
+  const harness = await createHarness(t);
+  const queued = await harness.workStack.enqueue(harness.resident.id, {
+    id: 'pending-recovery-work',
+    type: 'intention',
+    source_id: 'pending-recovery-source',
+    payload: {
+      title: 'Continue pending work safely',
+      next_action: 'Verify the last completed step before proceeding.',
+      conversation_id: harness.conversation.id,
+    },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const turn = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: 'pending-recovery-turn',
+    user_message: { id: 'pending-recovery-turn', content: 'A work turn that was interrupted' },
+  });
+  harness.storage.startConversationTurn(turn.turn.id);
+  harness.storage.failConversationTurn(turn.turn.id, 'Interrupted before work settlement');
+  await harness.workStack.settle(harness.resident.id, claimed.id, claimed.lease_id, 'pending', {
+    turn_id: turn.turn.id,
+    error: 'Interrupted before work settlement',
+  });
+  await harness.workStack.setMode(harness.resident.id, 'asleep', 'interrupted', { allowPending: true });
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+  const checkpoint = harness.storage.getLatestWorkCheckpointForWorkItem(
+    harness.resident.id,
+    queued.item.id,
+  );
+  assert.equal(checkpoint.status, 'interrupted');
+
+  const continued = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    checkpoint.id,
+    { owner_note: 'I reviewed the interrupted attempt and am continuing from its checkpoint.' },
+  );
+  assert.equal(continued.success, true);
+  const state = harness.workStack.list(harness.resident.id);
+  assert.equal(state.items.find(item => item.id === queued.item.id).status, 'cancelled');
+  assert.equal(state.items.find(item => item.id === continued.data.work_item.id).status, 'pending');
+  assert.equal(state.owner_paused, true);
+});
+
 test('restart reconciliation does not reactivate a checkpoint whose linked turn is terminal', async t => {
   const harness = await createHarness(t);
   const queued = await harness.workStack.enqueue(harness.resident.id, {
