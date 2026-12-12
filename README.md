@@ -353,3 +353,13 @@ AGPL-3.0-or-later
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md)
+
+
+## Local configuration
+
+On startup, House creates `~/.config/the-house/` and any missing configuration files. Existing files are never overwritten.
+
+- `server.env` stores the owner API key and other secrets.
+- `settings.env` stores non-secret operational settings.
+
+On POSIX systems, the directory is secured to mode `700` and both files to `600`. The default operational settings are a 30-minute conversation-turn deadline, a 30-minute inference idle timeout, and one concurrent resident turn. The House Settings panel can change these values; updates are persisted to `settings.env`. Explicit environment variables continue to take precedence over file values.
