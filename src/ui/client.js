@@ -1526,6 +1526,8 @@ async function syncConversationState() {
             updateTurnControls();
             if (activeConversationId) {
                 activeConversationId = null;
+                chatFollowingLatest = true;
+                updateChatLatestButton();
                 chatContainer.innerHTML = "";
                 showEmptyState("No conversation yet. Send a message to start one.");
             }
@@ -1534,6 +1536,8 @@ async function syncConversationState() {
         }
         if (activeConversationId !== latestConversation.id) {
             activeConversationId = latestConversation.id;
+            chatFollowingLatest = true;
+            updateChatLatestButton();
             chatContainer.innerHTML = "";
         }
         const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100`, { cache: "no-store" });
