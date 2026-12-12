@@ -227,7 +227,7 @@ Use ideas, not frameworks:
 - [x] Reconcile older autonomy documentation with the House-native runtime and completed checkpoint lifecycle (2026-12-11).
 - [x] Add deterministic tests for desire decision transitions, resident rest enforcement, continuation provenance, and same-turn owner continuation suppression.
 - [x] Add a database-backed restart test for resident decision history and explicit rest provenance.
-- [ ] Run the full local test suite after the current decision-semantics changes. The previously reported 523 passing tests predate this implementation pass.
+- [x] Run the full local test suite after the current decision-semantics changes; the project owner confirmed the latest full suite passes (2026-12-11).
 
 
 ## Owner lifecycle-control implementation update — 2026-12-11
@@ -238,9 +238,9 @@ Use ideas, not frameworks:
 - [x] Add authenticated owner API controls: `POST /api/v1/residents/{resident_id}/lifecycle` with `pause`, `resume`, and `stop`.
 - [x] Make `stop` pause first, drain scheduler-only inference such as post-slice dreaming, then request cancellation of an active autonomy turn. Report uncertainty rather than claiming a safe stop.
 - [x] Add deterministic work-stack and scheduler tests for pause admission and queue preservation.
-- [ ] Run the full local test suite after these newest changes.
+- [x] Run the full local test suite after these changes; the project owner confirmed both repositories' suites pass (2026-12-11).
 - [x] Add owner-visible lifecycle controls and interrupted-work review UI to both the server client and standalone client client; the recovery implementation is awaiting local test verification.
-- [ ] Add explicit owner review/retry semantics for interrupted work, constrained by checkpoint provenance and possible external side effects.
+- [x] Add explicit owner review/retry semantics for interrupted work, constrained by checkpoint provenance and possible external side effects.
 
 
 ## Owner interrupted-work recovery implementation update — 2026-12-11
@@ -261,5 +261,6 @@ The first complete recovery pass reuses House's existing work stack, structured 
 - [x] Run both local test suites after this recovery implementation and resolve every failure before live-resident testing.
 - [ ] Add broader failure injection around crash boundaries between turn creation, checkpoint linking, work settlement, and owner continuation.
 - [x] Review capability revocation for work already queued or admitted; newly constructed sessions receive only current grants, stale tool definitions are rechecked at invocation, and pending approvals cannot override revocation.
+- [x] Verify capability revocation safeguards with the full server test suite; project owner confirmed the latest suite passes (2026-12-11).
 
 Recovery is deliberately a **new continuation from a checkpoint**, not a retry of the old model turn. Successful tool calls remain confirmed historical effects; failed or uncertain calls require owner evidence. The continuation remains queued while owner-paused and is admitted only after an explicit owner resume.
