@@ -1299,6 +1299,14 @@ export class HouseAPI {
       return { success: true, data: { run: updated }, timestamp: new Date().toISOString() };
     }
 
+    if (run.status === 'blocked_uncertain') {
+      return {
+        success: false,
+        code: 'WORK_RUN_BLOCKED_UNCERTAIN',
+        error: 'This run has an unresolved provider/tool outcome. Reconcile the interrupted work before cancelling or starting another run.',
+        timestamp: new Date().toISOString(),
+      };
+    }
     if (terminal.has(run.status)) {
       return { success: false, code: 'WORK_RUN_TERMINAL', error: `A work run in ${run.status} state cannot be cancelled again.`, timestamp: new Date().toISOString() };
     }
