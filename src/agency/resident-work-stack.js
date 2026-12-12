@@ -690,7 +690,9 @@ export class ResidentWorkStack {
       desire.updated_at = now;
       desire.decision_note = cleanText(input.note, 1000).trim() || null;
       desire.decisions = [...(Array.isArray(desire.decisions) ? desire.decisions : []), {
-        action, source: 'resident', at: now, note: desire.decision_note,
+        action, source: 'resident', at: now,
+        turn_id: typeof input.decision_turn_id === 'string' ? input.decision_turn_id : null,
+        note: desire.decision_note,
       }].slice(-20);
       if (action === 'consider') {
         if (desire.status !== 'pursued') desire.status = 'considered';
@@ -791,7 +793,8 @@ export class ResidentWorkStack {
           created_at: now.toISOString(),
           updated_at: now.toISOString(),
           completed_at: null,
-          decisions: [{ action: 'create', source: 'resident', at: now.toISOString() }],
+          decisions: [{ action: 'create', source: 'resident', at: now.toISOString(),
+            turn_id: typeof input.decision_turn_id === 'string' ? input.decision_turn_id : null }],
         };
         state.intentions.push(intention);
         if (intention.source_desire_id) {
@@ -802,7 +805,9 @@ export class ResidentWorkStack {
             sourceDesire.pursued_at = now.toISOString();
             sourceDesire.updated_at = now.toISOString();
             sourceDesire.decisions = [...(Array.isArray(sourceDesire.decisions) ? sourceDesire.decisions : []), {
-              action: 'pursue', source: 'resident', at: now.toISOString(), intention_id: intention.id,
+              action: 'pursue', source: 'resident', at: now.toISOString(),
+              turn_id: typeof input.decision_turn_id === 'string' ? input.decision_turn_id : null,
+              intention_id: intention.id,
             }].slice(-20);
             for (const workItem of state.items) {
               if (workItem.type === 'desire' && workItem.payload?.desire_id === sourceDesire.id &&
@@ -851,6 +856,7 @@ export class ResidentWorkStack {
           intention.updated_at = now.toISOString();
           intention.decisions = [...(Array.isArray(intention.decisions) ? intention.decisions : []), {
             action: 'update', source: 'resident', at: now.toISOString(),
+            turn_id: typeof input.decision_turn_id === 'string' ? input.decision_turn_id : null,
           }].slice(-20);
           const queuedIntention = state.items.find(item =>
             item.type === 'intention' && item.payload?.intention_id === intention.id &&
@@ -892,6 +898,7 @@ export class ResidentWorkStack {
           intention.updated_at = now.toISOString();
           intention.decisions = [...(Array.isArray(intention.decisions) ? intention.decisions : []), {
             action, source: 'resident', at: now.toISOString(),
+            turn_id: typeof input.decision_turn_id === 'string' ? input.decision_turn_id : null,
           }].slice(-20);
           if (intention.source_desire_id) {
             const sourceDesire = state.desires.find(item => item.id === intention.source_desire_id);
@@ -909,7 +916,9 @@ export class ResidentWorkStack {
               }
               sourceDesire.decisions = [...(Array.isArray(sourceDesire.decisions) ? sourceDesire.decisions : []), {
                 action: action === 'complete' ? 'pursuit_completed' : 'pursuit_abandoned',
-                source: 'resident', at: now.toISOString(), intention_id: intention.id,
+                source: 'resident', at: now.toISOString(),
+                turn_id: typeof input.decision_turn_id === 'string' ? input.decision_turn_id : null,
+                intention_id: intention.id,
               }].slice(-20);
             }
           }
