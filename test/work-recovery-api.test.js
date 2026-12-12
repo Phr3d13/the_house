@@ -696,15 +696,16 @@ test('completed attempt turn is reused after restart instead of rerunning infere
 
 
 test('work-run interjections remain pending when a turn never reaches provider dispatch', async t => {
-  const harness = await createHarness(t);
-  harness.api.runtime = { isInitialized: true };
-
   const cases = [
     { name: 'not-dispatched', dispatchState: 'not_dispatched', turnStatus: 'cancelled', accepted: false },
     { name: 'accepted-then-failed', dispatchState: 'accepted', turnStatus: 'failed', accepted: true },
   ];
 
   for (const scenario of cases) {
+    // Storage permits one work run per resident. Use an isolated resident
+    // for each dispatch outcome so both cases exercise the real constraint.
+    const harness = await createHarness(t);
+    harness.api.runtime = { isInitialized: true };
     const run = harness.storage.createWorkRun({
       resident_id: harness.resident.id,
       conversation_id: harness.conversation.id,
