@@ -867,14 +867,19 @@ export class AutonomyScheduler {
             ? this.storage.getWorkCheckpoint?.(settlement.item.checkpoint_id)
             : this.storage.getLatestWorkCheckpointForWorkItem?.(resident.id, workItem.id);
           const latestTurnId = result?.data?.turn?.id || workRun.last_turn_id || null;
+          const latestRunState = this.storage.getWorkRun?.(workRun.id);
+          const controlStateMustWin = ['paused', 'cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain']
+            .includes(latestRunState?.status);
           this.storage.updateWorkRun(workRun.id, {
             ...(cycleStatus === 'completed' ? { completed_slices: workRun.completed_slices + 1 } : {}),
             ...(latestTurnId ? { last_turn_id: latestTurnId } : {}),
             ...(checkpoint?.id ? { last_checkpoint_id: checkpoint.id } : {}),
             ...(checkpoint?.next_action ? { next_action: checkpoint.next_action } : {}),
-            status: cycleStatus === 'completed' || retryScheduled ? 'running' :
-              cycleStatus === 'paused' || cycleStatus === 'cancelled' ? 'paused' : 'failed',
-            error: cycleStatus === 'completed' || retryScheduled ? null : cycleError,
+            ...(!controlStateMustWin ? {
+              status: cycleStatus === 'completed' || retryScheduled ? 'running' :
+                cycleStatus === 'paused' || cycleStatus === 'cancelled' ? 'paused' : 'failed',
+              error: cycleStatus === 'completed' || retryScheduled ? null : cycleError,
+            } : {}),
           });
         }
         let sliceCount = null;
