@@ -93,6 +93,8 @@ test('House context carries bounded resident-owned checkpoints across conversati
     {
       id: 'checkpoint-current', resident_id: 'resident-a', status: 'in_progress',
       intent: 'Investigate the persistence boundary.',
+      work_item_id: 'work-item-42', session_id: 'session-42',
+      attempt_number: 2, source_event_ids: ['event-1', 'event-2'],
       completed_steps: ['Mapped the write path.', 'Confirmed restart recovery.'],
       findings: ['Lifecycle settings are durable.', 'Conversation transcripts remain separate.'],
       unresolved_questions: ['Does the client need a status indicator?'],
@@ -120,6 +122,10 @@ test('House context carries bounded resident-owned checkpoints across conversati
   assert.equal(context.recent_checkpoints.length, 1);
   assert.equal(context.recent_checkpoints[0].id, 'checkpoint-current');
   assert.equal(context.recent_checkpoints[0].intent, 'Investigate the persistence boundary.');
+  assert.equal(context.recent_checkpoints[0].work_item_id, 'work-item-42');
+  assert.equal(context.recent_checkpoints[0].session_id, 'session-42');
+  assert.equal(context.recent_checkpoints[0].attempt_number, 2);
+  assert.deepEqual(context.recent_checkpoints[0].source_event_ids, ['event-1', 'event-2']);
   assert.deepEqual(context.recent_checkpoints[0].completed_steps, [
     'Mapped the write path.', 'Confirmed restart recovery.',
   ]);
