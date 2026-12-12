@@ -619,6 +619,6 @@ test('House permits a disabled conversation deadline and rejects an invalid conf
   assert.equal(createApi(null, { conversationTurnTimeoutMs: 0 }).api.conversationTurnTimeoutMs, 0);
   assert.throws(
     () => createApi(null, { conversationTurnTimeoutMs: 24 * 60 * 60 * 1000 + 1 }),
-    /0 \\(disabled\\) or an integer between 1000 and 86400000 milliseconds/,
+    /0 \(disabled\) or an integer between 1000 and 86400000 milliseconds/,
   );
 });

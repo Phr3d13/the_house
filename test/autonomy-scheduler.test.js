@@ -2003,6 +2003,16 @@ test('slice settlement never overwrites a concurrent owner work run cancellation
     system_prompt: 'Test resident',
     state: {},
   });
+  const raceConversation = storage.createConversation({
+    id: 'work-run-race-conversation',
+    resident_id: 'work-run-race-resident',
+  });
+  const raceTurn = storage.createConversationTurn({
+    resident_id: 'work-run-race-resident',
+    conversation_id: raceConversation.id,
+    idempotency_key: 'work-run-race-turn-1',
+    user_message: { id: 'work-run-race-turn-1', content: 'Run one slice that races owner cancellation.' },
+  }).turn;
   storage.updateResidentAutonomySettings('work-run-race-resident', {
     ...storage.getResidentAutonomySettings('work-run-race-resident'),
     enabled: false,
@@ -2044,7 +2054,7 @@ test('slice settlement never overwrites a concurrent owner work run cancellation
         });
         return {
           success: true,
-          data: { status: 'completed', turn: { id: 'work-run-race-turn-1' } },
+          data: { status: 'completed', turn: { id: raceTurn.id } },
         };
       },
     },
@@ -2056,7 +2066,7 @@ test('slice settlement never overwrites a concurrent owner work run cancellation
   await scheduler.stop();
 
   assert.equal(storage.getWorkRun(run.id).status, 'cancelled');
-  assert.equal(storage.getWorkRun(run.id).last_turn_id, 'work-run-race-turn-1');
+  assert.equal(storage.getWorkRun(run.id).last_turn_id, raceTurn.id);
   assert.equal(stack.list('work-run-race-resident').items.find(
     item => item.id === `${run.id}:slice:1`,
   ).status, 'completed');
