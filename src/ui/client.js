@@ -298,7 +298,7 @@ async function openSettings() {
     const model = result.data.default_model || "ollama/qwen3:0.6b";
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
     defaultModelSelect.value = model;
-    conversationTurnTimeoutInput.value = Math.round((result.data.conversation_turn_timeout_ms || 1800000) / 60000);
+    conversationTurnTimeoutInput.value = Math.round((result.data.conversation_turn_timeout_ms ?? 0) / 60000);
     inferenceIdleTimeoutInput.value = Math.round((result.data.inference_idle_timeout_ms || 1800000) / 60000);
     maxConcurrentInferenceInput.value = result.data.max_concurrent_inference || 1;
     houseSettingsStatus.textContent = "Operational settings are stored separately from the owner key in settings.env.";
@@ -558,7 +558,7 @@ async function saveSettings() {
     const turnMinutes = Number(conversationTurnTimeoutInput.value);
     const idleMinutes = Number(inferenceIdleTimeoutInput.value);
     const concurrency = Number(maxConcurrentInferenceInput.value);
-    if (!Number.isInteger(turnMinutes) || turnMinutes < 1 || turnMinutes > 1440) throw new Error("Conversation turn duration must be between 1 and 1440 minutes.");
+    if (!Number.isInteger(turnMinutes) || turnMinutes < 0 || turnMinutes > 1440) throw new Error("Conversation turn duration must be 0 (no overall deadline) or between 1 and 1440 minutes.");
     if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) throw new Error("Inference idle timeout must be between 1 and 1440 minutes.");
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Concurrent resident turns must be between 1 and 16.");
     const response = await apiFetch(`${API_BASE_URL}/settings`, {
