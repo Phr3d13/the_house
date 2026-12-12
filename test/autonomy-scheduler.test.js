@@ -1382,3 +1382,43 @@ test('autonomy scheduler honors resident rest without resuming intentions or run
   assert.equal(lifecycle.items.find(item => item.id === 'queued-during-rest').status, 'pending');
   await scheduler.stop();
 });
+
+
+test('a runtime failure after an explicit rest decision cannot wake the resident again', async () => {
+  const clock = fakeClock('2026-12-11T13:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000,
+    next_wake_at: '2026-12-11T12:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-rest-then-error', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-rest-then-error', {
+    id: 'rest-then-error-work', type: 'self_directed',
+  });
+  const api = {
+    async runAgencyCycle() {
+      await stack.setMode('resident-rest-then-error', 'asleep', 'resident_rest', {
+        allowPending: true, residentChoice: true,
+      });
+      throw new Error('Provider failed after the rest tool completed');
+    },
+  };
+  const scheduler = new AutonomyScheduler({ storage, api, workStack: stack, now: clock.now });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list('resident-rest-then-error');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.phase, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.items.find(item => item.id === 'rest-then-error-work').status, 'failed');
+  assert.equal(settings.last_status, 'resident_resting');
+  assert.equal(settings.last_error, 'Provider failed after the rest tool completed');
+  assert.equal(settings.next_wake_at, null);
+});
