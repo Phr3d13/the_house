@@ -1681,6 +1681,8 @@ export class HouseAPI {
             maxToolMutations: 1,
             agencyCycle: true,
             ...(workItem ? { lifecycleWorkItem: workItem } : {}),
+            ...(typeof workItem?.payload?.work_run_id === 'string'
+              ? { work_run_id: workItem.payload.work_run_id } : {}),
             isolatedConversation: true,
             timeout,
           },
@@ -2654,6 +2656,17 @@ export class HouseAPI {
     }
 
     const started = this.storage.startConversationTurn(turn.id);
+    if (started.started && typeof dispatchRuntimeOptions.work_run_id === 'string') {
+      const run = this.storage.getWorkRun?.(dispatchRuntimeOptions.work_run_id);
+      if (run?.resident_id === residentId &&
+          ['queued', 'running'].includes(run.status)) {
+        this.storage.updateWorkRun(run.id, {
+          status: 'running',
+          started_at: run.started_at || new Date().toISOString(),
+          last_turn_id: turn.id,
+        });
+      }
+    }
     if (!started.started) {
       this.autonomyScheduler?.wakeResident?.(residentId, {
         sourceTurnId: turn.id,
