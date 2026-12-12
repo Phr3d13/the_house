@@ -904,6 +904,7 @@ export class ResidentWorkStack {
                 sourceDesire.fulfilled_at = now.toISOString();
               } else {
                 sourceDesire.status = 'considered';
+                sourceDesire.considered_at = now.toISOString();
                 sourceDesire.pursuit_ended_at = now.toISOString();
               }
               sourceDesire.decisions = [...(Array.isArray(sourceDesire.decisions) ? sourceDesire.decisions : []), {
