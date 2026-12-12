@@ -300,15 +300,17 @@ This addendum supersedes conflicting historical readiness statements above.
 - Versioned checkpoints are linked to work items and attempts. They are maintained across claim/settlement, intention changes, and session rest.
 - Lifecycle state is persisted before checkpoint mirroring. Reconciliation repairs missing or stale checkpoint projections without replaying work.
 - Recovery covers malformed/missing lease expiry, same-attempt lease recovery, and checkpoint attachment/reconciliation failure paths.
-- Desire consideration is distinct from pursuit; pursuit requires an explicit resident-created intention linked to the desire.
+- Desire consideration is distinct from pursuit. Residents can explicitly consider, decline, or defer desires; resident-created intentions record pursuit, completion fulfills the linked desire, and abandonment returns it to considered. Decision history records action, source, and timestamp.
+- Resident-initiated rest is an open-ended durable lifecycle choice. It preserves queued work and intentions, blocks scheduler continuation and routine dreaming, survives runtime failure/restart, and is only cleared by a genuinely new external House event. The continuation emitted by the same owner turn that requested rest is treated as an echo, not a new wake.
+- Work items carry deterministic type-derived classifications. Tool results remain in the durable turn/tool journal; informational activity records do not become autonomous assignments. Pending continuations coalesce while preserving contributing source-event IDs.
 
 ### Verification
 
 - Failure-injection tests cover authoritative lifecycle writes, checkpoint creation/update/attachment, reconciliation retry, intention mirroring, and session-rest mirroring.
 - A database-backed simulated lifecycle covers owner work, desire consideration and pursuit, intention update/completion, rest, database restart, lease recovery, and checkpoint continuity.
-- The project owner reported the complete local test suite passing on 2026-12-11 (523 tests). GitHub Actions/CI verification was not available; do not describe this as CI passing.
+- The project owner reported 523 local tests passing on 2026-12-11 before the current decision-semantics changes. New deterministic and database-backed tests have since been added for explicit desire decisions, rest enforcement, same-turn continuation suppression, and restart persistence; the updated full suite is awaiting a local run. GitHub Actions/CI verification was not available; do not describe prior local results as CI passing.
 - Live resident/model testing is not required for these deterministic lifecycle tests and should not be substituted for them.
 
 ### Remaining work
 
-This lifecycle-hardening milestone is complete. Remaining autonomy work is product/design work rather than a blocker to the checkpoint lifecycle: explicit decline/defer semantics, owner-facing lifecycle UI and controls, and normalized usage accounting before any inference-spend budget is enforced. Historical checklist items above should be interpreted in light of this addendum and the current implementation plan.
+Checkpoint lifecycle hardening is complete. The current decision-semantics implementation adds explicit desire decisions, intention/desire reconciliation, durable resident-chosen rest, scheduler enforcement, and continuation provenance. It is implemented but not yet verified by a full local test run. Remaining autonomy work includes owner-facing lifecycle UI and controls, normalized usage accounting before any inference-spend budget is enforced, and a later review of whether event classifications should affect wake priority. Historical checklist items above should be interpreted in light of this addendum and the current implementation plan.
