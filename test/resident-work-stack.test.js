@@ -1092,3 +1092,51 @@ test('work item classifications are derived from their authoritative work types'
     assert.equal(items.find(item => item.type === type).classification, classification);
   }
 });
+
+
+test('owner pause blocks work admission without discarding queued work and resume restores claims', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.enqueue('resident-owner-pause', {
+    id: 'existing-work', type: 'self_directed', payload: { next_action: 'Continue safely' },
+  });
+
+  const paused = await stack.setOwnerPaused('resident-owner-pause', true, 'owner maintenance');
+  assert.equal(paused.success, true);
+  assert.equal(paused.state.owner_paused, true);
+  assert.equal(paused.state.owner_pause_reason, 'owner maintenance');
+
+  const queued = await stack.enqueue('resident-owner-pause', {
+    id: 'new-owner-event', type: 'owner_message', source_id: 'owner-event:pause',
+    payload: { content: 'Please handle this after resume' },
+  });
+  assert.equal(queued.item.status, 'pending');
+  assert.equal(queued.state.owner_paused, true);
+  assert.equal(queued.state.mode, paused.state.mode);
+  assert.equal(await stack.claimNext('resident-owner-pause'), null);
+
+  const resumed = await stack.setOwnerPaused('resident-owner-pause', false);
+  assert.equal(resumed.success, true);
+  assert.equal(resumed.state.owner_paused, false);
+  assert.equal(resumed.state.owner_pause_reason, null);
+  const claimed = await stack.claimNext('resident-owner-pause');
+  assert.equal(claimed.id, 'new-owner-event');
+  assert.equal(claimed.status, 'claimed');
+});
+
+test('owner pause and resume do not override resident-chosen rest', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.setMode('resident-owner-pause-rest', 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+  await stack.setOwnerPaused('resident-owner-pause-rest', true, 'owner maintenance');
+  let state = stack.list('resident-owner-pause-rest');
+  assert.equal(state.mode, 'asleep');
+  assert.equal(state.rest_kind, 'resident_choice');
+  assert.equal(state.owner_paused, true);
+
+  await stack.setOwnerPaused('resident-owner-pause-rest', false);
+  state = stack.list('resident-owner-pause-rest');
+  assert.equal(state.mode, 'asleep');
+  assert.equal(state.rest_kind, 'resident_choice');
+  assert.equal(state.owner_paused, false);
+});
