@@ -1,3 +1,7 @@
+> **Architecture/status correction (2026-12-11):** This document began as an implementation plan and contains historical proposals and status notes. The runtime architecture has since changed: House-native `house-text` is authoritative. House owns identity, canonical conversations, work/lifecycle state, permissions, and checkpoints. There is no Letta runtime dependency or Letta SDK execution path in the current architecture. Read the current runtime and autonomy documentation before treating any older checklist below as current.
+>
+> The original completion gates and dated progress notes are retained as historical planning context; they are not a current status report. In particular, references to implementing or validating a Letta bridge, using Letta as the default runtime, or keeping work on an old feature branch are superseded.
+
 # Resident Agency and Capability Implementation Plan
 
 This plan defines the work required to move House residents from request/response agents toward persistent, self-directed participants. It is an implementation contract, not a claim that these capabilities already exist.
