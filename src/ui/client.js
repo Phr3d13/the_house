@@ -2758,6 +2758,15 @@ function closeMemoryPalace() { memoryPalaceModal.classList.add("hidden"); }
  */
 async function init() {
     await fetchResidents();
+    try {
+        const settingsResponse = await apiFetch(`${API_BASE_URL}/settings`, { cache: "no-store" });
+        const settingsResult = await settingsResponse.json();
+        if (settingsResponse.ok && settingsResult.success) {
+            ownerDisplayName = settingsResult.data.owner_display_name || "Owner";
+        }
+    } catch (error) {
+        console.debug("Owner display name unavailable; using Owner:", error.message);
+    }
     houseSettingsBtn.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
     toolProposalsBtn.addEventListener("click", openToolProposals);
     document.getElementById("closeToolProposalsBtn").addEventListener("click", () => toolProposalsModal.classList.add("hidden"));
