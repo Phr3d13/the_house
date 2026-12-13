@@ -1924,6 +1924,12 @@ export class HouseAPI {
       item.payload?.recovery_checkpoint_id === checkpoint.id) || null;
     if (checkpoint.recovery_continuation_id ||
         lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || recoveredContinuation) {
+      const previousContinuationId = recoveredContinuation?.id || checkpoint.recovery_continuation_id;
+      if (previousContinuationId) {
+        this.storage.markWorkCheckpointRecovered?.(
+          residentId, checkpoint.id, previousContinuationId,
+        );
+      }
       return {
         success: true,
         data: {
@@ -1973,6 +1979,8 @@ export class HouseAPI {
           recovery_checkpoint_id: checkpoint.id,
           recovery_from_work_item_id: original.id,
           recovery_from_turn_id: assessment.turn.id,
+          recovery_from_attempt_key: checkpoint.associated_attempt_key ||
+            checkpoint.active_attempt_key || original.active_attempt_key || original.last_attempt_key || null,
           recovery_owner_note: body.owner_note.trim(),
           recovery_tool_outcomes: toolOutcomes,
         },
