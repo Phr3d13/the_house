@@ -2122,6 +2122,86 @@ test('native runtime chains bounded output segments when the provider reports a 
   await runtime.stop();
 });
 
+test('native runtime continues after a thinking-only segment reaches its output limit', async () => {
+  const calls = [];
+  const reported = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      options.onDispatch?.();
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'activity', occurred_at: new Date().toISOString(),
+          data: { kind: 'thinking' },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'length' } } };
+      }
+
+      assert.equal(request.request_id, 'turn-thinking-segment:continuation:1');
+      assert.ok(request.messages.some(message =>
+        message.role === 'system' && message.content.includes('HOUSE INFERENCE SEGMENT CONTINUATION')
+      ));
+      assert.equal(request.messages.some(message =>
+        message.role === 'assistant' && message.content === ''
+      ), false);
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: 'The visible answer after continued reasoning.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-thinking-segment' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-thinking-segment',
+    resident_id: 'resident-thinking-segment',
+    conversation_id: 'conversation-thinking-segment',
+    house_context: houseContext('resident-thinking-segment', 'conversation-thinking-segment'),
+    input: { role: 'user', content: 'Think through this and answer.' },
+    event_reporter: (type, data) => reported.push({ type, data }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(result.content, 'The visible answer after continued reasoning.');
+  assert.ok(reported.some(item =>
+    item.data?.status === 'inference_segment_completed' && item.data.reasoning_only === true
+  ));
+  await runtime.stop();
+});
+
+test('native runtime stops after repeated reasoning-only output segments instead of looping', async () => {
+  const calls = [];
+  const runtime = new HouseTextResidentRuntime({
+    broker: {
+      async execute(_request, options) {
+        calls.push(_request);
+        options.onDispatch?.();
+        return { status: 'completed', terminal: { data: { finish_reason: 'length' } } };
+      },
+    },
+    model: 'fake/test',
+  });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-thinking-loop-guard' });
+
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-thinking-loop-guard',
+    resident_id: 'resident-thinking-loop-guard',
+    conversation_id: 'conversation-thinking-loop-guard',
+    house_context: houseContext('resident-thinking-loop-guard', 'conversation-thinking-loop-guard'),
+    input: { role: 'user', content: 'Think through this and answer.' },
+    execution_context: executionContext().context,
+  }), /3 consecutive output-limited segments without visible text or a tool call/);
+
+  assert.equal(calls.length, 3);
+  await runtime.stop();
+});
+
 test('native runtime resumes a retryable interrupted stream from its partial tail without replaying failed tool calls', async () => {
   const calls = [];
   const executions = [];
