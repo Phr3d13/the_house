@@ -551,6 +551,13 @@ test('HouseServer runs an initial read-only health assessment before autonomy an
   });
 
   assert.equal(server.hostHealthMonitor.getLatest(), null);
+  const startAutonomy = server.autonomyScheduler.start.bind(server.autonomyScheduler);
+  server.autonomyScheduler.start = () => {
+    assert.ok(server.hostHealthMonitor.getLatest(), 'initial assessment must exist before autonomy starts');
+    assert.equal(server.hostHealthMonitor.getLatest().reason, 'startup');
+    assert.equal(server.hostHealthMonitor.isRunning, true);
+    return startAutonomy();
+  };
   await server.start();
 
   const startupReport = server.hostHealthMonitor.getLatest();
