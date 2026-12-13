@@ -1999,3 +1999,65 @@ test('generic owner recovery excludes work-run checkpoints handled by long-runni
     'the separate work-run workflow must continue to own this recovery case',
   );
 });
+
+
+test('owner recovery listing excludes completed, claimed, and pruned source items', async t => {
+  const harness = await createHarness(t);
+  const recoverable = await createInterruptedWork(harness);
+
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: 'owner-completed-source-item',
+    type: 'continuation',
+    payload: { title: 'Already completed work' },
+  });
+  const completedClaim = await harness.workStack.claimNext(harness.resident.id);
+  const completed = await harness.workStack.settle(
+    harness.resident.id,
+    completedClaim.id,
+    completedClaim.lease_id,
+    'completed',
+    { turn_id: 'owner-completed-source-turn' },
+  );
+  assert.equal(completed.success, true);
+  harness.storage.createWorkCheckpoint({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    intent: 'Stale interrupted copy of completed work',
+    status: 'interrupted',
+    work_item_id: completedClaim.id,
+    active_attempt_key: completedClaim.active_attempt_key,
+    associated_attempt_key: completedClaim.active_attempt_key,
+  });
+
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: 'owner-claimed-source-item',
+    type: 'continuation',
+    payload: { title: 'Work whose claim is still active' },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  harness.storage.createWorkCheckpoint({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    intent: 'Stale interrupted copy of a claimed item',
+    status: 'interrupted',
+    work_item_id: claimed.id,
+    active_attempt_key: claimed.active_attempt_key,
+    associated_attempt_key: claimed.active_attempt_key,
+  });
+
+  harness.storage.createWorkCheckpoint({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    intent: 'Orphaned checkpoint whose source item was pruned',
+    status: 'interrupted',
+    work_item_id: 'owner-pruned-source-item',
+  });
+
+  const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.equal(listed.success, true);
+  assert.deepEqual(
+    listed.data.items.map(item => item.checkpoint.id),
+    [recoverable.checkpoint.id],
+    'owner recovery should list only checkpoints whose source work item is recoverable',
+  );
+});
