@@ -1469,7 +1469,16 @@ export class ToolExecutor {
 
       recordActivity('tool_result', 'succeeded', `Resident capability ${capability} completed`);
       houseDebug.log(capabilityDebugCategory, 'capability_finished', { capability, resident_id: residentId, success: true, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
-      return { success: true, data, ...(ephemeralImages.length ? { ephemeral_images: ephemeralImages } : {}) };
+      const runtimeControl = capability === 'house_rest' ? Object.freeze({
+        action: 'terminal',
+        response: 'I have recorded my decision to rest. I will remain inactive until a new House event wakes me.',
+      }) : null;
+      return {
+        success: true,
+        data,
+        ...(runtimeControl ? { runtime_control: runtimeControl } : {}),
+        ...(ephemeralImages.length ? { ephemeral_images: ephemeralImages } : {}),
+      };
     } catch (error) {
       houseDebug.error(capabilityDebugCategory, 'capability_failed', error, { capability, resident_id: residentId, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
       recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
