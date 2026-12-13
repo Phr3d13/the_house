@@ -27,3 +27,10 @@ When users sent messages to residents, the assistant response was not being save
 ### Testing
 - Verified assistant responses are now saved to `conversation_messages` table with role="assistant"
 - Verified client can retrieve responses via `/responses` endpoint
+
+
+## Resident autonomy recovery
+
+- Increased the default bounded autonomy-turn deadline from three to ten minutes, with an owner-configurable ceiling of thirty minutes. Existing three-minute defaults are migrated while explicit current-policy custom values are retained.
+- Increased the default autonomy session budget to sixty minutes so a full thirty-minute slice can be admitted, while retaining the three-slice cap and normal rest behavior.
+- Marked known preflight validation and recovery-safety rejections as not executed, preventing operations that never reached their side-effect boundary from creating unnecessary owner-review holds. Failures after a write begins remain reviewable.
