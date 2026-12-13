@@ -1,3 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+
 test('a pre-turn work-run requeue cannot bypass uncertainty from the previous slice', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-prior-outcome-hold-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
