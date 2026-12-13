@@ -303,13 +303,14 @@ test('resident recovery refuses interrupted work with an unresolved capability s
   assert.equal(listed.data.items[0].safe_to_resume, false);
   assert.match(listed.data.items[0].blockers.join(' '), /owner evidence/i);
   const calls = listed.data.items[0].tool_calls;
-  for (const callId of ['failed-write', 'uncertain-read', 'pending-write']) {
+  for (const callId of ['uncertain-read', 'pending-write']) {
     const call = calls.find(entry => entry.call_id === callId);
     assert.ok(call);
     assert.equal(call.owner_review_required, false, `${callId} is not an unresolved mutating execution`);
     assert.equal(call.owner_review_resolved, true);
   }
   assert.equal(calls.find(entry => entry.call_id === 'uncertain-write').owner_review_required, true);
+  assert.equal(calls.find(entry => entry.call_id === 'failed-write').owner_review_required, true);
 
   const resumed = await harness.executor.executeResidentCapability(
     residentId, 'house_manage_interrupted_work', {
@@ -364,17 +365,14 @@ test('resident recovery exposes unresolved side effects not attached to a checkp
     createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
   );
   assert.equal(listed.success, true);
-  assert.equal(listed.data.standalone_capability_outcomes_remaining, 1);
-  assert.equal(listed.data.standalone_capability_outcomes.length, 1);
-  assert.equal(listed.data.standalone_capability_outcomes[0].turn_id, orphanTurn.id);
-  assert.equal(
-    listed.data.standalone_capability_outcomes[0].call.call_id,
-    'orphan-uncertain-write',
+  assert.equal(listed.data.standalone_capability_outcomes_remaining, 2);
+  assert.equal(listed.data.standalone_capability_outcomes.length, 2);
+  assert.deepEqual(
+    listed.data.standalone_capability_outcomes.map(item => item.call.call_id).sort(),
+    ['orphan-failed-write', 'orphan-uncertain-write'],
   );
-  assert.equal(
-    listed.data.standalone_capability_outcomes[0].call.owner_review_required,
-    true,
-  );
+  assert.ok(listed.data.standalone_capability_outcomes.every(item =>
+    item.turn_id === orphanTurn.id && item.call.owner_review_required));
 });
 
 test('resident recovery does not treat a live capability execution as interrupted work', async () => {
