@@ -366,7 +366,7 @@ test('broker detects an inactive provider stream and preserves cancellation unce
     broker.execute(request()),
     error => error.code === 'inference_cancellation_unconfirmed' &&
       error.cancellationConfirmed === false &&
-      /no meaningful progress for 20ms/.test(error.message),
+      /no provider activity for 20ms/.test(error.message),
   );
   assert.equal(cancelled, 1);
   assert.equal(closed, 1);
