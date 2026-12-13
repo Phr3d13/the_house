@@ -368,8 +368,13 @@ export class HostHealthMonitor {
       available_bytes: resources?.memory?.available_bytes,
       used_bytes: resources?.memory?.used_bytes,
     }, { minimumBytes: 512 * MIB, minimumRatio: 0.05 });
+    const hardwareMemory = telemetry?.memory_hardware || { status: 'unknown', reason: 'hardware_error_telemetry_unavailable' };
+    const memoryStatus = memoryCapacity.status === 'degraded' || hardwareMemory.status === 'degraded'
+      ? 'degraded'
+      : memoryCapacity.status === 'unknown' || hardwareMemory.status !== 'healthy'
+        ? 'unknown' : 'healthy';
     const memory = {
-      status: memoryCapacity.status,
+      status: memoryStatus,
       capacity: memoryCapacity,
       swap: telemetry?.memory || { status: 'unknown', reason: 'swap_telemetry_unavailable' },
       pressure: telemetry?.pressure || {
@@ -377,7 +382,7 @@ export class HostHealthMonitor {
         cpu: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
         io: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
       },
-      hardware_errors: telemetry?.memory_hardware || { status: 'unknown', reason: 'hardware_error_telemetry_unavailable' },
+      hardware_errors: hardwareMemory,
       note: 'Available RAM is a capacity measurement, not a test of physical RAM health.',
     };
 
@@ -390,16 +395,16 @@ export class HostHealthMonitor {
       this.#databaseIntegrity(forceIntegrityCheck),
       this.#databaseFiles(),
     ]);
-    const storageStatus = [filesystemCapacity.status, integrity.status, databaseFiles.status]
-      .includes('degraded') ? 'degraded'
-      : [filesystemCapacity.status, integrity.status, databaseFiles.status].includes('unknown')
-        ? 'unknown' : 'healthy';
+    const storageHardware = { status: 'unknown', reason: 'smart_nvme_health_probe_not_enabled_in_read_only_phase' };
+    const storageSignals = [filesystemCapacity.status, integrity.status, databaseFiles.status, storageHardware.status];
+    const storageStatus = storageSignals.includes('degraded') ? 'degraded'
+      : storageSignals.includes('unknown') ? 'unknown' : 'healthy';
     const storage = {
       status: storageStatus,
       filesystem: filesystemCapacity,
       database_integrity: integrity,
       database_files: databaseFiles,
-      hardware_health: { status: 'unknown', reason: 'smart_nvme_health_probe_not_enabled_in_read_only_phase' },
+      hardware_health: storageHardware,
     };
 
     const gpuDevices = Array.isArray(resources?.gpu?.devices) ? resources.gpu.devices : [];
