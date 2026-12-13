@@ -1036,7 +1036,11 @@ export class HouseAPI {
     const current = this.storage.getResidentAutonomySettings(residentId);
     const lifecycle = this.workStack?.list?.(residentId);
     const providerOutcomeUncertain = lifecycle?.reason === 'provider_outcome_uncertain';
-    const next = { ...current, ...body };
+    const next = {
+      ...current,
+      ...body,
+      ...(body.timeout_ms !== undefined ? { timeout_policy_version: 3 } : {}),
+    };
     if (next.enabled && providerOutcomeUncertain) {
       // Autonomy preference and execution eligibility are separate. Keep the
       // preference the owner selected, but do not schedule or wake work through
