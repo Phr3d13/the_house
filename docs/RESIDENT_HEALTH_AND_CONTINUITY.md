@@ -142,15 +142,16 @@ The shared `InferenceScheduler` now orders queued whole-operation inference perm
 | `safety` | 100 | Safety-event responses and other urgent external signals |
 | `interactive` | 90 | Live owner/resident conversations and explicitly requested manual dreaming |
 | `recovery` | 80 | Interrupted-turn recovery and checkpoint-approved continuation |
-| `work_run` | 60 | Owner-authorized, bounded long-running work slices |
+| `work_run` | 70 | Owner-authorized, bounded long-running work slices |
+| `evidence` | 65 | Completed tool-result ingestion and memory review |
 | `autonomy` | 50 | Resident intentions, continuations, and self-directed work |
 | `standard` | 50 | Compatibility lane for direct scheduler/broker callers that do not specify a purpose |
-| `background` | 30 | Evidence ingestion, memory review, and desire review |
+| `background` | 30 | Desire review and other low-urgency background reflection |
 | `dreaming` | 10 | Scheduled reflection and desire formation |
 
 Priorities are deterministic. Requests at the same effective priority retain FIFO order. To prevent starvation, every non-safety queued request gains 10 priority points for each five seconds it waits, capped one point below the safety lane so emergency admission remains reserved. The queue is re-evaluated whenever a permit is admitted or released. A sufficiently old non-safety request can therefore catch up with newer non-safety arrivals instead of remaining behind them forever. Continuous safety traffic may intentionally delay routine work.
 
-The API classifies live conversations as `interactive`; safety events as `safety`; checkpoint recovery and replay of an uncompleted owner message as `recovery`; bounded owner work runs as `work_run`; resident intentions and ordinary autonomy as `autonomy`; evidence/memory/desire reviews as `background`; and scheduled dreaming as `dreaming`. A manually requested dreaming pass inherits `interactive` priority because it is part of an explicit live interaction. The turn's lane is carried through native-runtime inference continuations and vision handoffs, while scheduled dreaming declares its own lane at the broker boundary.
+The API classifies live conversations as `interactive`; safety events as `safety`; checkpoint recovery and replay of an uncompleted owner message as `recovery`; bounded owner work runs as `work_run`; resident intentions and ordinary autonomy as `autonomy`; completed tool-result ingestion and memory review as `evidence`, and desire review as `background`; and scheduled dreaming as `dreaming`. A manually requested dreaming pass inherits `interactive` priority because it is part of an explicit live interaction. The turn's lane is carried through native-runtime inference continuations and vision handoffs, while scheduled dreaming declares its own lane at the broker boundary.
 
 This is queue ordering, not preemption. Once an operation has a permit, House does not interrupt it or move it to another lane. The scheduler continues to operate at its configured concurrency; lane selection changes only which queued operation receives the next available permit. Per-resident FIFO remains in force, and queued cancellation/deadline behavior is unchanged.
 
