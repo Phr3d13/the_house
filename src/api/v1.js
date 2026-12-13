@@ -1481,7 +1481,7 @@ export class HouseAPI {
     if (lifecycle.reason === 'capability_outcome_uncertain') {
       if (otherCapabilityOutcomesRemaining > 0) {
         blockers.push(
-          `${otherCapabilityOutcomesRemaining} other capability outcome${otherCapabilityOutcomesRemaining === 1 ? '' : 's'} need owner review before any checkpoint can continue.`,
+          `${otherCapabilityOutcomesRemaining} other capability outcome${otherCapabilityOutcomesRemaining === 1 ? ' needs' : 's need'} owner review before any checkpoint can continue.`,
         );
       } else if (unresolvedCalls.length === 0) {
         blockers.push('A resident-wide capability safety hold remains active, but no unresolved operation details are available. Refresh recovery status before continuing.');
