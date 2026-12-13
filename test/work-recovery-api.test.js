@@ -1110,6 +1110,27 @@ test('read-only failures and unexecuted approvals do not create capability recov
     status: 'failed',
     error: 'Simulated list failure',
   });
+  storage.recordConversationTurnToolCall({
+    turn_id: readOnlyListTurn.id,
+    call_id: 'known-not-executed',
+    capability: 'house_create_goal',
+    arguments: { title: 'A goal that never began' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: readOnlyListTurn.id,
+    call_id: 'known-not-executed',
+    capability: 'house_create_goal',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: readOnlyListTurn.id,
+    call_id: 'known-not-executed',
+    capability: 'house_create_goal',
+    status: 'failed',
+    result: { not_executed: true },
+    error: 'The operation was rejected before its side-effect boundary.',
+  });
   storage.failConversationTurn(readOnlyListTurn.id, 'Read-only list action failed');
 
   const approvalTurn = storage.createConversationTurn({
