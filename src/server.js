@@ -261,6 +261,7 @@ export class HouseServer {
     // observation and before autonomous work is admitted.
     this.maintenanceRunbooks = options.maintenanceRunbooks || new MaintenanceRunbooks({
       spaces: this.residentSpaces,
+      eventBus: this.eventBus,
       intervalMs: options.maintenanceIntervalMs ??
         Number(process.env.HOUSE_MAINTENANCE_INTERVAL_MS ?? 30 * 60_000),
     });
