@@ -490,22 +490,22 @@ export class HouseInferenceBroker {
       // user-visible output, but they prove the model is actively generating;
       // an idle timeout must not kill a live generation merely because the
       // model has not emitted its first visible content or tool call yet.
-      let lastMeaningfulProgressAt = Date.now();
+      let lastProviderActivityAt = Date.now();
 
       while (true) {
         const idleRemainingMs = this.idleTimeoutMs > 0
-          ? Math.max(1, this.idleTimeoutMs - (Date.now() - lastMeaningfulProgressAt))
+          ? Math.max(1, this.idleTimeoutMs - (Date.now() - lastProviderActivityAt))
           : 0;
         const next = await nextOrAbort(iterator, controller.signal, idleRemainingMs, () => {
           if (!controller.signal.aborted) {
-            const timeout = new Error(`Inference stream produced no meaningful progress for ${this.idleTimeoutMs}ms`);
+            const timeout = new Error(`Inference stream produced no provider activity for ${this.idleTimeoutMs}ms`);
             timeout.code = 'inference_idle_timeout';
             controller.abort(timeout);
           }
         });
         if (next.done) break;
         const event = validate(next.value);
-        lastMeaningfulProgressAt = Date.now();
+        lastProviderActivityAt = Date.now();
         if (event.type === 'content.delta' && firstContentAt === null) firstContentAt = new Date().toISOString();
         if (event.type === 'usage') Object.assign(usageMetrics, event.data);
         emitted.push(event);
