@@ -35,6 +35,12 @@ function createHarness() {
       return structuredClone([...turns.values()].find(turn =>
         turn.resident_id === residentId && turn.idempotency_key === key) || null);
     },
+    listResidentConversationTurns(residentId, { statuses = null, limit = 500, offset = 0 } = {}) {
+      return structuredClone([...turns.values()]
+        .filter(turn => turn.resident_id === residentId && (!statuses || statuses.includes(turn.status)))
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+        .slice(offset, offset + limit));
+    },
     listConversationTurnToolCalls(turnId) { return structuredClone(toolCalls.get(turnId) || []); },
     listConversationTurnToolCallReviews(turnId, callId) {
       return structuredClone(toolCallReviews.get(`${turnId}:${callId}`) || []);
@@ -315,6 +321,60 @@ test('resident recovery refuses interrupted work with an unresolved capability s
   assert.match(resumed.error, /owner evidence/i);
   assert.equal(harness.workStack.list(residentId).items.some(item =>
     item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id), false);
+});
+
+test('resident recovery exposes unresolved side effects not attached to a checkpoint', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-unlinked-capability';
+  await createInterruptedCheckpoint(harness, residentId);
+
+  const orphanTurn = {
+    id: 'orphan-uncertain-turn',
+    resident_id: residentId,
+    conversation_id: 'resident-autonomy-conversation',
+    status: 'interrupted',
+    dispatch_state: 'settled',
+    created_at: '2026-12-13T10:00:00.000Z',
+  };
+  harness.turns.set(orphanTurn.id, orphanTurn);
+  harness.toolCalls.set(orphanTurn.id, [
+    {
+      call_id: 'orphan-uncertain-write',
+      capability: 'house_create_goal',
+      status: 'uncertain',
+      awaiting_approval: false,
+      arguments: { title: 'Possibly created from a separate turn' },
+    },
+    {
+      call_id: 'orphan-failed-write',
+      capability: 'house_create_goal',
+      status: 'failed',
+      awaiting_approval: false,
+    },
+    {
+      call_id: 'orphan-uncertain-read',
+      capability: 'house_workspace_search',
+      status: 'uncertain',
+      awaiting_approval: false,
+    },
+  ]);
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.standalone_capability_outcomes_remaining, 1);
+  assert.equal(listed.data.standalone_capability_outcomes.length, 1);
+  assert.equal(listed.data.standalone_capability_outcomes[0].turn_id, orphanTurn.id);
+  assert.equal(
+    listed.data.standalone_capability_outcomes[0].call.call_id,
+    'orphan-uncertain-write',
+  );
+  assert.equal(
+    listed.data.standalone_capability_outcomes[0].call.owner_review_required,
+    true,
+  );
 });
 
 test('resident recovery does not treat a live capability execution as interrupted work', async () => {
