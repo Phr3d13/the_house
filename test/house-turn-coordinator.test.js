@@ -227,8 +227,12 @@ test('House turn coordinator reports resident and inference queue phases in orde
   await coordinator.runTurn({
     turnId: 'phase-reporting-turn',
     residentId: 'resident-phase',
+    inferenceLane: 'recovery',
     onPhase: phase => phases.push(phase),
-  }, async () => 'done');
+  }, async context => {
+    assert.equal(context.inferenceLane, 'recovery');
+    return 'done';
+  });
   assert.deepEqual(phases, ['resident_queue', 'inference_queue', 'active']);
   assert.equal(coordinator.getStats().active, 0);
   assert.equal(scheduler.getStats().active, 0);
