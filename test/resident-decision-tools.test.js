@@ -291,6 +291,8 @@ test('resident recovery does not manufacture a continuation when the originating
     createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
   );
   assert.equal(resumed.success, false);
+  assert.equal(resumed.not_executed, true,
+    'a safety precondition rejection before enqueue is known not to have changed the work stack');
   assert.match(resumed.error, /originating House turn is missing/i);
   assert.equal(harness.workStack.list(residentId).items.some(item =>
     item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id), false);
