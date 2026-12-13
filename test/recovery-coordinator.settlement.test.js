@@ -126,6 +126,7 @@ test('shared settlement quarantines an uncertain capability side effect before f
   assert.equal(result.action, 'blocked');
   assert.equal(result.classification, CLASS.UNKNOWN);
   assert.equal(result.reason, 'capability_outcome_uncertain');
+  assert.equal(result.recovery_kind, 'outcome_uncertain');
   assert.match(result.message, /capability side effect/);
   assert.equal(captured[2], 'failed');
   assert.equal(captured[3].turn_id, 'turn-1');
@@ -154,6 +155,7 @@ test('shared settlement quarantines an unresolved provider attempt', async () =>
 
   assert.equal(result.action, 'blocked');
   assert.equal(result.reason, 'provider_outcome_uncertain');
+  assert.equal(result.recovery_kind, 'outcome_uncertain');
   assert.match(result.message, /provider outcome/);
   assert.equal(captured[2], 'failed');
 });
