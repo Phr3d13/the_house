@@ -123,6 +123,14 @@ export class AutonomyScheduler {
         const expiresAt = Date.parse(item.lease_expires_at || '');
         return !Number.isFinite(expiresAt) || expiresAt <= now.getTime();
       });
+      if (staleClaims.length > 1) {
+        this.storage.updateWorkRun(run.id, {
+          status: 'blocked_uncertain',
+          error: 'Multiple expired slice leases exist for one work run; owner review is required before any slice can resume.',
+        });
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
       let requeuedBeforeTurnCreation = false;
       for (const stale of staleClaims) {
         const attemptKey = stale.active_attempt_key;
