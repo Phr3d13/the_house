@@ -41,8 +41,10 @@ const MANDATORY_WORK_CLASSIFICATIONS = new Set([
 ]);
 
 function readCapacity(snapshot) {
-  const total = Number(snapshot?.total_bytes);
-  const available = Number(snapshot?.available_bytes);
+  if (!snapshot || snapshot.total_bytes === null || snapshot.total_bytes === undefined ||
+      snapshot.available_bytes === null || snapshot.available_bytes === undefined) return null;
+  const total = Number(snapshot.total_bytes);
+  const available = Number(snapshot.available_bytes);
   if (!Number.isFinite(total) || total <= 0 ||
       !Number.isFinite(available) || available < 0 || available > total) {
     return null;
