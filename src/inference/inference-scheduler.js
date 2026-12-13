@@ -62,6 +62,9 @@ export class InferenceScheduler {
   }
 
   #effectivePriority(entry, now) {
+    // Safety remains an absolute reservation. Aging applies only to ordinary
+    // work and can never make a routine request tie or outrank this lane.
+    if (entry.lane === 'safety') return INFERENCE_LANE_PRIORITIES.safety;
     const waitedMs = Math.max(0, now - entry.enqueuedAt);
     const agingSteps = Math.floor(waitedMs / this.agingIntervalMs);
     return Math.min(
