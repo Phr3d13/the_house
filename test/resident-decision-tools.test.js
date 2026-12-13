@@ -358,6 +358,13 @@ test('resident recovery exposes unresolved side effects not attached to a checkp
       status: 'uncertain',
       awaiting_approval: false,
     },
+    {
+      call_id: 'orphan-failed-list',
+      capability: 'house_manage_interrupted_work',
+      arguments: { action: 'list' },
+      status: 'failed',
+      awaiting_approval: false,
+    },
   ]);
 
   const listed = await harness.executor.executeResidentCapability(
