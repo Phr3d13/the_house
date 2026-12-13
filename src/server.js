@@ -243,12 +243,13 @@ export class HouseServer {
       getTurnCoordinator: () => this.turnCoordinator,
       getAutonomyScheduler: () => this.autonomyScheduler,
       getActionScheduler: () => this.actionScheduler,
-      onAssessment: () => {
+      onAssessment: async () => {
         const decision = this.resourceGovernor?.getDecision?.();
-        const reconciliation = this.runtime?.broker?.applyResourceDecision?.(decision);
-        Promise.resolve(reconciliation).catch(error => {
+        try {
+          await this.runtime?.broker?.applyResourceDecision?.(decision);
+        } catch (error) {
           console.warn('[House residency] Resource reconciliation failed:', error?.message || error);
-        });
+        }
       },
       intervalMs: options.hostHealthIntervalMs ??
         Number(process.env.HOUSE_HOST_HEALTH_INTERVAL_MS ?? 60_000),
@@ -553,12 +554,11 @@ export class HouseServer {
     await this.hostHealthMonitor.start();
     // Apply the initial snapshot even when a host-health monitor was injected
     // by an embedding application without the optional assessment observer.
-    const residencyReconciliation = this.runtime?.broker?.applyResourceDecision?.(
-      this.resourceGovernor.getDecision(),
-    );
-    Promise.resolve(residencyReconciliation).catch(error => {
+    try {
+      await this.runtime?.broker?.applyResourceDecision?.(this.resourceGovernor.getDecision());
+    } catch (error) {
       console.warn('[House residency] Initial resource reconciliation failed:', error?.message || error);
-    });
+    }
     if (this.shutdownRequested) return;
     await this.maintenanceRunbooks.start();
     if (this.shutdownRequested) return;
