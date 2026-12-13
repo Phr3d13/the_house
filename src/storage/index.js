@@ -478,16 +478,20 @@ export class DatabaseStorage {
     // Persist timeout policy migrations rather than only presenting a
     // computed value. Otherwise old defaults reappear on every read and remain
     // in storage indefinitely.
+    let timeoutPolicyChanged = false;
     if (row && stored.timeout_ms === 60000 && (stored.timeout_policy_version ?? 0) < 2) {
       stored = { ...stored, timeout_ms: 180000, timeout_policy_version: 2 };
+      timeoutPolicyChanged = true;
     }
     if (row && stored.timeout_ms === 180000 && (stored.timeout_policy_version ?? 0) < 3) {
       stored = { ...stored, timeout_ms: 600000, timeout_policy_version: 3 };
+      timeoutPolicyChanged = true;
     }
     if (row && stored.timeout_policy_version !== 3) {
       stored.timeout_policy_version = 3;
+      timeoutPolicyChanged = true;
     }
-    if (row) {
+    if (row && timeoutPolicyChanged) {
       this.db.prepare(`UPDATE house_settings
         SET value = :value, updated_at = CURRENT_TIMESTAMP
         WHERE key = :key`).run({
