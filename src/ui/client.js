@@ -1272,7 +1272,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
             const waiting = document.createElement("div");
             waiting.className = "resident-work-recovery-meta";
             const remaining = Number(record.resident_capability_outcomes_remaining) || 0;
-            waiting.textContent = `${remaining} other capability outcome${remaining === 1 ? '' : 's'} need owner review before any checkpoint can continue. Review those operation cards below; this checkpoint itself does not need another side-effect review.`;
+            waiting.textContent = `${remaining} other capability outcome${remaining === 1 ? '' : 's'} need owner review before any checkpoint can continue. Review those operation cards below.`;
             card.appendChild(waiting);
         }
 
