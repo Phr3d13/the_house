@@ -1488,7 +1488,11 @@ export class HouseAPI {
         blockers.push('A resident-wide capability safety hold remains active, but no unresolved operation details are available. Refresh recovery status before continuing.');
       }
     }
-    if ((lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id)) {
+    if (checkpoint.recovery_continuation_id ||
+        (lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id) ||
+        lifecycle.items?.some(entry =>
+          entry.id === checkpoint.recovery_continuation_id ||
+          entry.payload?.recovery_checkpoint_id === checkpoint.id)) {
       blockers.push('This checkpoint already has a continuation recorded.');
     }
     if (schedulerActive || inferenceActive || this.agencyCyclesInFlight.has(residentId)) {
