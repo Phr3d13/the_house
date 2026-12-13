@@ -389,12 +389,18 @@ export class OllamaInferenceAdapter {
             }
           }
           if (chunk.done === true) {
-            if (!sawContent && !sawToolCall) {
+            const finishReason = typeof chunk.done_reason === 'string'
+              ? chunk.done_reason.trim().toLowerCase() : '';
+            // Ollama can exhaust num_predict while producing only its separate
+            // thinking field. That is a valid bounded segment, not an empty
+            // provider failure: House can continue from the same logical turn.
+            const endedByLength = finishReason === 'length';
+            if (!sawContent && !sawToolCall && !endedByLength) {
               terminal = true;
               yield emit('failed', {
                 code: 'ollama_empty_response',
                 message: sawThinking
-                  ? 'Ollama completed with thinking output but no assistant content. For thinking models, consider disabling think mode or increasing the output budget.'
+                  ? 'Ollama completed with thinking output but no assistant content.'
                   : 'Ollama completed without assistant content.',
                 retryable: false,
                 diagnostics: {
