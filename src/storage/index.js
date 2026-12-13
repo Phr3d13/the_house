@@ -2802,14 +2802,66 @@ export class DatabaseStorage {
     return row ? this.getWorkCheckpoint(row.id) : null;
   }
 
+  markWorkCheckpointRecovered(residentId, checkpointId, continuationWorkItemId) {
+    for (const [label, value] of [
+      ['resident ID', residentId],
+      ['checkpoint ID', checkpointId],
+      ['continuation work item ID', continuationWorkItemId],
+    ]) {
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new TypeError('A non-empty ' + label + ' is required');
+      }
+    }
+    const existing = this.getWorkCheckpoint(checkpointId);
+    if (!existing || existing.resident_id !== residentId) return null;
+    if (existing.recovery_continuation_id) {
+      if (existing.recovery_continuation_id !== continuationWorkItemId) {
+        throw new Error('This checkpoint is already linked to a different recovery continuation');
+      }
+      return existing;
+    }
+    if (existing.status !== 'interrupted') return null;
+
+    this.db.prepare(`
+      UPDATE house_work_checkpoints
+      SET recovery_continuation_id = :continuation_id,
+          recovered_at = COALESCE(recovered_at, CURRENT_TIMESTAMP),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = :checkpoint_id
+        AND resident_id = :resident_id
+        AND status = 'interrupted'
+        AND recovery_continuation_id IS NULL
+    `).run({
+      ':checkpoint_id': checkpointId,
+      ':resident_id': residentId,
+      ':continuation_id': continuationWorkItemId,
+    });
+    const updated = this.getWorkCheckpoint(checkpointId);
+    if (updated?.recovery_continuation_id !== continuationWorkItemId) {
+      throw new Error('The interrupted checkpoint could not be linked to its recovery continuation');
+    }
+    return updated;
+  }
+
   listWorkCheckpoints(residentId, options = {}) {
-    const { status, limit = 100, offset = 0 } = options;
+    const {
+      status, limit = 100, offset = 0,
+      exclude_recovered = false, exclude_work_runs = false,
+    } = options;
     return this.db.prepare(`
       SELECT id FROM house_work_checkpoints
-      WHERE resident_id = :resident_id AND (:status IS NULL OR status = :status)
+      WHERE resident_id = :resident_id
+        AND (:status IS NULL OR status = :status)
+        AND (:exclude_recovered = 0 OR recovery_continuation_id IS NULL)
+        AND (:exclude_work_runs = 0 OR work_run_id IS NULL)
       ORDER BY updated_at DESC LIMIT :limit OFFSET :offset
     `).all({
-      ':resident_id': residentId, ':status': status || null, ':limit': limit, ':offset': offset,
+      ':resident_id': residentId,
+      ':status': status || null,
+      ':exclude_recovered': exclude_recovered ? 1 : 0,
+      ':exclude_work_runs': exclude_work_runs ? 1 : 0,
+      ':limit': limit,
+      ':offset': offset,
     }).map(row => this.getWorkCheckpoint(row.id));
   }
 
