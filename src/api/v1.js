@@ -2289,6 +2289,11 @@ export class HouseAPI {
             maxToolMutations: 1,
             agencyCycle: true,
             ...(workItem ? { lifecycleWorkItem: workItem } : {}),
+            inferenceLane: workItem?.type === 'safety_event' ? 'safety'
+              : workItem?.payload?.recovery_checkpoint_id || workItem?.type === 'owner_message' ? 'recovery'
+                : workItem?.type === 'work_run' || typeof workItem?.payload?.work_run_id === 'string' ? 'work_run'
+                  : workItem?.type === 'resident_message' ? 'interactive'
+                    : workItem ? 'autonomy' : ownerTriggered ? 'interactive' : 'autonomy',
             ...(typeof workItem?.payload?.work_run_id === 'string'
               ? { work_run_id: workItem.payload.work_run_id } : {}),
             isolatedConversation: true,
@@ -3333,8 +3338,15 @@ export class HouseAPI {
     let runtimeDispatchState = 'not_reported';
     const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
       ? options.runtime_options : {};
+    const lifecycleWorkItem = suppliedRuntimeOptions.lifecycleWorkItem || null;
+    const inferredInferenceLane = lifecycleWorkItem?.type === 'safety_event' ? 'safety'
+      : lifecycleWorkItem?.payload?.recovery_checkpoint_id || lifecycleWorkItem?.type === 'owner_message' ? 'recovery'
+        : lifecycleWorkItem?.type === 'work_run' || typeof suppliedRuntimeOptions.work_run_id === 'string' ? 'work_run'
+          : lifecycleWorkItem?.type === 'resident_message' ? 'interactive'
+            : suppliedRuntimeOptions.agencyCycle === true ? 'autonomy' : 'interactive';
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
+      inferenceLane: suppliedRuntimeOptions.inferenceLane || inferredInferenceLane,
       houseConversationId: conversation_id,
       onRuntimeDispatchStarted: event => { runtimeDispatchState = 'dispatching'; suppliedRuntimeOptions.onRuntimeDispatchStarted?.(event); },
       onRuntimeDispatchAccepted: event => { runtimeDispatchState = 'accepted'; suppliedRuntimeOptions.onRuntimeDispatchAccepted?.(event); },
@@ -3643,6 +3655,7 @@ export class HouseAPI {
             turnId: turn.id,
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
+            inferenceLane: runtimeOptions.inferenceLane || 'interactive',
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
