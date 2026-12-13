@@ -150,8 +150,9 @@ test('shared turn inspection uses the same unresolved provider and capability ev
       { call_id: 'failed-read', capability: 'house_list_goals', status: 'failed' },
       { call_id: 'not-run', capability: 'house_create_task', status: 'requested' },
     ],
-    listConversationTurnToolCallReviews: (_turnId, callId) => callId === 'uncertain-mutation'
-      ? [] : [{ decision: 'confirmed_not_applied' }],
+    listConversationTurnToolCallReviews: (_turnId, callId) =>
+      ['uncertain-mutation', 'failed-read'].includes(callId)
+        ? [] : [{ decision: 'confirmed_not_applied' }],
     listProviderAttempts: () => [
       { request_id: 'request-1', status: 'running' },
     ],
