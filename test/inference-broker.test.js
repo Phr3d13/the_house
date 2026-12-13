@@ -373,8 +373,8 @@ test('broker detects an inactive provider stream and preserves cancellation unce
   assert.equal(broker.getStats().scheduler.active, 0);
 });
 
-test('broker does not let private thinking activity reset meaningful-progress timeout', async () => {
-  const requestId = 'thinking-does-not-reset-progress-timeout';
+test('broker treats private thinking tokens as provider activity before visible content', async () => {
+  const requestId = 'thinking-activity-keeps-provider-request-alive';
   let cancelled = 0;
   let closed = 0;
   const adapter = {
@@ -400,13 +400,11 @@ test('broker does not let private thinking activity reset meaningful-progress ti
     adapters: [adapter],
     idleTimeoutMs: 25,
   });
-  await assert.rejects(
-    broker.execute(request({ request_id: requestId })),
-    error => error.code === 'inference_cancellation_unconfirmed' &&
-      error.cancellationConfirmed === false &&
-      /no meaningful progress for 25ms/.test(error.message),
-  );
-  assert.equal(cancelled, 1);
+  const result = await broker.execute(request({ request_id: requestId }));
+  assert.equal(result.status, 'completed');
+  assert.equal(result.events.filter(item => item.type === 'activity').length, 5);
+  assert.equal(result.events.filter(item => item.type === 'content.delta').length, 1);
+  assert.equal(cancelled, 0);
   assert.equal(closed, 1);
 });
 
