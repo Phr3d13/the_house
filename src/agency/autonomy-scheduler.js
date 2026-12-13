@@ -9,9 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import {
-  classifyWorkAttemptTurnLookup,
   inspectTurnRecoveryAttempts,
-  RECOVERY_ATTEMPT_CLASSIFICATIONS,
+  recoverClaimedWorkItemAttempt,
 } from '../tool/recovery-coordinator.js';
 
 function workRunIdFor(item) {
@@ -113,103 +112,25 @@ export class AutonomyScheduler {
     };
 
     for (const item of staleClaims) {
-      const attemptKey = item.active_attempt_key || item.last_attempt_key;
-      if (typeof attemptKey !== 'string' || !attemptKey.trim() ||
-          typeof this.storage.getConversationTurnByIdempotencyKey !== 'function') {
-        await blockRecovery(
-          'provider_outcome_uncertain',
-          'A stale resident-work claim has no verifiable attempt identity; owner review is required before further inference.',
-        );
-        return;
-      }
-
-      const turn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
-      const lookupClassification = classifyWorkAttemptTurnLookup({
-        attemptKey,
-        lookupAvailable: true,
-        turn,
+      const recovery = await recoverClaimedWorkItemAttempt({
+        storage: this.storage,
+        workStack: this.workStack,
+        residentId,
+        item,
+        turnCoordinator: this.turnCoordinator,
+        expectedConversationId: item.payload?.conversation_id || null,
       });
-      if (lookupClassification === RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) {
-        // House persists the turn before provider dispatch. An exact successful
-        // lookup with no turn proves this attempt stopped before turn creation.
-        const requeued = await this.workStack.settle(
-          residentId, item.id, item.lease_id, 'pending', {
-            reason: 'worker_lease_expired_before_turn_creation',
-            recovered_after_restart: true,
-          },
-        );
-        if (!requeued?.success) {
-          await blockRecovery(
-            'provider_outcome_uncertain',
-            'An expired resident-work claim could not be safely returned to the queue.',
-          );
-          return;
-        }
-        continue;
-      }
+      if (recovery.action === 'requeued' ||
+          recovery.action === 'settled' ||
+          recovery.action === 'active') continue;
 
-      if (turn.resident_id !== residentId ||
-          turn.idempotency_key !== attemptKey ||
-          (item.payload?.conversation_id &&
-            turn.conversation_id !== item.payload.conversation_id)) {
-        await blockRecovery(
-          'provider_outcome_uncertain',
-          'A stale resident-work claim resolved to a turn outside its exact resident, conversation, or attempt identity.',
-        );
-        return;
-      }
-
-      if (turn.status === 'running' || turn.status === 'queued') {
-        const stats = this.turnCoordinator?.getResidentStats?.(residentId);
-        if ((stats?.active || 0) > 0 || (stats?.queued || 0) > 0) continue;
-        await blockRecovery(
-          'provider_outcome_uncertain',
-          'The last resident-work turn is still recorded as active, but House cannot find its worker after restart.',
-        );
-        return;
-      }
-
-      if (!['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
-        await blockRecovery(
-          'provider_outcome_uncertain',
-          'The last resident-work turn has an unknown lifecycle state; owner review is required before further inference.',
-        );
-        return;
-      }
-
-      const outcomes = inspectTurnRecoveryAttempts(this.storage, turn);
-      if (outcomes.unresolvedToolCalls.length || outcomes.providerUncertain) {
-        const reason = outcomes.providerUncertain
-          ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
-        const message = outcomes.providerUncertain
-          ? 'The interrupted resident-work turn has an unresolved provider outcome; owner confirmation is required before further inference.'
-          : `The interrupted resident-work turn has ${outcomes.unresolvedToolCalls.length} capability side effect(s) requiring owner evidence before further inference.`;
-        await this.workStack.settlePending(residentId, item.id, 'failed', {
-          turn_id: turn.id,
-          status: turn.status,
-          error: message,
-          recovered_after_restart: true,
-        });
-        await blockRecovery(reason, message);
-        return;
-      }
-
-      const outcome = turn.status === 'completed' ? 'completed'
-        : turn.status === 'cancelled' ? 'cancelled' : 'failed';
-      const settled = await this.workStack.settlePending(residentId, item.id, outcome, {
-        turn_id: turn.id,
-        status: turn.status,
-        error: turn.error || null,
-        recovered_after_restart: true,
-      });
-      if (!settled?.success) {
-        await blockRecovery(
-          'provider_outcome_uncertain',
-          'A terminal resident-work turn could not be reconciled with its stale lifecycle claim.',
-        );
-        return;
-      }
+      await blockRecovery(
+        recovery.reason || 'provider_outcome_uncertain',
+        recovery.message || 'The expired resident-work attempt could not be safely reconciled.',
+      );
+      return;
     }
+  }
   }
 
   async #reconcileWorkRuns(residentId) {
