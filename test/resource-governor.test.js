@@ -201,6 +201,24 @@ test('unknown decision snapshots cannot mutate the governor policy', () => {
   assert.deepEqual(next.reasons, ['health_report_unavailable']);
 });
 
+test('critical admission hold survives stale host telemetry until recovery is proven', () => {
+  let report = makeReport({ memoryAvailable: 300 * MIB });
+  const governor = new ResourceGovernor({
+    healthMonitor: { getLatest: () => report },
+    now: () => NOW,
+  });
+  assert.equal(governor.getDecision().mode, 'critical');
+
+  report = makeReport({
+    capturedAt: new Date(NOW.getTime() - 10 * 60_000).toISOString(),
+  });
+  const decision = governor.getDecision();
+  assert.equal(decision.mode, 'critical');
+  assert.ok(decision.reasons.includes('health_report_stale'));
+  assert.equal(decision.policy.routine_autonomy, false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
+});
+
 test('non-numeric capacity values fail closed', () => {
   const report = makeReport();
   report.checks.memory.capacity.available_bytes = true;
