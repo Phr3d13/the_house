@@ -186,19 +186,6 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(residentId);
         continue;
       }
-      const reconciledItems = this.workStack.list(residentId).items.filter(item =>
-        workRunIdFor(item) === run.id);
-      const outstanding = reconciledItems.some(item =>
-        item.status === 'pending' ||
-        (item.status === 'claimed' &&
-          Number.isFinite(Date.parse(item.lease_expires_at || '')) &&
-          Date.parse(item.lease_expires_at) > now.getTime()),
-      );
-      if (outstanding) {
-        lifecycle = this.workStack.list(residentId);
-        continue;
-      }
-
       // A crash may happen after the exact House turn is completed but before
       // the scheduler settles its claimed work item. Only its matching durable
       // attempt key can prove that this is the same slice.
@@ -282,6 +269,22 @@ export class AutonomyScheduler {
           });
           continue;
         }
+      }
+
+      // Resolve stale claims and all provider/capability safety checks before
+      // allowing any sibling pending slice to run. Pending work must not hide
+      // an interrupted attempt whose side effects are still unresolved.
+      const reconciledItems = this.workStack.list(residentId).items.filter(item =>
+        workRunIdFor(item) === run.id);
+      const outstanding = reconciledItems.some(item =>
+        item.status === 'pending' ||
+        (item.status === 'claimed' &&
+          Number.isFinite(Date.parse(item.lease_expires_at || '')) &&
+          Date.parse(item.lease_expires_at) > now.getTime()),
+      );
+      if (outstanding) {
+        lifecycle = this.workStack.list(residentId);
+        continue;
       }
 
       lifecycle = this.workStack.list(residentId);
