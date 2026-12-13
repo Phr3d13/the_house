@@ -820,9 +820,12 @@ export class HouseTextResidentRuntime {
       }
       const { ephemeral_images: ephemeralImages = [], ...durableCapabilityResult } = capabilityResult || {};
       try {
+        const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
+          getCapabilityExecutionPolicy(call.name)?.effect_class !== 'read_only';
         await reportToolStep({
           status: durableCapabilityResult?.not_executed === true ? 'not_executed' :
-            durableCapabilityResult?.success === true ? 'succeeded' : 'failed',
+            durableCapabilityResult?.success === true ? 'succeeded' :
+              capabilityMayHaveChangedHouse ? 'uncertain' : 'failed',
           result: durableCapabilityResult,
           error: durableCapabilityResult?.success === true ? null : durableCapabilityResult?.error || 'execution was denied',
         });
