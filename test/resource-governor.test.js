@@ -74,13 +74,18 @@ test('constrained memory or storage defers resident-initiated work and dreaming'
   assert.equal(storagePressure.shouldDeferWorkItem({ type: 'self_directed' }), true);
 });
 
-test('constrained mode preserves incoming events, continuations, and owner-approved work', () => {
+test('constrained mode preserves incoming events and approved work but defers background continuations', () => {
   const governor = makeGovernor(makeReport({ memoryAvailable: 1500 * MIB }));
 
   assert.equal(governor.shouldDeferWorkItem({ type: 'owner_message' }), false);
   assert.equal(governor.shouldDeferWorkItem({ type: 'resident_message' }), false);
   assert.equal(governor.shouldDeferWorkItem({ type: 'safety_event' }), false);
-  assert.equal(governor.shouldDeferWorkItem({ type: 'continuation' }), false);
+  assert.equal(governor.shouldDeferWorkItem({
+    type: 'continuation', payload: { reason: 'owner_turn_completed' },
+  }), true);
+  assert.equal(governor.shouldDeferWorkItem({
+    type: 'continuation', payload: { recovery_checkpoint_id: 'checkpoint-1' },
+  }), false);
   assert.equal(governor.shouldDeferWorkItem({ type: 'work_run' }), false);
   assert.equal(governor.shouldDeferWorkItem(
     { type: 'intention', payload: { work_run_id: 'run-1' } },
@@ -101,7 +106,12 @@ test('critical capacity defers all new background work but preserves event respo
   ), true);
   assert.equal(governor.shouldDeferWorkItem({ type: 'owner_message' }), false);
   assert.equal(governor.shouldDeferWorkItem({ type: 'safety_event' }), false);
-  assert.equal(governor.shouldDeferWorkItem({ type: 'continuation' }), false);
+  assert.equal(governor.shouldDeferWorkItem({
+    type: 'continuation', payload: { reason: 'owner_turn_completed' },
+  }), true);
+  assert.equal(governor.shouldDeferWorkItem({
+    type: 'continuation', payload: { recovery_checkpoint_id: 'checkpoint-1' },
+  }), true);
 });
 
 test('unknown or missing capacity fails closed for optional work', () => {
@@ -109,6 +119,7 @@ test('unknown or missing capacity fails closed for optional work', () => {
   assert.equal(governor.getDecision().mode, 'unknown');
   assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
   assert.equal(governor.shouldDeferWorkItem({ type: 'work_run' }), true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'continuation' }), true);
   assert.equal(governor.shouldDeferDreaming(), true);
   assert.equal(governor.shouldDeferWorkItem({ type: 'owner_message' }), false);
 });
