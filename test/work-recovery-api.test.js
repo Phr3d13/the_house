@@ -37,15 +37,33 @@ async function createInterruptedWork(harness, {
   legacyUntrackedProviderOutcome = false,
 } = {}) {
   const { storage, resident, conversation, workStack } = harness;
-  const turnKey = suffix ? `interrupted-work-turn-${suffix}` : 'interrupted-work-turn';
+  const turnMessageId = suffix ? `interrupted-work-turn-${suffix}` : 'interrupted-work-turn';
   const workItemId = suffix ? `original-work-item-${suffix}` : 'original-work-item';
+
+  const queued = await workStack.enqueue(resident.id, {
+    id: workItemId,
+    type: 'intention',
+    source_id: `original-work-source${suffix ? `-${suffix}` : ''}`,
+    payload: {
+      title: 'Investigate the durable work item',
+      next_action: 'Verify whether the goal exists, then continue from the findings.',
+      conversation_id: conversation.id,
+    },
+  });
+  const claimed = await workStack.claimNext(resident.id);
+  assert.equal(claimed.id, queued.item.id);
+
+  // In production, the scheduler passes this exact active attempt key to the
+  // turn coordinator as its idempotency key. Keep the integration fixture
+  // faithful so checkpoint-to-turn attribution is exercised realistically.
   const turn = storage.createConversationTurn({
     resident_id: resident.id,
     conversation_id: conversation.id,
-    idempotency_key: turnKey,
-    user_message: { id: turnKey, content: 'Investigate a durable work item' },
+    idempotency_key: claimed.active_attempt_key,
+    user_message: { id: turnMessageId, content: 'Investigate a durable work item' },
   });
   storage.startConversationTurn(turn.turn.id);
+
   if (withFailedCall) {
     storage.recordConversationTurnToolCall({
       turn_id: turn.turn.id,
@@ -117,18 +135,6 @@ async function createInterruptedWork(harness, {
     storage.failConversationTurn(turn.turn.id, 'Simulated interrupted work');
   }
 
-  const queued = await workStack.enqueue(resident.id, {
-    id: workItemId,
-    type: 'intention',
-    source_id: `original-work-source${suffix ? `-${suffix}` : ''}`,
-    payload: {
-      title: 'Investigate the durable work item',
-      next_action: 'Verify whether the goal exists, then continue from the findings.',
-      conversation_id: conversation.id,
-    },
-  });
-  const claimed = await workStack.claimNext(resident.id);
-  assert.equal(claimed.id, queued.item.id);
   const settled = await workStack.settle(resident.id, claimed.id, claimed.lease_id, 'failed', {
     turn_id: turn.turn.id,
     error: 'Simulated interrupted work',
@@ -142,6 +148,7 @@ async function createInterruptedWork(harness, {
     turn.turn.id,
     'settling a lifecycle item must persist its exact originating turn on the checkpoint',
   );
+  assert.equal(checkpoint.associated_attempt_key, claimed.active_attempt_key);
   return { turn: turn.turn, item: settled.item, checkpoint };
 }
 
