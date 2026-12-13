@@ -1311,7 +1311,9 @@ export class HouseAPI {
     }
   }
 
-  #assessWorkRecovery(residentId, checkpoint, lifecycle) {
+  #assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes = null) {
+    const availableProviderOutcomes = Array.isArray(providerOutcomes)
+      ? providerOutcomes : this.#listResidentProviderRecovery(residentId);
     const item = (lifecycle.items || []).find(entry =>
       entry.id === checkpoint.work_item_id) || null;
     const attemptKey = checkpoint.associated_attempt_key ||
@@ -1362,17 +1364,31 @@ export class HouseAPI {
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const itemClaimed = item?.status === 'claimed';
     const providerRecovery = turn
-      ? this.#listResidentProviderRecovery(residentId).find(record => record.turn_id === turn.id) || null
+      ? availableProviderOutcomes.find(record => record.turn_id === turn.id) || null
       : null;
-    const providerOutcomeUncertain = Boolean(providerRecovery) || lifecycle.reason === 'provider_outcome_uncertain';
-    const canReviewToolCalls = turnTerminal && !providerOutcomeUncertain &&
+    // Keep the checkpoint's own provider outcome separate from the resident-wide
+    // execution hold. A different unresolved turn still blocks continuation, but
+    // must not make an already-reconciled source turn appear uncertain.
+    const providerOutcomeUncertain = Boolean(providerRecovery);
+    const residentProviderOutcomeHold = lifecycle.reason === 'provider_outcome_uncertain';
+    const otherProviderOutcomesRemaining = availableProviderOutcomes.filter(record =>
+      record.turn_id !== turn?.id).length;
+    const canReviewToolCalls = turnTerminal && !providerOutcomeUncertain && !residentProviderOutcomeHold &&
       !schedulerActive && !inferenceActive && !itemClaimed &&
       !this.agencyCyclesInFlight.has(residentId);
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
     if (providerOutcomeUncertain) {
-      blockers.push('The provider outcome is still uncertain. Confirm the provider is idle before continuing this checkpoint.');
+      blockers.push('This checkpoint’s originating provider outcome is still uncertain. Confirm the provider is idle before continuing this checkpoint.');
+    } else if (residentProviderOutcomeHold) {
+      const remaining = availableProviderOutcomes.length;
+      blockers.push(remaining > 0
+        ? `${remaining} other unresolved provider outcome${remaining === 1 ? '' : 's'} remain. Review those outcomes before continuing any checkpoint.`
+        : 'A resident-wide provider safety hold remains active. Review the resident recovery state before continuing this checkpoint.');
+    }
+    if (providerOutcomeUncertain && otherProviderOutcomesRemaining > 0) {
+      blockers.push(`${otherProviderOutcomesRemaining} additional provider outcome${otherProviderOutcomesRemaining === 1 ? '' : 's'} also remain unresolved.`);
     }
     if (lifecycle.reason === 'capability_outcome_uncertain') {
       blockers.push('An interrupted capability operation still needs owner evidence before new work can run.');
@@ -1399,12 +1415,13 @@ export class HouseAPI {
         conversation_id: turn.conversation_id,
         status: turn.status,
         error: turn.error || null,
-        outcome_uncertain: providerOutcomeUncertain ||
-          (['running', 'interrupted'].includes(turn.status) && Boolean(turn.error)),
+        outcome_uncertain: providerOutcomeUncertain,
       } : null,
       tool_calls: reviewedCalls,
       provider_recovery: providerRecovery,
       provider_outcome_uncertain: providerOutcomeUncertain,
+      resident_provider_outcome_hold: residentProviderOutcomeHold,
+      resident_provider_outcomes_remaining: availableProviderOutcomes.length,
       can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
       blockers,
@@ -1422,15 +1439,16 @@ export class HouseAPI {
       limit: Math.min(Math.max(Number(query.limit) || 100, 1), 500),
       offset: Math.max(Number(query.offset) || 0, 0),
     });
+    const providerOutcomes = this.#listResidentProviderRecovery(residentId);
     const data = checkpoints.map(checkpoint =>
-      this.#assessWorkRecovery(residentId, checkpoint, lifecycle));
+      this.#assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes));
     return {
       success: true,
       data: {
         resident_id: residentId,
         owner_paused: lifecycle.owner_paused === true,
         items: data,
-        provider_outcomes: this.#listResidentProviderRecovery(residentId),
+        provider_outcomes: providerOutcomes,
         automatic_retry: false,
         replay_original_turns: false,
       },

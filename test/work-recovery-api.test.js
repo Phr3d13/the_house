@@ -28,15 +28,32 @@ async function createHarness(t) {
   return { storage, resident, conversation, api, workStack: api.workStack };
 }
 
-async function createInterruptedWork(harness, { withUncertainCall = false } = {}) {
+async function createInterruptedWork(harness, {
+  withUncertainCall = false,
+  suffix = '',
+  providerOutcomeUncertain = false,
+} = {}) {
   const { storage, resident, conversation, workStack } = harness;
+  const turnKey = suffix ? `interrupted-work-turn-${suffix}` : 'interrupted-work-turn';
+  const workItemId = suffix ? `original-work-item-${suffix}` : 'original-work-item';
   const turn = storage.createConversationTurn({
     resident_id: resident.id,
     conversation_id: conversation.id,
-    idempotency_key: 'interrupted-work-turn',
-    user_message: { id: 'interrupted-work-turn', content: 'Investigate a durable work item' },
+    idempotency_key: turnKey,
+    user_message: { id: turnKey, content: 'Investigate a durable work item' },
   });
   storage.startConversationTurn(turn.turn.id);
+  if (providerOutcomeUncertain) {
+    const requestId = `provider-attempt-${suffix || 'original'}`;
+    storage.beginProviderAttempt({
+      request_id: requestId,
+      turn_id: turn.turn.id,
+      resident_id: resident.id,
+      provider_id: 'ollama',
+      model_id: 'qwen3:4b-instruct',
+    });
+    storage.markProviderAttemptRunning(requestId);
+  }
   if (withUncertainCall) {
     storage.recordConversationTurnToolCall({
       turn_id: turn.turn.id,
@@ -59,12 +76,19 @@ async function createInterruptedWork(harness, { withUncertainCall = false } = {}
       error: 'Simulated interruption after execution began',
     });
   }
-  storage.failConversationTurn(turn.turn.id, 'Simulated interrupted work');
+  if (providerOutcomeUncertain) {
+    storage.interruptConversationTurnForRecovery(
+      turn.turn.id,
+      'Inference was interrupted, but backend cancellation could not be confirmed.',
+    );
+  } else {
+    storage.failConversationTurn(turn.turn.id, 'Simulated interrupted work');
+  }
 
   const queued = await workStack.enqueue(resident.id, {
-    id: 'original-work-item',
+    id: workItemId,
     type: 'intention',
-    source_id: 'original-work-source',
+    source_id: `original-work-source${suffix ? `-${suffix}` : ''}`,
     payload: {
       title: 'Investigate the durable work item',
       next_action: 'Verify whether the goal exists, then continue from the findings.',
@@ -660,11 +684,12 @@ test('provider outcome uncertainty blocks checkpoint continuation even when the 
   await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
 
   const assessment = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
-  assert.equal(assessment.provider_outcome_uncertain, true);
-  assert.equal(assessment.turn.outcome_uncertain, true);
+  assert.equal(assessment.provider_outcome_uncertain, false);
+  assert.equal(assessment.resident_provider_outcome_hold, true);
+  assert.equal(assessment.turn.outcome_uncertain, false);
   assert.equal(assessment.safe_to_continue, false);
   assert.equal(assessment.can_review_tool_calls, false);
-  assert.match(assessment.blockers.join(' '), /provider outcome is still uncertain/i);
+  assert.match(assessment.blockers.join(' '), /resident-wide provider safety hold/i);
 
   const continued = await harness.api.continueResidentWorkFromCheckpoint(
     harness.resident.id,
@@ -680,6 +705,52 @@ test('provider outcome uncertainty blocks checkpoint continuation even when the 
   );
   assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
   assert.equal(harness.workStack.list(harness.resident.id).reason, 'provider_outcome_uncertain');
+});
+
+test('a reconciled checkpoint is not mislabeled uncertain while other provider outcomes keep the resident-wide hold active', async t => {
+  const harness = await createHarness(t);
+  const reviewed = await createInterruptedWork(harness, {
+    suffix: 'reviewed',
+    providerOutcomeUncertain: true,
+  });
+  await createInterruptedWork(harness, {
+    suffix: 'still-pending',
+    providerOutcomeUncertain: true,
+  });
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const accepted = await harness.api.reconcileResidentRuntimeRecovery(harness.resident.id, {
+    turn_id: reviewed.turn.id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Verified that the provider is no longer processing this request.',
+  });
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.provider_outcomes_remaining, 1);
+
+  const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
+  const assessment = listed.data.items.find(item => item.checkpoint.id === reviewed.checkpoint.id);
+  assert.ok(assessment);
+  assert.equal(assessment.provider_recovery, null);
+  assert.equal(assessment.provider_outcome_uncertain, false);
+  assert.equal(assessment.resident_provider_outcome_hold, true);
+  assert.equal(assessment.resident_provider_outcomes_remaining, 1);
+  assert.equal(assessment.turn.outcome_uncertain, false);
+  assert.equal(assessment.safe_to_continue, false);
+  assert.match(assessment.blockers.join(' '), /1 other unresolved provider outcome remains/);
+  assert.equal(listed.data.provider_outcomes.length, 1);
+
+  const stillUnresolved = listed.data.items.find(item =>
+    item.checkpoint.id !== reviewed.checkpoint.id &&
+    item.provider_outcome_uncertain === true);
+  assert.ok(stillUnresolved);
+  assert.equal(stillUnresolved.turn.outcome_uncertain, true);
 });
 
 test('owner capability reconciliation is unavailable until the originating turn is terminal', async t => {
