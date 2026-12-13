@@ -538,12 +538,8 @@ test('a granted residency lease invalidates a cached cold-model observation', as
 
 
 test('waking a resident invalidates a cached cold-model observation', async () => {
-  const residencyManager = {
-    beginInference() {}, endInference() {}, requestLease() { return { granted: false }; },
-    getKeepAlive() { return '0'; }, getResidentHolds() { return []; },
-    setResidentAwake(residentId, model) { return { resident_id: residentId, model }; },
-    setResidentAsleep() { return true; }, isModelActive() { return false; },
-  };
+  // Use the real policy so waking a resident produces the normal-mode -1 hold.
+  const residencyManager = new ModelResidencyManager();
   const retentionCalls = [];
   const adapter = fakeAdapter();
   adapter.retainModel = async (_model, keepAlive) => {
@@ -617,13 +613,18 @@ test('broker reconciles only idle unleased resident holds and refuses new leases
 
   let releaseConstrained;
   const constrainedGate = new Promise(resolve => { releaseConstrained = resolve; });
+  let markConstrainedStarted;
+  const constrainedStarted = new Promise(resolve => { markConstrainedStarted = resolve; });
   const orderedCalls = [];
   const orderedAdapter = {
     ...fakeAdapter(),
     providerId: 'ollama',
     async retainModel(modelId, keepAlive) {
       orderedCalls.push(keepAlive);
-      if (keepAlive === '30s') await constrainedGate;
+      if (keepAlive === '30s') {
+        markConstrainedStarted();
+        await constrainedGate;
+      }
       return { retained: true };
     },
   };
@@ -635,7 +636,7 @@ test('broker reconciles only idle unleased resident holds and refuses new leases
     residencyManager: orderedManager,
   });
   const constrainedPass = orderedBroker.applyResourceDecision({ mode: 'constrained' });
-  await Promise.resolve();
+  await constrainedStarted;
   assert.deepEqual(orderedCalls, ['30s']);
   const criticalPass = orderedBroker.applyResourceDecision({ mode: 'critical' });
   releaseConstrained();
