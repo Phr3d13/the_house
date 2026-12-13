@@ -1248,10 +1248,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     appendLegacyProviderBatchReview(panel, resident.id, providerOutcomes);
 
     const waitingCheckpoints = records.filter(record =>
-        record.resident_capability_outcome_hold === true &&
-        !(record.tool_calls || []).some(call =>
-            call.owner_review_required && !call.owner_review_resolved
-        )
+        record.resident_capability_outcome_hold === true
     );
     if (waitingCheckpoints.length) {
         const remaining = Math.max(...waitingCheckpoints.map(record =>
@@ -1259,7 +1256,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         ));
         const notice = document.createElement("div");
         notice.className = "resident-work-recovery-meta";
-        notice.textContent = `${waitingCheckpoints.length} checkpoint${waitingCheckpoints.length === 1 ? " is" : "s are"} waiting for ${remaining} other capability outcome${remaining === 1 ? "" : "s"} to be reviewed. These waiting checkpoints are not additional side-effect reviews.`;
+        notice.textContent = `${waitingCheckpoints.length} checkpoint${waitingCheckpoints.length === 1 ? " is" : "s are"} also waiting on ${remaining} other capability outcome${remaining === 1 ? "" : "s"}. This is one shared hold, not ${waitingCheckpoints.length} separate operation reviews. Review the operation cards above before continuing checkpoints.`;
         panel.appendChild(notice);
     }
     appendCapabilityRecoveryGroups(panel, resident.id, standaloneCapabilityOutcomes);
@@ -1374,10 +1371,14 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
             }
             card.appendChild(callRow);
         }
-        if (record.blockers?.length) {
+        const visibleBlockers = (record.blockers || []).filter(blocker =>
+            !(record.resident_capability_outcome_hold === true &&
+                /other capability outcome.*need owner review before any checkpoint can continue/i.test(blocker))
+        );
+        if (visibleBlockers.length) {
             const blockers = document.createElement("div");
             blockers.className = "resident-work-recovery-blockers";
-            blockers.textContent = record.blockers.join(" ");
+            blockers.textContent = visibleBlockers.join(" ");
             card.appendChild(blockers);
         }
 
