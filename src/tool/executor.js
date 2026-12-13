@@ -396,7 +396,7 @@ export class ToolExecutor {
     }
     const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
-      (['house_manage_intention', 'house_manage_desire'].includes(capability) && args.action === 'list');
+      (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list');
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
@@ -636,6 +636,189 @@ export class ToolExecutor {
             ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
             : 'Search covered the currently available bounded House experience timeline.',
         };
+      } else if (capability === 'house_manage_interrupted_work') {
+        if (!this.workStack || typeof this.workStack.list !== 'function' ||
+            typeof this.storage?.listWorkCheckpoints !== 'function') {
+          throw new Error('House interrupted-work recovery is unavailable');
+        }
+        if (!['list', 'resume'].includes(args.action)) {
+          throw new Error('Interrupted-work action must be list or resume');
+        }
+        const lifecycle = this.workStack.list(residentId);
+        const inspectCheckpoint = checkpoint => {
+          const item = lifecycle.items.find(entry => entry.id === checkpoint.work_item_id) || null;
+          const attemptKey = checkpoint.associated_attempt_key ||
+            checkpoint.active_attempt_key || item?.active_attempt_key || null;
+          const explicitTurnId = checkpoint.source_turn_id || item?.result?.turn_id || null;
+          let turn = explicitTurnId
+            ? this.storage.getConversationTurn?.(explicitTurnId) || null
+            : (attemptKey ? this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null : null);
+          const validTurn = Boolean(turn && turn.resident_id === residentId &&
+            (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id) &&
+            (explicitTurnId || !attemptKey || turn.idempotency_key === attemptKey));
+          if (!validTurn) turn = null;
+
+          const blockers = [];
+          if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
+          if (['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
+            blockers.push('The resident has an unresolved provider or capability outcome that requires owner reconciliation.');
+          }
+          if (checkpoint.work_run_id || item?.payload?.work_run_id) {
+            blockers.push('This checkpoint belongs to a long-running work run; use house_list_work_runs and the owner work-run controls.');
+          }
+          if (lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id)) {
+            blockers.push('This checkpoint already has a continuation recorded.');
+          }
+          if (checkpoint.status !== 'interrupted') blockers.push('Only interrupted checkpoints can be continued.');
+          if (!item) blockers.push('The originating work item is no longer in the durable work stack.');
+          if (item && !['failed', 'cancelled', 'pending'].includes(item.status)) {
+            blockers.push(`The originating work item is ${item.status}, not eligible for recovery.`);
+          }
+          if (!turn || !['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+            blockers.push('The originating House turn is missing or has not reached a terminal state.');
+          }
+
+          const providerAttempts = turn
+            ? this.storage.listProviderAttempts?.({ turn_id: turn.id, limit: 500 }) || []
+            : [];
+          const unresolvedProviderAttempts = providerAttempts.filter(attempt => {
+            if (!['dispatching', 'running', 'uncertain'].includes(attempt.status)) return false;
+            const review = this.storage.listProviderRecoveryReviews?.({
+              turn_id: turn.id, request_id: attempt.request_id,
+            })?.at(-1) || null;
+            return review?.decision !== 'confirmed_provider_idle';
+          });
+          const legacyProviderUncertain = Boolean(turn && providerAttempts.length === 0 &&
+            (['unknown', 'dispatching', 'in_flight'].includes(turn.dispatch_state) ||
+             /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain/i.test(String(turn.error || ''))));
+          if (unresolvedProviderAttempts.length || legacyProviderUncertain) {
+            blockers.push('The originating provider outcome is uncertain and requires owner confirmation before continuation.');
+          }
+
+          const toolCalls = turn
+            ? this.storage.listConversationTurnToolCalls?.(turn.id) || []
+            : [];
+          const reviewedCalls = toolCalls.map(call => {
+            const review = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
+            const requiresReview = Boolean(call.awaiting_approval) ||
+              ['executing', 'uncertain', 'failed'].includes(call.status) ||
+              !['requested', 'not_executed', 'succeeded'].includes(call.status);
+            const resolved = !requiresReview ||
+              (!call.awaiting_approval && ['confirmed_applied', 'confirmed_not_applied'].includes(review?.decision));
+            return {
+              call_id: call.call_id, capability: call.capability, status: call.awaiting_approval
+                ? 'awaiting_approval' : call.status,
+              owner_review_required: requiresReview, owner_review_resolved: resolved,
+              latest_owner_review: review,
+            };
+          });
+          const unresolvedCalls = reviewedCalls.filter(call => !call.owner_review_resolved);
+          if (unresolvedCalls.length) {
+            blockers.push('One or more prior capability calls still require owner evidence; do not retry them.');
+          }
+
+          return {
+            checkpoint: {
+              id: checkpoint.id, intent: checkpoint.intent, next_action: checkpoint.next_action || null,
+              status: checkpoint.status, created_at: checkpoint.created_at || null,
+              updated_at: checkpoint.updated_at || null, work_run_id: checkpoint.work_run_id || null,
+            },
+            work_item: item ? { id: item.id, type: item.type, status: item.status } : null,
+            turn: turn ? { id: turn.id, status: turn.status, error: turn.error || null } : null,
+            tool_calls: reviewedCalls,
+            safe_to_resume: blockers.length === 0,
+            blockers,
+          };
+        };
+        if (args.action === 'list') {
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 50)) : 20;
+          const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
+          const checkpoints = this.storage.listWorkCheckpoints(residentId, {
+            status: 'interrupted', limit, offset,
+          });
+          data = {
+            items: checkpoints.map(inspectCheckpoint),
+            limit, offset,
+            owner_paused: lifecycle.owner_paused === true,
+            automatic_retry: false,
+            original_turn_replayed: false,
+          };
+        } else {
+          if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id.trim()) {
+            throw new Error('A checkpoint_id is required to resume interrupted work');
+          }
+          if (typeof args.note !== 'string' && args.note !== undefined) {
+            throw new Error('The recovery note must be text');
+          }
+          if ((args.note || '').length > 2000) throw new Error('The recovery note must not exceed 2000 characters');
+          const checkpoint = this.storage.getWorkCheckpoint?.(args.checkpoint_id);
+          if (!checkpoint || checkpoint.resident_id !== residentId) {
+            throw new Error('Interrupted checkpoint not found for this resident');
+          }
+          const existingContinuation = lifecycle.items.find(entry =>
+            entry.payload?.recovery_checkpoint_id === checkpoint.id) || null;
+          if (lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || existingContinuation) {
+            data = {
+              checkpoint_id: checkpoint.id,
+              work_item: existingContinuation,
+              duplicate: true,
+              original_turn_replayed: false,
+            };
+          } else {
+            const assessment = inspectCheckpoint(checkpoint);
+            if (!assessment.safe_to_resume) {
+              throw new Error(`This interrupted work cannot be resumed yet: ${assessment.blockers.join(' ')}`);
+            }
+            const sourceId = `resident-recovery:${checkpoint.id}`;
+            const toolOutcomes = assessment.tool_calls.map(call => ({
+              capability: call.capability, status: call.status,
+              owner_review: call.latest_owner_review ? {
+                decision: call.latest_owner_review.decision,
+                evidence_note: call.latest_owner_review.evidence_note,
+                external_reference: call.latest_owner_review.external_reference,
+              } : null,
+            }));
+            const enqueued = await this.workStack.enqueueResidentRecovery(residentId, {
+              checkpointId: checkpoint.id,
+              originalWorkItemId: assessment.work_item.id,
+              item: {
+                id: sourceId, type: 'continuation', source_id: sourceId,
+                payload: {
+                  title: `Resident-approved continuation: ${checkpoint.intent}`,
+                  next_action: checkpoint.next_action || 'Review the interrupted checkpoint and choose the next safe step.',
+                  recovery_checkpoint_id: checkpoint.id,
+                  recovery_from_work_item_id: assessment.work_item.id,
+                  recovery_from_turn_id: assessment.turn.id,
+                  recovery_actor: 'resident',
+                  recovery_resident_note: (args.note || '').trim(),
+                  recovery_tool_outcomes: toolOutcomes,
+                },
+              },
+            });
+            if (!enqueued.success) {
+              throw new Error(enqueued.code === 'OWNER_PAUSED'
+                ? 'The owner paused this resident before the recovery could be queued.'
+                : 'House could not queue this interrupted-work continuation safely.');
+            }
+            data = {
+              checkpoint_id: checkpoint.id,
+              previous_work_item_id: assessment.work_item.id,
+              previous_turn_id: assessment.turn.id,
+              work_item: enqueued.item,
+              duplicate: enqueued.duplicate === true,
+              original_turn_replayed: false,
+            };
+            if (!enqueued.duplicate) {
+              recordActivity('decision', 'succeeded', 'Resident chose to continue interrupted work from a checkpoint', {
+                checkpoint_id: checkpoint.id,
+                previous_work_item_id: assessment.work_item.id,
+                previous_turn_id: assessment.turn.id,
+                new_work_item_id: enqueued.item.id,
+                original_turn_replayed: false,
+              });
+            }
+          }
+        }
       } else if (capability === 'house_manage_desire') {
         if (!this.workStack || typeof this.workStack.manageDesire !== 'function') {
           throw new Error('House resident desire management is unavailable');
@@ -1397,6 +1580,15 @@ export class ToolExecutor {
           source_desire_id: { type: 'string', maxLength: 200 },
         }, required: ['action'],
       }],
+      ['house_manage_interrupted_work', 'List your interrupted work checkpoints and, when safe, continue from one with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: ['list', 'resume'] },
+          checkpoint_id: { type: 'string', minLength: 1, maxLength: 200 },
+          note: { type: 'string', maxLength: 2000, description: 'Optional explanation of why you chose to continue from this checkpoint.' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum interrupted checkpoints to list; defaults to 20.' },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
       ['house_manage_desire', 'Record an explicit decision about one of your durable desires. Consider it, decline it, or defer it without confusing a pause with rejection. List your desires to retrieve their IDs and current status.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['list', 'consider', 'decline', 'defer'] },
@@ -1593,7 +1785,8 @@ export class ToolExecutor {
           // attempt to close work. A rejected mutation still consumes budget.
           const isMutation = mutatingCapabilities.has(name) &&
             !(name === 'house_manage_intention' && args.action === 'list') &&
-            !(name === 'house_manage_desire' && args.action === 'list');
+            !(name === 'house_manage_desire' && args.action === 'list') &&
+            !(name === 'house_manage_interrupted_work' && args.action === 'list');
           if (isMutation) {
             if (mutationCount >= maxMutations) {
               return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });

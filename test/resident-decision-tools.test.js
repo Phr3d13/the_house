@@ -9,6 +9,11 @@ function createHarness() {
   const settings = new Map();
   const activities = [];
   const checkpoints = new Map();
+  const turns = new Map();
+  const toolCalls = new Map();
+  const toolCallReviews = new Map();
+  const providerAttempts = new Map();
+  const providerReviews = new Map();
   let checkpointSequence = 0;
   const storage = {
     getResident: id => ({ id, status: 'active' }),
@@ -19,6 +24,25 @@ function createHarness() {
       return structuredClone(checkpoint);
     },
     getWorkCheckpoint(id) { return structuredClone(checkpoints.get(id) || null); },
+    listWorkCheckpoints(residentId, { status, limit = 100, offset = 0 } = {}) {
+      return [...checkpoints.values()]
+        .filter(item => item.resident_id === residentId && (!status || item.status === status))
+        .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))
+        .slice(offset, offset + limit).map(item => structuredClone(item));
+    },
+    getConversationTurn(id) { return structuredClone(turns.get(id) || null); },
+    getConversationTurnByIdempotencyKey(residentId, key) {
+      return structuredClone([...turns.values()].find(turn =>
+        turn.resident_id === residentId && turn.idempotency_key === key) || null);
+    },
+    listConversationTurnToolCalls(turnId) { return structuredClone(toolCalls.get(turnId) || []); },
+    listConversationTurnToolCallReviews(turnId, callId) {
+      return structuredClone(toolCallReviews.get(`${turnId}:${callId}`) || []);
+    },
+    listProviderAttempts({ turn_id } = {}) { return structuredClone(providerAttempts.get(turn_id) || []); },
+    listProviderRecoveryReviews({ turn_id, request_id } = {}) {
+      return structuredClone(providerReviews.get(`${turn_id}:${request_id ?? ''}`) || []);
+    },
     getWorkCheckpointByAttempt(residentId, workItemId, attemptKey) {
       return structuredClone([...checkpoints.values()].find(item =>
         item.resident_id === residentId && item.work_item_id === workItemId &&
@@ -46,22 +70,56 @@ function createHarness() {
   const workStack = new ResidentWorkStack({ storage });
   const executor = new ToolExecutor({ storage });
   executor.workStack = workStack;
-  return { storage, workStack, executor, activities };
+  return { storage, workStack, executor, activities, turns, toolCalls, toolCallReviews, providerAttempts, providerReviews };
+}
+
+
+async function createInterruptedCheckpoint(harness, residentId = 'resident-interrupted-work', { createTurn = true } = {}) {
+  const { storage, workStack, turns } = harness;
+  await workStack.enqueue(residentId, {
+    id: 'interrupted-source-item',
+    type: 'continuation',
+    source_id: 'interrupted-source-event',
+    payload: { title: 'Investigate a multi-step task', next_action: 'Inspect the last verified result.' },
+  });
+  const claimed = await workStack.claimNext(residentId);
+  let turn = null;
+  const error = createTurn ? 'A known failure after the provider stopped.' : 'The turn was never created.';
+  if (createTurn) {
+    turn = {
+      id: 'interrupted-source-turn',
+      resident_id: residentId,
+      conversation_id: 'resident-autonomy-conversation',
+      idempotency_key: claimed.active_attempt_key,
+      status: 'failed',
+      dispatch_state: 'settled',
+      error,
+    };
+    turns.set(turn.id, turn);
+  }
+  await workStack.settle(residentId, claimed.id, claimed.lease_id, 'failed', {
+    ...(turn ? { turn_id: turn.id } : {}), error,
+  });
+  const checkpoint = storage.listWorkCheckpoints(residentId, { status: 'interrupted', limit: 10 })[0];
+  assert.ok(checkpoint, 'the failed work attempt should have an interrupted checkpoint');
+  return { turn, checkpoint, item: workStack.list(residentId).items.find(item => item.id === claimed.id) };
 }
 
 test('resident decision and rest capabilities are registered and exposed through native tool definitions', () => {
   const { executor } = createHarness();
   assert.equal(isResidentCapability('house_manage_desire'), true);
   assert.equal(isResidentCapability('house_rest'), true);
+  assert.equal(isResidentCapability('house_manage_interrupted_work'), true);
   const definitions = executor.getNativeToolDefinitions('resident-tools', [
-    'house_manage_desire', 'house_rest',
+    'house_manage_desire', 'house_rest', 'house_manage_interrupted_work',
   ]);
   assert.deepEqual(definitions.map(item => item.function.name), [
-    'house_manage_desire', 'house_rest',
+    'house_manage_desire', 'house_rest', 'house_manage_interrupted_work',
   ]);
   assert.deepEqual(definitions[0].function.parameters.properties.action.enum, [
     'list', 'consider', 'decline', 'defer',
   ]);
+  assert.deepEqual(definitions[2].function.parameters.properties.action.enum, ['list', 'resume']);
 });
 
 test('resident rest is recorded against its turn and blocks further same-turn capabilities', async () => {
@@ -121,6 +179,145 @@ test('resident desire capability records explicit decisions and permits read-onl
   assert.equal(listing.data.desires[0].id, added.desire.id);
 });
 
+
+
+test('resident can safely continue an interrupted checkpoint without replaying its original turn', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-interrupted-work';
+  const principal = createResidentPrincipal(residentId);
+  const interrupted = await createInterruptedCheckpoint(harness, residentId);
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    principal, null, { turn_id: 'resident-review-turn', agency_cycle: true },
+  );
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.items.length, 1);
+  assert.equal(listed.data.items[0].checkpoint.id, interrupted.checkpoint.id);
+  assert.equal(listed.data.items[0].safe_to_resume, true);
+
+  const resumed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: interrupted.checkpoint.id,
+      note: 'Continue from the last verified checkpoint, not from the failed turn.',
+    },
+    principal, null, { turn_id: 'resident-review-turn', agency_cycle: true },
+  );
+  assert.equal(resumed.success, true);
+  assert.equal(resumed.data.original_turn_replayed, false);
+  assert.equal(resumed.data.previous_turn_id, interrupted.turn.id);
+  assert.equal(resumed.data.work_item.type, 'continuation');
+  assert.equal(resumed.data.work_item.payload.recovery_actor, 'resident');
+  assert.equal(resumed.data.work_item.payload.recovery_checkpoint_id, interrupted.checkpoint.id);
+  assert.equal(harness.storage.getConversationTurn(interrupted.turn.id).status, 'failed');
+  assert.equal(harness.turns.size, 1, 'continuation queues new work without creating or replaying the original turn');
+  assert.equal(harness.workStack.list(residentId).items.find(item => item.id === interrupted.item.id).status, 'failed');
+
+  const claimedContinuation = await harness.workStack.claimNext(residentId, { workItemId: resumed.data.work_item.id });
+  const continuationCheckpoint = harness.storage.getWorkCheckpoint(claimedContinuation.checkpoint_id);
+  assert.ok(continuationCheckpoint.source_event_ids.includes(interrupted.checkpoint.id));
+  assert.ok(continuationCheckpoint.source_event_ids.includes(interrupted.turn.id));
+
+  const repeated = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: interrupted.checkpoint.id,
+    },
+    principal, null, { turn_id: 'resident-review-turn-2', agency_cycle: true },
+  );
+  assert.equal(repeated.success, true);
+  assert.equal(repeated.data.duplicate, true);
+  assert.equal(
+    harness.workStack.list(residentId).items.filter(item =>
+      item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length,
+    1,
+  );
+});
+
+test('resident recovery does not manufacture a continuation when the originating turn was never created', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-no-origin-turn';
+  const interrupted = await createInterruptedCheckpoint(harness, residentId, { createTurn: false });
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.items[0].safe_to_resume, false);
+  assert.match(listed.data.items[0].blockers.join(' '), /originating House turn is missing/i);
+
+  const resumed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: interrupted.checkpoint.id,
+    },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(resumed.success, false);
+  assert.match(resumed.error, /originating House turn is missing/i);
+  assert.equal(harness.workStack.list(residentId).items.some(item =>
+    item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id), false);
+});
+
+test('resident recovery refuses interrupted work with an unresolved capability side effect', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-uncertain-capability';
+  const interrupted = await createInterruptedCheckpoint(harness, residentId);
+  harness.toolCalls.set(interrupted.turn.id, [{
+    call_id: 'uncertain-write',
+    capability: 'house_workspace_write',
+    status: 'uncertain',
+    awaiting_approval: false,
+  }]);
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.items[0].safe_to_resume, false);
+  assert.match(listed.data.items[0].blockers.join(' '), /owner evidence/i);
+
+  const resumed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: interrupted.checkpoint.id,
+    },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(resumed.success, false);
+  assert.match(resumed.error, /owner evidence/i);
+  assert.equal(harness.workStack.list(residentId).items.some(item =>
+    item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id), false);
+});
+
+test('resident recovery respects owner pause and provider uncertainty holds', async () => {
+  const pausedHarness = createHarness();
+  const pausedResidentId = 'resident-owner-paused-recovery';
+  const paused = await createInterruptedCheckpoint(pausedHarness, pausedResidentId);
+  await pausedHarness.workStack.setOwnerPaused(pausedResidentId, true, 'owner_review');
+  const pausedResult = await pausedHarness.executor.executeResidentCapability(
+    pausedResidentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: paused.checkpoint.id,
+    },
+    createResidentPrincipal(pausedResidentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(pausedResult.success, false);
+  assert.match(pausedResult.error, /owner has paused/i);
+
+  const uncertainHarness = createHarness();
+  const uncertainResidentId = 'resident-provider-uncertain-recovery';
+  const uncertain = await createInterruptedCheckpoint(uncertainHarness, uncertainResidentId);
+  await uncertainHarness.workStack.setMode(
+    uncertainResidentId, 'asleep', 'provider_outcome_uncertain', { allowPending: true },
+  );
+  const uncertainResult = await uncertainHarness.executor.executeResidentCapability(
+    uncertainResidentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: uncertain.checkpoint.id,
+    },
+    createResidentPrincipal(uncertainResidentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(uncertainResult.success, false);
+  assert.match(uncertainResult.error, /provider outcome is uncertain/i);
+});
 
 test('resident-created checkpoints inherit only the exact active lifecycle attempt provenance', async () => {
   const { workStack, executor } = createHarness();

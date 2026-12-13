@@ -1375,7 +1375,7 @@ export class HouseAPI {
       blockers.push('An interrupted capability operation still needs owner evidence before new work can run.');
     }
     if ((lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id)) {
-      blockers.push('This checkpoint already has an owner-approved continuation.');
+      blockers.push('This checkpoint already has a continuation recorded.');
     }
     if (schedulerActive || inferenceActive || this.agencyCyclesInFlight.has(residentId)) {
       blockers.push('The resident still has active autonomous or inference work.');
