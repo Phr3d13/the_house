@@ -475,23 +475,31 @@ export class DatabaseStorage {
     ).get({ ':key': `resident_autonomy:${residentId}` });
     let stored = {};
     try { stored = row ? JSON.parse(row.value) : {}; } catch {}
-    // Persist the timeout policy migration rather than only presenting a
-    // computed value. Otherwise the legacy 60s value reappears on every read
-    // and remains in storage indefinitely.
-    if (row && stored.timeout_ms === 60000 && stored.timeout_policy_version !== 2) {
+    // Persist timeout policy migrations rather than only presenting a
+    // computed value. Otherwise old defaults reappear on every read and remain
+    // in storage indefinitely.
+    if (row && stored.timeout_ms === 60000 && (stored.timeout_policy_version ?? 0) < 2) {
       stored = { ...stored, timeout_ms: 180000, timeout_policy_version: 2 };
+    }
+    if (row && stored.timeout_ms === 180000 && (stored.timeout_policy_version ?? 0) < 3) {
+      stored = { ...stored, timeout_ms: 600000, timeout_policy_version: 3 };
+    }
+    if (row && stored.timeout_policy_version !== 3) {
+      stored.timeout_policy_version = 3;
+    }
+    if (row) {
       this.db.prepare(`UPDATE house_settings
         SET value = :value, updated_at = CURRENT_TIMESTAMP
         WHERE key = :key`).run({
-          ':key': `resident_autonomy:${residentId}`,
+          ':key': 'resident_autonomy:' + residentId,
           ':value': JSON.stringify(stored),
         });
     }
     return {
       enabled: false,
       interval_minutes: 360,
-      timeout_ms: stored.timeout_ms ?? 180000,
-      timeout_policy_version: 2,
+      timeout_ms: stored.timeout_ms ?? 600000,
+      timeout_policy_version: 3,
       last_wake_at: null,
       next_wake_at: null,
       last_status: null,
