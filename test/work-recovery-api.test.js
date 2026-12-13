@@ -992,7 +992,7 @@ test('older unresolved provider and capability outcomes remain visible past the 
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
-test('read-only failures, terminal mutation failures, and unexecuted approvals do not create capability recovery holds', async t => {
+test('read-only failures and unexecuted approvals do not create capability recovery holds', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, api, workStack } = harness;
 
@@ -1024,35 +1024,6 @@ test('read-only failures, terminal mutation failures, and unexecuted approvals d
     error: 'Simulated read failure',
   });
   storage.failConversationTurn(readTurn.id, 'Read-only test turn failed');
-
-  const failedMutationTurn = storage.createConversationTurn({
-    resident_id: resident.id,
-    conversation_id: conversation.id,
-    idempotency_key: 'failed-mutation-turn',
-    user_message: { id: 'failed-mutation-user', content: 'A mutation returned a terminal failure.' },
-  }).turn;
-  storage.startConversationTurn(failedMutationTurn.id);
-  storage.recordConversationTurnToolCall({
-    turn_id: failedMutationTurn.id,
-    call_id: 'failed-mutation',
-    capability: 'house_create_goal',
-    arguments: { title: 'A goal that failed to create' },
-    status: 'requested',
-  });
-  storage.recordConversationTurnToolCall({
-    turn_id: failedMutationTurn.id,
-    call_id: 'failed-mutation',
-    capability: 'house_create_goal',
-    status: 'executing',
-  });
-  storage.recordConversationTurnToolCall({
-    turn_id: failedMutationTurn.id,
-    call_id: 'failed-mutation',
-    capability: 'house_create_goal',
-    status: 'failed',
-    error: 'The capability returned a terminal failure.',
-  });
-  storage.failConversationTurn(failedMutationTurn.id, 'The House turn failed after receiving a terminal tool result');
 
   const approvalTurn = storage.createConversationTurn({
     resident_id: resident.id,
@@ -1110,7 +1081,7 @@ test('read-only failures, terminal mutation failures, and unexecuted approvals d
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
-test('restart does not hold a resident for a terminally failed capability mutation', async t => {
+test('restart preserves a hold for a failed mutating capability with an unknown side effect', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, workStack } = harness;
   const turn = storage.createConversationTurn({
@@ -1139,7 +1110,14 @@ test('restart does not hold a resident for a terminally failed capability mutati
   storage.recoverInterruptedConversationTurns();
 
   assert.equal(storage.getConversationTurn(turn.id).status, 'interrupted');
-  assert.notEqual(workStack.list(resident.id).reason, 'capability_outcome_uncertain');
+  assert.equal(
+    storage.getConversationTurnToolCall(turn.id, 'known-failure').status,
+    'failed',
+  );
+  assert.equal(workStack.list(resident.id).reason, 'capability_outcome_uncertain');
+  const recovery = harness.api.listResidentWorkRecovery(resident.id);
+  assert.equal(recovery.data.capability_outcomes.length, 1);
+  assert.equal(recovery.data.capability_outcomes[0].call.status, 'failed');
 });
 
 test('restart preserves a hold for a mutating capability whose execution was uncertain', async t => {
@@ -1181,11 +1159,11 @@ test('work recovery exposes unresolved capability outcomes with owner-review det
 
   const before = harness.api.listResidentWorkRecovery(harness.resident.id);
   assert.equal(before.success, true);
-  assert.equal(before.data.capability_outcomes.length, 1);
-  const outcome = before.data.capability_outcomes[0];
+  assert.equal(before.data.capability_outcomes.length, 2);
+  const outcome = before.data.capability_outcomes.find(item => item.call.call_id === 'uncertain-call');
+  assert.ok(outcome);
   assert.equal(outcome.turn_id, interrupted.turn.id);
   assert.equal(outcome.conversation_id, harness.conversation.id);
-  assert.equal(outcome.call.call_id, 'uncertain-call');
   assert.equal(outcome.call.capability, 'house_create_goal');
   assert.equal(outcome.call.status, 'uncertain');
   assert.deepEqual(outcome.call.arguments, { title: 'Possibly created goal' });
@@ -1194,8 +1172,10 @@ test('work recovery exposes unresolved capability outcomes with owner-review det
   const failedCall = before.data.items[0].tool_calls.find(call => call.call_id === 'failed-call');
   assert.ok(failedCall);
   assert.equal(failedCall.status, 'failed');
-  assert.equal(failedCall.owner_review_required, false);
-  assert.equal(failedCall.owner_review_resolved, true);
+  assert.equal(failedCall.owner_review_required, true);
+  assert.equal(failedCall.owner_review_resolved, false);
+  assert.ok(before.data.capability_outcomes.some(item =>
+    item.call.call_id === 'failed-call' && item.call.owner_review_required));
 
   const review = await harness.api.recordConversationTurnToolCallReview(
     harness.conversation.id,
@@ -1207,6 +1187,17 @@ test('work recovery exposes unresolved capability outcomes with owner-review det
     },
   );
   assert.equal(review.success, true);
+
+  const failedCallReview = await harness.api.recordConversationTurnToolCallReview(
+    harness.conversation.id,
+    interrupted.turn.id,
+    'failed-call',
+    {
+      decision: 'confirmed_not_applied',
+      evidence_note: 'I verified this failed test mutation did not change House state.',
+    },
+  );
+  assert.equal(failedCallReview.success, true);
 
   const after = harness.api.listResidentWorkRecovery(harness.resident.id);
   assert.deepEqual(after.data.capability_outcomes, []);
