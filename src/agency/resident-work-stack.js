@@ -36,6 +36,12 @@ export function getWorkItemPolicy(type) {
 const MAX_ITEMS = 500;
 const MAX_PAYLOAD_CHARS = 16000;
 
+function notExecutedError(message) {
+  const error = new Error(message);
+  error.not_executed = true;
+  return error;
+}
+
 function cleanText(value, max = MAX_PAYLOAD_CHARS) {
   return String(value ?? '').slice(0, max);
 }
@@ -1095,7 +1101,7 @@ export class ResidentWorkStack {
   manageIntention(residentId, input = {}) {
     const action = input.action;
     if (!['create', 'update', 'complete', 'abandon', 'list'].includes(action)) {
-      throw new TypeError('Intention action must be create, update, complete, abandon, or list');
+      throw notExecutedError('Intention action must be create, update, complete, abandon, or list');
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
@@ -1107,18 +1113,18 @@ export class ResidentWorkStack {
       let intention = id ? state.intentions.find(item => item.id === id) : null;
       if (action === 'create') {
         const title = cleanText(input.title, 240).trim();
-        if (!title) throw new TypeError('An intention requires a title');
+        if (!title) throw notExecutedError('An intention requires a title');
         const duplicate = state.intentions.find(item =>
           item.status === 'active' && item.title.toLowerCase() === title.toLowerCase());
         if (duplicate) return { intention: JSON.parse(JSON.stringify(duplicate)), duplicate: true };
         const sourceDesire = typeof input.source_desire_id === 'string'
           ? state.desires.find(item => item.id === input.source_desire_id) : null;
         if (input.source_desire_id && (!sourceDesire || ['declined', 'fulfilled'].includes(sourceDesire.status))) {
-          throw new Error('The source desire is unavailable or was explicitly declined');
+          throw notExecutedError('The source desire is unavailable or was explicitly declined');
         }
         if (sourceDesire?.status === 'pursued' && sourceDesire.intention_id &&
             state.intentions.some(item => item.id === sourceDesire.intention_id && item.status === 'active')) {
-          throw new Error('The source desire already has an active intention');
+          throw notExecutedError('The source desire already has an active intention');
         }
         intention = {
           id: `intention:${randomUUID()}`,
@@ -1195,14 +1201,14 @@ export class ResidentWorkStack {
         }, now));
       } else {
         if (!intention || intention.status !== 'active') {
-          throw new Error('Active intention not found for this resident');
+          throw notExecutedError('Active intention not found for this resident');
         }
         if (action === 'update') {
           if (input.title !== undefined) intention.title = cleanText(input.title, 240).trim();
           if (input.description !== undefined) intention.description = cleanText(input.description, 2000).trim();
           if (input.next_action !== undefined) intention.next_action = cleanText(input.next_action, 1000).trim();
           if (input.title !== undefined && !intention.title) {
-            throw new TypeError('An intention title cannot be empty');
+            throw notExecutedError('An intention title cannot be empty');
           }
           intention.updated_at = now.toISOString();
           intention.decisions = [...(Array.isArray(intention.decisions) ? intention.decisions : []), {
