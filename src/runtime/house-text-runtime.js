@@ -14,7 +14,7 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
-import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
+import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
 
 // Vision diagnostics use the central category-filtered logger. Keep these
 // records metadata-only: image-derived observations and user image text belong
@@ -820,7 +820,7 @@ export class HouseTextResidentRuntime {
       const { ephemeral_images: ephemeralImages = [], ...durableCapabilityResult } = capabilityResult || {};
       try {
         const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
-          getCapabilityExecutionPolicy(call.name)?.effect_class !== 'read_only';
+          !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
         await reportToolStep({
           status: durableCapabilityResult?.not_executed === true ? 'not_executed' :
             durableCapabilityResult?.success === true ? 'succeeded' :
