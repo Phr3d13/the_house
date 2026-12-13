@@ -132,7 +132,14 @@ export class AutonomyScheduler {
           requeuedBeforeTurnCreation = false;
           break;
         }
-        const attemptTurn = this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null;
+        if (typeof this.storage.getConversationTurnByIdempotencyKey !== 'function') {
+          this.storage.updateWorkRun(run.id, {
+            status: 'blocked_uncertain',
+            error: 'The storage adapter cannot verify the expired work attempt identity.',
+          });
+          break;
+        }
+        const attemptTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
         if (!attemptTurn) {
           // No House turn exists for this attempt key, so the crash was before
           // turn creation and provider dispatch. Return the same item to pending
