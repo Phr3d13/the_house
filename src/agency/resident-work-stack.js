@@ -334,13 +334,16 @@ export class ResidentWorkStack {
     }
     if (!checkpoint.recovery_continuation_id && checkpoint.status !== 'interrupted') return null;
     const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
-    const related = checkpoint.work_item_id && attemptKey &&
+    const sourceTurnId = checkpoint.source_turn_id || null;
+    const hasExactProvenance = attemptKey || sourceTurnId;
+    const related = checkpoint.work_item_id && hasExactProvenance &&
       typeof this.storage.listWorkCheckpoints === 'function'
       ? this.storage.listWorkCheckpoints(residentId, { limit: 1000 })
         .filter(candidate => ['active', 'interrupted'].includes(candidate.status) &&
           candidate.work_item_id === checkpoint.work_item_id &&
-          (candidate.active_attempt_key === attemptKey ||
-            candidate.associated_attempt_key === attemptKey))
+          ((attemptKey && (candidate.active_attempt_key === attemptKey ||
+            candidate.associated_attempt_key === attemptKey)) ||
+            (sourceTurnId && candidate.source_turn_id === sourceTurnId)))
       : [checkpoint];
     let updated = null;
     for (const candidate of related) {
