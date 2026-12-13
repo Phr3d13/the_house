@@ -939,6 +939,5 @@ export const INITIAL_DATA = [
     data: {
       version: '1.24.0',
     },
-  },,
-
+  },
 ];
