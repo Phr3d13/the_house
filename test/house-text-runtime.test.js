@@ -1050,6 +1050,61 @@ test('native runtime keeps failed action=list calls out of side-effect uncertain
   await runtime.stop();
 });
 
+test('native runtime treats thrown read-only list failures as non-uncertain', async () => {
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'tool.call',
+        occurred_at: new Date().toISOString(),
+        data: {
+          id: 'call-thrown-recovery-list',
+          name: 'house_manage_interrupted_work',
+          arguments: { action: 'list' },
+        },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-thrown-list' });
+  const journal = [];
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-thrown-list',
+    resident_id: 'resident-thrown-list',
+    conversation_id: 'conversation-thrown-list',
+    house_context: houseContext('resident-thrown-list', 'conversation-thrown-list'),
+    input: { role: 'user', content: 'List interrupted work.' },
+    available_capabilities: ['house_manage_interrupted_work'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_manage_interrupted_work',
+        description: 'List interrupted work.',
+        parameters: {
+          type: 'object',
+          properties: { action: { type: 'string', enum: ['list', 'resume'] } },
+          required: ['action'],
+          additionalProperties: false,
+        },
+      },
+    }],
+    capability_executor: async (_name, _args, _signal, lifecycle) => {
+      await lifecycle.onExecutionStarting();
+      throw new Error('Temporary list exception.');
+    },
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: executionContext().context,
+  }), error => error.houseRuntimeOutcomeUncertain !== true);
+
+  assert.deepEqual(journal.map(step => step.status), ['requested', 'executing', 'failed']);
+  await runtime.stop();
+});
+
 test('native runtime returns a denied House capability result to the continuation', async () => {
   const requests = [];
   const broker = {
