@@ -205,6 +205,11 @@ test('Ollama adapter reports sanitized generation timing metrics on successful c
     load_duration_ns: 2_000_000_000, prompt_eval_duration_ns: 3_000_000_000,
     eval_duration_ns: 4_000_000_000, generation_tps: 7.5,
   });
+  assert.equal(events[1].data.input_tokens, 120);
+  assert.equal(events[1].data.output_tokens, 30);
+  assert.equal(events[1].data.total_tokens, 150);
+  assert.equal(events[1].data.duration_ms, 9000);
+  assert.equal(Number.isFinite(events[1].data.time_to_first_content_ms), true);
   assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
   assert.equal(JSON.stringify(events).includes('load_duration_ns'), false);
   await handle.close();

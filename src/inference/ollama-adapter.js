@@ -301,6 +301,7 @@ export class OllamaInferenceAdapter {
       let sequence = 1;
       let sawThinking = false;
       let sawContent = false;
+      let firstContentAt = null;
       let sawToolCall = false;
       let toolCallIndex = 0;
       const emit = (type, data) => event(request.request_id, sequence++, type, data);
@@ -352,8 +353,9 @@ export class OllamaInferenceAdapter {
           const text = chunk.message?.content;
           if (typeof text === 'string' && text.length) {
             if (!sawContent) {
+              firstContentAt = Date.now();
               reportLifecycle('first_content', {
-                elapsed_ms: Date.now() - requestStartedAt,
+                elapsed_ms: firstContentAt - requestStartedAt,
                 chunk_index: chunkCount,
               });
             }
@@ -421,6 +423,14 @@ export class OllamaInferenceAdapter {
             if (generationMetrics.eval_count !== null) usage.output_tokens = generationMetrics.eval_count;
             if (usage.input_tokens !== undefined && usage.output_tokens !== undefined) {
               usage.total_tokens = usage.input_tokens + usage.output_tokens;
+            }
+            // Keep the resident-facing event provider-neutral. Ollama's raw
+            // nanosecond phase metrics remain in lifecycle diagnostics only.
+            if (generationMetrics.total_duration_ns !== null) {
+              usage.duration_ms = generationMetrics.total_duration_ns / 1e6;
+            }
+            if (firstContentAt !== null) {
+              usage.time_to_first_content_ms = firstContentAt - requestStartedAt;
             }
             if (Object.keys(usage).length) yield emit('usage', usage);
             terminal = true;

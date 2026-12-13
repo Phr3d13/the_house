@@ -61,7 +61,16 @@ test('content, usage and completed events normalize while stripping provider fie
   const delta = normalizeInferenceEvent(makeEvent('content.delta', 1, { text: 'Hello', raw_provider_payload: 'hidden' }), { requestId: 'inference-1', expectedSequence: 1 });
   assert.deepEqual(delta.data, { text: 'Hello' });
   assert.equal(Object.hasOwn(delta, 'raw_provider_payload'), false);
-  assert.deepEqual(normalizeInferenceEvent(makeEvent('usage', 2, { input_tokens: 12, output_tokens: 4, total_tokens: 16, provider_metadata: 'hidden' })).data, { input_tokens: 12, output_tokens: 4, total_tokens: 16 });
+  assert.deepEqual(normalizeInferenceEvent(makeEvent('usage', 2, {
+    input_tokens: 12, output_tokens: 4, total_tokens: 16,
+    cached_input_tokens: 3, cache_write_tokens: 2, reasoning_tokens: 5,
+    duration_ms: 1200.5, time_to_first_content_ms: 340.25,
+    provider_metadata: 'hidden',
+  })).data, {
+    input_tokens: 12, output_tokens: 4, total_tokens: 16,
+    cached_input_tokens: 3, cache_write_tokens: 2, reasoning_tokens: 5,
+    duration_ms: 1200.5, time_to_first_content_ms: 340.25,
+  });
   assert.deepEqual(normalizeInferenceEvent(makeEvent('completed', 3, { finish_reason: 'stop' })).data, { finish_reason: 'stop' });
 });
 
@@ -75,6 +84,9 @@ test('event validation rejects mismatched correlation, sequence and malformed pa
   assert.throws(() => normalizeInferenceEvent(makeEvent('content.delta', 2, { text: 'x' }), { expectedSequence: 1 }), /sequence must be 1/);
   assert.throws(() => normalizeInferenceEvent(makeEvent('content.delta', 1, { text: '' })), /non-empty text/);
   assert.throws(() => normalizeInferenceEvent(makeEvent('usage', 1, { output_tokens: -1 })), /non-negative/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('usage', 1, { duration_ms: -1 })), /non-negative finite number/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('usage', 1, { time_to_first_content_ms: Infinity })), /non-negative finite number/);
+  assert.throws(() => normalizeInferenceEvent(makeEvent('usage', 1, { provider_duration_ns: 123 })), /at least one metric/);
   assert.throws(() => normalizeInferenceEvent(makeEvent('raw-provider-event', 1, {})), /Unsupported inference event type/);
 });
 

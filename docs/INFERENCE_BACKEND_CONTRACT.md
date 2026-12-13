@@ -19,7 +19,6 @@ The second `startInference` argument is optional. Existing adapters that ignore 
 The broker emits provider-neutral lifecycle records through its optional `onLifecycle` observer and the opt-in `HOUSE_DEBUG=1` logger. Records carry request/turn/resident/provider/model IDs, a wall-clock timestamp, and elapsed milliseconds.
 
 The Ollama adapter currently reports:
-
 - request start, including the effective `keep_alive` hint sent to Ollama;
 - response headers (status and content type);
 - each received stream chunk (index, byte count, gap since the prior chunk);
@@ -28,7 +27,9 @@ The Ollama adapter currently reports:
 - transport failure (error and cause names/codes, never response content);
 - local transport closure.
 
-Ollama duration fields are nanoseconds. `generation_tps` is `eval_count / (eval_duration / 1e9)`. Missing or invalid provider metrics do not fail inference. These metrics remain diagnostic telemetry and are not added to resident-visible response events.
+Ollama duration fields are nanoseconds. `generation_tps` is `eval_count / (eval_duration / 1e9)`. Missing or invalid provider metrics do not fail inference. Raw Ollama phase metrics remain diagnostic-only and are never added to resident-visible events.
+
+The provider-neutral `usage` event accepts token counts (`input_tokens`, `output_tokens`, `total_tokens`), optional cache/reasoning counts (`cached_input_tokens`, `cache_write_tokens`, `reasoning_tokens`), and optional wall-clock timing (`duration_ms`, `time_to_first_content_ms`). Counts must be non-negative safe integers; timings must be finite non-negative numbers. Adapters map their provider's semantics into these common fields and omit metrics they cannot reliably measure. Provider-specific fields are stripped by event normalization. The Ollama adapter currently maps prompt/completion counts and total request duration into this event, and measures time to first assistant content from House's dispatch boundary.
 
 The broker adds admission waiting/acquisition, provider dispatch, execution-handle readiness, provider terminal state, request failure, handle closure, and admission release.
 

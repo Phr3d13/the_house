@@ -156,13 +156,24 @@ export function normalizeInferenceEvent(event, { requestId, expectedSequence } =
     }
     case 'usage':
       normalized = {};
-      for (const key of ['input_tokens', 'output_tokens', 'total_tokens']) {
+      for (const key of [
+        'input_tokens', 'output_tokens', 'total_tokens',
+        'cached_input_tokens', 'cache_write_tokens', 'reasoning_tokens',
+      ]) {
         if (data[key] !== undefined) {
           if (!Number.isSafeInteger(data[key]) || data[key] < 0) throw new TypeError(`Inference usage ${key} must be a non-negative safe integer`);
           normalized[key] = data[key];
         }
       }
-      if (!Object.keys(normalized).length) throw new TypeError('Inference usage event requires at least one token count');
+      for (const key of ['duration_ms', 'time_to_first_content_ms']) {
+        if (data[key] !== undefined) {
+          if (typeof data[key] !== 'number' || !Number.isFinite(data[key]) || data[key] < 0) {
+            throw new TypeError(`Inference usage ${key} must be a non-negative finite number`);
+          }
+          normalized[key] = data[key];
+        }
+      }
+      if (!Object.keys(normalized).length) throw new TypeError('Inference usage event requires at least one metric');
       break;
     case 'completed':
       normalized = { finish_reason: typeof data.finish_reason === 'string' ? data.finish_reason : 'stop' };
