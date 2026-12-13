@@ -13,6 +13,8 @@ const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
 
 function asFiniteNumber(value) {
+  if (typeof value !== 'number' &&
+      !(typeof value === 'string' && value.trim().length > 0)) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -546,7 +548,7 @@ export class HostHealthMonitor {
     const cpuAvailable = process.platform !== 'win32' &&
       Number.isSafeInteger(cpuSnapshot.logical_cores) &&
       cpuSnapshot.logical_cores > 0 && cpuLoadAverage?.length >= 3 &&
-      cpuLoadAverage.slice(0, 3).every(value => Number.isFinite(Number(value)));
+      cpuLoadAverage.slice(0, 3).every(value => asFiniteNumber(value) !== null);
     const report = {
       schema_version: 1,
       captured_at: capturedAt,
