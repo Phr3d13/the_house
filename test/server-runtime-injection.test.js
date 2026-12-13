@@ -579,6 +579,9 @@ test('HouseServer runs an initial read-only health assessment before autonomy an
   assert.equal(payload.success, true);
   assert.equal(payload.data.reason, 'startup');
   assert.equal(payload.data.schema_version, 1);
+  assert.equal(payload.resource_governor.schema_version, 1);
+  assert.ok(['normal', 'constrained', 'critical', 'unknown'].includes(payload.resource_governor.mode));
+  assert.equal(server.autonomyScheduler.resourceGovernor, server.resourceGovernor);
 
   await server.stop();
   assert.equal(server.hostHealthMonitor.isRunning, false);
