@@ -43,6 +43,7 @@ export function listResidentInterruptedWorkCheckpoints(
     })
     .filter(Boolean));
   const results = [];
+  const seenAttemptKeys = new Set();
   const pageSize = 500;
   let rawOffset = 0;
 
@@ -76,6 +77,21 @@ export function listResidentInterruptedWorkCheckpoints(
       );
       if (sourceTurn &&
           continuationTurnKeys.has(JSON.stringify([checkpoint.work_item_id, sourceTurn.id]))) continue;
+
+      // House and the resident may each save a checkpoint for the same
+      // work-item attempt. They are alternate snapshots of one interrupted
+      // unit of work, not separate queue entries. listWorkCheckpoints is
+      // newest-first, so preserve the freshest snapshot for this attempt.
+      const attemptKeyForCheckpoint = checkpoint.associated_attempt_key ||
+        checkpoint.active_attempt_key || sourceItem?.active_attempt_key ||
+        sourceItem?.last_attempt_key || null;
+      const attemptIdentity = attemptKeyForCheckpoint
+        ? JSON.stringify([checkpoint.work_item_id, attemptKeyForCheckpoint])
+        : sourceTurn
+          ? JSON.stringify([checkpoint.work_item_id, sourceTurn.id])
+          : null;
+      if (attemptIdentity && seenAttemptKeys.has(attemptIdentity)) continue;
+      if (attemptIdentity) seenAttemptKeys.add(attemptIdentity);
 
       results.push(checkpoint);
       if (results.length >= end) return results.slice(boundedOffset, end);
