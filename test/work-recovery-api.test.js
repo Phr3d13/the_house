@@ -2058,7 +2058,6 @@ test('owner recovery listing excludes completed, claimed, and pruned source item
     intent: 'Stale interrupted copy of completed work',
     status: 'interrupted',
     work_item_id: completedClaim.id,
-    active_attempt_key: completedClaim.active_attempt_key,
     associated_attempt_key: completedClaim.active_attempt_key,
   });
 
@@ -2074,7 +2073,6 @@ test('owner recovery listing excludes completed, claimed, and pruned source item
     intent: 'Stale interrupted copy of a claimed item',
     status: 'interrupted',
     work_item_id: claimed.id,
-    active_attempt_key: claimed.active_attempt_key,
     associated_attempt_key: claimed.active_attempt_key,
   });
 
