@@ -75,6 +75,23 @@ test('maintenance runbooks enforce the allowlist and journal intent before bound
   assert.equal(events[0].turn_id, events[1].turn_id);
   assert.equal(runner.getSnapshot().latest_run.run_id, completed.run_id);
   assert.equal(runner.getSnapshot().run_count, 1);
+
+  let cleanupAfterJournalFailure = false;
+  const failClosed = new MaintenanceRunbooks({
+    spaces: {
+      async inspectDisposableScratch() { return { status: 'ready' }; },
+      async cleanupDisposableScratch() {
+        cleanupAfterJournalFailure = true;
+        return cleanOutcome();
+      },
+    },
+    eventBus: { async publish() { throw new Error('House event journal unavailable'); } },
+  });
+  const journalFailure = await failClosed.run(RUNBOOK_ID, { source: 'journal-failure-test' });
+  assert.equal(journalFailure.success, false);
+  assert.equal(journalFailure.status, 'failed');
+  assert.equal(cleanupAfterJournalFailure, false,
+    'no cleanup mutation occurs without a durable started event');
 });
 
 test('maintenance start performs an initial pass and stop drains a scheduled pass', async () => {
