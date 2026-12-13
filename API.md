@@ -29,6 +29,16 @@ The API requires owner authentication. Supply the configured owner API key using
 GET /health
 ```
 
+### Host health (owner-authenticated)
+
+```http
+GET /api/v1/health
+```
+
+Returns the latest read-only host/House health snapshot. It does not trigger probes when called. The report includes `schema_version`, `captured_at`, `reason`, aggregate `status`, per-subsystem `checks`, and raw `observations`. Unsupported or unavailable telemetry is represented as `unknown`; an unknown status must not be interpreted as healthy.
+
+The monitor runs an initial assessment after storage/runtime initialization and before autonomous work admission, then refreshes periodically. Defaults are 60 seconds for routine observations and 15 minutes between SQLite integrity scans. Configure those intervals with `HOUSE_HOST_HEALTH_INTERVAL_MS` and `HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS`.
+
 ### Residents
 
 #### Create Resident
