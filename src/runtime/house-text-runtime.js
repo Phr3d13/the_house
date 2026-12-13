@@ -1082,6 +1082,57 @@ export class HouseTextResidentRuntime {
         } else {
           effectiveModel = activeModelHandoff?.model || assignedModel;
         }
+        // Measure the exact provider-neutral payload at each inference
+        // boundary. Character counts are deterministic and tokenizer-neutral;
+        // image payloads are counted as decoded bytes. Never log prompt text,
+        // tool arguments, image bytes, or generated content.
+        const contextBreakdown = (() => {
+          const countImages = messages.reduce((total, message) => {
+            if (!Array.isArray(message.images)) return total;
+            for (const dataUrl of message.images) {
+              const match = typeof dataUrl === 'string'
+                ? dataUrl.match(/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
+                : null;
+              if (match) {
+                const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
+                total += Math.floor(match[2].length * 3 / 4) - padding;
+              }
+            }
+            return total;
+          }, 0);
+          const systemCharacters = messages.filter(message => message.role === 'system')
+            .reduce((sum, message) => sum + (message.content?.length || 0), 0);
+          const toolExchangeCharacters = messages.filter(message => message.role === 'tool' ||
+            (message.role === 'assistant' && Array.isArray(message.tool_calls)))
+            .reduce((sum, message) => sum + (message.content?.length || 0) +
+              (Array.isArray(message.tool_calls) ? JSON.stringify(message.tool_calls).length : 0), 0);
+          const conversationalCharacters = messages.filter(message =>
+            ['user', 'assistant'].includes(message.role) && !Array.isArray(message.tool_calls))
+            .reduce((sum, message) => sum + (message.content?.length || 0), 0);
+          const toolSchemaCharacters = JSON.stringify(activeModelHandoff && !activeModelHandoff.supportsTools ? [] : tools).length;
+          const totalTextCharacters = messages.reduce((sum, message) => sum +
+            (message.content?.length || 0) +
+            (Array.isArray(message.tool_calls) ? JSON.stringify(message.tool_calls).length : 0), 0);
+          return Object.freeze({
+            unit: 'characters',
+            message_count: messages.length,
+            system_message_characters: systemCharacters,
+            conversation_message_characters: conversationalCharacters,
+            tool_exchange_characters: toolExchangeCharacters,
+            tool_schema_characters: toolSchemaCharacters,
+            total_text_characters: totalTextCharacters,
+            image_bytes: countImages,
+            house_context: houseContext.measurement || null,
+          });
+        })();
+        houseDebug.log('context', 'context.inference_dispatched', {
+          turn_id: turnId,
+          resident_id: residentId,
+          request_id: nextRequestId,
+          provider_id: effectiveModel.provider_id,
+          model_id: effectiveModel.model_id,
+          breakdown: contextBreakdown,
+        });
         active.inferenceInFlight = true;
         let result;
         try {
