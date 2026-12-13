@@ -677,7 +677,7 @@ export class ToolExecutor {
           if (item && !['failed', 'cancelled', 'pending'].includes(item.status)) {
             blockers.push(`The originating work item is ${item.status}, not eligible for recovery.`);
           }
-          if (!turn || !['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+          if (!turnTerminal) {
             blockers.push('The originating House turn is missing or has not reached a terminal state.');
           }
 
@@ -698,13 +698,14 @@ export class ToolExecutor {
             blockers.push('The originating provider outcome is uncertain and requires owner confirmation before continuation.');
           }
 
+          const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
           const toolCalls = turn
             ? this.storage.listConversationTurnToolCalls?.(turn.id) || []
             : [];
           const reviewedCalls = toolCalls.map(call => {
             const review = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
             const policy = getCapabilityExecutionPolicy(call.capability);
-            const requiresReview = !call.awaiting_approval &&
+            const requiresReview = turnTerminal && !call.awaiting_approval &&
               policy?.effect_class !== 'read_only' &&
               ['executing', 'uncertain'].includes(call.status);
             const resolved = !requiresReview ||
