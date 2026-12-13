@@ -2243,11 +2243,27 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
     storage,
     workStack: stack,
     api: {
-      async runAgencyCycle(_residentId, _body, options) {
+      async runAgencyCycle(residentId, _body, options) {
         dispatched.push(options);
+        // Mirror the real API contract: the scheduler may persist this turn as
+        // the work run's last_turn_id, so it must exist and belong to the run.
+        const turn = storage.createConversationTurn({
+          resident_id: residentId,
+          conversation_id: conversation.id,
+          idempotency_key: options.idempotency_key,
+          user_message: {
+            id: 'work-run-pre-dispatch-next-user',
+            content: 'Resume the recovered work-run slice.',
+          },
+        }).turn;
+        storage.startConversationTurn(turn.id);
+        const completed = storage.completeConversationTurn(turn.id, {
+          id: 'work-run-pre-dispatch-next-assistant',
+          content: 'The recovered work-run slice completed.',
+        });
         return {
           success: true,
-          data: { status: 'completed', turn: { id: 'work-run-pre-dispatch-next-turn' } },
+          data: { status: 'completed', turn: completed },
         };
       },
     },
@@ -2263,7 +2279,9 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
   assert.equal(dispatched[0].idempotency_key, originalAttemptKey,
     'pre-dispatch recovery must preserve the attempt key rather than mint a duplicate attempt');
   assert.equal(storage.getWorkRun(run.id).completed_slices, 2);
-  assert.equal(storage.getWorkRun(run.id).last_turn_id, 'work-run-pre-dispatch-next-turn');
+  assert.equal(storage.getWorkRun(run.id).last_turn_id, dispatched[0].work_item.active_attempt_key
+    ? storage.getConversationTurnByIdempotencyKey(resident.id, originalAttemptKey).id
+    : null);
   assert.equal(storage.getWorkRun(run.id).status, 'running',
     'another pending slice keeps the run open after the recovered attempt completes');
   assert.equal(stack.list(resident.id).items.find(item => item.id === secondClaim.id).status, 'completed');
