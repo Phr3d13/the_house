@@ -1833,7 +1833,7 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
         requested_status: updates.status,
         persisted_status_before: storage.getWorkRun(runId)?.status,
         queue,
-        caller: new Error().stack.split('\\n').slice(1, 4).map(line => line.trim()),
+        caller: new Error().stack.split('\n').slice(1, 4).map(line => line.trim()),
       });
     }
     return updateWorkRun(runId, updates);
