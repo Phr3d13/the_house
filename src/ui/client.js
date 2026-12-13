@@ -6,6 +6,8 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
  * Simple web UI for managing and chatting with AI residents
  */
 
+import { describeHostResourceStatus } from "./host-resource-status.js";
+
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
 let ownerLoginInProgress = null;
@@ -199,6 +201,25 @@ async function checkClientVersion() {
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
+const hostResourceStatusToggle = document.getElementById("hostResourceStatusToggle");
+const hostResourceStatusLabel = document.getElementById("hostResourceStatusLabel");
+const hostResourceStatusChevron = document.getElementById("hostResourceStatusChevron");
+const hostResourceStatusDetails = document.getElementById("hostResourceStatusDetails");
+const hostResourceStatusSummary = document.getElementById("hostResourceStatusSummary");
+const hostResourceStatusMemory = document.getElementById("hostResourceStatusMemory");
+const hostResourceStatusStorage = document.getElementById("hostResourceStatusStorage");
+const hostResourceStatusReason = document.getElementById("hostResourceStatusReason");
+const hostResourceStatusUpdated = document.getElementById("hostResourceStatusUpdated");
+let hostResourceStatusRefreshTimer = null;
+let hostResourceStatusRefreshInFlight = false;
+
+hostResourceStatusToggle?.addEventListener("click", () => {
+    const expanded = hostResourceStatusToggle.getAttribute("aria-expanded") === "true";
+    hostResourceStatusToggle.setAttribute("aria-expanded", expanded ? "false" : "true");
+    hostResourceStatusDetails.hidden = expanded;
+    hostResourceStatusChevron.textContent = expanded ? "Details ▾" : "Hide ▴";
+});
+
 const chatContainer = document.getElementById("chatContainer");
 const chatLatestButton = document.getElementById("chatLatestButton");
 let chatFollowingLatest = true;
@@ -3690,6 +3711,7 @@ async function init() {
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
             syncConversationState();
+            void refreshHostResourceStatus();
             maybeReloadForClientUpdate();
         }
     });
@@ -3904,7 +3926,49 @@ async function pollToolApprovalQueue() {
     }
 }
 
+function renderHostResourceStatus(payload) {
+    if (!hostResourceStatusToggle) return;
+    const status = describeHostResourceStatus(payload);
+    hostResourceStatusToggle.dataset.mode = status.mode;
+    hostResourceStatusToggle.setAttribute("aria-label", `${status.label}. ${status.summary}`);
+    hostResourceStatusLabel.textContent = status.label;
+    hostResourceStatusSummary.textContent = status.summary;
+    hostResourceStatusMemory.textContent = `RAM: ${status.memory}`;
+    hostResourceStatusStorage.textContent = `House storage: ${status.storage}`;
+    hostResourceStatusReason.textContent = status.reason;
+    hostResourceStatusReason.hidden = !status.reason;
+    hostResourceStatusUpdated.textContent = status.updated;
+    hostResourceStatusToggle.title = `${status.summary} Select to show or hide capacity details.`;
+}
+
+async function refreshHostResourceStatus() {
+    if (hostResourceStatusRefreshInFlight || document.hidden) return;
+    hostResourceStatusRefreshInFlight = true;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/health`, { cache: "no-store" });
+        const result = await response.json();
+        renderHostResourceStatus(result);
+        if (!response.ok) {
+            console.debug(`Host resource status unavailable (HTTP ${response.status}).`);
+        }
+    } catch (error) {
+        renderHostResourceStatus(null);
+        console.debug("Host resource status refresh unavailable:", error.message);
+    } finally {
+        hostResourceStatusRefreshInFlight = false;
+    }
+}
+
+function startHostResourceStatusWatch() {
+    if (hostResourceStatusRefreshTimer) return;
+    void refreshHostResourceStatus();
+    hostResourceStatusRefreshTimer = window.setInterval(() => {
+        if (!document.hidden) void refreshHostResourceStatus();
+    }, 60_000);
+}
+
 function startToolApprovalWatch() {
+    startHostResourceStatusWatch();
     if (toolApprovalRefreshTimer) return;
     void pollToolApprovalQueue();
     toolApprovalRefreshTimer = setInterval(pollToolApprovalQueue, 2000);
