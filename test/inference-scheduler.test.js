@@ -136,20 +136,24 @@ test('inference scheduler prioritizes urgent lanes and preserves FIFO ties', asy
   const safety = enqueue('safety', 'safety');
 
   blocker();
-  const releases = [
-    await safety,
-    await interactiveA,
-    await interactiveB,
-    await recovery,
-    await workRun,
-    await autonomy,
-    await dreaming,
-  ];
+  const releaseSafety = await safety;
+  releaseSafety();
+  const releaseInteractiveA = await interactiveA;
+  releaseInteractiveA();
+  const releaseInteractiveB = await interactiveB;
+  releaseInteractiveB();
+  const releaseRecovery = await recovery;
+  releaseRecovery();
+  const releaseWorkRun = await workRun;
+  releaseWorkRun();
+  const releaseAutonomy = await autonomy;
+  releaseAutonomy();
+  const releaseDreaming = await dreaming;
+  releaseDreaming();
   assert.deepEqual(order, [
     'safety', 'interactive-a', 'interactive-b', 'recovery',
     'work-run', 'autonomy', 'dreaming',
   ]);
-  for (const release of releases) release();
   assert.equal(scheduler.getStats().active, 0);
 });
 
