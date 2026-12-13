@@ -324,7 +324,8 @@ export class ResidentWorkStack {
       );
       const duplicate = state.items.find(existing =>
         existing.id === item.id ||
-        (item.source_id && !TERMINAL.has(existing.status) &&
+        (item.type !== 'work_run' && existing.type !== 'work_run' &&
+          item.source_id && !TERMINAL.has(existing.status) &&
           (existing.source_id === item.source_id || existing.payload?.source_ids?.includes(item.source_id))),
       );
       if (duplicate) return { item: duplicate, duplicate: true, state };
