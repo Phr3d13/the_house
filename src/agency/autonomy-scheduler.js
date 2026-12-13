@@ -1118,8 +1118,16 @@ export class AutonomyScheduler {
             : this.storage.getLatestWorkCheckpointForWorkItem?.(resident.id, workItem.id);
           const latestTurnId = result?.data?.turn?.id || workRun.last_turn_id || null;
           const latestRunState = this.storage.getWorkRun?.(workRun.id);
-          const controlStateMustWin = ['paused', 'cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain']
-            .includes(latestRunState?.status);
+          // A stale "completed" marker must not suppress a sibling slice that
+          // is still durably queued for this run. Other terminal/control states
+          // (pause, cancellation, failure, expiry, uncertainty) remain authoritative.
+          const pendingSiblingSlice = this.workStack.list(resident.id).items.some(item =>
+            workRunIdFor(item) === workRun.id && item.type === 'work_run' &&
+            item.status === 'pending'
+          );
+          const controlStateMustWin = ['paused', 'cancelled', 'failed', 'expired', 'blocked_uncertain']
+            .includes(latestRunState?.status) ||
+            (latestRunState?.status === 'completed' && !pendingSiblingSlice);
           this.storage.updateWorkRun(workRun.id, {
             ...(cycleStatus === 'completed' ? { completed_slices: workRun.completed_slices + 1 } : {}),
             ...(latestTurnId ? { last_turn_id: latestTurnId } : {}),
