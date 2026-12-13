@@ -478,8 +478,9 @@ export class ResidentWorkStack {
           : null) || null;
       if (state.recovered_checkpoint_ids.includes(checkpointId) ||
           sourceCheckpoint?.recovery_continuation_id || existingContinuation) {
-        if (existingContinuation?.id) {
-          try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingContinuation.id); }
+        const continuationId = existingContinuation?.id || sourceCheckpoint?.recovery_continuation_id;
+        if (continuationId) {
+          try { this.#markRecoveryCheckpoint(residentId, checkpointId, continuationId); }
           catch (error) {
             houseDebug.log('work_stack', 'recovery_checkpoint_sync_deferred', {
               resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
@@ -577,8 +578,9 @@ export class ResidentWorkStack {
           : null) || null;
       if (state.recovered_checkpoint_ids.includes(checkpointId) ||
           checkpoint?.recovery_continuation_id || existingContinuation) {
-        if (existingContinuation?.id) {
-          try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingContinuation.id); }
+        const continuationId = existingContinuation?.id || checkpoint?.recovery_continuation_id;
+        if (continuationId) {
+          try { this.#markRecoveryCheckpoint(residentId, checkpointId, continuationId); }
           catch (error) {
             houseDebug.log('work_stack', 'resident_recovery_checkpoint_sync_deferred', {
               resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
