@@ -551,6 +551,14 @@ export class HouseServer {
     // resident work. Probe failures are reported as unknown/degraded and do
     // not block startup.
     await this.hostHealthMonitor.start();
+    // Apply the initial snapshot even when a host-health monitor was injected
+    // by an embedding application without the optional assessment observer.
+    const residencyReconciliation = this.runtime?.broker?.applyResourceDecision?.(
+      this.resourceGovernor.getDecision(),
+    );
+    Promise.resolve(residencyReconciliation).catch(error => {
+      console.warn('[House residency] Initial resource reconciliation failed:', error?.message || error);
+    });
     if (this.shutdownRequested) return;
     await this.maintenanceRunbooks.start();
     if (this.shutdownRequested) return;
