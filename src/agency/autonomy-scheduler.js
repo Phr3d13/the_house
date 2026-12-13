@@ -1232,7 +1232,7 @@ export class AutonomyScheduler {
         });
         continue;
       }
-      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 180000;
+      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 600000;
       // A claim must outlive this bounded slice plus transport-drain and
       // scheduler-settlement margin.
       const workLeaseMs = Math.max(120_000,
