@@ -228,3 +228,111 @@ test('non-numeric capacity values fail closed', () => {
   const governor = makeGovernor(report);
   assert.equal(governor.getDecision().mode, 'unknown');
 });
+
+
+test('CPU, memory, and I/O PSI pressure constrains optional admission', () => {
+  const report = makeReport();
+  report.checks.memory.pressure = {
+    status: 'available',
+    some: { avg10: 18, avg60: 18, avg300: 12 },
+    full: { avg10: 0.4, avg60: 0.4, avg300: 0.2 },
+  };
+  report.observations = {
+    cpu: { pressure: { status: 'available', some: { avg60: 35 } } },
+    io_pressure: {
+      status: 'available',
+      some: { avg60: 14 },
+      full: { avg60: 0.2 },
+    },
+  };
+
+  const governor = makeGovernor(report);
+  const decision = governor.getDecision();
+
+  assert.equal(decision.mode, 'constrained');
+  assert.ok(decision.reasons.includes('cpu_pressure_constrained'));
+  assert.ok(decision.reasons.includes('memory_pressure_constrained'));
+  assert.ok(decision.reasons.includes('io_pressure_constrained'));
+  assert.equal(decision.resources.pressure.cpu.some_avg60_percent, 35);
+  assert.equal(decision.resources.swap.status, 'unknown',
+    'missing swap evidence stays unknown and does not masquerade as zero use');
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
+
+  report.checks.memory.pressure.full.avg60 = 6;
+  const critical = governor.getDecision();
+  assert.equal(critical.mode, 'critical');
+  assert.ok(critical.reasons.includes('memory_pressure_critical'));
+});
+
+test('GPU admission pressure combines VRAM headroom with activity and temperature', () => {
+  const report = makeReport();
+  const device = {
+    name: 'Test GPU',
+    memory_total_mib: 8192,
+    memory_free_mib: 768,
+    utilization_percent: 10,
+    temperature_celsius: 48,
+  };
+  report.checks.gpu = { status: 'healthy', devices: [device] };
+  const governor = makeGovernor(report);
+
+  assert.equal(governor.getDecision().mode, 'normal',
+    'a loaded model may reserve VRAM while the GPU is otherwise idle');
+
+  device.utilization_percent = 90;
+  const constrained = governor.getDecision();
+  assert.equal(constrained.mode, 'constrained');
+  assert.ok(constrained.reasons.includes('gpu_vram_pressure_constrained'));
+
+  device.memory_free_mib = 256;
+  device.utilization_percent = 98;
+  const critical = governor.getDecision();
+  assert.equal(critical.mode, 'critical');
+  assert.ok(critical.reasons.includes('gpu_vram_pressure_critical'));
+
+  device.memory_free_mib = 4096;
+  device.utilization_percent = 20;
+  device.temperature_celsius = 91;
+  const hot = governor.getDecision();
+  assert.equal(hot.mode, 'critical');
+  assert.ok(hot.reasons.includes('gpu_temperature_critical'));
+});
+
+test('pressure holds survive missing evidence and require recovery margins', () => {
+  let report = makeReport();
+  report.checks.memory.pressure = {
+    status: 'available',
+    some: { avg60: 40 },
+    full: { avg60: 6 },
+  };
+  const governor = makeGovernor(report);
+  assert.equal(governor.getDecision().mode, 'critical');
+
+  report.checks.memory.pressure = { status: 'unknown' };
+  const unverified = governor.getDecision();
+  assert.equal(unverified.mode, 'critical');
+  assert.ok(unverified.reasons.includes('memory_pressure_recovery_unverified'));
+
+  report.checks.memory.pressure = {
+    status: 'available',
+    some: { avg60: 25 },
+    full: { avg60: 0.8 },
+  };
+  assert.equal(governor.getDecision().mode, 'critical',
+    'a critical PSI hold remains until both memory pressure metrics clear the critical recovery margin');
+
+  report.checks.memory.pressure = {
+    status: 'available',
+    some: { avg60: 15 },
+    full: { avg60: 0.5 },
+  };
+  assert.equal(governor.getDecision().mode, 'constrained',
+    'recovery from critical pressure may step down to constrained');
+
+  report.checks.memory.pressure = {
+    status: 'available',
+    some: { avg60: 4 },
+    full: { avg60: 0.1 },
+  };
+  assert.equal(governor.getDecision().mode, 'normal');
+});
