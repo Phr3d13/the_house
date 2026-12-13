@@ -57,7 +57,7 @@ export function listResidentInterruptedWorkCheckpoints(
     if (!Array.isArray(page) || page.length === 0) break;
 
     for (const checkpoint of page) {
-      if (!checkpoint || typeof checkpoint.id !== 'string') continue;
+      if (!checkpoint || typeof checkpoint.id !== 'string' || !checkpoint.work_item_id) continue;
       if (checkpoint.recovery_continuation_id ||
           recoveredIds.has(checkpoint.id) ||
           continuationCheckpointIds.has(checkpoint.id)) continue;
@@ -71,11 +71,11 @@ export function listResidentInterruptedWorkCheckpoints(
       const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
       if (checkpoint.work_item_id && attemptKey &&
           continuationAttemptKeys.has(JSON.stringify([checkpoint.work_item_id, attemptKey]))) continue;
-      const sourceTurnId = checkpoint.source_turn_id ||
-        (Array.isArray(checkpoint.source_event_ids)
-          ? checkpoint.source_event_ids.find(value => typeof value === 'string') : null);
-      if (checkpoint.work_item_id && sourceTurnId &&
-          continuationTurnKeys.has(JSON.stringify([checkpoint.work_item_id, sourceTurnId]))) continue;
+      const sourceTurn = resolveCheckpointSourceTurn(
+        storage, residentId, checkpoint, sourceItem,
+      );
+      if (sourceTurn &&
+          continuationTurnKeys.has(JSON.stringify([checkpoint.work_item_id, sourceTurn.id]))) continue;
 
       results.push(checkpoint);
       if (results.length >= end) return results.slice(boundedOffset, end);
