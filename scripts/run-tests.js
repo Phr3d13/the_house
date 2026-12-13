@@ -1,0 +1,48 @@
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+async function collectTestFiles(directory) {
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const absolute = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...await collectTestFiles(absolute));
+    } else if (entry.isFile() && entry.name.endsWith('.test.js')) {
+      files.push(absolute);
+    }
+  }
+  return files;
+}
+
+const testDirectory = path.resolve('test');
+const testFiles = (await collectTestFiles(testDirectory)).sort();
+if (testFiles.length === 0) {
+  throw new Error('No *.test.js files were found under ./test');
+}
+
+const watch = process.argv.includes('--watch');
+const args = [
+  '--test',
+  '--test-concurrency=1',
+  ...(watch ? ['--watch'] : []),
+  ...testFiles,
+];
+// A broken synchronization gate must not leave `npm test` waiting forever.
+const timeoutMs = Number(process.env.HOUSE_TEST_SUITE_TIMEOUT_MS || 15 * 60 * 1000);
+if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000) {
+  throw new TypeError('HOUSE_TEST_SUITE_TIMEOUT_MS must be an integer of at least 1000ms');
+}
+const result = spawnSync(process.execPath, args, {
+  stdio: 'inherit',
+  timeout: timeoutMs,
+  killSignal: 'SIGTERM',
+});
+if (result.error?.code === 'ETIMEDOUT') {
+  console.error(`Test suite exceeded its ${timeoutMs}ms safety timeout.`);
+  process.exitCode = 124;
+} else if (result.error) {
+  throw result.error;
+} else {
+  process.exitCode = Number.isInteger(result.status) ? result.status : 1;
+}
