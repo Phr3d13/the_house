@@ -1231,12 +1231,16 @@ export class AutonomyScheduler {
         }
         const latestWorkRunControl = isWorkRunSlice
           ? this.storage.getWorkRun?.(workRun.id) : null;
+        const completedRunHasPendingSlice = latestWorkRunControl?.status === 'completed' &&
+          pendingWorkRunSlice;
         const workRunControlStopsContinuation = isWorkRunSlice &&
           ['paused', 'cancelled', 'failed', 'expired', 'blocked_uncertain', 'completed']
-            .includes(latestWorkRunControl?.status);
+            .includes(latestWorkRunControl?.status) &&
+          !completedRunHasPendingSlice;
         if (isWorkRunSlice && latestWorkRunControl &&
             (outcomeUncertain ||
-             !['cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain'].includes(latestWorkRunControl.status))) {
+             !['cancelled', 'failed', 'expired', 'completed', 'blocked_uncertain'].includes(latestWorkRunControl.status) ||
+             completedRunHasPendingSlice)) {
           if (outcomeUncertain) {
             this.storage.updateWorkRun(workRun.id, {
               status: 'blocked_uncertain',
