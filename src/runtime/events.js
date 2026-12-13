@@ -22,6 +22,7 @@ export function createRuntimeEventEmitter({
   turnId,
   residentId,
   conversationId,
+  userMessageId,
   adapterId,
   sink,
   sourceKind = 'runtime_adapter',
@@ -63,6 +64,8 @@ export function createRuntimeEventEmitter({
       resident_id: residentId,
       ...(typeof conversationId === 'string' && conversationId.trim()
         ? { conversation_id: conversationId } : {}),
+      ...(typeof userMessageId === 'string' && userMessageId.trim()
+        ? { user_message_id: userMessageId } : {}),
       sequence,
       type,
       occurred_at: now().toISOString(),
