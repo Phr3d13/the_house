@@ -3,20 +3,78 @@
  *
  * Coordinates access to local inference resources without depending on Letta
  * or any particular provider. It schedules whole inference operations; it
- * does not attempt token-level preemption.
+ * does not attempt token-level preemption. Queued requests use purpose lanes,
+ * stable FIFO ordering, and bounded aging so low-priority work cannot starve.
  */
+
+export const INFERENCE_LANE_PRIORITIES = Object.freeze({
+  safety: 100,
+  interactive: 90,
+  recovery: 80,
+  work_run: 60,
+  autonomy: 50,
+  standard: 50,
+  background: 30,
+  dreaming: 10,
+});
+
+export function normalizeInferenceLane(lane = 'standard') {
+  if (typeof lane !== 'string' ||
+      !Object.hasOwn(INFERENCE_LANE_PRIORITIES, lane)) {
+    throw new TypeError(
+      'Inference lane must be one of: ' + Object.keys(INFERENCE_LANE_PRIORITIES).join(', '),
+    );
+  }
+  return lane;
+}
+
+const AGING_PRIORITY_STEP = 10;
+const MAX_AGED_PRIORITY = Math.max(...Object.values(INFERENCE_LANE_PRIORITIES));
+
 export class InferenceScheduler {
   constructor(options = {}) {
     const maxConcurrent = options.maxConcurrent ?? 1;
     if (!Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1) {
       throw new TypeError('maxConcurrent must be a positive safe integer');
     }
+    const agingIntervalMs = options.agingIntervalMs ?? 5000;
+    if (!Number.isSafeInteger(agingIntervalMs) || agingIntervalMs < 1) {
+      throw new TypeError('agingIntervalMs must be a positive safe integer');
+    }
+    const now = options.now || Date.now;
+    if (typeof now !== 'function') {
+      throw new TypeError('Inference scheduler now must be a function');
+    }
+    const initialTime = now();
+    if (!Number.isFinite(initialTime)) {
+      throw new TypeError('Inference scheduler clock must return a finite timestamp');
+    }
 
     this.maxConcurrent = maxConcurrent;
+    this.agingIntervalMs = agingIntervalMs;
+    this.now = now;
     this.active = 0;
     this.queue = [];
     this.nextTicket = 1;
     this.closed = false;
+  }
+
+  #effectivePriority(entry, now) {
+    const waitedMs = Math.max(0, now - entry.enqueuedAt);
+    const agingSteps = Math.floor(waitedMs / this.agingIntervalMs);
+    return Math.min(
+      MAX_AGED_PRIORITY,
+      INFERENCE_LANE_PRIORITIES[entry.lane] + agingSteps * AGING_PRIORITY_STEP,
+    );
+  }
+
+  #sortQueue() {
+    const now = this.now();
+    this.queue.sort((left, right) =>
+      this.#effectivePriority(right, now) - this.#effectivePriority(left, now) ||
+      left.enqueuedAt - right.enqueuedAt ||
+      left.ticket - right.ticket
+    );
   }
 
   /**
@@ -28,6 +86,7 @@ export class InferenceScheduler {
    */
   acquire(options = {}) {
     const { signal } = options;
+    const lane = normalizeInferenceLane(options.lane);
     if (this.closed) {
       return Promise.reject(new Error('Inference scheduler is closed'));
     }
@@ -35,9 +94,16 @@ export class InferenceScheduler {
       return Promise.reject(signal.reason ?? new Error('Inference request cancelled while queued'));
     }
 
+    const enqueuedAt = this.now();
+    if (!Number.isFinite(enqueuedAt)) {
+      return Promise.reject(new TypeError('Inference scheduler clock must return a finite timestamp'));
+    }
+
     return new Promise((resolve, reject) => {
       const entry = {
         ticket: this.nextTicket++,
+        lane,
+        enqueuedAt,
         resolve,
         reject,
         signal,
@@ -85,6 +151,7 @@ export class InferenceScheduler {
   }
 
   #dispatch() {
+    this.#sortQueue();
     while (!this.closed && this.active < this.maxConcurrent && this.queue.length > 0) {
       const entry = this.queue.shift();
       if (entry.signal?.aborted) {
