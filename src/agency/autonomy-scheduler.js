@@ -231,10 +231,6 @@ export class AutonomyScheduler {
         recoveryBlocked = true;
         break;
       }
-      if (requeuedBeforeTurnCreation) {
-        lifecycle = this.workStack.list(residentId);
-        continue;
-      }
       if (recoveryBlocked || this.storage.getWorkRun(run.id)?.status === 'blocked_uncertain') {
         lifecycle = this.workStack.list(residentId);
         continue;
@@ -317,6 +313,14 @@ export class AutonomyScheduler {
           });
         }
         await blockRunForOwnerAttestation(message);
+        continue;
+      }
+
+      // A newly claimed slice may have crashed before creating its own turn.
+      // Still inspect the run's previous turn before returning that item to the
+      // scheduler; it may carry an unresolved outcome from an earlier slice.
+      if (requeuedBeforeTurnCreation) {
+        lifecycle = this.workStack.list(residentId);
         continue;
       }
 
