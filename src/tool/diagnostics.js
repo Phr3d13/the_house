@@ -237,6 +237,49 @@ export function createDiagnosticTools(options = {}) {
       };
     },
 
+    async providerStatus() {
+      if (!ollamaBase) return { available: false, reason: 'ollama_endpoint_not_allowed' };
+      // A cheap read-only health probe: do not issue /api/show calls or load models.
+      const [tags, running] = await Promise.all([
+        ollamaGet(ollamaBase, '/api/tags'),
+        ollamaGet(ollamaBase, '/api/ps'),
+      ]);
+      if (!tags.available) {
+        return {
+          available: false,
+          reason: tags.reason,
+          provider: 'ollama',
+          endpoint: ollamaBase,
+        };
+      }
+      const installed = (Array.isArray(tags.data?.models) ? tags.data.models : [])
+        .slice(0, 200)
+        .map(model => ({
+          name: typeof model.name === 'string' ? model.name : null,
+          size_bytes: Number.isFinite(model.size) ? model.size : null,
+          modified_at: model.modified_at || null,
+        }));
+      const loaded = running.available && Array.isArray(running.data?.models)
+        ? running.data.models.slice(0, 200).map(model => ({
+            name: typeof model.name === 'string' ? model.name : null,
+            size_bytes: Number.isFinite(model.size) ? model.size : null,
+            vram_bytes: Number.isFinite(model.size_vram) ? model.size_vram : null,
+          }))
+        : [];
+      return {
+        available: true,
+        provider: 'ollama',
+        endpoint: ollamaBase,
+        captured_at: new Date().toISOString(),
+        installed_model_count: installed.length,
+        installed_models: installed,
+        loaded_models_available: running.available,
+        loaded_models_reason: running.available ? null : running.reason,
+        loaded_model_count: loaded.length,
+        loaded_models: loaded,
+      };
+    },
+
     async processSnapshot() {
       const [processes, listeners] = await Promise.all([
         fixedCommand('ps', ['-eo', 'pid=,comm=,%cpu=,%mem=', '--sort=-%cpu']),
