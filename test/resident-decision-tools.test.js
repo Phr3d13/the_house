@@ -366,12 +366,19 @@ test('resident recovery exposes unresolved side effects not attached to a checkp
       awaiting_approval: false,
     },
   ]);
+  await harness.workStack.setMode(
+    residentId, 'asleep', 'capability_outcome_uncertain', { allowPending: true },
+  );
 
   const listed = await harness.executor.executeResidentCapability(
     residentId, 'house_manage_interrupted_work', { action: 'list' },
     createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
   );
   assert.equal(listed.success, true);
+  assert.equal(listed.data.items[0].resident_capability_outcome_hold, true);
+  assert.equal(listed.data.items[0].resident_capability_outcomes_remaining, 2);
+  assert.match(listed.data.items[0].blockers.join(' '), /2 other capability outcomes need owner review/i);
+  assert.equal(listed.data.items[0].safe_to_resume, false);
   assert.equal(listed.data.standalone_capability_outcomes_remaining, 2);
   assert.equal(listed.data.standalone_capability_outcomes.length, 2);
   assert.deepEqual(
