@@ -2914,7 +2914,8 @@ export class DatabaseStorage {
     const allowed = ['goal_id', 'task_id', 'conversation_id', 'intent', 'completed_steps',
       'findings', 'unresolved_questions', 'next_action', 'status', 'work_item_id',
       'active_attempt_key', 'session_id', 'attempt_number', 'checkpoint_version', 'source_event_ids', 'work_run_id',
-      'origin', 'created_by', 'source_turn_id', 'associated_attempt_key'];
+      'origin', 'created_by', 'source_turn_id', 'associated_attempt_key',
+      'recovery_continuation_id', 'recovered_at'];
     const fields = [];
     const params = { ':id': id };
     for (const key of allowed) {
