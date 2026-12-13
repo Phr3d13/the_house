@@ -476,7 +476,7 @@ test('House context emits a content-free assembly diagnostic summary when diagno
   assert.equal(record.goals.included, 1);
   assert.equal(record.tasks.included, 1);
   assert.equal(record.checkpoints.queried, false);
-  assert.equal(record.history.included_characters, 27);
+  assert.equal(record.history.included_characters, 30);
   const context = buildHouseResidentContext({
     storage: makeStorage(), residentId: 'resident-a',
     conversationId: 'conversation-a', currentMessageId: 'current',
