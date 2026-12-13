@@ -276,7 +276,6 @@ export class ResidentSpaces {
       };
     }
 
-    const residents = await fs.readdir(this.ephemeralRoot, { withFileTypes: true });
     let entriesScanned = 0;
     let eligibleCount = 0;
     let reviewRequiredCount = 0;
@@ -284,21 +283,45 @@ export class ResidentSpaces {
     let bounded = false;
     const candidates = [];
     const cutoff = nowMs - graceMs;
+    const residents = await fs.opendir(this.ephemeralRoot);
 
-    for (const residentEntry of residents) {
+    for await (const residentEntry of residents) {
+      entriesScanned += 1;
+      if (entriesScanned > maxScanEntries) {
+        entriesScanned = maxScanEntries;
+        bounded = true;
+        break;
+      }
       if (!residentEntry.isDirectory() || !/^[a-zA-Z0-9_-]{1,100}$/.test(residentEntry.name)) continue;
+
       const residentId = residentEntry.name;
+      let directoryStat;
+      try {
+        directoryStat = await fs.lstat(path.join(this.ephemeralRoot, residentId));
+      } catch {
+        reviewRequiredCount += 1;
+        continue;
+      }
+      if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) {
+        reviewRequiredCount += 1;
+        continue;
+      }
+
       await this.#withEphemeralLock(residentId, async () => {
         const directory = path.join(this.ephemeralRoot, residentId);
-        const entries = await fs.readdir(directory, { withFileTypes: true });
-        for (const entry of entries) {
-          if (!entry.name.endsWith('.json')) continue;
-          if (entriesScanned >= maxScanEntries) {
-            bounded = true;
-            return;
-          }
+        const entries = await fs.opendir(directory);
+        for await (const entry of entries) {
           entriesScanned += 1;
-          if (!entry.isFile() || !SCRATCH_FILE_NAME.test(entry.name)) continue;
+          if (entriesScanned > maxScanEntries) {
+            entriesScanned = maxScanEntries;
+            bounded = true;
+            break;
+          }
+          if (!entry.name.endsWith('.json')) continue;
+          if (!entry.isFile() || !SCRATCH_FILE_NAME.test(entry.name)) {
+            reviewRequiredCount += 1;
+            continue;
+          }
 
           const itemId = entry.name.slice(0, -5);
           const target = path.join(directory, entry.name);
@@ -344,7 +367,6 @@ export class ResidentSpaces {
       if (bounded && entriesScanned >= maxScanEntries) break;
     }
 
-    if (entriesScanned >= maxScanEntries) bounded = true;
     return {
       status: bounded ? 'bounded' : reviewRequiredCount > 0 ? 'review_required' : 'ready',
       captured_at: capturedAt,
