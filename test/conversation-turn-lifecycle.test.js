@@ -205,7 +205,7 @@ test('a failed turn remains durable and cannot be restarted by a retry', async (
   assert.equal(storage.startConversationTurn(created.turn.id).started, false);
 });
 
-test('uncertain runtime outcomes terminalize the House turn and retain provider uncertainty', async (t) => {
+test('uncertain runtime outcomes remain unresolved until startup reconciliation', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
     resident_id: 'resident-turn-test',
@@ -218,10 +218,10 @@ test('uncertain runtime outcomes terminalize the House turn and retain provider 
     created.turn.id,
     'Stream disconnected; cancellation was not confirmed. Observed runtime run IDs: run-123.',
   );
-  assert.equal(uncertain.status, 'interrupted');
+  assert.equal(uncertain.status, 'running');
   assert.match(uncertain.error, /run-123/);
-  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
-  assert.equal(storage.recoverInterruptedConversationTurns(), 0);
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 1);
+  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
   const recovered = storage.getConversationTurn(created.turn.id);
   assert.equal(recovered.status, 'interrupted');
   assert.match(recovered.error, /run-123/);
@@ -231,7 +231,7 @@ test('uncertain runtime outcomes terminalize the House turn and retain provider 
 });
 
 
-test('resident-scoped active turn lookup excludes interrupted turns with uncertain provider outcomes', async (t) => {
+test('resident-scoped active turn lookup includes uncertain running turns', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
     resident_id: 'resident-turn-test',
@@ -242,9 +242,10 @@ test('resident-scoped active turn lookup excludes interrupted turns with uncerta
   storage.startConversationTurn(created.turn.id);
   storage.markConversationTurnUncertain(created.turn.id, 'Backend cancellation was not confirmed');
   const active = storage.listActiveConversationTurnsForResident('resident-turn-test');
-  assert.equal(active.length, 0);
-  assert.equal(storage.getConversationTurn(created.turn.id).status, 'interrupted');
-  assert.match(storage.getConversationTurn(created.turn.id).error, /not confirmed/);
+  assert.equal(active.length, 1);
+  assert.equal(active[0].id, created.turn.id);
+  assert.equal(active[0].status, 'running');
+  assert.match(active[0].error, /not confirmed/);
 });
 
 test('owner cancellation is scoped to the conversation and persists a cancelled terminal state', async (t) => {

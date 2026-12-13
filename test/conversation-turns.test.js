@@ -58,9 +58,7 @@ function createApi(runtime, apiOptions = {}) {
     markConversationTurnUncertain(id, error) {
       const turn = turns.get(id);
       if (turn && turn.status === 'running') {
-        turn.status = 'interrupted';
-        turn.error = String(error);
-        turn.finished_at = new Date().toISOString();
+        turn.error = turn.error || String(error);
       }
       return turn;
     },
@@ -416,7 +414,7 @@ test('getResponses reads only House canonical history and validates requested co
 });
 
 
-test('House marks its turn interrupted while preserving an unconfirmed provider outcome', async () => {
+test('House keeps its turn unresolved while preserving an unconfirmed provider outcome', async () => {
   const runtime = {
     activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
     async executeTurn() {
@@ -433,21 +431,20 @@ test('House marks its turn interrupted while preserving an unconfirmed provider 
     content: 'Do not duplicate this while the runtime may still be working.',
   });
   assert.equal(result.success, true);
-  assert.equal(result.data.status, 'interrupted');
+  assert.equal(result.data.status, 'running');
   assert.equal(result.data.outcome_uncertain, true);
   assert.match(result.data.error, /cancellation not confirmed/);
   assert.equal(messages.length, 1);
-  assert.equal(storage.listActiveConversationTurns('house-conversation-1').length, 0);
+  assert.equal(storage.listActiveConversationTurns('house-conversation-1').length, 1);
   const sharedState = api.getConversationState('house-conversation-1');
-  assert.equal(sharedState.data.active_turns.length, 0);
-  assert.equal(sharedState.data.partial_turns[0].status, 'interrupted');
-  assert.equal(sharedState.data.partial_turns[0].outcome_uncertain, true);
-  assert.match(sharedState.data.partial_turns[0].error, /cancellation not confirmed/);
+  assert.equal(sharedState.data.active_turns.length, 1);
+  assert.equal(sharedState.data.active_turns[0].outcome_uncertain, true);
+  assert.match(sharedState.data.active_turns[0].error, /cancellation not confirmed/);
   const retry = await api.addConversationMessage('house-conversation-1', {
     idempotency_key: 'uncertain-turn-key', role: 'user',
     content: 'Do not duplicate this while the runtime may still be working.',
   });
-  assert.equal(retry.data.status, 'interrupted');
+  assert.equal(retry.data.status, 'running');
   assert.equal(retry.data.outcome_uncertain, true);
   assert.equal(retry.data.duplicate, true);
 });

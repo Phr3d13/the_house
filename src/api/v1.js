@@ -1212,7 +1212,7 @@ export class HouseAPI {
         conversation_id: turn.conversation_id,
         status: turn.status,
         error: turn.error || null,
-        outcome_uncertain: turn.status === 'interrupted' && Boolean(turn.error),
+        outcome_uncertain: ['running', 'interrupted'].includes(turn.status) && Boolean(turn.error),
       } : null,
       tool_calls: reviewedCalls,
       can_review_tool_calls: canReviewToolCalls,
@@ -3241,7 +3241,7 @@ export class HouseAPI {
         const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
           ? this.storage.markConversationTurnUncertain(turn.id, uncertaintyReason)
           : this.storage.getConversationTurn(turn.id);
-        if (uncertainTurn?.status === 'interrupted') {
+        if (uncertainTurn && ['running', 'interrupted'].includes(uncertainTurn.status)) {
           await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
             error: uncertainTurn.error || uncertaintyReason,
             outcome_uncertain: true,

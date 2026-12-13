@@ -479,12 +479,12 @@ test('autonomy scheduler rests after uncertain provider outcome and preserves qu
     async runAgencyCycle() {
       calls += 1;
       return {
-        // Mirrors addConversationMessage: House has interrupted its own turn,
-        // while cancellation of the provider-side generation remains unknown.
+        // Mirrors addConversationMessage: the House turn stays unresolved
+        // because provider-side cancellation remains unconfirmed.
         success: true,
         data: {
-          status: 'interrupted',
-          turn: { id: 'uncertain-provider-turn', status: 'interrupted' },
+          status: 'running',
+          turn: { id: 'uncertain-provider-turn', status: 'running' },
           error: 'Inference was interrupted, but backend cancellation could not be confirmed',
           outcome_uncertain: true,
           dispatch_state: 'uncertain',

@@ -137,8 +137,8 @@ test('uncertain runtime outcomes terminalize the House turn and reconcile its jo
     created.turn.id,
     'Inference was interrupted, but backend cancellation could not be confirmed',
   );
-  assert.equal(interrupted.status, 'interrupted');
-  assert.ok(interrupted.finished_at);
+  assert.equal(interrupted.status, 'running');
+  assert.equal(interrupted.finished_at, null);
   assert.match(interrupted.error, /backend cancellation could not be confirmed/);
 
   assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'awaiting-approval').status, 'not_executed');
@@ -153,8 +153,9 @@ test('uncertain runtime outcomes terminalize the House turn and reconcile its jo
   assert.equal(safetyHold.next_wake_at, null);
 
   const repeated = storage.markConversationTurnUncertain(created.turn.id, 'A later duplicate must not replace the original outcome.');
-  assert.equal(repeated.status, 'interrupted');
+  assert.equal(repeated.status, 'running');
   assert.match(repeated.error, /backend cancellation could not be confirmed/);
+  assert.doesNotMatch(repeated.error, /A later duplicate/);
 });
 
 test('autonomy turn creation links its checkpoint before inference and records the turn ID', async t => {

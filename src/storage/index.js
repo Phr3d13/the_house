@@ -1653,9 +1653,10 @@ export class DatabaseStorage {
         return turn;
       }
 
-      // House has unwound the local runtime and will not consume this provider
-      // stream or dispatch further capabilities. Keep provider uncertainty
-      // visible, but do not leave the House-owned turn active forever.
+      // House has stopped consuming this stream and cannot dispatch more
+      // capabilities, but the provider may still be generating. Keep this
+      // House turn running as a durable no-resend barrier until cancellation
+      // is confirmed or startup recovery reconciles the interrupted turn.
       this.db.prepare(`
         UPDATE conversation_turn_tool_calls
         SET status = 'not_executed', awaiting_approval = 0,
@@ -1675,8 +1676,7 @@ export class DatabaseStorage {
 
       const updated = this.db.prepare(`
         UPDATE conversation_turns
-        SET status = 'interrupted', error = :error,
-            finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        SET error = COALESCE(error, :error), updated_at = CURRENT_TIMESTAMP
         WHERE id = :id AND status = 'running'
       `).run({ ':id': id, ':error': reason });
 
