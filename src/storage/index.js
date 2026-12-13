@@ -1961,13 +1961,29 @@ export class DatabaseStorage {
       `).run({ ':id': id, ':error': reason });
 
       if (Number(updated.changes) === 1) {
-        // Match startup reconciliation: active checkpoints attached to the
-        // same conversation become interrupted recovery candidates.
+        // Match startup reconciliation: interrupt only checkpoints carrying
+        // exact provenance for this turn. Conversation membership alone is
+        // insufficient because unrelated work can share the same conversation.
         this.db.prepare(`
           UPDATE house_work_checkpoints
           SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
-          WHERE conversation_id = :conversation_id AND status = 'active'
-        `).run({ ':conversation_id': turn.conversation_id });
+          WHERE status = 'active'
+            AND resident_id = :resident_id
+            AND (
+              source_turn_id = :turn_id
+              OR active_attempt_key = :attempt_key
+              OR associated_attempt_key = :attempt_key
+              OR EXISTS (
+                SELECT 1
+                FROM json_each(COALESCE(house_work_checkpoints.source_event_ids, '[]')) source
+                WHERE source.value = :turn_id
+              )
+            )
+        `).run({
+          ':resident_id': turn.resident_id,
+          ':turn_id': turn.id,
+          ':attempt_key': turn.idempotency_key,
+        });
         this.#markResidentProviderOutcomeUncertain(turn.resident_id, reason);
       }
 
