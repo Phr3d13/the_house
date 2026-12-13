@@ -1660,7 +1660,9 @@ export class DatabaseStorage {
       UPDATE conversation_turns
       SET status = 'running', started_at = CURRENT_TIMESTAMP,
           updated_at = CURRENT_TIMESTAMP, error = NULL,
-          dispatch_state = 'not_dispatched', last_inference_request_id = NULL
+          -- Starting a House turn is not proof that no provider request was
+          -- dispatched. The broker records the durable dispatch boundary.
+          dispatch_state = 'unknown', last_inference_request_id = NULL
       WHERE id = :id AND status = 'pending'
     `).run({ ':id': id });
     return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };

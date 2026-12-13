@@ -611,6 +611,16 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     -- The current schema also includes the durable event journal migration.
     -- Remove it and its version marker so the full forward chain is replayed.
     DROP TABLE IF EXISTS house_runtime_events;
+    -- Rewind the provider-attempt migration too; otherwise the migration
+    -- runner correctly sees 1.25.0 as current and skips the 1.19 upgrade.
+    DROP INDEX IF EXISTS idx_house_provider_reviews_request;
+    DROP INDEX IF EXISTS idx_house_provider_reviews_turn;
+    DROP TABLE IF EXISTS house_provider_recovery_reviews;
+    DROP INDEX IF EXISTS idx_house_provider_attempts_resident;
+    DROP INDEX IF EXISTS idx_house_provider_attempts_turn;
+    DROP TABLE IF EXISTS house_provider_attempts;
+    ALTER TABLE conversation_turns DROP COLUMN last_inference_request_id;
+    ALTER TABLE conversation_turns DROP COLUMN dispatch_state;
     DROP INDEX IF EXISTS idx_conversation_turns_partial_stream;
     ALTER TABLE conversation_turns DROP COLUMN stream_sequence;
     ALTER TABLE conversation_turns DROP COLUMN stream_content;
@@ -622,7 +632,7 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);

@@ -1305,7 +1305,11 @@ export class HouseAPI {
       : (attemptKey ? this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null : null);
     const validTurn = Boolean(turn && turn.resident_id === residentId &&
       (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id) &&
-      (!attemptKey || turn.idempotency_key === attemptKey));
+      // An explicit source_turn_id is the strongest provenance link. The
+      // checkpoint's attempt key identifies the work-stack attempt, not
+      // necessarily the inference turn's idempotency key. Only use the key
+      // as an identity check when it was used to locate the turn.
+      (explicitTurnId || !attemptKey || turn.idempotency_key === attemptKey));
     if (!validTurn) turn = null;
     const calls = turn && typeof this.storage.listConversationTurnToolCalls === 'function'
       ? this.storage.listConversationTurnToolCalls(turn.id) : [];
