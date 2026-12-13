@@ -866,8 +866,7 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_checkpoints_source_turn;
       -- SQLite column removal is intentionally unsupported across builds.
     `,
-  }
-
+  },
   {
     version: '1.22.0',
     up: `
