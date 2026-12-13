@@ -646,6 +646,7 @@ export class ToolExecutor {
           throw new Error('Interrupted-work action must be list or resume');
         }
         const lifecycle = this.workStack.list(residentId);
+        const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
         const inspectCheckpoint = checkpoint => {
           const item = lifecycle.items.find(entry => entry.id === checkpoint.work_item_id) || null;
           const attemptKey = checkpoint.associated_attempt_key ||
@@ -664,8 +665,6 @@ export class ToolExecutor {
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
           if (lifecycle.reason === 'provider_outcome_uncertain') {
             blockers.push('The provider outcome is uncertain and requires owner confirmation before continuation.');
-          } else if (lifecycle.reason === 'capability_outcome_uncertain') {
-            blockers.push('An interrupted capability side effect requires owner evidence before continuation.');
           }
           if (checkpoint.work_run_id || item?.payload?.work_run_id) {
             blockers.push('This checkpoint belongs to a long-running work run; use house_list_work_runs and the owner work-run controls.');
@@ -718,6 +717,19 @@ export class ToolExecutor {
           if (unresolvedCalls.length) {
             blockers.push('One or more prior capability calls still require owner evidence; do not retry them.');
           }
+          const otherCapabilityOutcomesRemaining = residentCapabilityOutcomes.filter(outcome =>
+            outcome.turn_id !== turn?.id).length;
+          const residentCapabilityOutcomeHold = lifecycle.reason === 'capability_outcome_uncertain' &&
+            otherCapabilityOutcomesRemaining > 0;
+          if (lifecycle.reason === 'capability_outcome_uncertain') {
+            if (otherCapabilityOutcomesRemaining > 0) {
+              blockers.push(
+                `${otherCapabilityOutcomesRemaining} other capability outcome${otherCapabilityOutcomesRemaining === 1 ? '' : 's'} need owner review before any checkpoint can continue.`,
+              );
+            } else if (unresolvedCalls.length === 0) {
+              blockers.push('A resident-wide capability safety hold remains active, but no unresolved operation details are available.');
+            }
+          }
 
           return {
             checkpoint: {
@@ -728,6 +740,8 @@ export class ToolExecutor {
             work_item: item ? { id: item.id, type: item.type, status: item.status } : null,
             turn: turn ? { id: turn.id, status: turn.status, error: turn.error || null } : null,
             tool_calls: reviewedCalls,
+            resident_capability_outcome_hold: residentCapabilityOutcomeHold,
+            resident_capability_outcomes_remaining: otherCapabilityOutcomesRemaining,
             safe_to_resume: blockers.length === 0,
             blockers,
           };
@@ -746,7 +760,7 @@ export class ToolExecutor {
               if (call.call_id) checkpointCallKeys.add(`${item.turn.id}\u0000${call.call_id}`);
             }
           }
-          const standaloneCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId)
+          const standaloneCapabilityOutcomes = residentCapabilityOutcomes
             .filter(outcome => !checkpointCallKeys.has(
               `${outcome.turn_id}\u0000${outcome.call.call_id}`,
             ));
