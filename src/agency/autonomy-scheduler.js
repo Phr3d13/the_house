@@ -1313,7 +1313,11 @@ export class AutonomyScheduler {
             last_status: isWorkRunSlice ? 'work_run_pending' : 'work_pending',
             last_error: null,
           });
-          this.wakeResident(resident.id);
+          // A work run advances one bounded slice per scheduler tick. An
+          // immediate self-wake here would recursively drain sibling slices
+          // in follow-up ticks, defeating the bounded admission boundary and
+          // making shutdown/restart unable to interleave between slices.
+          if (!isWorkRunSlice) this.wakeResident(resident.id);
         } else if (nextDelayedWorkAt !== null && !workRunControlStopsContinuation) {
           // Preserve the earliest future retry even when another work item
           // was processed in the meantime. Otherwise a successful intervening

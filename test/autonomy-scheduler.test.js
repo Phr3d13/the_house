@@ -2275,7 +2275,7 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
   await scheduler.tick();
   await scheduler.stop();
 
-  assert.equal(dispatched.length, 1, `the unstarted slice must be returned to the scheduler; dispatched=${JSON.stringify(dispatched.map(options => ({ work_item_id: options.work_item?.id, idempotency_key: options.idempotency_key })))}`);
+  assert.equal(dispatched.length, 1, 'the unstarted slice must be returned to the scheduler');
   assert.equal(dispatched[0].work_item.id, secondClaim.id);
   assert.equal(dispatched[0].idempotency_key, originalAttemptKey,
     'pre-dispatch recovery must preserve the attempt key rather than mint a duplicate attempt');
