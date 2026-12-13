@@ -249,9 +249,15 @@ export async function recoverClaimedWorkItemAttempt({
   workRunId = null,
 } = {}) {
   const attemptKey = item?.active_attempt_key || item?.last_attempt_key || null;
-  const blocked = (message, reason = 'provider_outcome_uncertain', turn = null) => ({
+  const blocked = (
+    message,
+    reason = 'provider_outcome_uncertain',
+    turn = null,
+    recoveryKind = 'structural',
+  ) => ({
     action: 'blocked',
     classification: RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+    recovery_kind: recoveryKind,
     reason,
     message,
     turn,
@@ -381,7 +387,7 @@ export async function recoverClaimedWorkItemAttempt({
         return blocked(`${message} Work-item settlement failed: ${error.message}`, reason, turn);
       }
     }
-    return blocked(message, reason, turn);
+    return blocked(message, reason, turn, 'outcome_uncertain');
   }
 
   const outcome = turn.status === 'completed' ? 'completed'
