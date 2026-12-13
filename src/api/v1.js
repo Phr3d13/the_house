@@ -1236,7 +1236,7 @@ export class HouseAPI {
         // An approval has not executed yet. A read-only call cannot produce a
         // side effect. Neither belongs in interrupted-operation recovery.
         if (awaitingApproval || policy?.effect_class === 'read_only' ||
-            ['requested','not_executed','succeeded'].includes(call.status)) continue;
+            !['executing','uncertain'].includes(call.status)) continue;
         const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
         if (['confirmed_applied','confirmed_not_applied'].includes(latest?.decision)) continue;
         unresolved.push({
@@ -1450,8 +1450,10 @@ export class HouseAPI {
       const latestReview = reviews.at(-1) || null;
       const awaitingApproval = Boolean(call.awaiting_approval);
       const policy = getCapabilityExecutionPolicy(call.capability);
+      // Only an execution whose outcome is still open or explicitly uncertain
+      // requires owner reconciliation. A recorded failed result is terminal.
       const requiresReview = !awaitingApproval && policy?.effect_class !== 'read_only' &&
-        !['requested', 'not_executed', 'succeeded'].includes(call.status);
+        ['executing', 'uncertain'].includes(call.status);
       const resolved = !requiresReview ||
         ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
       return {
