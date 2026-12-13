@@ -733,6 +733,7 @@ export class HouseServer {
             success: Boolean(report),
             data: report,
             resource_governor: this.resourceGovernor?.getDecision?.() || null,
+            model_residency: this.runtime?.broker?.getResidencyStatus?.() || null,
             maintenance: this.maintenanceRunbooks?.getSnapshot?.() || null,
             timestamp: new Date().toISOString(),
           }));
