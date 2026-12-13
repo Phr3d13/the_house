@@ -24,6 +24,7 @@ import { ToolExecutor } from './tool/executor.js';
 import { ToolApprovalManager } from './tool/tool-approval-manager.js';
 import { createDiagnosticTools } from './tool/diagnostics.js';
 import { HostHealthMonitor } from './health/host-health-monitor.js';
+import { ResourceGovernor } from './health/resource-governor.js';
 import { createWorkspaceTools } from './tool/workspace.js';
 import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -245,6 +246,13 @@ export class HouseServer {
       integrityCheckIntervalMs: options.hostHealthIntegrityCheckIntervalMs ??
         Number(process.env.HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS ?? 15 * 60_000),
     });
+    // Resource policy consumes the health snapshot and gates only new optional
+    // work. Active turns, incoming events, and durable work records are untouched.
+    this.resourceGovernor = options.resourceGovernor || new ResourceGovernor({
+      healthMonitor: this.hostHealthMonitor,
+      maxReportAgeMs: options.resourceHealthMaxAgeMs,
+    });
+    this.autonomyScheduler.setResourceGovernor(this.resourceGovernor);
     
   }
 
@@ -689,6 +697,7 @@ export class HouseServer {
           res.end(JSON.stringify({
             success: Boolean(report),
             data: report,
+            resource_governor: this.resourceGovernor?.getDecision?.() || null,
             timestamp: new Date().toISOString(),
           }));
           return;
