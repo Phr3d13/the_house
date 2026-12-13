@@ -95,3 +95,47 @@ test('resident model holds can move models without leaving the previous model wa
   assert.equal(manager.getKeepAlive('ollama/qwen3-coder-next:latest'), '-1');
   assert.equal(manager.getResidentHolds().length, 1);
 });
+
+test('residency policy limits new warm leases and adapts awake-model keep-alive to resource mode', () => {
+  const manager = new ModelResidencyManager({ defaultKeepAlive: '45s' });
+  manager.setResidentAwake('resident-a', 'ollama/model-a', 'awake');
+  assert.equal(manager.getKeepAlive('ollama/model-a'), '-1');
+
+  const lease = manager.requestLease({
+    modelKey: 'ollama/model-b',
+    residentId: 'resident-b',
+    reason: 'Temporary specialist handoff',
+    expectedReturnMs: 30_000,
+  });
+  assert.equal(lease.granted, true);
+
+  manager.setResourceMode('constrained');
+  assert.equal(manager.getKeepAlive('ollama/model-a'), '45s');
+  assert.match(manager.getKeepAlive('ollama/model-b'), /^\d+s$/,
+    'an existing lease remains protected under pressure');
+  const constrained = manager.requestLease({
+    modelKey: 'ollama/model-c',
+    residentId: 'resident-c',
+    reason: 'New handoff during pressure',
+    expectedReturnMs: 20_000,
+  });
+  assert.equal(constrained.granted, false);
+  assert.equal(constrained.reason, 'resource_pressure_constrained');
+
+  manager.setResourceMode('critical');
+  assert.equal(manager.getKeepAlive('ollama/model-a'), '0');
+  assert.match(manager.getKeepAlive('ollama/model-b'), /^\d+s$/);
+  assert.equal(manager.getLeases().length, 1, 'critical pressure does not revoke an existing lease');
+
+  manager.setResourceMode('unknown');
+  assert.equal(manager.getKeepAlive('ollama/model-a'), '-1',
+    'unknown telemetry does not evict an awake resident preferred model');
+  const unknownLease = manager.requestLease({
+    modelKey: 'ollama/model-d',
+    residentId: 'resident-d',
+    reason: 'New handoff with unknown capacity',
+  });
+  assert.equal(unknownLease.granted, false);
+  assert.equal(unknownLease.reason, 'resource_pressure_unknown');
+});
+
