@@ -476,6 +476,15 @@ test('House context emits a content-free assembly diagnostic summary when diagno
   assert.equal(record.goals.included, 1);
   assert.equal(record.tasks.included, 1);
   assert.equal(record.checkpoints.queried, false);
+  assert.equal(record.history.included_characters, 27);
+  const context = buildHouseResidentContext({
+    storage: makeStorage(), residentId: 'resident-a',
+    conversationId: 'conversation-a', currentMessageId: 'current',
+  });
+  assert.equal(context.measurement.unit, 'characters');
+  assert.ok(context.measurement.total_characters > 0);
+  assert.ok(context.measurement.components.conversation_history > 0);
+  assert.equal(JSON.stringify(context.measurement).includes('Earlier question'), false);
   assert.equal(JSON.stringify(record).includes('Earlier question'), false);
   assert.equal(JSON.stringify(record).includes('Private conversation summary'), false);
 });
