@@ -178,3 +178,21 @@ test('decision snapshots identify the latest health evidence and policy state', 
     event_responses: true,
   });
 });
+
+test('unknown decision snapshots cannot mutate the governor policy', () => {
+  const governor = makeGovernor(null);
+  const decision = governor.getDecision();
+  decision.policy.event_responses = false;
+  decision.reasons.push('caller_mutation');
+
+  const next = governor.getDecision();
+  assert.equal(next.policy.event_responses, true);
+  assert.deepEqual(next.reasons, ['health_report_unavailable']);
+});
+
+test('non-numeric capacity values fail closed', () => {
+  const report = makeReport();
+  report.checks.memory.capacity.available_bytes = true;
+  const governor = makeGovernor(report);
+  assert.equal(governor.getDecision().mode, 'unknown');
+});
