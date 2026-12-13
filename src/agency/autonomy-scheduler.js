@@ -1113,7 +1113,7 @@ export class AutonomyScheduler {
         (selectedRun ? Math.min(selectedRun.slice_timeout_ms, selectedRunRemainingMs) : defaultSliceTimeoutMs) + 60_000);
       const workItem = await this.workStack.claimNext(resident.id, {
         leaseMs: workLeaseMs,
-        ...(!autonomyEnabled && selectedItem ? { workItemId: selectedItem.id } : {}),
+        ...(selectedItem ? { workItemId: selectedItem.id } : {}),
       });
       if (!workItem) continue;
       const claimedRunId = workRunIdFor(workItem);
