@@ -30,9 +30,6 @@ const READ_ONLY_LIST_ACTION_CAPABILITIES = new Set([
   'house_manage_desire',
   'house_manage_interrupted_work',
 ]);
-const ACTIVE_PROVIDER_ATTEMPT_STATUSES = new Set([
-  'dispatching', 'running', 'uncertain',
-]);
 
 function readRecord(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value;
@@ -93,7 +90,8 @@ export function requiresCapabilityRecoveryReview(
   latestOwnerReview = null,
 ) {
   if (!call || !TERMINAL_TURN_STATUSES.has(turnStatus)) return false;
-  if (!['executing', 'uncertain', 'failed'].includes(call.status)) return false;
+  // Any unrecognized mutating state remains reviewable. Known not-executed,
+  // completed, and repeatable-read outcomes are filtered by the classifier.
   return classifyCapabilityRecoveryAttempt(call, latestOwnerReview) ===
     RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
 }
@@ -188,7 +186,6 @@ export function inspectTurnRecoveryAttempts(storage, turn, options = {}) {
   });
 
   const unresolvedProviderAttempts = providerAttempts.filter(entry =>
-    ACTIVE_PROVIDER_ATTEMPT_STATUSES.has(entry.attempt.status) &&
     entry.classification === RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
   );
 
