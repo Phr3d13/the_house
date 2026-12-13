@@ -323,7 +323,10 @@ test('house_rest terminates the current native turn and leaves the resident rest
   assert.equal(lifecycle.items.find(item => item.id === 'work-preserved-by-rest')?.status, 'pending');
 
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
-  assert.deepEqual(journal.map(call => [call.capability, call.status]), [['house_rest', 'succeeded']]);
+  assert.deepEqual(journal.map(call => [call.capability, call.status]), [
+    ['house_rest', 'succeeded'],
+    ['house_save_memory', 'not_executed'],
+  ]);
 });
 
 test('native resident tool call executes a read-only House capability through the canonical API', async t => {
