@@ -3,8 +3,9 @@
  *
  * A capability needs owner reconciliation only when its House turn is terminal,
  * execution crossed the durable boundary, and House could not establish a final
- * outcome. A returned failure is terminal; reads and unapproved requests are not
- * side effects. This module is shared by startup recovery, owner recovery, and
+ * outcome. A failed mutation can still have partially changed House state, so
+ * it remains reviewable unless execution is explicitly marked not_executed.
+ * Reads and unapproved requests are not side effects. This module is shared by startup recovery, owner recovery, and
  * resident-facing checkpoint inspection so those surfaces cannot drift.
  */
 
@@ -22,7 +23,8 @@ const RESOLVED_OWNER_DECISIONS = new Set([
 export function requiresCapabilityOutcomeReview(call, turnStatus) {
   if (!call || !CAPABILITY_RECOVERY_TERMINAL_TURN_STATUSES.includes(turnStatus)) return false;
   if (Boolean(call.awaiting_approval)) return false;
-  if (!['executing', 'uncertain'].includes(call.status)) return false;
+  if (call.result?.not_executed === true) return false;
+  if (!['executing', 'uncertain', 'failed'].includes(call.status)) return false;
   return getCapabilityExecutionPolicy(call.capability)?.effect_class !== 'read_only';
 }
 
