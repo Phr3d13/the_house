@@ -123,7 +123,7 @@ export class MaintenanceRunbooks {
         const outcome = await this.spaces.cleanupDisposableScratch(this.policy);
         cleanupCompleted = true;
         const completedAt = this.#timestamp();
-        const status = outcome.failed_count > 0 ? 'partial'
+        const status = outcome.failed_count > 0 || outcome.skipped_count > 0 ? 'partial'
           : outcome.status === 'unknown' ? 'unknown'
             : outcome.review_required_count > 0 ? 'review_required'
               : outcome.bounded === true ? 'bounded' : 'completed';
@@ -156,6 +156,9 @@ export class MaintenanceRunbooks {
               bounded: outcome.bounded === true,
               skipped_count: outcome.skipped_count || 0,
               failed_count: outcome.failed_count || 0,
+              deleted_items: outcome.deleted_items || [],
+              skipped_items: outcome.skipped_items || [],
+              failed_items: outcome.failed_items || [],
             },
           });
         }
