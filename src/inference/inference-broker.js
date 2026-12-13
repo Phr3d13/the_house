@@ -366,6 +366,7 @@ export class HouseInferenceBroker {
         resident_id: initial.resident_id,
         provider_id: initial.model.provider_id,
         model_id: initial.model.model_id,
+        inference_lane: inferenceLane,
         ...details,
       });
       houseDebug.log('inference_lifecycle', phase, record);
@@ -375,7 +376,7 @@ export class HouseInferenceBroker {
       } catch { /* diagnostics must never change inference outcomes */ }
     };
     reportLifecycle('request.accepted', { message_count: initial.messages.length, tool_count: initial.tools.length });
-    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: modelLabel, message_count: initial.messages.length, tool_count: initial.tools.length });
+    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: modelLabel, inference_lane: inferenceLane, message_count: initial.messages.length, tool_count: initial.tools.length });
     const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
     const normalized = normalizeInferenceRequest({
       ...initial,
