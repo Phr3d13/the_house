@@ -289,7 +289,7 @@ test('structural work-run recovery requires paused owner attestation and keeps t
     confirmation: 'I_VERIFIED_PROVIDER_IDLE',
     evidence_note: 'Verified the relevant provider process has stopped and no request remains active.',
   });
-  assert.equal(unpausedDuringReview.code, 'RESIDENT_NOT_PAUSED', `Unexpected recovery result: ${JSON.stringify(unpausedDuringReview)}`);
+  assert.equal(unpausedDuringReview.code, 'RESIDENT_NOT_PAUSED');
   assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
   workStack.settlePending = settlePending;
   await workStack.setOwnerPaused(resident.id, true, 'owner_review');

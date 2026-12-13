@@ -1675,7 +1675,9 @@ export class HouseAPI {
         if (liveClaims.length) {
           return { success: false, code: 'WORK_LEASE_STILL_ACTIVE', error: 'A work item still has an unexpired lease. Wait for that lease to settle before reviewing the structural hold.', timestamp: new Date().toISOString() };
         }
-        const runItems = allLifecycle.items.filter(item => workRunIdFor(item) === run.id);
+        const runItems = allLifecycle.items.filter(item =>
+          item.payload?.work_run_id === run.id ||
+          (item.type === 'work_run' && item.source_id === run.id));
         for (const item of runItems.filter(entry => entry.status === 'claimed')) {
           const settled = await this.workStack.settlePending(residentId, item.id, 'failed', {
             reason: 'owner_confirmed_provider_idle_for_structural_work_run_recovery',

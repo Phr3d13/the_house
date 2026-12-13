@@ -726,23 +726,10 @@ export class ResidentWorkStack {
       if (item.active_attempt_key || item.last_attempt_key) {
         const checkpointStatus = outcome === 'completed' ? 'completed'
           : outcome === 'superseded' ? 'abandoned' : 'interrupted';
-        try {
-          // The queue settlement above is authoritative and already durable.
-          // A checkpoint is a recoverable mirror; do not turn a successful
-          // terminalization into an apparent failure if that mirror write
-          // fails. reconcileCheckpoints() can repair it from the work item.
-          const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
-          if (checkpoint && item.checkpoint_id !== checkpoint.id) {
-            item.checkpoint_id = checkpoint.id;
-            this.#write(residentId, settings, state);
-          }
-        } catch (error) {
-          houseDebug.log('work_stack', 'pending_settlement_checkpoint_sync_deferred', {
-            resident_id: residentId,
-            work_item_id: item.id,
-            checkpoint_id: item.checkpoint_id || null,
-            error: error.message,
-          });
+        const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
+        if (checkpoint && item.checkpoint_id !== checkpoint.id) {
+          item.checkpoint_id = checkpoint.id;
+          this.#write(residentId, settings, state);
         }
       }
       return { success: true, item: JSON.parse(JSON.stringify(item)) };
