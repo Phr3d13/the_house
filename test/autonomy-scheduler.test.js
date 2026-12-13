@@ -473,7 +473,14 @@ test('autonomy scheduler rests after uncertain provider outcome and preserves qu
   const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
   const stack = new ResidentWorkStack({ storage, now: clock.now });
   await stack.enqueue('resident-provider-uncertain', { id: 'uncertain-work', type: 'continuation' });
-  await stack.enqueue('resident-provider-uncertain', { id: 'queued-behind-uncertain-work', type: 'continuation' });
+  // Use a different work type: pending continuations are intentionally coalesced.
+  // This separate intention lets the test verify that unrelated queued work
+  // remains pending while the uncertain provider outcome blocks dispatch.
+  await stack.enqueue('resident-provider-uncertain', {
+    id: 'queued-behind-uncertain-work',
+    type: 'intention',
+    payload: { title: 'Preserved queued intention' },
+  });
   let calls = 0;
   const api = {
     async runAgencyCycle() {
