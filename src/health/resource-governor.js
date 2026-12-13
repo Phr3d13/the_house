@@ -37,7 +37,6 @@ const DEFAULT_THRESHOLDS = Object.freeze({
 const MANDATORY_WORK_CLASSIFICATIONS = new Set([
   'external_request',
   'external_signal',
-  'continuation',
 ]);
 
 function readCapacity(snapshot) {
@@ -207,8 +206,10 @@ export class ResourceGovernor {
     const classification = getWorkItemPolicy(workItem?.type)?.classification || 'unclassified';
     if (MANDATORY_WORK_CLASSIFICATIONS.has(classification)) return false;
     if (decision.mode === 'normal') return false;
+    const ownerAuthorizedRecovery = typeof workItem?.payload?.recovery_checkpoint_id === 'string' &&
+      workItem.payload.recovery_checkpoint_id.length > 0;
     const ownerAuthorizedWork = options.isOwnerAuthorizedWork === true ||
-      classification === 'owner_authorized_work';
+      classification === 'owner_authorized_work' || ownerAuthorizedRecovery;
     if (decision.mode === 'constrained' && ownerAuthorizedWork) return false;
     // Unknown capacity is not treated as healthy. Critical and unknown states
     // retain only incoming requests, safety events, and turn continuations.
