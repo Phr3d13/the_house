@@ -1164,19 +1164,147 @@ export class HouseAPI {
     return { success: true, data: this.storage.listWorkCheckpoints(residentId, query), timestamp: new Date().toISOString() };
   }
 
+  #listResidentProviderRecovery(residentId) {
+    const turns = this.storage.listResidentConversationTurns?.(residentId, { statuses: ['running','interrupted'], limit: 1000 }) || [];
+    const records = [];
+    for (const turn of turns) {
+      const attempts = this.storage.listProviderAttempts?.({ turn_id: turn.id, limit: 500 }) || [];
+      const unresolved = attempts.filter(attempt => {
+        if (!['dispatching','running','uncertain'].includes(attempt.status)) return false;
+        const latest = this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: attempt.request_id })?.at(-1) || null;
+        return latest?.decision !== 'confirmed_provider_idle';
+      }).map(attempt => ({
+        request_id: attempt.request_id, provider_id: attempt.provider_id, model_id: attempt.model_id,
+        status: attempt.status, error_code: attempt.error_code || null,
+        started_at: attempt.started_at, dispatched_at: attempt.dispatched_at, finished_at: attempt.finished_at || null,
+        latest_owner_review: this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: attempt.request_id })?.at(-1) || null,
+      }));
+      const legacy = attempts.length === 0 &&
+        (['unknown','dispatching','in_flight'].includes(turn.dispatch_state) ||
+          /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain/i.test(String(turn.error || '')));
+      const legacyReview = legacy ? (this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null })?.at(-1) || null) : null;
+      const unresolvedLegacy = legacy && legacyReview?.decision !== 'confirmed_provider_idle';
+      if (!unresolved.length && !unresolvedLegacy) continue;
+      const phase = this.turnCoordinator?.getTurnExecutionPhase?.(turn.id) || null;
+      const runtimeActive = this.runtime?.activeTurns?.get?.(residentId)?.turnId === turn.id;
+      const stats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
+      const lifecycle = this.workStack?.list?.(residentId) || {};
+      records.push({
+        turn_id: turn.id, conversation_id: turn.conversation_id, turn_status: turn.status,
+        turn_error: turn.error || null, dispatch_state: turn.dispatch_state || 'unknown',
+        attempts: unresolved, legacy_untracked_dispatch: unresolvedLegacy, legacy_owner_review: legacyReview,
+        can_reconcile: lifecycle.owner_paused === true && !phase && !runtimeActive &&
+          !stats?.active && !stats?.queued && !this.agencyCyclesInFlight.has(residentId) &&
+          !this.autonomyScheduler?.activeResidents?.has?.(residentId),
+      });
+    }
+    return records;
+  }
+
+  #listUnresolvedCapabilityOutcomes(residentId) {
+    const turns = this.storage.listResidentConversationTurns?.(residentId, { statuses: ['running','interrupted'], limit: 1000 }) || [];
+    const unresolved = [];
+    for (const turn of turns) {
+      for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
+        if (!Boolean(call.awaiting_approval) && !['executing','uncertain','failed'].includes(call.status)) continue;
+        const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
+        if (['confirmed_applied','confirmed_not_applied'].includes(latest?.decision)) continue;
+        unresolved.push({ turn_id: turn.id, call_id: call.call_id, capability: call.capability });
+      }
+    }
+    return unresolved;
+  }
+
+  async #refreshResidentOutcomeHold(residentId) {
+    const providers = this.#listResidentProviderRecovery(residentId);
+    const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
+    const lifecycle = this.workStack?.list?.(residentId);
+    if (!lifecycle) return { provider_outcomes: providers, capability_outcomes: capabilities };
+    const targetReason = providers.length ? 'provider_outcome_uncertain'
+      : capabilities.length ? 'capability_outcome_uncertain' : null;
+    if (targetReason && lifecycle.reason !== targetReason) {
+      await this.workStack.setMode(residentId, 'asleep', targetReason, { allowPending: true });
+    } else if (!targetReason && ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
+      await this.workStack.setMode(residentId, 'asleep', 'owner_reconciled_interrupted_work', { allowPending: true });
+    }
+    const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+    this.storage.updateResidentAutonomySettings?.(residentId, {
+      ...settings, next_wake_at: null,
+      last_status: targetReason ? 'blocked_uncertain' : 'owner_reconciled_interrupted_work',
+      last_error: targetReason === 'provider_outcome_uncertain' ? 'Provider idle confirmation is still required.'
+        : targetReason === 'capability_outcome_uncertain' ? 'Interrupted capability outcomes still require owner evidence.' : null,
+    });
+    const providerTurns = new Set(providers.map(item => item.turn_id));
+    const capabilityTurns = new Set(capabilities.map(item => item.turn_id));
+    for (const run of this.storage.listWorkRuns?.(residentId, { limit: 500 }) || []) {
+      if (run.status === 'blocked_uncertain' && run.last_turn_id &&
+          !providerTurns.has(run.last_turn_id) && !capabilityTurns.has(run.last_turn_id)) {
+        this.storage.updateWorkRun(run.id, { status: 'paused', error: 'Interrupted slice reconciled. Resume this work run deliberately when ready.' });
+      }
+    }
+    return { provider_outcomes: providers, capability_outcomes: capabilities, reason: targetReason };
+  }
+
+  async reconcileResidentRuntimeRecovery(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    const lifecycle = this.workStack?.list?.(residentId);
+    if (lifecycle?.owner_paused !== true) return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident before reviewing interrupted provider work.', timestamp: new Date().toISOString() };
+    if (!['confirmed_provider_idle','unable_to_determine','deferred'].includes(body.decision)) return { success: false, code: 'INVALID_PROVIDER_REVIEW', error: 'Choose whether the provider is confirmed idle, cannot be determined, or review is deferred.', timestamp: new Date().toISOString() };
+    if (body.decision === 'confirmed_provider_idle' && body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') return { success: false, code: 'PROVIDER_IDLE_CONFIRMATION_REQUIRED', error: 'Explicitly confirm that you verified the provider is no longer running the interrupted request.', timestamp: new Date().toISOString() };
+    if (typeof body.turn_id !== 'string' || !body.turn_id.trim() ||
+        typeof body.evidence_note !== 'string' || !body.evidence_note.trim() || body.evidence_note.length > 4000) {
+      return { success: false, code: 'PROVIDER_RECOVERY_EVIDENCE_REQUIRED', error: 'A turn ID and an evidence note of 1 to 4000 characters are required.', timestamp: new Date().toISOString() };
+    }
+    const turn = this.storage.getConversationTurn(body.turn_id);
+    if (!turn || turn.resident_id !== residentId) return { success: false, code: 'TURN_NOT_FOUND', error: 'Turn not found for this resident.', timestamp: new Date().toISOString() };
+    const record = this.#listResidentProviderRecovery(residentId).find(item => item.turn_id === turn.id);
+    if (!record) return { success: false, code: 'PROVIDER_OUTCOME_NOT_FOUND', error: 'No unresolved provider operation is recorded for this turn.', timestamp: new Date().toISOString() };
+    if (!record.can_reconcile) return { success: false, code: 'HOUSE_TURN_STILL_ACTIVE', error: 'The originating House turn or resident worker is still active. Wait for it to settle before reconciliation.', timestamp: new Date().toISOString() };
+    try {
+      const reviews = [];
+      for (const attempt of record.attempts) {
+        reviews.push(this.storage.recordProviderRecoveryReview({
+          resident_id: residentId, turn_id: turn.id, request_id: attempt.request_id,
+          decision: body.decision, evidence_note: body.evidence_note, external_reference: body.external_reference ?? null,
+        }));
+      }
+      if (record.legacy_untracked_dispatch) {
+        reviews.push(this.storage.recordProviderRecoveryReview({
+          resident_id: residentId, turn_id: turn.id, request_id: null,
+          decision: body.decision, evidence_note: body.evidence_note, external_reference: body.external_reference ?? null,
+        }));
+      }
+      if (body.decision === 'confirmed_provider_idle') this.storage.resolveConversationTurnProviderIdle(turn.id, body.evidence_note);
+      else this.storage.interruptConversationTurnForRecovery(turn.id, 'House runtime stream ended; provider outcome is still awaiting owner confirmation.');
+      const hold = await this.#refreshResidentOutcomeHold(residentId);
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId, activity_type: 'decision', status: 'recorded',
+        summary: body.decision === 'confirmed_provider_idle' ? 'Owner confirmed an interrupted provider is idle' : 'Owner recorded an interrupted provider recovery review',
+        details: { turn_id: turn.id, decision: body.decision, request_ids: record.attempts.map(item => item.request_id), legacy_untracked_dispatch: record.legacy_untracked_dispatch },
+      });
+      return { success: true, data: {
+        turn: this.storage.getConversationTurn(turn.id), reviewed_invocations: reviews.length,
+        decision: body.decision, provider_outcomes_remaining: hold.provider_outcomes.length,
+        capability_outcomes_remaining: hold.capability_outcomes.length, lifecycle: this.workStack.list(residentId),
+      }, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, code: 'PROVIDER_RECOVERY_FAILED', error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
   #assessWorkRecovery(residentId, checkpoint, lifecycle) {
     const item = (lifecycle.items || []).find(entry =>
       entry.id === checkpoint.work_item_id) || null;
-    let turnId = item?.result?.turn_id ||
-      (checkpoint.source_event_ids || []).find(sourceId =>
-        typeof sourceId === 'string' && this.storage.getConversationTurn?.(sourceId));
-    let turn = turnId ? this.storage.getConversationTurn?.(turnId) || null : null;
-    if (!turn && checkpoint.conversation_id &&
-        typeof this.storage.listConversationTurns === 'function') {
-      turn = this.storage.listConversationTurns(checkpoint.conversation_id, { limit: 50 })
-        .find(candidate => Date.parse(candidate.created_at) >= Date.parse(checkpoint.created_at)) || null;
-      turnId = turn?.id || null;
-    }
+    const attemptKey = checkpoint.associated_attempt_key ||
+      checkpoint.active_attempt_key || item?.active_attempt_key || null;
+    const explicitTurnId = checkpoint.source_turn_id || item?.result?.turn_id || null;
+    let turn = explicitTurnId
+      ? this.storage.getConversationTurn?.(explicitTurnId) || null
+      : (attemptKey ? this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null : null);
+    const validTurn = Boolean(turn && turn.resident_id === residentId &&
+      (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id) &&
+      (!attemptKey || turn.idempotency_key === attemptKey));
+    if (!validTurn) turn = null;
     const calls = turn && typeof this.storage.listConversationTurnToolCalls === 'function'
       ? this.storage.listConversationTurnToolCalls(turn.id) : [];
     const reviewedCalls = calls.map(call => {
@@ -1196,6 +1324,8 @@ export class HouseAPI {
         owner_review_required: requiresReview,
         owner_review_resolved: resolved,
         latest_owner_review: latestReview,
+        arguments: call.arguments ?? {},
+        result: call.result ?? null,
         error: call.error || null,
       };
     });
@@ -1207,14 +1337,19 @@ export class HouseAPI {
     const inferenceActive = (turnStats?.active || 0) > 0;
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const itemClaimed = item?.status === 'claimed';
-    const providerOutcomeUncertain = lifecycle.reason === 'provider_outcome_uncertain';
-    const canReviewToolCalls = !providerOutcomeUncertain &&
-      turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed;
+    const providerRecovery = turn
+      ? this.#listResidentProviderRecovery(residentId).find(record => record.turn_id === turn.id) || null
+      : null;
+    const providerOutcomeUncertain = Boolean(providerRecovery) || lifecycle.reason === 'provider_outcome_uncertain';
+    const canReviewToolCalls = turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed;
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
     if (providerOutcomeUncertain) {
-      blockers.push('The provider outcome is still uncertain. Reconcile the runtime outcome before reviewing capability calls or continuing this checkpoint.');
+      blockers.push('The provider outcome is still uncertain. Confirm the provider is idle before continuing this checkpoint.');
+    }
+    if (lifecycle.reason === 'capability_outcome_uncertain') {
+      blockers.push('An interrupted capability operation still needs owner evidence before new work can run.');
     }
     if ((lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id)) {
       blockers.push('This checkpoint already has an owner-approved continuation.');
@@ -1242,6 +1377,7 @@ export class HouseAPI {
           (['running', 'interrupted'].includes(turn.status) && Boolean(turn.error)),
       } : null,
       tool_calls: reviewedCalls,
+      provider_recovery: providerRecovery,
       provider_outcome_uncertain: providerOutcomeUncertain,
       can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
@@ -1268,6 +1404,7 @@ export class HouseAPI {
         resident_id: residentId,
         owner_paused: lifecycle.owner_paused === true,
         items: data,
+        provider_outcomes: this.#listResidentProviderRecovery(residentId),
         automatic_retry: false,
         replay_original_turns: false,
       },
@@ -1457,6 +1594,11 @@ export class HouseAPI {
     const checkpoint = this.storage.getWorkCheckpoint(checkpointId);
     if (!checkpoint || checkpoint.resident_id !== residentId) {
       return { success: false, error: 'Interrupted checkpoint not found for this resident', timestamp: new Date().toISOString() };
+    }
+    if (checkpoint?.work_run_id) {
+      return { success: false, code: 'WORK_RUN_REQUIRES_RESUME',
+        error: 'This checkpoint belongs to a long-running work run. Reconcile its interrupted outcomes, then resume the original work run from the Long-running work panel.',
+        timestamp: new Date().toISOString() };
     }
     const lifecycle = this.workStack?.list?.(residentId);
     if (!lifecycle || typeof this.workStack.enqueueRecovery !== 'function') {
@@ -3567,7 +3709,7 @@ export class HouseAPI {
    * Append an owner assertion to a native capability-call reconciliation record.
    * This never changes the execution journal or authorizes a retry.
    */
-  recordConversationTurnToolCallReview(conversationId, turnId, callId, input = {}) {
+  async recordConversationTurnToolCallReview(conversationId, turnId, callId, input = {}) {
     const conversation = this.storage.getConversation(conversationId);
     if (!conversation) {
       return ApiResponseSchema.parse({
@@ -3600,6 +3742,7 @@ export class HouseAPI {
         evidence_note: input.evidence_note,
         external_reference: input.external_reference ?? null,
       });
+      await this.#refreshResidentOutcomeHold(turn.resident_id);
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -3714,13 +3857,20 @@ export class HouseAPI {
    * Read the resident's House-owned runtime recovery state.
    */
   async getResidentRuntimeRecovery(residentId) {
-    const resident = this.storage.getResident(residentId);
-    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
-    if (typeof this.runtime?.getResidentRuntimeRecovery !== 'function') {
-      return { success: true, data: { available: false, status: 'unsupported' }, timestamp: new Date().toISOString() };
-    }
-    const recovery = await this.runtime.getResidentRuntimeRecovery(residentId);
-    return { success: true, data: recovery, timestamp: new Date().toISOString() };
+    if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    const lifecycle = this.workStack?.list?.(residentId) || {};
+    const outcomes = this.#listResidentProviderRecovery(residentId);
+    return {
+      success: true,
+      data: {
+        available: true,
+        status: outcomes.length ? 'review_required' : 'clear',
+        owner_paused: lifecycle.owner_paused === true,
+        provider_outcomes: outcomes,
+        reconciliation: 'Owner evidence is an explicit attestation. House cannot obtain a backend-cancellation acknowledgement from the Ollama adapter.',
+      },
+      timestamp: new Date().toISOString(),
+    };
   }
 
   /**
