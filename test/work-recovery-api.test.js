@@ -683,7 +683,7 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
     conversation_id: harness.conversation.id,
     intent: 'Resident-authored checkpoint for the same interrupted attempt',
     next_action: 'Continue from the resident-authored checkpoint.',
-    status: 'interrupted',
+    status: 'active',
     work_item_id: interrupted.item.id,
     associated_attempt_key: interrupted.item.active_attempt_key,
     source_turn_id: interrupted.turn.id,
@@ -718,6 +718,11 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
     harness.storage.getWorkCheckpoint(siblingCheckpoint.id).recovery_continuation_id,
     continued.data.work_item.id,
     'the owner recovery must retire every snapshot from the same work-item attempt',
+  );
+  assert.equal(
+    harness.storage.getWorkCheckpoint(siblingCheckpoint.id).status,
+    'interrupted',
+    'an active sibling snapshot must be retired with the interrupted source attempt',
   );
   assert.deepEqual(
     harness.api.listResidentWorkRecovery(harness.resident.id).data.items,
