@@ -16,6 +16,7 @@ import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createResidentPrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
+import { listResidentInterruptedWorkCheckpoints } from '../tool/interrupted-work-recovery.js';
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -1536,11 +1537,15 @@ export class HouseAPI {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     }
     const lifecycle = this.workStack?.list?.(residentId) || { items: [], owner_paused: false };
-    const checkpoints = this.storage.listWorkCheckpoints(residentId, {
-      status: 'interrupted',
-      limit: Math.min(Math.max(Number(query.limit) || 100, 1), 500),
-      offset: Math.max(Number(query.offset) || 0, 0),
-    });
+    const checkpoints = listResidentInterruptedWorkCheckpoints(
+      this.storage,
+      residentId,
+      lifecycle,
+      {
+        limit: Math.min(Math.max(Number(query.limit) || 100, 1), 500),
+        offset: Math.max(Number(query.offset) || 0, 0),
+      },
+    );
     const providerOutcomes = this.#listResidentProviderRecovery(residentId);
     const capabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
     const data = checkpoints.map(checkpoint =>
@@ -1919,8 +1924,10 @@ export class HouseAPI {
     // safety assessment: the original item may already have been superseded
     // by the committed recovery operation.
     const recoveredContinuation = lifecycle.items.find(item =>
+      item.id === checkpoint.recovery_continuation_id ||
       item.payload?.recovery_checkpoint_id === checkpoint.id) || null;
-    if (lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || recoveredContinuation) {
+    if (checkpoint.recovery_continuation_id ||
+        lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || recoveredContinuation) {
       return {
         success: true,
         data: {
