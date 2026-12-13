@@ -30,6 +30,7 @@ async function createHarness(t) {
 
 async function createInterruptedWork(harness, {
   withUncertainCall = false,
+  withFailedCall = false,
   suffix = '',
   providerOutcomeUncertain = false,
   legacyUntrackedProviderOutcome = false,
@@ -44,6 +45,28 @@ async function createInterruptedWork(harness, {
     user_message: { id: turnKey, content: 'Investigate a durable work item' },
   });
   storage.startConversationTurn(turn.turn.id);
+  if (withFailedCall) {
+    storage.recordConversationTurnToolCall({
+      turn_id: turn.turn.id,
+      call_id: 'failed-call',
+      capability: 'house_create_goal',
+      arguments: { title: 'A goal whose creation failed' },
+      status: 'requested',
+    });
+    storage.recordConversationTurnToolCall({
+      turn_id: turn.turn.id,
+      call_id: 'failed-call',
+      capability: 'house_create_goal',
+      status: 'executing',
+    });
+    storage.recordConversationTurnToolCall({
+      turn_id: turn.turn.id,
+      call_id: 'failed-call',
+      capability: 'house_create_goal',
+      status: 'failed',
+      error: 'Simulated terminal capability failure',
+    });
+  }
   if (providerOutcomeUncertain && !legacyUntrackedProviderOutcome) {
     const requestId = `provider-attempt-${suffix || 'original'}`;
     storage.beginProviderAttempt({
@@ -969,7 +992,7 @@ test('older unresolved provider and capability outcomes remain visible past the 
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
-test('read-only failures and unexecuted approvals do not create capability recovery holds', async t => {
+test('read-only failures, terminal mutation failures, and unexecuted approvals do not create capability recovery holds', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, api, workStack } = harness;
 
@@ -1001,6 +1024,35 @@ test('read-only failures and unexecuted approvals do not create capability recov
     error: 'Simulated read failure',
   });
   storage.failConversationTurn(readTurn.id, 'Read-only test turn failed');
+
+  const failedMutationTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'failed-mutation-turn',
+    user_message: { id: 'failed-mutation-user', content: 'A mutation returned a terminal failure.' },
+  }).turn;
+  storage.startConversationTurn(failedMutationTurn.id);
+  storage.recordConversationTurnToolCall({
+    turn_id: failedMutationTurn.id,
+    call_id: 'failed-mutation',
+    capability: 'house_create_goal',
+    arguments: { title: 'A goal that failed to create' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: failedMutationTurn.id,
+    call_id: 'failed-mutation',
+    capability: 'house_create_goal',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: failedMutationTurn.id,
+    call_id: 'failed-mutation',
+    capability: 'house_create_goal',
+    status: 'failed',
+    error: 'The capability returned a terminal failure.',
+  });
+  storage.failConversationTurn(failedMutationTurn.id, 'The House turn failed after receiving a terminal tool result');
 
   const approvalTurn = storage.createConversationTurn({
     resident_id: resident.id,
@@ -1036,7 +1088,7 @@ test('read-only failures and unexecuted approvals do not create capability recov
 
 test('work recovery exposes unresolved capability outcomes with owner-review details', async t => {
   const harness = await createHarness(t);
-  const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });
+  const interrupted = await createInterruptedWork(harness, { withUncertainCall: true, withFailedCall: true });
   await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
 
   const before = harness.api.listResidentWorkRecovery(harness.resident.id);
@@ -1051,6 +1103,11 @@ test('work recovery exposes unresolved capability outcomes with owner-review det
   assert.deepEqual(outcome.call.arguments, { title: 'Possibly created goal' });
   assert.equal(outcome.call.error, 'Simulated interruption after execution began');
   assert.equal(outcome.can_review_tool_calls, true);
+  const failedCall = before.data.items[0].tool_calls.find(call => call.call_id === 'failed-call');
+  assert.ok(failedCall);
+  assert.equal(failedCall.status, 'failed');
+  assert.equal(failedCall.owner_review_required, false);
+  assert.equal(failedCall.owner_review_resolved, true);
 
   const review = await harness.api.recordConversationTurnToolCallReview(
     harness.conversation.id,
