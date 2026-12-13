@@ -19,13 +19,40 @@ const RESOLVED_OWNER_DECISIONS = new Set([
   'confirmed_applied',
   'confirmed_not_applied',
 ]);
+const READ_ONLY_LIST_ACTION_CAPABILITIES = new Set([
+  'house_manage_intention',
+  'house_manage_desire',
+  'house_manage_interrupted_work',
+]);
+
+function readCallArguments(call) {
+  if (call?.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)) {
+    return call.arguments;
+  }
+  if (typeof call?.arguments === 'string') {
+    try {
+      const parsed = JSON.parse(call.arguments);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+export function isCapabilityReadOnlyInvocation(call) {
+  if (!call) return false;
+  if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'read_only') return true;
+  return READ_ONLY_LIST_ACTION_CAPABILITIES.has(call.capability) &&
+    readCallArguments(call).action === 'list';
+}
 
 export function requiresCapabilityOutcomeReview(call, turnStatus) {
   if (!call || !CAPABILITY_RECOVERY_TERMINAL_TURN_STATUSES.includes(turnStatus)) return false;
   if (Boolean(call.awaiting_approval)) return false;
   if (call.result?.not_executed === true) return false;
   if (!['executing', 'uncertain', 'failed'].includes(call.status)) return false;
-  return getCapabilityExecutionPolicy(call.capability)?.effect_class !== 'read_only';
+  return !isCapabilityReadOnlyInvocation(call);
 }
 
 export function listResidentUnresolvedCapabilityOutcomes(storage, residentId) {
