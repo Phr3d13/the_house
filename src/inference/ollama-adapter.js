@@ -192,7 +192,10 @@ export class OllamaInferenceAdapter {
     if (!validDuration && !validSentinel) {
       throw new TypeError('Ollama residency keep-alive must be numeric -1/0 or a duration string');
     }
-    const inventory = await this.fetch(`${this.baseUrl}/api/ps`, { headers: { accept: 'application/json' } });
+    const inventory = await this.fetch(`${this.baseUrl}/api/ps`, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
     if (!inventory.ok) throw new Error(`Ollama model inventory returned HTTP ${inventory.status}`);
     const snapshot = await inventory.json();
     const loaded = Array.isArray(snapshot.models) && snapshot.models.some(model =>
@@ -202,6 +205,7 @@ export class OllamaInferenceAdapter {
     const response = await this.fetch(`${this.baseUrl}/api/generate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
       body: JSON.stringify({ model: modelId, prompt: '', stream: false, keep_alive: keepAlive }),
     });
     if (!response.ok) throw new Error(`Ollama model retention returned HTTP ${response.status}`);
