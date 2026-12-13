@@ -1518,6 +1518,38 @@ export class DatabaseStorage {
     return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };
   }
 
+  /** Append a normalized event and return its globally ordered replay cursor. */
+  appendHouseRuntimeEvent(event) {
+    if (!event || typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
+        typeof event.resident_id !== 'string') throw new TypeError('A normalized House runtime event is required');
+    const result = this.db.prepare(`
+      INSERT INTO house_runtime_events (event_id, turn_id, resident_id, event_type, payload)
+      VALUES (:event_id, :turn_id, :resident_id, :event_type, :payload)
+    `).run({ ':event_id': event.event_id, ':turn_id': event.turn_id ?? null,
+      ':resident_id': event.resident_id, ':event_type': event.type, ':payload': JSON.stringify(event) });
+    const cursor = Number(result.lastInsertRowid);
+    if (cursor > 100_000) this.db.prepare('DELETE FROM house_runtime_events WHERE cursor <= :cutoff')
+      .run({ ':cutoff': cursor - 100_000 });
+    return cursor;
+  }
+
+  listHouseRuntimeEventsAfter(cursor = 0, limit = 1000) {
+    const after = Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0;
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 5000)) : 1000;
+    return this.db.prepare(`
+      SELECT cursor, payload FROM house_runtime_events
+      WHERE cursor > :cursor ORDER BY cursor ASC LIMIT :limit
+    `).all({ ':cursor': after, ':limit': boundedLimit }).map(row => ({
+      ...JSON.parse(row.payload), stream_cursor: Number(row.cursor),
+    }));
+  }
+
+  getHouseRuntimeEventBounds() {
+    const row = this.db.prepare('SELECT MIN(cursor) AS oldest_cursor, MAX(cursor) AS latest_cursor FROM house_runtime_events').get();
+    return { oldest_cursor: row.oldest_cursor === null ? null : Number(row.oldest_cursor),
+      latest_cursor: row.latest_cursor === null ? 0 : Number(row.latest_cursor) };
+  }
+
   /**
    * Append one normalized assistant delta to the durable turn checkpoint.
    * Event sequence numbers make retries idempotent; writes are accepted only

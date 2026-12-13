@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.23.0';
+export const SCHEMA_VERSION = '1.24.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -868,7 +868,7 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
   {
-    version: '1.23.0',
+    version: '1.24.0',
     up: `
       -- Persist content-free inference measurements and lifecycle.
       CREATE TABLE inference_invocations (
@@ -918,5 +918,26 @@ export const INITIAL_DATA = [
     data: {
       version: '1.23.0',
     },
-  },
+  },,
+  {
+    version: '1.24.0',
+    up: `
+      CREATE TABLE house_runtime_events (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        turn_id TEXT,
+        resident_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        payload TEXT NOT NULL CHECK(json_valid(payload)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX idx_house_runtime_events_turn_cursor ON house_runtime_events(turn_id, cursor);
+      CREATE INDEX idx_house_runtime_events_resident_cursor ON house_runtime_events(resident_id, cursor);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_runtime_events_resident_cursor;
+      DROP INDEX IF EXISTS idx_house_runtime_events_turn_cursor;
+      DROP TABLE IF EXISTS house_runtime_events;
+    `,
+  }
 ];

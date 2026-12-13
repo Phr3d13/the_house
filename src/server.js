@@ -143,7 +143,7 @@ export class HouseServer {
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
     this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
-    this.eventBus = options.eventBus || new HouseEventBus();
+    this.eventBus = options.eventBus || new HouseEventBus({ storage: this.storage });
     this.eventStreams = new Set();
     this.uiAssetWatcher = null;
     this.api = new HouseAPI(this.storage, {
@@ -647,10 +647,9 @@ export class HouseServer {
         const { pathname, query } = parseRequestTarget(req.url);
         const method = req.method;
 
-        // Authenticated owner-only live stream of normalized House runtime
-        // events. SSE itself is transient; assistant deltas are checkpointed in
-        // durable House turn state so clients can restore output after refresh
-        // or reconnect without relying on transport replay.
+        // Authenticated owner-only stream of normalized House runtime events.
+        // The durable journal lets clients replay the ordered tail after a
+        // transient disconnect or browser refresh.
         if (pathname === '/api/v1/events' && method === 'GET') {
           let closeStream;
           closeStream = attachHouseEventStream({
