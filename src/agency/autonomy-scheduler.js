@@ -1245,7 +1245,8 @@ export class AutonomyScheduler {
           } else if (cycleStatus === 'cancelled' || cycleStatus === 'paused') {
             this.storage.updateWorkRun(workRun.id, { status: 'paused', error: cycleError });
           } else if (cycleStatus === 'completed' && !moreWork &&
-                     nextDelayedWorkAt === null && !pendingIntentionWork) {
+                     nextDelayedWorkAt === null && !pendingIntentionWork &&
+                     !pendingWorkRunSlice) {
             this.storage.updateWorkRun(workRun.id, { status: 'completed', error: null });
             // Close the narrow race where an owner interjects between the
             // pending-note check above and terminal run settlement.
