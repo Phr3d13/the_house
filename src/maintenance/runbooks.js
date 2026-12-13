@@ -25,6 +25,7 @@ const DEFAULT_POLICY = Object.freeze({
   graceMs: 24 * HOUR_MS,
   maxItems: 50,
   maxBytes: 5 * 1024 * 1024,
+  maxScanBytes: 10 * 1024 * 1024,
   maxScanEntries: 2000,
 });
 
