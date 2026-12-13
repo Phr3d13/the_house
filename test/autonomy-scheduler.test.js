@@ -118,10 +118,10 @@ test('resource governor claims the selected eligible item rather than a deferred
     payload: { title: 'Optional resident initiative' },
   });
   await stack.enqueue('resident-resource-admission', {
-    id: 'eligible-continuation',
-    type: 'continuation',
+    id: 'eligible-request',
+    type: 'resident_message',
     priority: 60,
-    payload: { reason: 'Finish an already-started conversation' },
+    payload: { content: 'A new resident message' },
   });
 
   const governor = {
@@ -148,10 +148,10 @@ test('resource governor claims the selected eligible item rather than a deferred
   await scheduler.stop();
 
   assert.equal(dispatched.length, 1);
-  assert.equal(dispatched[0].id, 'eligible-continuation');
+  assert.equal(dispatched[0].id, 'eligible-request');
   const lifecycle = stack.list('resident-resource-admission');
   assert.equal(lifecycle.items.find(item => item.id === 'deferred-high-priority').status, 'pending');
-  assert.equal(lifecycle.items.find(item => item.id === 'eligible-continuation').status, 'completed');
+  assert.equal(lifecycle.items.find(item => item.id === 'eligible-request').status, 'completed');
   assert.equal(settings.last_status, 'completed');
 });
 
