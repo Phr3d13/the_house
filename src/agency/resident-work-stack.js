@@ -335,10 +335,25 @@ export class ResidentWorkStack {
       return checkpoint;
     }
     if (checkpoint.status !== 'interrupted') return null;
-    return this.storage.updateWorkCheckpoint?.(checkpointId, {
-      recovery_continuation_id: continuationWorkItemId,
-      recovered_at: this.now().toISOString(),
-    }) || null;
+    const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
+    const related = checkpoint.work_item_id && attemptKey &&
+      typeof this.storage.listWorkCheckpoints === 'function'
+      ? this.storage.listWorkCheckpoints(residentId, { status: 'interrupted', limit: 1000 })
+        .filter(candidate => candidate.work_item_id === checkpoint.work_item_id &&
+          (candidate.active_attempt_key === attemptKey ||
+            candidate.associated_attempt_key === attemptKey))
+      : [checkpoint];
+    let updated = null;
+    for (const candidate of related) {
+      if (candidate.recovery_continuation_id &&
+          candidate.recovery_continuation_id !== continuationWorkItemId) continue;
+      const result = this.storage.updateWorkCheckpoint?.(candidate.id, {
+        recovery_continuation_id: continuationWorkItemId,
+        recovered_at: candidate.recovered_at || this.now().toISOString(),
+      }) || null;
+      if (candidate.id === checkpointId) updated = result;
+    }
+    return updated;
   }
 
   enqueue(residentId, input) {
