@@ -252,8 +252,29 @@ export function buildHouseResidentContext({
     last_checkpoint_id: boundedText(workRun.last_checkpoint_id, 200),
   }) : null;
 
+  // Content-free measurements of the exact House context package. These are
+  // character counts, not tokenizer-derived token estimates; no source text is
+  // copied into the measurement record.
+  const componentCharacters = Object.freeze({
+    resident_system_prompt: boundedText(resident.system_prompt, 12000).length,
+    conversation_summary: conversation.summary ? boundedText(conversation.summary, 4000).length : 0,
+    conversation_history: JSON.stringify(history).length,
+    goals: JSON.stringify(goals).length,
+    tasks: JSON.stringify(tasks).length,
+    lifecycle_work: JSON.stringify(lifecycleWork).length,
+    work_run: JSON.stringify(workRunContext).length,
+    active_intentions: JSON.stringify(activeIntentions).length,
+    recent_checkpoints: JSON.stringify(recentCheckpoints).length,
+  });
+  const contextMeasurement = Object.freeze({
+    unit: 'characters',
+    components: componentCharacters,
+    total_characters: Object.values(componentCharacters).reduce((sum, value) => sum + value, 0),
+  });
+
   const context = Object.freeze({
     version: 1,
+    measurement: contextMeasurement,
     resident: Object.freeze({
       id: resident.id,
       name: boundedText(resident.name, 200),
