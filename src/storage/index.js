@@ -1522,12 +1522,18 @@ export class DatabaseStorage {
   appendHouseRuntimeEvent(event) {
     if (!event || typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
         typeof event.resident_id !== 'string') throw new TypeError('A normalized House runtime event is required');
-    const result = this.db.prepare(`
-      INSERT INTO house_runtime_events (event_id, turn_id, resident_id, event_type, payload)
+    const payload = JSON.stringify(event);
+    this.db.prepare(`
+      INSERT OR IGNORE INTO house_runtime_events (event_id, turn_id, resident_id, event_type, payload)
       VALUES (:event_id, :turn_id, :resident_id, :event_type, :payload)
     `).run({ ':event_id': event.event_id, ':turn_id': event.turn_id ?? null,
-      ':resident_id': event.resident_id, ':event_type': event.type, ':payload': JSON.stringify(event) });
-    const cursor = Number(result.lastInsertRowid);
+      ':resident_id': event.resident_id, ':event_type': event.type, ':payload': payload });
+    const persisted = this.db.prepare('SELECT cursor, payload FROM house_runtime_events WHERE event_id = :event_id')
+      .get({ ':event_id': event.event_id });
+    if (!persisted || persisted.payload !== payload) {
+      throw new Error(`Conflicting House runtime event identity: ${event.event_id}`);
+    }
+    const cursor = Number(persisted.cursor);
     if (cursor > 100_000) this.db.prepare('DELETE FROM house_runtime_events WHERE cursor <= :cutoff')
       .run({ ':cutoff': cursor - 100_000 });
     return cursor;
