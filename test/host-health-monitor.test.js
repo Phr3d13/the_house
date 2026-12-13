@@ -423,3 +423,18 @@ test('a transient SQLite probe failure is retried on the next health cycle', asy
   assert.equal(retried.checks.storage.database_integrity.fresh, true);
   assert.equal(quickChecks, 2);
 });
+
+test('host health monitor notifies resource controllers after each completed assessment', async () => {
+  const observed = [];
+  const { monitor } = makeMonitor({
+    onAssessment(report) {
+      observed.push({ reason: report.reason, captured_at: report.captured_at });
+    },
+  });
+
+  const report = await monitor.assess({ reason: 'residency-policy-test' });
+  assert.equal(observed.length, 1);
+  assert.equal(observed[0].reason, 'residency-policy-test');
+  assert.equal(observed[0].captured_at, report.captured_at);
+});
+
