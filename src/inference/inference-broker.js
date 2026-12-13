@@ -486,10 +486,10 @@ export class HouseInferenceBroker {
       this.storage?.markProviderAttemptRunning?.(normalized.request_id);
       reportLifecycle('provider.execution_handle_ready');
       iterator = handle.events[Symbol.asyncIterator]();
-      // Private thinking activity proves the provider is emitting tokens, but
-      // it does not advance the resident's response or perform a House action.
-      // Keep the inactivity budget running until content, a tool call, usage,
-      // or a terminal event arrives.
+      // Provider activity includes private thinking tokens. They are not
+      // user-visible output, but they prove the model is actively generating;
+      // an idle timeout must not kill a live generation merely because the
+      // model has not emitted its first visible content or tool call yet.
       let lastMeaningfulProgressAt = Date.now();
 
       while (true) {
@@ -505,7 +505,7 @@ export class HouseInferenceBroker {
         });
         if (next.done) break;
         const event = validate(next.value);
-        if (event.type !== 'activity') lastMeaningfulProgressAt = Date.now();
+        lastMeaningfulProgressAt = Date.now();
         if (event.type === 'content.delta' && firstContentAt === null) firstContentAt = new Date().toISOString();
         if (event.type === 'usage') Object.assign(usageMetrics, event.data);
         emitted.push(event);
