@@ -1583,6 +1583,21 @@ export class HouseTextResidentRuntime {
               if (availableCapabilities.includes(skippedCall.name) &&
                   typeof request.tool_step_reporter === 'function') {
                 try {
+                  // The durable journal requires the ordinary requested ->
+                  // not_executed transition even though the capability executor
+                  // is deliberately never invoked for this skipped call.
+                  await request.tool_step_reporter({
+                    turn_id: turnId,
+                    call_id: skippedCall.id,
+                    capability: skippedCall.name,
+                    arguments: skippedCall.arguments,
+                    status: 'requested',
+                  });
+                  await reportEvent('tool.call.status', {
+                    call_id: skippedCall.id,
+                    capability: skippedCall.name,
+                    status: 'requested',
+                  });
                   await request.tool_step_reporter({
                     turn_id: turnId,
                     call_id: skippedCall.id,
