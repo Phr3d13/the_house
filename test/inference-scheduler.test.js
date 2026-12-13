@@ -119,7 +119,7 @@ test('pre-aborted requests never enter the queue', async () => {
 
 
 test('inference scheduler prioritizes urgent lanes and preserves FIFO ties', async () => {
-  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1, now: () => 0 });
   const blocker = await scheduler.acquire();
   const order = [];
   const enqueue = (name, lane) => scheduler.acquire({ lane }).then(release => {
