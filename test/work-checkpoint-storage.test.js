@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+import { resolveCheckpointSourceTurn } from '../src/tool/interrupted-work-recovery.js';
 
 test('work checkpoints persist work-attempt and source-event provenance across restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-provenance-'));
@@ -811,4 +812,97 @@ test('startup interrupts only checkpoints linked to the exact interrupted turn',
       expected.intent,
     );
   }
+});
+
+
+test('a new retry checkpoint never inherits the previous attempt turn ID', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-retry-provenance-'));
+  const databasePath = join(directory, 'house.db');
+  const storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const resident = storage.createResident({
+    id: 'retry-provenance-resident',
+    name: 'Retry Provenance Resident',
+    system_prompt: 'Test exact attempt-to-turn association',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'retry-provenance-conversation',
+    resident_id: resident.id,
+  });
+  let now = new Date('2026-12-13T12:00:00.000Z');
+  const stack = new ResidentWorkStack({
+    storage,
+    now: () => new Date(now),
+    leaseMs: 1000,
+  });
+  await stack.enqueue(resident.id, {
+    id: 'retry-provenance-work-item',
+    type: 'continuation',
+    payload: {
+      title: 'Retry provenance test',
+      conversation_id: conversation.id,
+    },
+  });
+
+  const firstClaim = await stack.claimNext(resident.id);
+  const firstTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: firstClaim.active_attempt_key,
+    user_message: { id: 'retry-provenance-first-user', content: 'First attempt.' },
+  }).turn;
+  storage.startConversationTurn(firstTurn.id);
+  storage.failConversationTurn(firstTurn.id, 'A known-safe failure before retry.');
+  const retryAt = new Date(now.getTime() + 5000).toISOString();
+  const scheduled = await stack.settle(
+    resident.id,
+    firstClaim.id,
+    firstClaim.lease_id,
+    'pending',
+    { turn_id: firstTurn.id, retry_after_at: retryAt, error: 'Safe retry scheduled.' },
+  );
+  assert.equal(scheduled.success, true);
+  const firstCheckpoint = storage.getWorkCheckpointByAttempt(
+    resident.id, firstClaim.id, firstClaim.active_attempt_key,
+  );
+  assert.equal(firstCheckpoint.source_turn_id, firstTurn.id);
+  assert.equal(firstCheckpoint.status, 'interrupted');
+
+  now = new Date(retryAt);
+  const secondClaim = await stack.claimNext(resident.id, { workItemId: firstClaim.id });
+  assert.ok(secondClaim);
+  assert.notEqual(secondClaim.active_attempt_key, firstClaim.active_attempt_key);
+  const secondCheckpoint = storage.getWorkCheckpointByAttempt(
+    resident.id, secondClaim.id, secondClaim.active_attempt_key,
+  );
+  assert.ok(secondCheckpoint);
+  assert.equal(
+    secondCheckpoint.source_turn_id,
+    null,
+    'a freshly claimed checkpoint must not inherit the prior item.result turn ID',
+  );
+
+  const secondTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: secondClaim.active_attempt_key,
+    user_message: { id: 'retry-provenance-second-user', content: 'Second attempt.' },
+  }).turn;
+  storage.startConversationTurn(secondTurn.id);
+  storage.recoverInterruptedConversationTurns();
+
+  const recoveredSecondCheckpoint = storage.getWorkCheckpoint(secondCheckpoint.id);
+  assert.equal(recoveredSecondCheckpoint.status, 'interrupted');
+  const currentItem = stack.list(resident.id).items.find(item => item.id === secondClaim.id);
+  assert.equal(
+    resolveCheckpointSourceTurn(storage, resident.id, recoveredSecondCheckpoint, currentItem)?.id,
+    secondTurn.id,
+    'the exact attempt key must resolve to the second turn, not the first attempt stored on the work item',
+  );
 });
