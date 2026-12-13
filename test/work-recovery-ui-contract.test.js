@@ -71,6 +71,16 @@ test('House owner UI lists and controls long-running work runs without exposing 
 });
 
 
+test('both owner surfaces can start the same durable background work-run workflow', () => {
+  assert.match(client, /startResidentWorkRun/);
+  assert.match(client, /max_duration_ms: 6 \* 60 \* 60 \* 1000/);
+  assert.match(client, /slice_timeout_ms: 30 \* 60 \* 1000/);
+  assert.match(client, /closing this page will not cancel it/);
+  assert.match(server, /startResidentWorkRun\(match\[1\], body \|\| \{\}\)/);
+  assert.match(api, /async startResidentWorkRun\(residentId, body = \{\}\)/);
+  assert.match(api, /durable_background_slices/);
+});
+
 test('server UI exposes safe-boundary work-run interjections', () => {
   assert.match(client, /interjectResidentWorkRun/);
   assert.match(client, /next slice/);
