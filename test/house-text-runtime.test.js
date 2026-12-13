@@ -909,6 +909,76 @@ test('native runtime executes multiple tool calls from one model response in ord
   await runtime.stop();
 });
 
+test('native runtime journals failed mutating capability execution as uncertain', async () => {
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: {
+            id: 'call-failed-goal',
+            name: 'house_create_goal',
+            arguments: { title: 'A goal that may have been partially created' },
+          },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'The goal operation failed; its outcome needs review.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-failed-mutation' });
+  const journal = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-failed-mutation',
+    resident_id: 'resident-failed-mutation',
+    conversation_id: 'conversation-failed-mutation',
+    house_context: houseContext('resident-failed-mutation', 'conversation-failed-mutation'),
+    input: { role: 'user', content: 'Create the goal.' },
+    available_capabilities: ['house_create_goal'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_create_goal',
+        description: 'Create a durable goal.',
+        parameters: {
+          type: 'object',
+          properties: { title: { type: 'string' } },
+          required: ['title'],
+          additionalProperties: false,
+        },
+      },
+    }],
+    capability_executor: async () => ({
+      success: false,
+      error: 'The goal may have been partially created before the operation failed.',
+    }),
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(result.content, 'The goal operation failed; its outcome needs review.');
+  assert.deepEqual(journal.map(step => step.status), ['requested', 'executing', 'uncertain']);
+  assert.match(journal.at(-1).error, /partially created/);
+  await runtime.stop();
+});
+
 test('native runtime returns a denied House capability result to the continuation', async () => {
   const requests = [];
   const broker = {
