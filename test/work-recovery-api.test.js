@@ -626,6 +626,104 @@ test('work-run API accepts the configured 30-minute slice timeout', async t => {
   assert.equal(receivedTimeout, 30 * 60 * 1000);
 });
 
+test('owner starts a durable six-hour work run without enabling ordinary autonomy', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, workStack, api } = harness;
+  storage.updateResidentAutonomySettings(resident.id, {
+    ...storage.getResidentAutonomySettings(resident.id),
+    enabled: false,
+    next_wake_at: null,
+  });
+  await workStack.setMode(resident.id, 'asleep', 'resident_rest', {
+    allowPending: true,
+    residentChoice: true,
+  });
+  const wakes = [];
+  api.autonomyScheduler = {
+    wakeResident: (id, options) => wakes.push({ id, options }),
+  };
+
+  const result = await api.startResidentWorkRun(resident.id, {
+    objective: 'Investigate the long-running task, implement the fix, and verify it with tests.',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.execution, 'durable_background_slices');
+  const run = storage.getWorkRun(result.data.run.id);
+  assert.equal(run.status, 'queued');
+  assert.equal(run.title, 'Investigate the long-running task, implement the fix, and verify it with tests.');
+  assert.equal(run.max_duration_ms, 6 * 60 * 60 * 1000);
+  assert.equal(run.slice_timeout_ms, 30 * 60 * 1000);
+  assert.equal(storage.getResidentAutonomySettings(resident.id).enabled, false,
+    'a work run must not silently enable scheduled resident autonomy');
+  const lifecycle = workStack.list(resident.id);
+  assert.equal(lifecycle.mode, 'awake',
+    'an explicitly owner-authorized work run may wake a resident who chose ordinary rest');
+  const item = lifecycle.items.find(entry => entry.id === result.data.work_item_id);
+  assert.equal(item.status, 'pending');
+  assert.equal(item.type, 'work_run');
+  assert.equal(item.payload.work_run_id, run.id);
+  assert.equal(item.payload.objective, run.objective);
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].id, resident.id);
+  assert.equal(wakes[0].options.workRunId, run.id);
+
+  const duplicate = await api.startResidentWorkRun(resident.id, {
+    objective: 'A second objective must not run alongside the first.',
+  });
+  assert.equal(duplicate.success, false);
+  assert.equal(duplicate.code, 'WORK_RUN_ALREADY_ACTIVE');
+  assert.equal(duplicate.data.run.id, run.id);
+});
+
+test('owner cannot start long-running work while paused or provider recovery is unresolved', async t => {
+  const harness = await createHarness(t);
+  const { resident, workStack, api } = harness;
+
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+  const paused = await api.startResidentWorkRun(resident.id, {
+    objective: 'This must wait until the owner resumes the resident.',
+  });
+  assert.equal(paused.success, false);
+  assert.equal(paused.code, 'RESIDENT_OWNER_PAUSED');
+
+  await workStack.setOwnerPaused(resident.id, false, 'owner_review_complete');
+  await workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', {
+    allowPending: true,
+  });
+  const uncertain = await api.startResidentWorkRun(resident.id, {
+    objective: 'This must wait until the prior provider outcome is reconciled.',
+  });
+  assert.equal(uncertain.success, false);
+  assert.equal(uncertain.code, 'WORK_RUN_BLOCKED_BY_RECOVERY');
+});
+
+test('owner work-run creation validates input and never leaves an active orphan if enqueue fails', async t => {
+  const harness = await createHarness(t);
+  const { resident, storage, workStack, api } = harness;
+
+  assert.equal((await api.startResidentWorkRun(resident.id, { objective: ' ' })).code, 'INVALID_WORK_RUN_OBJECTIVE');
+  assert.equal((await api.startResidentWorkRun(resident.id, {
+    objective: 'A valid objective',
+    max_duration_ms: 60 * 1000,
+  })).code, 'INVALID_WORK_RUN_DURATION');
+  assert.equal((await api.startResidentWorkRun(resident.id, {
+    objective: 'A valid objective',
+    slice_timeout_ms: 31 * 60 * 1000,
+  })).code, 'INVALID_WORK_RUN_SLICE_TIMEOUT');
+
+  workStack.enqueue = async () => {
+    throw new Error('simulated durable queue write failure');
+  };
+  const failed = await api.startResidentWorkRun(resident.id, {
+    objective: 'Create a work run whose first item cannot be queued.',
+  });
+  assert.equal(failed.success, false);
+  assert.equal(failed.code, 'WORK_RUN_QUEUE_FAILED');
+  assert.equal(storage.getWorkRun(failed.data.run.id).status, 'failed');
+  assert.equal(storage.getActiveWorkRunForResident(resident.id), null);
+});
+
 test('an owner pause during an active work-run slice survives post-turn bookkeeping', async t => {
   const harness = await createHarness(t);
   harness.api.runtime = { isInitialized: true };
