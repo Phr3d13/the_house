@@ -3107,6 +3107,9 @@ async function init() {
     // reconciliation remains as a recovery safety net.
     connectHouseEventStream();
     window.setInterval(syncConversationState, 15_000);
+    window.setInterval(() => {
+        if (!document.hidden && selectedResidentId) void loadInferenceUsage(selectedResidentId);
+    }, 15_000);
     void checkClientVersion();
     // Lifecycle state is separate from conversation activity and is not yet
     // published as a resident-specific event, so refresh the sidebar quietly.

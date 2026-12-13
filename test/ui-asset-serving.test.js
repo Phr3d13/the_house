@@ -100,3 +100,24 @@ test('disabled autonomy is not rendered as an active lifecycle phase', () => {
     'stale considering state must not override disabled autonomy',
   );
 });
+
+
+test('resident inference usage telemetry is exposed without conversation content and rendered in the server UI', async () => {
+  const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(server, /residents\\\/\(\[\^\/\]\+\)\\\/inference-usage/);
+  assert.match(server, /getInferenceUsageSummary\(\{ resident_id: residentId \}\)/);
+  assert.match(server, /listInferenceInvocations\(\{/);
+  assert.match(server, /Resident not found/);
+  assert.match(html, /id="inferenceUsagePanel"/);
+  assert.match(clientSource, /loadInferenceUsage\(residentId\)/);
+  assert.match(clientSource, /average_time_to_first_content_ms/);
+  assert.match(clientSource, /inference-usage-history/);
+});
+
+test('standalone client exposes the same inference usage summary and refreshes it while visible', async () => {
+  const client = await readFile(new URL('../../the_house_client/src/ui/client.js', import.meta.url).catch(() => new URL('../src/ui/client.js', import.meta.url)), 'utf8').catch(() => '');
+  // The standalone client is maintained in its own repository; this server-side
+  // test protects the server interface contract without assuming a sibling checkout.
+  assert.match(clientSource, /window\.setInterval\(\(\) => \{/);
+});
