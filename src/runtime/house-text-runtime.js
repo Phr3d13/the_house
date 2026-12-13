@@ -1572,6 +1572,37 @@ export class HouseTextResidentRuntime {
               action: 'resident_rest',
               response: runtimeControl.response.trim(),
             });
+            const skippedReason = 'Not executed because the resident chose to rest earlier in this tool batch.';
+            for (const skippedCall of invocationCalls.slice(callIndex + 1)) {
+              if (!skippedCall || typeof skippedCall.id !== 'string' || !skippedCall.id.trim() ||
+                  seenCallIds.has(skippedCall.id) ||
+                  typeof skippedCall.name !== 'string' || !skippedCall.name.trim() ||
+                  !skippedCall.arguments || typeof skippedCall.arguments !== 'object' ||
+                  Array.isArray(skippedCall.arguments)) continue;
+              seenCallIds.add(skippedCall.id);
+              if (availableCapabilities.includes(skippedCall.name) &&
+                  typeof request.tool_step_reporter === 'function') {
+                try {
+                  await request.tool_step_reporter({
+                    turn_id: turnId,
+                    call_id: skippedCall.id,
+                    capability: skippedCall.name,
+                    arguments: skippedCall.arguments,
+                    status: 'not_executed',
+                    result: { success: false, error: skippedReason },
+                    error: skippedReason,
+                  });
+                } catch (journalError) {
+                  console.warn('[House runtime] Could not journal a capability skipped after resident rest:', journalError.message);
+                }
+              }
+              await reportEvent('tool.call.status', {
+                call_id: skippedCall.id,
+                capability: skippedCall.name,
+                status: 'not_executed',
+                error: skippedReason,
+              });
+            }
             break;
           }
         }
