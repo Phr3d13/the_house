@@ -460,6 +460,55 @@ test('autonomy scheduler does not replay work after a transient failure with pos
 });
 
 
+
+test('restart requeues an ordinary stale claim when its House turn was never created', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-pre-dispatch-recovery', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return structuredClone(settings); },
+    getConversationTurnByIdempotencyKey: () => null,
+    listConversationTurnToolCalls: () => [],
+    listConversationTurnToolCallReviews: () => [],
+    listProviderAttempts: () => [],
+    listProviderRecoveryReviews: () => [],
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now, leaseMs: 1000 });
+  await stack.enqueue('resident-pre-dispatch-recovery', {
+    id: 'ordinary-pre-dispatch-work', type: 'continuation',
+  });
+  const claimed = await stack.claimNext('resident-pre-dispatch-recovery');
+  const originalAttemptKey = claimed.active_attempt_key;
+  clock.advance(1001);
+
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options);
+        return { success: true, data: { status: 'completed', turn: { id: 'recovered-before-dispatch-turn' } } };
+      },
+    },
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].work_item.id, 'ordinary-pre-dispatch-work');
+  assert.equal(dispatched[0].idempotency_key, originalAttemptKey,
+    'pre-dispatch recovery must preserve the original attempt identity');
+  assert.equal(stack.list('resident-pre-dispatch-recovery').items.find(
+    item => item.id === 'ordinary-pre-dispatch-work',
+  ).status, 'completed');
+});
+
 test('restart reconciliation holds ordinary resident work with unresolved capability side effects', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {

@@ -51,7 +51,7 @@ function inspectInterruptedTurnOutcomes(storage, turn) {
   });
   const legacyProviderUncertain = providerAttempts.length === 0 && (
     ['unknown', 'dispatching', 'in_flight'].includes(turn.dispatch_state) ||
-    /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain|cancellation could not be confirmed/i.test(String(turn.error || ''))
+    /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain|provider outcome could not be confirmed|cancellation could not be confirmed/i.test(String(turn.error || ''))
   ) && storage.listProviderRecoveryReviews?.({
     turn_id: turn.id, request_id: null,
   })?.at(-1)?.decision !== 'confirmed_provider_idle';
@@ -830,6 +830,12 @@ export class AutonomyScheduler {
       }
 
       await this.#reconcileStaleResidentWork(resident.id);
+      const reconciledLifecycle = this.workStack.list(resident.id);
+      if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(reconciledLifecycle.reason)) {
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       await this.#reconcileWorkRuns(resident.id);
       let settings = this.storage.getResidentAutonomySettings(resident.id);
       const admissionLifecycle = this.workStack.list(resident.id);
