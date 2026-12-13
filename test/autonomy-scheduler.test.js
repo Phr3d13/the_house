@@ -2219,11 +2219,19 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
     id: `${run.id}:slice:2`,
     type: 'work_run',
     source_id: run.id,
+    priority: 85,
     payload: { work_run_id: run.id, title: run.title, objective: run.objective },
   });
   const secondClaim = await stack.claimNext(resident.id);
   assert.equal(secondClaim.id, second.item.id);
   const originalAttemptKey = secondClaim.active_attempt_key;
+  await stack.enqueue(resident.id, {
+    id: `${run.id}:slice:3`,
+    type: 'work_run',
+    source_id: run.id,
+    priority: 1,
+    payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+  });
   const settings = storage.getResidentAutonomySettings(resident.id);
   const lifecycle = stack.list(resident.id);
   lifecycle.items.find(item => item.id === secondClaim.id).lease_expires_at =
@@ -2256,7 +2264,10 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
     'pre-dispatch recovery must preserve the attempt key rather than mint a duplicate attempt');
   assert.equal(storage.getWorkRun(run.id).completed_slices, 2);
   assert.equal(storage.getWorkRun(run.id).last_turn_id, 'work-run-pre-dispatch-next-turn');
+  assert.equal(storage.getWorkRun(run.id).status, 'running',
+    'another pending slice keeps the run open after the recovered attempt completes');
   assert.equal(stack.list(resident.id).items.find(item => item.id === secondClaim.id).status, 'completed');
+  assert.equal(stack.list(resident.id).items.find(item => item.id === `${run.id}:slice:3`).status, 'pending');
 });
 
 test('restart reconciliation keeps a work run open when an owner interjection is pending', async t => {

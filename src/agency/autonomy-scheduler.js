@@ -101,13 +101,15 @@ export class AutonomyScheduler {
         continue;
       }
 
-      const outstanding = related.filter(item =>
-        item.status === 'pending' ||
-        (item.status === 'claimed' &&
-          Number.isFinite(Date.parse(item.lease_expires_at || '')) &&
-          Date.parse(item.lease_expires_at) > now.getTime()),
+      // A live claim still belongs to an active worker. Expired claims,
+      // however, must be reconciled even when another slice is already pending;
+      // otherwise pending work can hide an ambiguous lease and run beside it.
+      const hasLiveClaim = related.some(item =>
+        item.status === 'claimed' &&
+        Number.isFinite(Date.parse(item.lease_expires_at || '')) &&
+        Date.parse(item.lease_expires_at) > now.getTime(),
       );
-      if (outstanding.length) continue;
+      if (hasLiveClaim) continue;
 
       let previousTurn = run.last_turn_id
         ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
@@ -181,6 +183,18 @@ export class AutonomyScheduler {
         continue;
       }
       if (this.storage.getWorkRun(run.id)?.status === 'blocked_uncertain') {
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
+      const reconciledItems = this.workStack.list(residentId).items.filter(item =>
+        workRunIdFor(item) === run.id);
+      const outstanding = reconciledItems.some(item =>
+        item.status === 'pending' ||
+        (item.status === 'claimed' &&
+          Number.isFinite(Date.parse(item.lease_expires_at || '')) &&
+          Date.parse(item.lease_expires_at) > now.getTime()),
+      );
+      if (outstanding) {
         lifecycle = this.workStack.list(residentId);
         continue;
       }
