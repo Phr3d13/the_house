@@ -1025,6 +1025,35 @@ test('read-only failures and unexecuted approvals do not create capability recov
   });
   storage.failConversationTurn(readTurn.id, 'Read-only test turn failed');
 
+  const readOnlyListTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'failed-read-only-list-turn',
+    user_message: { id: 'failed-read-only-list-user', content: 'A read-only list action failed.' },
+  }).turn;
+  storage.startConversationTurn(readOnlyListTurn.id);
+  storage.recordConversationTurnToolCall({
+    turn_id: readOnlyListTurn.id,
+    call_id: 'failed-list-action',
+    capability: 'house_manage_interrupted_work',
+    arguments: { action: 'list' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: readOnlyListTurn.id,
+    call_id: 'failed-list-action',
+    capability: 'house_manage_interrupted_work',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: readOnlyListTurn.id,
+    call_id: 'failed-list-action',
+    capability: 'house_manage_interrupted_work',
+    status: 'failed',
+    error: 'Simulated list failure',
+  });
+  storage.failConversationTurn(readOnlyListTurn.id, 'Read-only list action failed');
+
   const approvalTurn = storage.createConversationTurn({
     resident_id: resident.id,
     conversation_id: conversation.id,
