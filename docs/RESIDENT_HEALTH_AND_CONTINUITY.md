@@ -128,10 +128,31 @@ The escalation should state the observed evidence, what House already did, what 
 1. **Lifecycle terminal semantics (implemented in this batch):** house_rest is a terminal native-runtime control. House records rest, stops the current inference chain, returns a deterministic acknowledgment, completes the House conversation turn, and does not execute later calls in that model tool batch. Pending work remains durable. The UI clears the live-turn state and displays resident-chosen rest even when scheduled autonomy is disabled.
 2. **Shared recovery coordinator (classification and stale-claim settlement implemented):** ordinary work and work runs now use one restart-safe attempt coordinator to resolve the exact turn, validate identity, inspect provider/capability evidence, and requeue or settle the claimed item. Active workers retain their claim; uncertain provider/tool effects use the existing outcome-review flow; structural ambiguity retains the separate owner-attestation flow. Run-level authorization/deadline/pause policy remains separate. Further work: consolidate edge settlement windows and add crash-injection coverage across every persistence boundary.
 3. **Host-health monitoring:** start after storage and runtime initialization and perform an initial check before admitting scheduled work. Continue with periodic/event-driven sampling. Track probe coverage, hysteresis, and health transitions.
-4. **Resource governor (first admission slice implemented):** a read-only policy now gates optional autonomy and scheduled dreaming from fresh RAM/filesystem capacity observations. Next: add richer pressure signals, inference-lane prioritization, and separately allowlisted maintenance runbooks.
+4. **Resource governor and inference admission (implemented first slices):** read-only capacity/pressure policy gates optional work, while purpose-specific inference lanes prioritize urgent work and age queued requests to prevent starvation. Next: separately allowlisted maintenance runbooks and resource-aware model lease decisions.
 5. **Operation-specific recovery:** add idempotency/read-after-write contracts to local House mutations first; then external capability adapters and provider status/cancellation contracts. Give dreaming the same bounded recoverable inference stages.
 6. **Owner escalation and interfaces:** expose concise owner-action items and optional diagnostics through the protected owner view. Keep server UI and standalone client behavior in parity; residents should see truthful lifecycle state without exposing owner-only host details.
 7. **Resilience acceptance:** exercise crashes at every persistence/dispatch/side-effect boundary, disk full, RAM pressure and hardware sensor absence, GPU pressure, provider uncertainty, and restart recovery.
+
+## InferenceScheduler purpose lanes (first prioritization slice)
+
+The shared `InferenceScheduler` now orders queued whole-operation inference permits by House purpose. The ordering is applied after per-resident FIFO admission, so one resident's turns remain serial while eligible work from other residents competes by lane:
+
+| Lane | Base priority | Intended work |
+|---|---:|---|
+| `safety` | 100 | Safety-event responses and other urgent external signals |
+| `interactive` | 90 | Live owner/resident conversations and explicitly requested manual dreaming |
+| `recovery` | 80 | Interrupted-turn recovery and checkpoint-approved continuation |
+| `work_run` | 60 | Owner-authorized, bounded long-running work slices |
+| `autonomy` | 50 | Resident intentions, continuations, and self-directed work |
+| `standard` | 50 | Compatibility lane for direct scheduler/broker callers that do not specify a purpose |
+| `background` | 30 | Evidence ingestion, memory review, and desire review |
+| `dreaming` | 10 | Scheduled reflection and desire formation |
+
+Priorities are deterministic. Requests at the same effective priority retain FIFO order. To prevent starvation, every queued request gains 10 priority points for each five seconds it waits, capped at the safety lane's base priority. The queue is re-evaluated whenever a permit is admitted or released. A sufficiently old background request can therefore catch up with newer urgent arrivals instead of remaining behind them forever.
+
+The API classifies live conversations as `interactive`; safety events as `safety`; checkpoint recovery and replay of an uncompleted owner message as `recovery`; bounded owner work runs as `work_run`; resident intentions and ordinary autonomy as `autonomy`; evidence/memory/desire reviews as `background`; and scheduled dreaming as `dreaming`. A manually requested dreaming pass inherits `interactive` priority because it is part of an explicit live interaction. The turn's lane is carried through native-runtime inference continuations and vision handoffs, while scheduled dreaming declares its own lane at the broker boundary.
+
+This is queue ordering, not preemption. Once an operation has a permit, House does not interrupt it or move it to another lane. The scheduler continues to operate at its configured concurrency; lane selection changes only which queued operation receives the next available permit. Per-resident FIFO remains in force, and queued cancellation/deadline behavior is unchanged.
 
 ## Acceptance criteria
 
@@ -188,4 +209,4 @@ If a previously observed critical condition is followed by a missing, stale, or 
 
 Admission happens before a work item is claimed or a new scheduled self-directed item is created. Deferred durable items remain pending with their existing identity, attempt history, lease, checkpoint, and deadline; no queue entry is discarded, rewritten, or retried. The autonomy scheduler records `deferred_resource_pressure` in its existing resident settings and retries the admission decision on a later tick. Scheduled dreaming is gated both while a resident is asleep and after an autonomy slice.
 
-This phase does **not** interrupt active turns or tool side effects, alter global inference concurrency, unload a model, mutate storage, delete files, terminate processes, or invoke privileged system controls. A missing or stale health report narrows optional admission rather than being reported as healthy. Richer CPU/PSI/VRAM policies, owner-visible interface work, model lease decisions, and safe storage maintenance remain future steps.
+This phase does **not** interrupt active turns or tool side effects, alter global inference concurrency, unload a model, mutate storage, delete files, terminate processes, or invoke privileged system controls. A missing or stale health report narrows optional admission rather than being reported as healthy. Owner-visible interface work, resource-aware model lease decisions, and separately allowlisted safe storage maintenance remain future steps.
