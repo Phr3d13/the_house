@@ -2849,11 +2849,12 @@ export class DatabaseStorage {
     const relatedAttempt = existing.work_item_id && attemptKey;
     this.db.prepare(`
       UPDATE house_work_checkpoints
-      SET recovery_continuation_id = :continuation_id,
+      SET status = 'interrupted',
+          recovery_continuation_id = :continuation_id,
           recovered_at = COALESCE(recovered_at, CURRENT_TIMESTAMP),
           updated_at = CURRENT_TIMESTAMP
       WHERE resident_id = :resident_id
-        AND status = 'interrupted'
+        AND status IN ('active', 'interrupted')
         AND recovery_continuation_id IS NULL
         AND (
           id = :checkpoint_id
