@@ -93,6 +93,23 @@ function parsePercent(value) {
   return parsed !== null && parsed >= 0 && parsed <= 100 ? parsed : null;
 }
 
+function readSwap(snapshot) {
+  const total = parseFiniteNumber(snapshot?.swap_total_bytes);
+  const free = parseFiniteNumber(snapshot?.swap_free_bytes);
+  const used = parseFiniteNumber(snapshot?.swap_used_bytes);
+  if (total === null || total <= 0 || free === null || free < 0 || free > total ||
+      used === null || used < 0 || used > total) {
+    return { status: 'unknown' };
+  }
+  return {
+    status: 'available',
+    total_bytes: total,
+    free_bytes: free,
+    used_bytes: used,
+    used_ratio: used / total,
+  };
+}
+
 function readCapacity(snapshot) {
   if (!snapshot) return null;
   const total = parseFiniteNumber(snapshot.total_bytes);
@@ -396,6 +413,7 @@ export class ResourceGovernor {
       resources: {
         memory: { status: 'unknown' },
         storage: { status: 'unknown' },
+        swap: { status: 'unknown' },
         pressure: {
           cpu: { status: 'unknown' },
           memory: { status: 'unknown' },
@@ -432,6 +450,7 @@ export class ResourceGovernor {
 
     const memory = readCapacity(report.checks?.memory?.capacity);
     const storage = readCapacity(report.checks?.storage?.filesystem);
+    const swap = readSwap(report.checks?.memory?.swap);
     if (!memory || !storage) {
       const missing = [
         !memory ? 'memory_capacity_unavailable' : null,
@@ -496,6 +515,7 @@ export class ResourceGovernor {
       resources: {
         memory,
         storage,
+        swap,
         pressure: pressure.resources,
       },
       policy: {
