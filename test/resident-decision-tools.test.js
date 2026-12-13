@@ -317,6 +317,29 @@ test('resident recovery refuses interrupted work with an unresolved capability s
     item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id), false);
 });
 
+test('resident recovery does not treat a live capability execution as interrupted work', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-live-capability';
+  const interrupted = await createInterruptedCheckpoint(harness, residentId);
+  interrupted.turn.status = 'running';
+  harness.turns.set(interrupted.turn.id, interrupted.turn);
+  harness.toolCalls.set(interrupted.turn.id, [{
+    call_id: 'active-write',
+    capability: 'house_workspace_write',
+    status: 'executing',
+    awaiting_approval: false,
+  }]);
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.items[0].safe_to_resume, false);
+  assert.match(listed.data.items[0].blockers.join(' '), /has not reached a terminal state/i);
+  assert.equal(listed.data.items[0].tool_calls[0].owner_review_required, false);
+});
+
 test('resident recovery respects owner pause and provider uncertainty holds', async () => {
   const pausedHarness = createHarness();
   const pausedResidentId = 'resident-owner-paused-recovery';
