@@ -2293,7 +2293,8 @@ export class HouseAPI {
               : workItem?.payload?.recovery_checkpoint_id || workItem?.type === 'owner_message' ? 'recovery'
                 : workItem?.type === 'work_run' || typeof workItem?.payload?.work_run_id === 'string' ? 'work_run'
                   : workItem?.type === 'resident_message' ? 'interactive'
-                    : workItem ? 'autonomy' : ownerTriggered ? 'interactive' : 'autonomy',
+                    : ['tool_result', 'memory_review', 'desire'].includes(workItem?.type) ? 'background'
+                      : workItem ? 'autonomy' : ownerTriggered ? 'interactive' : 'autonomy',
             ...(typeof workItem?.payload?.work_run_id === 'string'
               ? { work_run_id: workItem.payload.work_run_id } : {}),
             isolatedConversation: true,
@@ -3343,7 +3344,8 @@ export class HouseAPI {
       : lifecycleWorkItem?.payload?.recovery_checkpoint_id || lifecycleWorkItem?.type === 'owner_message' ? 'recovery'
         : lifecycleWorkItem?.type === 'work_run' || typeof suppliedRuntimeOptions.work_run_id === 'string' ? 'work_run'
           : lifecycleWorkItem?.type === 'resident_message' ? 'interactive'
-            : suppliedRuntimeOptions.agencyCycle === true ? 'autonomy' : 'interactive';
+            : ['tool_result', 'memory_review', 'desire'].includes(lifecycleWorkItem?.type) ? 'background'
+              : suppliedRuntimeOptions.agencyCycle === true ? 'autonomy' : 'interactive';
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
       inferenceLane: suppliedRuntimeOptions.inferenceLane || inferredInferenceLane,
