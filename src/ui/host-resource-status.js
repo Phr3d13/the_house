@@ -35,6 +35,14 @@ function finiteNumber(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function hasCapacity(primary, fallback) {
+  return [primary, fallback].some(candidate => {
+    const total = finiteNumber(candidate?.total_bytes);
+    const available = finiteNumber(candidate?.available_bytes);
+    return total !== null && total > 0 && available !== null && available >= 0 && available <= total;
+  });
+}
+
 function formatBytes(bytes) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let value = bytes;
@@ -48,8 +56,7 @@ function formatBytes(bytes) {
 }
 
 function formatCapacity(primary, fallback) {
-  const candidates = [primary, fallback];
-  for (const candidate of candidates) {
+  for (const candidate of [primary, fallback]) {
     const total = finiteNumber(candidate?.total_bytes);
     const available = finiteNumber(candidate?.available_bytes);
     if (total === null || total <= 0 || available === null || available < 0 || available > total) continue;
@@ -72,12 +79,21 @@ export function describeHostResourceStatus(payload) {
   const decision = payload?.resource_governor && typeof payload.resource_governor === "object"
     ? payload.resource_governor : null;
   const reportedMode = decision?.mode;
-  const mode = payload?.success === true && report &&
-    Object.hasOwn(RESOURCE_MODES, reportedMode) ? reportedMode : "unknown";
+  const memory = decision?.resources?.memory;
+  const storage = decision?.resources?.storage;
+  const fallbackMemory = report?.checks?.memory?.capacity;
+  const fallbackStorage = report?.checks?.storage?.filesystem;
+  const snapshotValid = payload?.success === true && report && decision &&
+    Object.hasOwn(RESOURCE_MODES, reportedMode) &&
+    hasCapacity(memory, fallbackMemory) && hasCapacity(storage, fallbackStorage);
+  const mode = snapshotValid ? reportedMode : "unknown";
   const copy = RESOURCE_MODES[mode];
   const reasons = Array.isArray(decision?.reasons)
     ? [...new Set(decision.reasons.map(formatReason).filter(Boolean))]
     : [];
+  if (mode === "unknown" && reasons.length === 0) {
+    reasons.push("No fresh owner-authenticated host-health snapshot is available.");
+  }
   const updated = typeof report?.captured_at === "string" &&
     Number.isFinite(Date.parse(report.captured_at))
     ? `Last check: ${new Date(report.captured_at).toLocaleTimeString()}`
@@ -87,14 +103,8 @@ export function describeHostResourceStatus(payload) {
     mode,
     label: copy.label,
     summary: copy.summary,
-    memory: formatCapacity(
-      decision?.resources?.memory,
-      report?.checks?.memory?.capacity,
-    ),
-    storage: formatCapacity(
-      decision?.resources?.storage,
-      report?.checks?.storage?.filesystem,
-    ),
+    memory: formatCapacity(memory, fallbackMemory),
+    storage: formatCapacity(storage, fallbackStorage),
     reason: reasons.join(" "),
     updated,
   };
