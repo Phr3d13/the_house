@@ -131,7 +131,6 @@ export class AutonomyScheduler {
       return;
     }
   }
-  }
 
   async #reconcileWorkRuns(residentId) {
     if (typeof this.storage.listWorkRuns !== 'function' ||
@@ -199,60 +198,41 @@ export class AutonomyScheduler {
         continue;
       }
       let requeuedBeforeTurnCreation = false;
+      let recoveryBlocked = false;
       for (const stale of staleClaims) {
-        const attemptKey = stale.active_attempt_key;
-        if (typeof attemptKey !== 'string' || !attemptKey.trim()) {
-          const message = 'An expired work lease has no durable attempt identity; House cannot prove which slice it belongs to.';
-          await blockRunForOwnerAttestation(message);
-          requeuedBeforeTurnCreation = false;
-          break;
-        }
-        if (typeof this.storage.getConversationTurnByIdempotencyKey !== 'function') {
-          const message = 'The storage adapter cannot verify the expired work attempt identity.';
-          await blockRunForOwnerAttestation(message);
-          break;
-        }
-        const attemptTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
-        const lookupClassification = classifyWorkAttemptTurnLookup({
-          attemptKey,
-          lookupAvailable: true,
-          turn: attemptTurn,
+        const recovery = await recoverClaimedWorkItemAttempt({
+          storage: this.storage,
+          workStack: this.workStack,
+          residentId,
+          item: stale,
+          turnCoordinator: this.turnCoordinator,
+          expectedConversationId: run.conversation_id || null,
+          workRunId: run.id,
         });
-        if (lookupClassification === RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) {
-          // No House turn exists for this exact key, so provider dispatch was
-          // never reached. Return the same work item without changing identity.
-          const returned = await this.workStack.settle(
-            residentId, stale.id, stale.lease_id, 'pending', {
-              reason: 'worker_lease_expired_before_turn_creation',
-              work_run_id: run.id,
-            },
-          );
-          if (!returned?.success) {
-            const message = 'An expired work lease could not be safely returned to the queue.';
-            await blockRunForOwnerAttestation(message);
-            break;
+        if (recovery.turn) {
+          // The exact active attempt outranks a potentially stale last_turn_id.
+          previousTurn = recovery.turn;
+          if (run.last_turn_id !== recovery.turn.id) {
+            this.storage.updateWorkRun(run.id, { last_turn_id: recovery.turn.id });
           }
+        }
+        if (recovery.action === 'requeued') {
           requeuedBeforeTurnCreation = true;
           continue;
         }
-        if (attemptTurn.resident_id !== residentId ||
-            (run.conversation_id && attemptTurn.conversation_id !== run.conversation_id) ||
-            attemptTurn.idempotency_key !== attemptKey) {
-          const message = 'The expired work lease resolved to a turn outside its resident, conversation, or attempt identity.';
-          await blockRunForOwnerAttestation(message);
-          break;
-        }
-        // The exact attempt turn outranks a possibly stale run.last_turn_id.
-        previousTurn = attemptTurn;
-        if (run.last_turn_id !== attemptTurn.id) {
-          this.storage.updateWorkRun(run.id, { last_turn_id: attemptTurn.id });
-        }
+        if (recovery.action === 'settled' || recovery.action === 'active') continue;
+
+        await blockRunForOwnerAttestation(
+          recovery.message || 'The expired work slice could not be safely reconciled.',
+        );
+        recoveryBlocked = true;
+        break;
       }
       if (requeuedBeforeTurnCreation) {
         lifecycle = this.workStack.list(residentId);
         continue;
       }
-      if (this.storage.getWorkRun(run.id)?.status === 'blocked_uncertain') {
+      if (recoveryBlocked || this.storage.getWorkRun(run.id)?.status === 'blocked_uncertain') {
         lifecycle = this.workStack.list(residentId);
         continue;
       }
@@ -283,22 +263,8 @@ export class AutonomyScheduler {
         }
       }
 
-      // A crash may happen after the exact House turn is completed but before
-      // the scheduler settles its claimed work item. Only its matching durable
-      // attempt key can prove that this is the same slice.
-      if (previousTurn?.status === 'completed') {
-        const staleForCompletedTurn = related.filter(item =>
-          item.status === 'claimed' &&
-          item.active_attempt_key === previousTurn.idempotency_key);
-        for (const stale of staleForCompletedTurn) {
-          await this.workStack.settlePending(residentId, stale.id, 'completed', {
-            turn_id: previousTurn.id,
-            status: 'completed',
-            recovered_after_restart: true,
-            work_run_id: run.id,
-          });
-        }
-      }
+      // Any stale claimed attempt was already settled by the shared attempt
+      // coordinator above. The remaining run bookkeeping is run-level only.
 
       if (previousTurn?.status === 'completed') {
         lifecycle = this.workStack.list(residentId);
