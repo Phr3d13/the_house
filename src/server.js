@@ -1310,11 +1310,9 @@ export class HouseServer {
         }
       }
 
-      // Owner-controlled recovery for a runtime operation that predates
-      // the attempted House turn. These are House resident IDs only; House-native runtime
-      // identifiers remain private to the runtime adapter.
+      // Owner-controlled runtime recovery is backed by House's durable provider-attempt journal.
       {
-        const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel))?$/);
+        const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel|reconcile))?$/);
         if (match) {
           const [, residentId, action] = match;
           if (!action && method === 'GET') {
@@ -1322,6 +1320,10 @@ export class HouseServer {
           }
           if (action === 'cancel' && method === 'POST') {
             const result = await this.api.cancelResidentRuntimeRecovery(residentId);
+            return { statusCode: result.success ? 200 : 409, body: result };
+          }
+          if (action === 'reconcile' && method === 'POST') {
+            const result = await this.api.reconcileResidentRuntimeRecovery(residentId, body || {});
             return { statusCode: result.success ? 200 : 409, body: result };
           }
         }
@@ -1738,7 +1740,7 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls\/([^/]+)\/reviews$/);
         if (match && method === 'POST') {
-          const result = this.api.recordConversationTurnToolCallReview(
+          const result = await this.api.recordConversationTurnToolCallReview(
             match[1], match[2], match[3], body,
           );
           return { statusCode: result.success ? 201 : 400, body: result };

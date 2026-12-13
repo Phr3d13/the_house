@@ -158,6 +158,64 @@ test('uncertain runtime outcomes terminalize the House turn and reconcile its jo
   assert.doesNotMatch(repeated.error, /A later duplicate/);
 });
 
+test('durable provider attempts can be reconciled by a paused owner without rewriting provider facts', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'provider-recovery-turn',
+    user_message: { id: 'provider-recovery-turn', content: 'Run provider request' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const timestamp = new Date().toISOString();
+  const attempt = storage.beginProviderAttempt({
+    request_id: 'provider-recovery-request',
+    turn_id: created.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+    started_at: timestamp,
+    dispatched_at: timestamp,
+  });
+  assert.equal(attempt.status, 'dispatching');
+  assert.equal(storage.getConversationTurn(created.turn.id).dispatch_state, 'dispatching');
+  storage.markProviderAttemptRunning(attempt.request_id);
+
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+  storage.recoverInterruptedConversationTurns();
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'interrupted');
+  assert.equal(storage.getProviderAttempt(attempt.request_id).status, 'uncertain');
+  assert.equal(workStack.list(resident.id).reason, 'provider_outcome_uncertain');
+
+  const recovery = await api.getResidentRuntimeRecovery(resident.id);
+  assert.equal(recovery.data.available, true);
+  assert.equal(recovery.data.provider_outcomes.length, 1);
+  assert.equal(recovery.data.provider_outcomes[0].can_reconcile, true);
+
+  const rejected = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: created.turn.id,
+    decision: 'confirmed_provider_idle',
+    evidence_note: 'Provider appeared idle.',
+  });
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.code, 'PROVIDER_IDLE_CONFIRMATION_REQUIRED');
+
+  const accepted = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: created.turn.id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'I verified that the local provider was no longer processing this request.',
+  });
+  assert.equal(accepted.success, true);
+  assert.equal(storage.getConversationTurn(created.turn.id).dispatch_state, 'settled');
+  assert.equal(storage.getProviderAttempt(attempt.request_id).status, 'uncertain',
+    'Provider telemetry remains historical; owner attestation is separately recorded.');
+  assert.equal(workStack.list(resident.id).owner_paused, true);
+  assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
+  assert.equal((await api.getResidentRuntimeRecovery(resident.id)).data.provider_outcomes.length, 0);
+});
+
 test('autonomy turn creation links its checkpoint before inference and records the turn ID', async t => {
   const harness = await createHarness(t);
   const queued = await harness.workStack.enqueue(harness.resident.id, {
@@ -385,7 +443,7 @@ test('owner capability reconciliation is unavailable until the originating turn 
     status: 'executing',
   });
 
-  const premature = harness.api.recordConversationTurnToolCallReview(
+  const premature = await harness.api.recordConversationTurnToolCallReview(
     harness.conversation.id,
     created.turn.id,
     'review-active-call',
@@ -395,7 +453,7 @@ test('owner capability reconciliation is unavailable until the originating turn 
   assert.match(premature.error, /only after the originating House turn is terminal/i);
 
   harness.storage.failConversationTurn(created.turn.id, 'Simulated terminal failure');
-  const terminal = harness.api.recordConversationTurnToolCallReview(
+  const terminal = await harness.api.recordConversationTurnToolCallReview(
     harness.conversation.id,
     created.turn.id,
     'review-active-call',
