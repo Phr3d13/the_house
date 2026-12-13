@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
+import { ModelResidencyManager } from '../src/inference/model-residency-manager.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION, INFERENCE_EVENT_SCHEMA_VERSION } from '../src/inference/contract.js';
 
 function event(requestId, sequence, type, data) {
