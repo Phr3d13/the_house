@@ -969,6 +969,71 @@ test('older unresolved provider and capability outcomes remain visible past the 
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
+test('read-only failures and unexecuted approvals do not create capability recovery holds', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, api, workStack } = harness;
+
+  const readTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'failed-read-only-turn',
+    user_message: { id: 'failed-read-only-user', content: 'A read-only operation failed.' },
+  }).turn;
+  storage.startConversationTurn(readTurn.id);
+  storage.recordConversationTurnToolCall({
+    turn_id: readTurn.id,
+    call_id: 'failed-search',
+    capability: 'house_search_memories',
+    arguments: { query: 'test' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: readTurn.id,
+    call_id: 'failed-search',
+    capability: 'house_search_memories',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: readTurn.id,
+    call_id: 'failed-search',
+    capability: 'house_search_memories',
+    status: 'failed',
+    error: 'Simulated read failure',
+  });
+  storage.failConversationTurn(readTurn.id, 'Read-only test turn failed');
+
+  const approvalTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'unexecuted-approval-turn',
+    user_message: { id: 'unexecuted-approval-user', content: 'A mutation waited for approval.' },
+  }).turn;
+  storage.startConversationTurn(approvalTurn.id);
+  storage.recordConversationTurnToolCall({
+    turn_id: approvalTurn.id,
+    call_id: 'pending-mutation',
+    capability: 'house_create_goal',
+    arguments: { title: 'Not created' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: approvalTurn.id,
+    call_id: 'pending-mutation',
+    capability: 'house_create_goal',
+    status: 'awaiting_approval',
+  });
+  storage.failConversationTurn(approvalTurn.id, 'Owner approval was never granted');
+
+  await workStack.setMode(resident.id, 'asleep', 'capability_outcome_uncertain', { allowPending: true });
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  const recovery = api.listResidentWorkRecovery(resident.id);
+  assert.deepEqual(recovery.data.capability_outcomes, []);
+
+  await api.refreshResidentOutcomeHolds();
+  assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
+});
+
 test('work recovery exposes unresolved capability outcomes with owner-review details', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });

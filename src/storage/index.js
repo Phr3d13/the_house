@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
+import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 
 // Helper function to create UUIDs
 function createId() {
@@ -2067,11 +2068,12 @@ export class DatabaseStorage {
           WHERE conversation_id = :conversation_id AND status = 'active'
         `).run({ ':conversation_id': conversationId });
       }
-      const capabilityUncertainResidents=this.db.prepare(`
-        SELECT DISTINCT t.resident_id FROM conversation_turns t
+      const unresolvedCapabilityCalls=this.db.prepare(`
+        SELECT t.resident_id, c.capability, c.awaiting_approval
+        FROM conversation_turns t
         JOIN conversation_turn_tool_calls c ON c.turn_id=t.id
         WHERE t.status='interrupted'
-          AND (c.status IN ('executing','uncertain','failed') OR c.awaiting_approval=1)
+          AND c.status IN ('executing','uncertain','failed')
           AND NOT EXISTS(
             SELECT 1 FROM conversation_turn_tool_call_reviews r
             WHERE r.turn_id=c.turn_id AND r.call_id=c.call_id
@@ -2079,7 +2081,14 @@ export class DatabaseStorage {
                 WHERE r2.turn_id=c.turn_id AND r2.call_id=c.call_id)
               AND r.decision IN ('confirmed_applied','confirmed_not_applied')
           )
-      `).all().map(row=>row.resident_id).filter(Boolean);
+      `).all();
+      // Only operations that could have changed House state create a resident-wide
+      // recovery hold. Read-only calls and approvals that never crossed the
+      // execution boundary are not interrupted side effects.
+      const capabilityUncertainResidents=[...new Set(unresolvedCapabilityCalls
+        .filter(row => Number(row.awaiting_approval) !== 1 &&
+          getCapabilityExecutionPolicy(row.capability)?.effect_class !== 'read_only')
+        .map(row => row.resident_id).filter(Boolean))];
       for(const residentId of uncertainResidents){
         this.#markResidentProviderOutcomeUncertain(
           residentId,'House restarted while a provider request was unresolved; backend completion could not be confirmed',

@@ -297,6 +297,10 @@ export class HouseServer {
       if (interruptedTurns > 0) {
         console.warn(`Marked ${interruptedTurns} unfinished conversation turn(s) as interrupted after runtime recovery`);
       }
+      // Re-evaluate persisted resident-wide holds against the current
+      // side-effect classification. This also clears stale holds created by
+      // older versions that counted read-only calls or unexecuted approvals.
+      await this.api.refreshResidentOutcomeHolds();
 
       // Pass runtime to API for attach/detach operations.
       this.api.runtime = this.runtime;

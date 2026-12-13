@@ -1231,10 +1231,14 @@ export class HouseAPI {
     )) {
       const turnTerminal = ['completed','failed','cancelled','interrupted'].includes(turn.status);
       for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
-        if (!Boolean(call.awaiting_approval) && !['executing','uncertain','failed'].includes(call.status)) continue;
+        const awaitingApproval = Boolean(call.awaiting_approval);
+        const policy = getCapabilityExecutionPolicy(call.capability);
+        // An approval has not executed yet. A read-only call cannot produce a
+        // side effect. Neither belongs in interrupted-operation recovery.
+        if (awaitingApproval || policy?.effect_class === 'read_only' ||
+            ['requested','not_executed','succeeded'].includes(call.status)) continue;
         const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
         if (['confirmed_applied','confirmed_not_applied'].includes(latest?.decision)) continue;
-        const policy = getCapabilityExecutionPolicy(call.capability);
         unresolved.push({
           turn_id: turn.id,
           conversation_id: turn.conversation_id,
@@ -1242,7 +1246,7 @@ export class HouseAPI {
           call: {
             call_id: call.call_id,
             capability: call.capability,
-            status: call.awaiting_approval ? 'awaiting_approval' : call.status,
+            status: call.status,
             effect_class: policy?.effect_class || 'unknown',
             owner_review_required: true,
             owner_review_resolved: false,
@@ -1256,6 +1260,21 @@ export class HouseAPI {
       }
     }
     return unresolved;
+  }
+
+  async refreshResidentOutcomeHolds() {
+    let page = 1;
+    let refreshed = 0;
+    while (true) {
+      const result = this.storage.listResidents({ page, perPage: 500 });
+      for (const resident of result.data || []) {
+        await this.#refreshResidentOutcomeHold(resident.id);
+        refreshed += 1;
+      }
+      if (!result.pagination || page >= result.pagination.total_pages) break;
+      page += 1;
+    }
+    return refreshed;
   }
 
   async #refreshResidentOutcomeHold(residentId) {
@@ -1430,12 +1449,11 @@ export class HouseAPI {
       const reviews = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id) || [];
       const latestReview = reviews.at(-1) || null;
       const awaitingApproval = Boolean(call.awaiting_approval);
-      const requiresReview = ['executing', 'uncertain', 'failed'].includes(call.status) ||
-        awaitingApproval ||
+      const policy = getCapabilityExecutionPolicy(call.capability);
+      const requiresReview = !awaitingApproval && policy?.effect_class !== 'read_only' &&
         !['requested', 'not_executed', 'succeeded'].includes(call.status);
       const resolved = !requiresReview ||
-        (!awaitingApproval && ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision));
-      const policy = getCapabilityExecutionPolicy(call.capability);
+        ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
       return {
         call_id: call.call_id,
         capability: call.capability,
