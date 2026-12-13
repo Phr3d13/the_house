@@ -1472,7 +1472,7 @@ test('checkpoint continuation atomically supersedes pending work without droppin
   const turn = harness.storage.createConversationTurn({
     resident_id: harness.resident.id,
     conversation_id: harness.conversation.id,
-    idempotency_key: 'pending-recovery-turn',
+    idempotency_key: claimed.active_attempt_key,
     user_message: { id: 'pending-recovery-turn', content: 'A work turn that was interrupted' },
   });
   harness.storage.startConversationTurn(turn.turn.id);
