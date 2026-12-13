@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HostHealthMonitor } from '../src/health/host-health-monitor.js';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HostHealthMonitor, collectHostTelemetry } from '../src/health/host-health-monitor.js';
 
 const GIB = 1024 * 1024 * 1024;
 
@@ -299,4 +302,91 @@ test('host health monitor does not mark a non-Ollama runtime degraded because Ol
   assert.equal(report.checks.inference.status, 'unknown');
   assert.equal(report.checks.inference.provider.reason, 'provider_not_ollama');
   assert.equal(report.checks.house.status, 'healthy');
+});
+
+
+test('EDAC controller totals take precedence over per-DIMM counters without double-counting', {
+  skip: process.platform !== 'linux',
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'house-health-edac-total-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const controller = join(root, 'mc0');
+  await mkdir(join(controller, 'dimm0'), { recursive: true });
+  await mkdir(join(controller, 'dimm1'), { recursive: true });
+  await Promise.all([
+    writeFile(join(controller, 'ce_count'), '3'),
+    writeFile(join(controller, 'ue_count'), '0'),
+    writeFile(join(controller, 'dimm0', 'dimm_ce_count'), '2'),
+    writeFile(join(controller, 'dimm0', 'dimm_ue_count'), '0'),
+    writeFile(join(controller, 'dimm1', 'dimm_ce_count'), '1'),
+    writeFile(join(controller, 'dimm1', 'dimm_ue_count'), '0'),
+  ]);
+
+  const telemetry = await collectHostTelemetry({ edacRoot: root });
+  assert.equal(telemetry.memory_hardware.correctable, 3);
+  assert.equal(telemetry.memory_hardware.uncorrectable, 0);
+  assert.equal(telemetry.memory_hardware.status, 'degraded');
+  assert.equal(telemetry.memory_hardware.available, true);
+});
+
+test('incomplete EDAC counters remain unknown instead of reporting a clean memory state', {
+  skip: process.platform !== 'linux',
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'house-health-edac-incomplete-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const controller = join(root, 'mc0');
+  await mkdir(controller, { recursive: true });
+  await writeFile(join(controller, 'ce_count'), '0');
+
+  const telemetry = await collectHostTelemetry({ edacRoot: root });
+  assert.equal(telemetry.memory_hardware.status, 'unknown');
+  assert.equal(telemetry.memory_hardware.available, false);
+  assert.equal(telemetry.memory_hardware.reason, 'edac_counters_incomplete');
+  assert.deepEqual(telemetry.memory_hardware.telemetry_coverage, {
+    correctable_available: true,
+    uncorrectable_available: false,
+  });
+});
+
+test('stopping during the initial host health assessment drains it and prevents the timer from starting', async () => {
+  let resolveResources;
+  let intervalCreated = false;
+  const resources = new Promise(resolve => { resolveResources = resolve; });
+  const { monitor } = makeMonitor({
+    diagnostics: {
+      async systemResources() { return resources; },
+    },
+    setIntervalFn() {
+      intervalCreated = true;
+      return { unref() {} };
+    },
+  });
+
+  const starting = monitor.start();
+  await Promise.resolve();
+  let stopped = false;
+  const stopping = monitor.stop().then(() => { stopped = true; });
+  await Promise.resolve();
+  assert.equal(stopped, false, 'stop waits for the read-only assessment to settle');
+
+  resolveResources(healthyResources());
+  await Promise.all([starting, stopping]);
+  assert.equal(stopped, true);
+  assert.equal(intervalCreated, false, 'a stopped monitor must not start its polling timer');
+  assert.equal(monitor.isRunning, false);
+});
+
+test('individual health probe failures are recorded and do not block monitor startup', async () => {
+  const { monitor } = makeMonitor({
+    diagnostics: {
+      async systemResources() { throw new Error('resource snapshot failed'); },
+      async providerStatus() { throw new Error('provider snapshot failed'); },
+    },
+  });
+  const report = await monitor.start();
+  assert.equal(report.status, 'unknown');
+  assert.equal(report.checks.memory.status, 'unknown');
+  assert.equal(report.checks.inference.status, 'unknown');
+  assert.equal(monitor.isRunning, true);
+  await monitor.stop();
 });
