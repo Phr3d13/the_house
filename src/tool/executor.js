@@ -10,6 +10,7 @@ import { authorize, createResidentPrincipal, isHousePrincipal } from '../securit
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
 import {
+  isCheckpointCurrentWorkAttempt,
   listResidentInterruptedWorkCheckpoints,
   resolveCheckpointSourceTurn,
 } from './interrupted-work-recovery.js';
@@ -659,6 +660,9 @@ export class ToolExecutor {
 
           const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
           const blockers = [];
+          if (!isCheckpointCurrentWorkAttempt(checkpoint, item, turn)) {
+            blockers.push('A newer work-item attempt exists, or a safe retry is already scheduled; this older checkpoint cannot be continued.');
+          }
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
           if (lifecycle.reason === 'provider_outcome_uncertain') {
             blockers.push('The provider outcome is uncertain and requires owner confirmation before continuation.');
