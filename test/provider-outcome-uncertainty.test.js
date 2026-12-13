@@ -24,6 +24,7 @@ function makeStorage() {
     },
     addAgencyActivity() {},
     listWorkRuns() { runReconciliations += 1; return []; },
+    getWorkRun: () => null,
     getRunReconciliations: () => runReconciliations,
     getSettings: () => structuredClone(settings),
   };

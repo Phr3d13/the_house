@@ -618,7 +618,7 @@ async function updateResidentAutonomy() {
         if (!response.ok || !result.success) throw new Error(result.error || "Could not update autonomy");
         resident.autonomy = result.data;
         editAutonomyCheckbox.checked = result.data.enabled === true;
-        editAutonomyStatus.textContent = result.data.last_status === "blocked_uncertain"
+        editAutonomyStatus.textContent = result.data.enabled && result.data.last_status === "blocked_uncertain"
             ? "Autonomy is enabled, but a provider-outcome safety hold is blocking execution. Reconcile the interrupted turn before resuming work."
             : result.data.enabled
                 ? "Autonomy enabled. Next scheduled cycle: " + (result.data.next_wake_at ? new Date(result.data.next_wake_at).toLocaleString() : "not scheduled") + "."
