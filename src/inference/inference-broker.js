@@ -425,6 +425,7 @@ export class HouseInferenceBroker {
     let dispatchedAt = null;
     let firstContentAt = null;
     let invocationStatus = 'failed';
+    let providerAttemptStarted = false;
     let finishReason = null;
     let errorCode = null;
     const usageMetrics = {};
@@ -464,9 +465,17 @@ export class HouseInferenceBroker {
       });
       // House marks the turn dispatched only after broker validation/admission,
       // immediately before the provider adapter begins its request.
+      dispatchedAt = new Date().toISOString();
+      if(typeof this.storage?.beginProviderAttempt==='function'){
+        this.storage.beginProviderAttempt({
+          request_id:normalized.request_id,turn_id:normalized.turn_id,resident_id:normalized.resident_id,
+          provider_id:normalized.model.provider_id,model_id:normalized.model.model_id,
+          started_at:invocationStartedAt,dispatched_at:dispatchedAt,
+        });
+        providerAttemptStarted=true;
+      }
       await onDispatch?.();
       dispatched = true;
-      dispatchedAt = new Date().toISOString();
       reportLifecycle('provider.dispatch_started');
       houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
       this.knownUnloadedModels.delete(modelKey);
@@ -474,6 +483,7 @@ export class HouseInferenceBroker {
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest, {
         onLifecycle: (phase, details = {}) => reportLifecycle(`transport.${phase}`, details),
       }));
+      this.storage?.markProviderAttemptRunning?.(normalized.request_id);
       reportLifecycle('provider.execution_handle_ready');
       iterator = handle.events[Symbol.asyncIterator]();
       // Private thinking activity proves the provider is emitting tokens, but
@@ -603,6 +613,18 @@ export class HouseInferenceBroker {
           (inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null);
         const firstContentElapsed = firstContentAt && dispatchedAt
           ? Math.max(0, Date.parse(firstContentAt) - Date.parse(dispatchedAt)) : null;
+        if(providerAttemptStarted&&typeof this.storage.finishProviderAttempt==='function'){
+          try{
+            this.storage.finishProviderAttempt({
+              request_id:normalized.request_id,status:invocationStatus,error_code:errorCode,
+              wall_duration_ms:Math.max(0,Date.now()-debugStartedAt),finished_at:finishedAt,
+            });
+          }catch(storageError){
+            houseDebug.error('inference','provider_attempt_persistence_failed',storageError,{
+              request_id:normalized.request_id,turn_id:normalized.turn_id,resident_id:normalized.resident_id,
+            });
+          }
+        }
         try {
           this.storage.recordInferenceInvocation({
             request_id: normalized.request_id,

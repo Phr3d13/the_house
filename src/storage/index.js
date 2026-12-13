@@ -1302,6 +1302,153 @@ export class DatabaseStorage {
     return this.getInferenceInvocation(row.request_id);
   }
 
+  beginProviderAttempt(input = {}) {
+    for (const field of ['request_id','turn_id','resident_id','provider_id','model_id']) {
+      if (typeof input[field] !== 'string' || !input[field].trim()) throw new TypeError(`Provider attempt ${field} is required`);
+    }
+    const startedAt = input.started_at || new Date().toISOString();
+    const dispatchedAt = input.dispatched_at || startedAt;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turn = this.getConversationTurn(input.turn_id);
+      if (!turn || turn.resident_id !== input.resident_id || turn.status !== 'running') throw new Error('Provider attempt must belong to the resident\'s running House turn');
+      this.db.prepare(`
+        INSERT INTO house_provider_attempts
+          (request_id,turn_id,resident_id,provider_id,model_id,status,started_at,dispatched_at)
+        VALUES (:request_id,:turn_id,:resident_id,:provider_id,:model_id,'dispatching',:started_at,:dispatched_at)
+      `).run({
+        ':request_id':input.request_id,':turn_id':input.turn_id,':resident_id':input.resident_id,
+        ':provider_id':input.provider_id,':model_id':input.model_id,':started_at':startedAt,':dispatched_at':dispatchedAt,
+      });
+      this.db.prepare(`
+        UPDATE conversation_turns SET dispatch_state='dispatching',
+          last_inference_request_id=:request_id, updated_at=CURRENT_TIMESTAMP
+        WHERE id=:turn_id AND status='running'
+      `).run({':request_id':input.request_id,':turn_id':input.turn_id});
+      this.db.exec('COMMIT');
+      return this.getProviderAttempt(input.request_id);
+    } catch(error) { try{this.db.exec('ROLLBACK');}catch{} throw error; }
+  }
+
+  markProviderAttemptRunning(requestId) {
+    const attempt=this.getProviderAttempt(requestId);
+    if(!attempt) throw new Error('Provider attempt was not durably recorded before dispatch');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare("UPDATE house_provider_attempts SET status='running' WHERE request_id=:request_id AND status='dispatching'").run({':request_id':requestId});
+      this.db.prepare("UPDATE conversation_turns SET dispatch_state='in_flight',updated_at=CURRENT_TIMESTAMP WHERE id=:turn_id AND last_inference_request_id=:request_id AND status='running'").run({':turn_id':attempt.turn_id,':request_id':requestId});
+      this.db.exec('COMMIT');
+      return this.getProviderAttempt(requestId);
+    } catch(error) { try{this.db.exec('ROLLBACK');}catch{} throw error; }
+  }
+
+  finishProviderAttempt(input = {}) {
+    if(!['completed','failed','cancelled','uncertain','not_dispatched'].includes(input.status))throw new TypeError('Provider attempt terminal status is unsupported');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=this.db.prepare(`
+        UPDATE house_provider_attempts SET status=:status,error_code=:error_code,
+          wall_duration_ms=:wall_duration_ms,finished_at=:finished_at
+        WHERE request_id=:request_id AND status IN ('dispatching','running')
+      `).run({
+        ':request_id':input.request_id,':status':input.status,':error_code':input.error_code||null,
+        ':wall_duration_ms':Number.isFinite(input.wall_duration_ms)?Math.max(0,input.wall_duration_ms):null,
+        ':finished_at':input.finished_at||new Date().toISOString(),
+      });
+      if(Number(result.changes)!==1){
+        const current=this.getProviderAttempt(input.request_id);
+        if(!current||current.status!==input.status)throw new Error('Provider attempt could not be finalized');
+      }
+      const attempt=this.getProviderAttempt(input.request_id);
+      this.db.prepare("UPDATE conversation_turns SET dispatch_state='settled',updated_at=CURRENT_TIMESTAMP WHERE id=:turn_id AND last_inference_request_id=:request_id")
+        .run({':turn_id':attempt.turn_id,':request_id':input.request_id});
+      this.db.exec('COMMIT');
+      return this.getProviderAttempt(input.request_id);
+    } catch(error) {try{this.db.exec('ROLLBACK');}catch{}throw error;}
+  }
+
+  getProviderAttempt(requestId) {
+    return this.db.prepare('SELECT * FROM house_provider_attempts WHERE request_id=:request_id').get({':request_id':requestId})||null;
+  }
+
+  listProviderAttempts({resident_id=null,turn_id=null,limit=500}={}) {
+    const conditions=[];const params={};
+    for(const [field,value] of Object.entries({resident_id,turn_id})){
+      if(value===null||value===undefined)continue;
+      if(typeof value!=='string'||!value.trim())throw new TypeError(`Provider attempt filter ${field} is invalid`);
+      conditions.push(`${field} = :${field}`);params[`:${field}`]=value;
+    }
+    const boundedLimit=Number.isInteger(limit)?Math.max(1,Math.min(limit,2000)):500;
+    return this.db.prepare(`SELECT * FROM house_provider_attempts ${conditions.length?`WHERE ${conditions.join(' AND ')}`:''} ORDER BY started_at ASC,rowid ASC LIMIT :limit`)
+      .all({...params,':limit':boundedLimit});
+  }
+
+  listProviderRecoveryReviews({resident_id=null,turn_id=null,request_id=undefined}={}) {
+    const conditions=[];const params={};
+    for(const [field,value] of Object.entries({resident_id,turn_id})){
+      if(value===null||value===undefined)continue;
+      conditions.push(`${field} = :${field}`);params[`:${field}`]=value;
+    }
+    if(request_id!==undefined){
+      if(request_id===null)conditions.push('request_id IS NULL');
+      else{conditions.push('request_id=:request_id');params[':request_id']=request_id;}
+    }
+    return this.db.prepare(`SELECT * FROM house_provider_recovery_reviews ${conditions.length?`WHERE ${conditions.join(' AND ')}`:''} ORDER BY created_at ASC,rowid ASC`).all(params);
+  }
+
+  recordProviderRecoveryReview(input={}) {
+    if(!input.resident_id||!input.turn_id||!['confirmed_provider_idle','unable_to_determine','deferred'].includes(input.decision))throw new TypeError('A resident, turn, and supported provider recovery decision are required');
+    if(typeof input.evidence_note!=='string'||!input.evidence_note.trim()||input.evidence_note.length>4000)throw new TypeError('Provider recovery requires an evidence note of at most 4000 characters');
+    if(input.external_reference!==null&&input.external_reference!==undefined&&(typeof input.external_reference!=='string'||input.external_reference.length>1000))throw new TypeError('Provider recovery external reference must be at most 1000 characters');
+    const turn=this.getConversationTurn(input.turn_id);
+    if(!turn||turn.resident_id!==input.resident_id)throw new Error('Provider recovery turn does not belong to the resident');
+    if(input.request_id!==null&&input.request_id!==undefined){
+      const attempt=this.getProviderAttempt(input.request_id);
+      if(!attempt||attempt.turn_id!==input.turn_id||attempt.resident_id!==input.resident_id)throw new Error('Provider recovery attempt does not belong to the turn');
+    }
+    this.db.prepare(`
+      INSERT INTO house_provider_recovery_reviews(id,resident_id,turn_id,request_id,decision,evidence_note,external_reference)
+      VALUES(:id,:resident_id,:turn_id,:request_id,:decision,:evidence_note,:external_reference)
+    `).run({
+      ':id':createId(),':resident_id':input.resident_id,':turn_id':input.turn_id,':request_id':input.request_id??null,
+      ':decision':input.decision,':evidence_note':input.evidence_note.trim(),':external_reference':input.external_reference??null,
+    });
+    return this.listProviderRecoveryReviews({turn_id:input.turn_id,request_id:input.request_id??null}).at(-1);
+  }
+
+  listResidentConversationTurns(residentId,{statuses=null,limit=500,offset=0}={}) {
+    if(typeof residentId!=='string'||!residentId.trim())throw new TypeError('Resident ID is required');
+    const conditions=['resident_id=:resident_id'];const params={':resident_id':residentId};
+    if(Array.isArray(statuses)&&statuses.length){
+      const allowed=statuses.filter(status=>['pending','running','completed','failed','interrupted','cancelled'].includes(status));
+      if(allowed.length)conditions.push(`status IN (${allowed.map((status,index)=>{params[`:status_${index}`]=status;return `:${'status_'+index}`;}).join(', ')})`);
+    }
+    const boundedLimit=Number.isInteger(limit)?Math.max(1,Math.min(limit,1000)):500;
+    const boundedOffset=Number.isInteger(offset)?Math.max(0,offset):0;
+    return this.db.prepare(`SELECT * FROM conversation_turns WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC,rowid DESC LIMIT :limit OFFSET :offset`)
+      .all({...params,':limit':boundedLimit,':offset':boundedOffset});
+  }
+
+  interruptConversationTurnForRecovery(id,reason) {
+    this.db.prepare(`
+      UPDATE conversation_turns SET status='interrupted',
+        error=CASE WHEN error IS NULL OR error='' THEN :reason ELSE error END,
+        finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP
+      WHERE id=:id AND status='running'
+    `).run({':id':id,':reason':String(reason||'House execution ended; provider outcome remains under review').slice(0,1000)});
+    return this.getConversationTurn(id);
+  }
+
+  resolveConversationTurnProviderIdle(id,evidenceNote) {
+    this.db.prepare(`
+      UPDATE conversation_turns SET status='interrupted',
+        error=CASE WHEN error IS NULL OR error='' THEN :reason ELSE error || ' (owner confirmed provider idle)' END,
+        dispatch_state='settled',finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP
+      WHERE id=:id AND status IN ('running','interrupted')
+    `).run({':id':id,':reason':String(evidenceNote||'Provider idle confirmed by owner').slice(0,1000)});
+    return this.getConversationTurn(id);
+  }
+
   getInferenceInvocation(requestId) {
     return this.db.prepare('SELECT * FROM inference_invocations WHERE request_id = :request_id')
       .get({ ':request_id': requestId }) || null;
@@ -1512,7 +1659,8 @@ export class DatabaseStorage {
     const result = this.db.prepare(`
       UPDATE conversation_turns
       SET status = 'running', started_at = CURRENT_TIMESTAMP,
-          updated_at = CURRENT_TIMESTAMP, error = NULL
+          updated_at = CURRENT_TIMESTAMP, error = NULL,
+          dispatch_state = 'not_dispatched', last_inference_request_id = NULL
       WHERE id = :id AND status = 'pending'
     `).run({ ':id': id });
     return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };
@@ -1638,7 +1786,7 @@ export class DatabaseStorage {
     }
   }
 
-  #markResidentProviderOutcomeUncertain(residentId, reason) {
+  #markResidentProviderOutcomeUncertain(residentId, reason, holdReason = 'provider_outcome_uncertain') {
     if (typeof residentId !== 'string' || !residentId) return;
     const key = `resident_autonomy:${residentId}`;
     const row = this.db.prepare(
@@ -1654,7 +1802,7 @@ export class DatabaseStorage {
       ...previous,
       mode: 'asleep',
       phase: 'asleep',
-      reason: 'provider_outcome_uncertain',
+      reason: holdReason,
       last_session_slices: previous.session_slices || 0,
       last_session_started_at: previous.session_started_at || null,
       last_session_ended_at: now,
@@ -1772,11 +1920,20 @@ export class DatabaseStorage {
         .map(row => row.conversation_id).filter(Boolean);
       // Pending turns never crossed the runtime dispatch boundary. Only turns
       // that were running at the crash imply an unknown provider outcome.
-      const uncertainResidents = this.db.prepare(`
-        SELECT DISTINCT resident_id
-        FROM conversation_turns
-        WHERE status = 'running'
-      `).all().map(row => row.resident_id).filter(Boolean);
+      this.db.prepare(`
+        UPDATE house_provider_attempts SET status='uncertain',
+          error_code=COALESCE(error_code,'house_restart_unresolved'),
+          finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),
+          wall_duration_ms=COALESCE(wall_duration_ms,MAX(0,(julianday('now')-julianday(started_at))*86400000))
+        WHERE status IN ('dispatching','running')
+          AND turn_id IN (SELECT id FROM conversation_turns WHERE status='running')
+      `).run();
+      const uncertainResidents=this.db.prepare(`
+        SELECT DISTINCT t.resident_id FROM conversation_turns t
+        WHERE t.status='running'
+          AND (t.dispatch_state IN ('unknown','dispatching','in_flight')
+            OR EXISTS(SELECT 1 FROM house_provider_attempts p WHERE p.turn_id=t.id AND p.status='uncertain'))
+      `).all().map(row=>row.resident_id).filter(Boolean);
 
       // Requests that never crossed the durable execution boundary are known
       // not to have run. An executing call may have produced an external effect;
@@ -1799,12 +1956,14 @@ export class DatabaseStorage {
       `).run();
       const result = this.db.prepare(`
         UPDATE conversation_turns
-        SET status = 'interrupted',
-            error = CASE
-              WHEN error IS NULL OR error = '' THEN 'Server restarted before the turn reached a terminal state'
-              ELSE error || ' (server restarted before runtime outcome was reconciled)'
-            END,
-            finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        SET status='interrupted',
+            error=CASE WHEN status='pending'
+              THEN COALESCE(error,'Server restarted before provider dispatch; turn was not dispatched')
+              WHEN error IS NULL OR error=''
+              THEN 'Server restarted before the turn reached a terminal state'
+              ELSE error || ' (server restarted before runtime outcome was reconciled)' END,
+            dispatch_state=CASE WHEN status='pending' THEN 'not_dispatched' ELSE dispatch_state END,
+            finished_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
         WHERE status IN ('pending','running')
       `).run();
       for (const conversationId of interruptedConversations) {
@@ -1814,10 +1973,30 @@ export class DatabaseStorage {
           WHERE conversation_id = :conversation_id AND status = 'active'
         `).run({ ':conversation_id': conversationId });
       }
-      for (const residentId of uncertainResidents) {
+      const capabilityUncertainResidents=this.db.prepare(`
+        SELECT DISTINCT t.resident_id FROM conversation_turns t
+        JOIN conversation_turn_tool_calls c ON c.turn_id=t.id
+        WHERE t.status='interrupted'
+          AND (c.status IN ('executing','uncertain','failed') OR c.awaiting_approval=1)
+          AND NOT EXISTS(
+            SELECT 1 FROM conversation_turn_tool_call_reviews r
+            WHERE r.turn_id=c.turn_id AND r.call_id=c.call_id
+              AND r.rowid=(SELECT MAX(r2.rowid) FROM conversation_turn_tool_call_reviews r2
+                WHERE r2.turn_id=c.turn_id AND r2.call_id=c.call_id)
+              AND r.decision IN ('confirmed_applied','confirmed_not_applied')
+          )
+      `).all().map(row=>row.resident_id).filter(Boolean);
+      for(const residentId of uncertainResidents){
         this.#markResidentProviderOutcomeUncertain(
-          residentId,
-          'House restarted while a resident turn was unresolved; provider outcome remains uncertain',
+          residentId,'House restarted while a provider request was unresolved; backend completion could not be confirmed',
+          'provider_outcome_uncertain',
+        );
+      }
+      for(const residentId of capabilityUncertainResidents){
+        if(uncertainResidents.includes(residentId))continue;
+        this.#markResidentProviderOutcomeUncertain(
+          residentId,'An interrupted capability may have produced an external side effect and requires owner evidence',
+          'capability_outcome_uncertain',
         );
       }
       this.db.exec('COMMIT');

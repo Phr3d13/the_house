@@ -172,11 +172,22 @@ export class AutonomyScheduler {
         continue;
       }
       if (previousTurn && ['interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
-        const calls = this.storage.listConversationTurnToolCalls?.(previousTurn.id) || [];
-        const unsafeCalls = calls.filter(isUnsafeInterruptedToolCall);
-        const backendOutcomeUncertain =
-          /cancellation could not be confirmed|outcome is uncertain|inference_cancellation_unconfirmed/i
-            .test(String(previousTurn.error || ''));
+        const calls=this.storage.listConversationTurnToolCalls?.(previousTurn.id)||[];
+        const unsafeCalls=calls.filter(call=>{
+          if(!isUnsafeInterruptedToolCall(call))return false;
+          const latest=this.storage.listConversationTurnToolCallReviews?.(previousTurn.id,call.call_id)?.at(-1)||null;
+          return !['confirmed_applied','confirmed_not_applied'].includes(latest?.decision);
+        });
+        const attempts=this.storage.listProviderAttempts?.({turn_id:previousTurn.id,limit:500})||[];
+        const unresolvedProviderAttempt=attempts.some(attempt=>{
+          if(!['dispatching','running','uncertain'].includes(attempt.status))return false;
+          const latest=this.storage.listProviderRecoveryReviews?.({turn_id:previousTurn.id,request_id:attempt.request_id})?.at(-1)||null;
+          return latest?.decision!=='confirmed_provider_idle';
+        });
+        const legacyProviderUncertain=attempts.length===0&&
+          /cancellation could not be confirmed|outcome is uncertain|inference_cancellation_unconfirmed/i.test(String(previousTurn.error||''))&&
+          this.storage.listProviderRecoveryReviews?.({turn_id:previousTurn.id,request_id:null})?.at(-1)?.decision!=='confirmed_provider_idle';
+        const backendOutcomeUncertain=unresolvedProviderAttempt||legacyProviderUncertain;
         if (unsafeCalls.length || backendOutcomeUncertain) {
           this.storage.updateWorkRun(run.id, {
             status: 'blocked_uncertain',
@@ -290,7 +301,7 @@ export class AutonomyScheduler {
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     const lifecycle = this.workStack.list(residentId);
     if (lifecycle.owner_paused === true) return false;
-    if (lifecycle.reason === 'provider_outcome_uncertain') {
+    if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
       houseDebug.log('autonomy', 'resident_wake_blocked_uncertain', {
         resident_id: residentId,
         source: options.ownerActivation === true ? 'owner_activation' :
@@ -559,7 +570,7 @@ export class AutonomyScheduler {
       // follow-on slice, and no recovery path may mutate the queue while the
       // previous provider generation remains uncertain.
       const initialLifecycle = this.workStack.list(resident.id);
-      if (initialLifecycle.reason === 'provider_outcome_uncertain') {
+      if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(initialLifecycle.reason)) {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
         continue;
@@ -639,7 +650,7 @@ export class AutonomyScheduler {
       // still be running. An explicit external/owner wake changes the lifecycle
       // reason through wakeResident(), allowing the normal admission path.
       if (lifecycle.mode === 'asleep' &&
-          lifecycle.reason === 'provider_outcome_uncertain') {
+          ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
         await this.#releaseResidentModel(resident.id);
         continue;
       }

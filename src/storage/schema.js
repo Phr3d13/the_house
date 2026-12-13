@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.24.0';
+export const SCHEMA_VERSION = '1.25.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -931,13 +931,54 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_runtime_events;
     `,
   }
-]; 
+  {
+    version: '1.25.0',
+    up: `
+      ALTER TABLE conversation_turns
+        ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT 'unknown'
+        CHECK(dispatch_state IN ('unknown','not_dispatched','dispatching','in_flight','settled'));
+      ALTER TABLE conversation_turns ADD COLUMN last_inference_request_id TEXT;
+      CREATE TABLE house_provider_attempts (
+        request_id TEXT PRIMARY KEY NOT NULL, turn_id TEXT NOT NULL, resident_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('dispatching','running','completed','failed','cancelled','uncertain','not_dispatched')),
+        started_at TEXT NOT NULL, dispatched_at TEXT NOT NULL, finished_at TEXT, error_code TEXT,
+        wall_duration_ms REAL CHECK(wall_duration_ms IS NULL OR wall_duration_ms >= 0),
+        FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_provider_attempts_turn ON house_provider_attempts(turn_id, started_at);
+      CREATE INDEX idx_house_provider_attempts_resident ON house_provider_attempts(resident_id, status, started_at DESC);
+      CREATE TABLE house_provider_recovery_reviews (
+        id TEXT PRIMARY KEY NOT NULL, resident_id TEXT NOT NULL, turn_id TEXT NOT NULL, request_id TEXT,
+        decision TEXT NOT NULL CHECK(decision IN ('confirmed_provider_idle','unable_to_determine','deferred')),
+        evidence_note TEXT NOT NULL CHECK(length(trim(evidence_note)) BETWEEN 1 AND 4000),
+        external_reference TEXT CHECK(external_reference IS NULL OR length(external_reference) <= 1000),
+        reviewed_by TEXT NOT NULL DEFAULT 'owner' CHECK(reviewed_by = 'owner'),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE,
+        FOREIGN KEY (request_id) REFERENCES house_provider_attempts(request_id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_provider_reviews_turn ON house_provider_recovery_reviews(resident_id, turn_id, created_at);
+      CREATE INDEX idx_house_provider_reviews_request ON house_provider_recovery_reviews(request_id, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_provider_reviews_request;
+      DROP INDEX IF EXISTS idx_house_provider_reviews_turn;
+      DROP TABLE IF EXISTS house_provider_recovery_reviews;
+      DROP INDEX IF EXISTS idx_house_provider_attempts_resident;
+      DROP INDEX IF EXISTS idx_house_provider_attempts_turn;
+      DROP TABLE IF EXISTS house_provider_attempts;
+    `,
+  },
+];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.24.0',
+      version: '1.25.0',
     },
   },
 ];
