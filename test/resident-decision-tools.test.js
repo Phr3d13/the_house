@@ -199,7 +199,6 @@ test('resident can safely continue an interrupted checkpoint without replaying i
     next_action: 'Continue from the resident-authored findings.',
     status: 'active',
     work_item_id: interrupted.item.id,
-    associated_attempt_key: interrupted.item.active_attempt_key,
     source_turn_id: interrupted.turn.id,
     origin: 'resident_tool',
     created_by: 'resident',
