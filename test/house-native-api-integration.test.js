@@ -10,6 +10,7 @@ import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
 
@@ -253,8 +254,10 @@ async function createNativeToolHarness(t, { beforeToolCall, failContinuation = f
   });
   const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  const workStack = new ResidentWorkStack({ storage });
   const toolExecutor = new ToolExecutor({
     storage,
+    workStack,
     dreamingCoordinator: {
       async runManual() {
         return { status: 'completed', trigger: 'manual', source_count: 0, memory_count: 0 };
@@ -262,7 +265,7 @@ async function createNativeToolHarness(t, { beforeToolCall, failContinuation = f
     },
   });
   const api = new HouseAPI(storage, {
-    runtime, turnCoordinator: coordinator, toolExecutor,
+    runtime, turnCoordinator: coordinator, toolExecutor, workStack,
   });
   await runtime.initialize();
   await runtime.provisionResident(resident);
@@ -274,8 +277,54 @@ async function createNativeToolHarness(t, { beforeToolCall, failContinuation = f
     await storage.close();
     await rm(dataDir, { recursive: true, force: true });
   });
-  return { storage, resident, conversation, scheduler, adapter, runtime, api };
+  return { storage, resident, conversation, scheduler, adapter, runtime, api, workStack };
 }
+
+test('house_rest terminates the current native turn and leaves the resident resting', async t => {
+  const harness = await createNativeToolHarness(t, {
+    toolCalls: [
+      { name: 'house_rest', arguments: { reason: 'I have reached a natural stopping point.' } },
+      { name: 'house_save_memory', arguments: {
+        content: 'This call must not run after rest.',
+        type: 'working_note',
+      } },
+    ],
+  });
+  const { storage, resident, conversation, adapter, api, workStack } = harness;
+  storage.setResidentCapabilityEnabled(resident.id, 'house_rest', true);
+  storage.setResidentCapabilityEnabled(resident.id, 'house_save_memory', true);
+
+  const queued = await workStack.enqueue(resident.id, {
+    id: 'work-preserved-by-rest',
+    type: 'continuation',
+    source_id: 'pre-rest-work',
+    payload: { reason: 'Preserve this work while resting.' },
+  });
+  assert.equal(queued.item.status, 'pending');
+
+  const result = await api.addConversationMessage(conversation.id, {
+    role: 'user',
+    content: 'Rest now, and do not perform any more actions in this turn.',
+  }, { idempotency_key: 'native-house-rest-terminal' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.turn.status, 'completed');
+  assert.equal(result.data.assistant_message.content,
+    'I have recorded my decision to rest. I will remain inactive until a new House event wakes me.');
+  assert.equal(adapter.requests.length, 1, 'rest must not trigger a continuation inference');
+  assert.deepEqual(storage.listMemories(resident.id), [], 'later tool calls in the same batch must not execute');
+
+  const lifecycle = workStack.list(resident.id);
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.phase, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.rest_source_turn_id, result.data.turn.id);
+  assert.equal(lifecycle.items.find(item => item.id === 'work-preserved-by-rest')?.status, 'pending');
+
+  const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
+  assert.deepEqual(journal.map(call => [call.capability, call.status]), [['house_rest', 'succeeded']]);
+});
 
 test('native resident tool call executes a read-only House capability through the canonical API', async t => {
   const harness = await createNativeToolHarness(t);
