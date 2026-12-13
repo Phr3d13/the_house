@@ -195,7 +195,7 @@ export class ResidentSpaces {
       throw new Error('Only private Personal Space scratch notes can be disposable');
     }
     const id = randomUUID();
-    const now = new Date().toISOString();
+    const now = new Date(this.#nowMs()).toISOString();
     const item = {
       id, scope, created_by_resident_id: validateId(residentId, 'resident ID'),
       ...(scope === 'personal' ? { resident_id: residentId } : {}),
@@ -209,7 +209,7 @@ export class ResidentSpaces {
       const ttlHours = Number.isFinite(input.ttl_hours)
         ? Math.max(1, Math.min(MAX_TTL_HOURS, Math.floor(input.ttl_hours))) : 24;
       item.disposable = true;
-      item.expires_at = new Date(Date.now() + ttlHours * 3600000).toISOString();
+      item.expires_at = new Date(this.#nowMs() + ttlHours * 3600000).toISOString();
       const safeResidentId = validateId(residentId, 'resident ID');
       const directory = path.join(this.ephemeralRoot, safeResidentId);
       await this.#withEphemeralLock(safeResidentId, async () => {
