@@ -2898,7 +2898,7 @@ export class DatabaseStorage {
         AND (:status IS NULL OR status = :status)
         AND (:exclude_recovered = 0 OR recovery_continuation_id IS NULL)
         AND (:exclude_work_runs = 0 OR work_run_id IS NULL)
-      ORDER BY updated_at DESC LIMIT :limit OFFSET :offset
+      ORDER BY updated_at DESC, rowid DESC LIMIT :limit OFFSET :offset
     `).all({
       ':resident_id': residentId,
       ':status': status || null,
