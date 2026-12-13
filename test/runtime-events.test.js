@@ -117,6 +117,28 @@ test('House runtime events carry their canonical conversation identity when supp
 });
 
 
+test('normalized runtime events carry their originating user message ID', async () => {
+  const events = [];
+  const emit = createRuntimeEventEmitter({
+    turnId: 'turn-origin',
+    residentId: 'resident-origin',
+    conversationId: 'conversation-origin',
+    userMessageId: 'user-message-origin',
+    adapterId: 'house-text',
+    sink: event => events.push(event),
+  });
+
+  await emit('turn.started', { user_message: { id: 'user-message-origin' } });
+  await emit('tool.call.status', {
+    call_id: 'call-origin',
+    capability: 'house_system_resources',
+    status: 'succeeded',
+  });
+
+  assert.equal(events.length, 2);
+  assert.ok(events.every(event => event.user_message_id === 'user-message-origin'));
+});
+
 test('concurrent runtime event callbacks reach the sink in sequence order', async () => {
   const received = [];
   let releaseFirst;
