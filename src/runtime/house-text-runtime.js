@@ -14,7 +14,6 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
-import { RESIDENT_MUTATING_CAPABILITIES } from '../security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 
 // Vision diagnostics use the central category-filtered logger. Keep these
@@ -838,9 +837,7 @@ export class HouseTextResidentRuntime {
         throw error;
       }
       active.capabilityInFlight = false;
-      if (durableCapabilityResult?.success !== true &&
-          durableCapabilityResult?.not_executed !== true &&
-          RESIDENT_MUTATING_CAPABILITIES.includes(call.name)) {
+      if (durableCapabilityResult?.success !== true && capabilityMayHaveChangedHouse) {
         active.capabilityOutcomeUncertain = true;
         active.capabilityOutcomeReason = durableCapabilityResult?.error ||
           `Mutating capability ${call.name} failed after crossing its execution boundary.`;
