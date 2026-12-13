@@ -111,7 +111,9 @@ test('recovery badge counts only provider and capability outcomes rendered outsi
     ['call-b', 'call-c'],
   );
   assert.match(client, /records\.length \+ standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
-  assert.match(client, /records\.filter\(record =>[\s\S]*standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
+  assert.match(client, /records\.filter\(record =>[\s\S]*classifyResidentRecoveryRecord\(record\)\.needs_attention === true[\s\S]*standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
+  assert.match(client, /record\.resident_capability_outcome_hold === true/);
+  assert.match(client, /Waiting on other capability reviews/);
   assert.match(client, /for \(const providerRecovery of standaloneProviderOutcomes\)/);
   assert.match(client, /appendCapabilityRecoveryGroups\(panel, resident\.id, standaloneCapabilityOutcomes\)/);
   assert.match(client, /function appendCapabilityRecoveryGroups\(container, residentId, outcomes\)/);
