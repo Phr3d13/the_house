@@ -67,7 +67,7 @@ test('constrained memory or storage defers resident-initiated work and dreaming'
   assert.equal(memoryPressure.shouldDeferWorkItem({ type: 'desire' }), true);
   assert.equal(memoryPressure.shouldDeferDreaming(), true);
 
-  const storagePressure = makeGovernor(makeReport({ storageAvailable: 4 * GIB }));
+  const storagePressure = makeGovernor(makeReport({ storageTotal: 50 * GIB, storageAvailable: 4 * GIB }));
   const storageDecision = storagePressure.getDecision();
   assert.equal(storageDecision.mode, 'constrained');
   assert.ok(storageDecision.reasons.includes('storage_capacity_constrained'));
@@ -146,7 +146,7 @@ test('critical mode remains latched until both resources clear the recovery marg
   const governor = makeGovernor(report);
   assert.equal(governor.getDecision().mode, 'critical');
 
-  report = makeReport({ memoryAvailable: 600 * MIB });
+  report = makeReport({ memoryAvailable: 1100 * MIB });
   // Above the critical trip point, but below the recovery margin.
   assert.equal(governor.getDecision().mode, 'critical');
   assert.ok(governor.getDecision().reasons.includes('critical_recovery_hysteresis'));
