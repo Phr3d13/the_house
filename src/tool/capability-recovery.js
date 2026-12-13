@@ -10,64 +10,21 @@
  */
 
 import { getCapabilityExecutionPolicy } from './idempotency.js';
+import {
+  isCapabilityReadOnlyInvocation as isCapabilityReadOnlyInvocationFromCoordinator,
+  requiresCapabilityRecoveryReview,
+} from './recovery-coordinator.js';
 
 export const CAPABILITY_RECOVERY_TERMINAL_TURN_STATUSES = Object.freeze([
   'completed', 'failed', 'interrupted', 'cancelled',
 ]);
 
-const RESOLVED_OWNER_DECISIONS = new Set([
-  'confirmed_applied',
-  'confirmed_not_applied',
-]);
-const READ_ONLY_LIST_ACTION_CAPABILITIES = new Set([
-  'house_manage_intention',
-  'house_manage_desire',
-  'house_manage_interrupted_work',
-]);
-
-function readCallArguments(call) {
-  if (call?.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)) {
-    return call.arguments;
-  }
-  if (typeof call?.arguments === 'string') {
-    try {
-      const parsed = JSON.parse(call.arguments);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-  return {};
-}
-
-function readCallResult(call) {
-  if (call?.result && typeof call.result === 'object' && !Array.isArray(call.result)) {
-    return call.result;
-  }
-  if (typeof call?.result === 'string') {
-    try {
-      const parsed = JSON.parse(call.result);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-  return {};
-}
-
 export function isCapabilityReadOnlyInvocation(call) {
-  if (!call) return false;
-  if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'read_only') return true;
-  return READ_ONLY_LIST_ACTION_CAPABILITIES.has(call.capability) &&
-    readCallArguments(call).action === 'list';
+  return isCapabilityReadOnlyInvocationFromCoordinator(call);
 }
 
 export function requiresCapabilityOutcomeReview(call, turnStatus) {
-  if (!call || !CAPABILITY_RECOVERY_TERMINAL_TURN_STATUSES.includes(turnStatus)) return false;
-  if (Boolean(call.awaiting_approval)) return false;
-  if (readCallResult(call).not_executed === true) return false;
-  if (!['executing', 'uncertain', 'failed'].includes(call.status)) return false;
-  return !isCapabilityReadOnlyInvocation(call);
+  return requiresCapabilityRecoveryReview(call, turnStatus);
 }
 
 export function listResidentUnresolvedCapabilityOutcomes(storage, residentId) {
@@ -87,9 +44,8 @@ export function listResidentUnresolvedCapabilityOutcomes(storage, residentId) {
 
     for (const turn of turns) {
       for (const call of storage.listConversationTurnToolCalls(turn.id) || []) {
-        if (!requiresCapabilityOutcomeReview(call, turn.status)) continue;
         const latestReview = storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
-        if (RESOLVED_OWNER_DECISIONS.has(latestReview?.decision)) continue;
+        if (!requiresCapabilityRecoveryReview(call, turn.status, latestReview)) continue;
 
         outcomes.push({
           turn_id: turn.id,
