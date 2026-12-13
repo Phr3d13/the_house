@@ -244,6 +244,23 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.match(source, /tool-use-notice/);
 });
 
+test('tool notices wait for their originating prompt and reconcile with live call IDs', () => {
+  assert.match(source, /payload\.data\?\.user_message\?\.id \|\| payload\.user_message_id/);
+  assert.match(source, /dataset\.toolCallId = item\.notice\.callId/);
+  assert.match(source, /tool-use-notice live-tool-notice/);
+  assert.match(source, /const liveNotice = liveStream\?\.toolNotices\?\.find/);
+  assert.match(source, /if \(!userMessage\) \{\s*notice\.remove\(\);\s*return;/);
+  assert.doesNotMatch(source, /else chatContainer\.appendChild\(notice\)/);
+});
+
+test('Markdown underscore emphasis does not consume underscores inside capability identifiers', () => {
+  const delimiter = String.raw`(?<![\\w])_([^_\\n]+)_(?![\\w])`;
+  assert.ok(source.includes(delimiter), 'expected underscore emphasis to respect word boundaries');
+  const emphasis = /(?<![\\w])_([^_\\n]+)_(?![\\w])/g;
+  assert.equal('house_thing_thing'.replace(emphasis, '<em>$1</em>'), 'house_thing_thing');
+  assert.equal('_italic text_'.replace(emphasis, '<em>$1</em>'), '<em>italic text</em>');
+});
+
 test('server admin chat loads and reviews resident-authored palette proposals', () => {
   assert.match(source, /loadResidentPaletteProposals\(residentId, revision\)/);
   assert.match(source, /visual-identity\/proposals/);
