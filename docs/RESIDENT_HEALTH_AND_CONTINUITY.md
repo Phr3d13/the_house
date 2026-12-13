@@ -155,10 +155,11 @@ The latest report is held in memory; it is not a second incident database. The o
 
 Current read-only observations:
 
-- **Memory:** available/total capacity, swap totals, Linux memory/CPU/I/O pressure-stall information where exposed, and EDAC correctable/uncorrectable counters where exposed. Capacity thresholds only produce a warning; they do not assert physical RAM health.
+- **Memory:** available/total capacity, swap totals, Linux memory pressure-stall information where exposed, and EDAC correctable/uncorrectable counters where exposed. Missing or incomplete EDAC counters keep physical-memory health unknown; capacity is never treated as proof of hardware health.
+- **CPU and I/O observations:** logical core count, CPU model, one/five/fifteen-minute load averages, and CPU/I/O pressure-stall information where exposed. Load average is reported as queue pressure, not mislabeled as CPU utilization.
 - **Storage:** House data-directory capacity, database file size, WAL/SHM/journal sidecar sizes, SQLite `quick_check`, and foreign-key violations. Full integrity scans run at startup and then no more often than the configured integrity interval (default 15 minutes).
 - **GPU:** NVIDIA device name, VRAM totals/free space, utilization, and temperature from the existing bounded `nvidia-smi` probe. A reported temperature at or above 90°C is marked degraded; no fan, clock, or power controls are invoked.
-- **Inference:** a bounded local Ollama `/api/tags` and `/api/ps` read. The report includes installed and loaded model names/sizes without calling `/api/show`, loading a model, or dispatching inference.
+- **Inference:** when the active runtime's configured provider is Ollama, a bounded local Ollama `/api/tags` and `/api/ps` read. The report includes installed and loaded model names/sizes without calling `/api/show`, loading a model, or dispatching inference. Other providers are reported as not covered by this Ollama probe rather than incorrectly marked unavailable.
 - **House:** database lease ownership, runtime initialization, inference scheduler admission state, turn coordinator state, and autonomy/action scheduler state.
 
 A missing probe is represented as `unknown`; an unavailable local Ollama endpoint is not conflated with a supported-but-unreachable provider. The aggregate report stays `unknown` when required hardware health is not observable. In particular, this first phase does **not** yet probe SMART/NVMe disk health, and an OS that does not expose EDAC counters cannot provide a physical-RAM health verdict.
