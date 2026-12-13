@@ -97,20 +97,6 @@ export class AutonomyScheduler {
     });
     if (!staleClaims.length) return;
 
-    const blockRecovery = async (reason, message) => {
-      await this.workStack.setMode(residentId, 'asleep', reason, { allowPending: true });
-      const current = this.storage.getResidentAutonomySettings(residentId) || {};
-      this.storage.updateResidentAutonomySettings(residentId, {
-        ...current,
-        next_wake_at: null,
-        last_status: 'blocked_uncertain',
-        last_error: message,
-      });
-      houseDebug.log('autonomy', 'stale_work_recovery_blocked', {
-        resident_id: residentId, reason, message,
-      });
-    };
-
     for (const item of staleClaims) {
       const recovery = await recoverClaimedWorkItemAttempt({
         storage: this.storage,
@@ -124,7 +110,8 @@ export class AutonomyScheduler {
           recovery.action === 'settled' ||
           recovery.action === 'active') continue;
 
-      await blockRecovery(
+      await this.#blockResidentRecovery(
+        residentId,
         recovery.reason || 'provider_outcome_uncertain',
         recovery.message || 'The expired resident-work attempt could not be safely reconciled.',
       );
