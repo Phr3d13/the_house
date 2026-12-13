@@ -390,3 +390,36 @@ test('individual health probe failures are recorded and do not block monitor sta
   assert.equal(monitor.isRunning, true);
   await monitor.stop();
 });
+
+
+test('a transient SQLite probe failure is retried on the next health cycle', async () => {
+  let shouldFail = true;
+  let quickChecks = 0;
+  const database = {
+    prepare(sql) {
+      if (sql === 'PRAGMA quick_check') {
+        return { all() {
+          quickChecks += 1;
+          if (shouldFail) {
+            shouldFail = false;
+            throw new Error('temporary database busy state');
+          }
+          return [{ quick_check: 'ok' }];
+        } };
+      }
+      if (sql === 'PRAGMA foreign_key_check') return { all() { return []; } };
+      throw new Error('Unexpected SQL: ' + sql);
+    },
+  };
+  const storage = makeStorage({ database });
+  const { monitor } = makeMonitor({ storage });
+
+  const failed = await monitor.assess({ forceIntegrityCheck: true });
+  assert.equal(failed.checks.storage.database_integrity.status, 'unknown');
+  assert.equal(quickChecks, 1);
+
+  const retried = await monitor.assess();
+  assert.equal(retried.checks.storage.database_integrity.status, 'healthy');
+  assert.equal(retried.checks.storage.database_integrity.fresh, true);
+  assert.equal(quickChecks, 2);
+});
