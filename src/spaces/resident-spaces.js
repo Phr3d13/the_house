@@ -317,6 +317,13 @@ export class ResidentSpaces {
 
       await this.#withEphemeralLock(residentId, async () => {
         const directory = path.join(this.ephemeralRoot, residentId);
+        let currentDirectoryStat;
+        try { currentDirectoryStat = await fs.lstat(directory); }
+        catch { reviewRequiredCount += 1; return; }
+        if (currentDirectoryStat.isSymbolicLink() || !currentDirectoryStat.isDirectory()) {
+          reviewRequiredCount += 1;
+          return;
+        }
         const entries = await fs.opendir(directory);
         for await (const entry of entries) {
           entriesScanned += 1;
@@ -355,6 +362,14 @@ export class ResidentSpaces {
               continue;
             }
             bytesScanned += rawBuffer.length;
+            const afterReadInfo = await fs.lstat(target);
+            if (afterReadInfo.isSymbolicLink() || !afterReadInfo.isFile() ||
+                afterReadInfo.size !== info.size ||
+                afterReadInfo.mtimeMs !== info.mtimeMs ||
+                afterReadInfo.dev !== info.dev || afterReadInfo.ino !== info.ino) {
+              reviewRequiredCount += 1;
+              continue;
+            }
             raw = new TextDecoder('utf-8', { fatal: true }).decode(rawBuffer);
           } catch {
             reviewRequiredCount += 1;
@@ -437,7 +452,12 @@ export class ResidentSpaces {
         const outcome = await this.#withEphemeralLock(candidate.resident_id, async () => {
           let info;
           let raw;
+          const residentDirectory = path.join(this.ephemeralRoot, candidate.resident_id);
           try {
+            const rootInfo = await fs.lstat(this.ephemeralRoot);
+            const directoryInfo = await fs.lstat(residentDirectory);
+            if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory() ||
+                directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) return 'changed';
             info = await fs.lstat(file);
             if (info.isSymbolicLink() || !info.isFile() ||
                 info.size !== candidate.size_bytes ||
@@ -452,8 +472,12 @@ export class ResidentSpaces {
           const parsed = this.#readEphemeralItem(raw, candidate.resident_id, candidate.item_id);
           if (!parsed || parsed.item.expires_at !== candidate.expires_at ||
               parsed.expiresAtMs > scan.policy.now_ms - scan.policy.grace_ms) return 'changed';
+          const finalRootInfo = await fs.lstat(this.ephemeralRoot);
+          const finalDirectoryInfo = await fs.lstat(residentDirectory);
           const finalInfo = await fs.lstat(file);
-          if (finalInfo.isSymbolicLink() || !finalInfo.isFile() ||
+          if (finalRootInfo.isSymbolicLink() || !finalRootInfo.isDirectory() ||
+              finalDirectoryInfo.isSymbolicLink() || !finalDirectoryInfo.isDirectory() ||
+              finalInfo.isSymbolicLink() || !finalInfo.isFile() ||
               finalInfo.size !== candidate.size_bytes ||
               finalInfo.mtimeMs !== candidate.mtime_ms ||
               finalInfo.dev !== candidate.device || finalInfo.ino !== candidate.inode) return 'changed';
