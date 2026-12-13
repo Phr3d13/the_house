@@ -811,8 +811,8 @@ function residentLifecycleLabel(state) {
     }
     if (state.phase === "dreaming") return "Dreaming";
     if (state.phase === "considering" && state.mode === "awake") return "Considering";
-    if (state.pending_work_count > 0 && state.mode === "awake") return "Work queued";
     if (state.rest_kind === "resident_choice") return "Resident resting";
+    if (state.pending_work_count > 0 && state.mode === "awake") return "Work queued";
     if (state.mode === "awake") return "Awake";
     if (state.mode === "asleep") return "Resting";
     return state.phase || "Unknown";
@@ -3474,6 +3474,12 @@ function connectHouseEventStream() {
                 terminalSyncTimer = null;
                 void syncConversationState();
             }, 300);
+            if (type === "turn.completed") {
+                // The turn's durable completion also closes lifecycle controls
+                // such as house_rest. Refresh the canonical resident state now
+                // instead of waiting for the periodic lifecycle poll.
+                void refreshResidentLifecycles();
+            }
             if (type === "turn.completed" && stream) {
                 setTimeout(() => {
                     if (liveTurnStreams.has(payload.turn_id) && payload.resident_id === selectedResidentId) {
