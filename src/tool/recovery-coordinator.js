@@ -224,3 +224,209 @@ export function classifyWorkAttemptTurnLookup({ attemptKey, lookupAvailable, tur
     ? RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED
     : RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
 }
+
+
+/**
+ * Reconcile one expired claimed work item against its exact durable House turn.
+ *
+ * This is the shared attempt-level settlement primitive used by ordinary
+ * resident work and long-running work runs. Callers retain ownership of their
+ * outer lifecycle policy (run deadlines, pause/resume, authorization, and
+ * owner-attestation requirements).
+ *
+ * The operation is restart-safe: it never replays a provider request or
+ * capability call. It either requeues an attempt proven not to have created a
+ * House turn, settles a terminal turn using its durable journals, or returns a
+ * blocker without guessing.
+ */
+export async function recoverClaimedWorkItemAttempt({
+  storage,
+  workStack,
+  residentId,
+  item,
+  turnCoordinator = null,
+  expectedConversationId = null,
+  workRunId = null,
+} = {}) {
+  const attemptKey = item?.active_attempt_key || item?.last_attempt_key || null;
+  const blocked = (message, reason = 'provider_outcome_uncertain', turn = null) => ({
+    action: 'blocked',
+    classification: RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+    reason,
+    message,
+    turn,
+  });
+
+  if (typeof residentId !== 'string' || !residentId.trim() ||
+      typeof item?.id !== 'string' || !item.id.trim()) {
+    return blocked('The expired work claim is missing its resident or work-item identity.');
+  }
+  if (typeof attemptKey !== 'string' || !attemptKey.trim()) {
+    return blocked('An expired work lease has no durable attempt identity; House cannot prove which attempt it belongs to.');
+  }
+  if (typeof storage?.getConversationTurnByIdempotencyKey !== 'function') {
+    return blocked('The storage adapter cannot verify the expired work attempt identity.');
+  }
+
+  let turn;
+  try {
+    turn = storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
+  } catch (error) {
+    return blocked(
+      `The exact work-attempt lookup failed; House cannot prove whether the attempt reached provider dispatch: ${error.message}`,
+    );
+  }
+
+  const lookupClassification = classifyWorkAttemptTurnLookup({
+    attemptKey,
+    lookupAvailable: true,
+    turn,
+  });
+  if (lookupClassification === RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) {
+    if (typeof workStack?.settle !== 'function' ||
+        typeof item.lease_id !== 'string' || !item.lease_id) {
+      return blocked('The expired work claim has no valid lease handle for safe requeue.');
+    }
+    let settled;
+    try {
+      settled = await workStack.settle(
+        residentId, item.id, item.lease_id, 'pending', {
+          reason: 'worker_lease_expired_before_turn_creation',
+          recovered_after_restart: true,
+          ...(workRunId ? { work_run_id: workRunId } : {}),
+        },
+      );
+    } catch (error) {
+      return blocked(`The not-executed work attempt could not be returned to the queue: ${error.message}`);
+    }
+    if (!settled?.success) {
+      return blocked(
+        'An expired work lease could not be safely returned to the queue.',
+      );
+    }
+    return {
+      action: 'requeued',
+      classification: RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED,
+      turn: null,
+      settlement: settled,
+    };
+  }
+
+  if (!turn) {
+    // Defensive: a successful lookup that cannot resolve its exact key should
+    // never be treated as proof the operation did not execute.
+    return blocked('The exact work-attempt lookup returned an inconclusive result.');
+  }
+
+  if (turn.resident_id !== residentId ||
+      turn.idempotency_key !== attemptKey ||
+      (expectedConversationId && turn.conversation_id !== expectedConversationId)) {
+    return blocked(
+      'The expired work lease resolved to a turn outside its exact resident, conversation, or attempt identity.',
+      'provider_outcome_uncertain',
+      turn,
+    );
+  }
+
+  if (turn.status === 'running' || turn.status === 'queued') {
+    const stats = turnCoordinator?.getResidentStats?.(residentId);
+    if ((stats?.active || 0) > 0 || (stats?.queued || 0) > 0) {
+      return {
+        action: 'active',
+        classification: RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+        turn,
+      };
+    }
+    return blocked(
+      'The last work turn is still recorded as active, but House cannot find its worker after restart.',
+      'provider_outcome_uncertain',
+      turn,
+    );
+  }
+
+  if (!TERMINAL_TURN_STATUSES.has(turn.status)) {
+    return blocked(
+      `The work-attempt turn has an unknown lifecycle state (${turn.status || 'missing'}); owner review is required before further inference.`,
+      'provider_outcome_uncertain',
+      turn,
+    );
+  }
+
+  const outcomes = inspectTurnRecoveryAttempts(storage, turn);
+  if (outcomes.unresolvedToolCalls.length || outcomes.providerUncertain) {
+    const reason = outcomes.providerUncertain
+      ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
+    const message = outcomes.providerUncertain
+      ? 'The interrupted work turn has an unresolved provider outcome; owner confirmation is required before further inference.'
+      : `The interrupted work turn has ${outcomes.unresolvedToolCalls.length} capability side effect(s) requiring owner evidence before further inference.`;
+    if (typeof workStack?.settlePending === 'function') {
+      try {
+        const settlement = await workStack.settlePending(
+          residentId, item.id, 'failed', {
+            turn_id: turn.id,
+            status: turn.status,
+            error: message,
+            recovered_after_restart: true,
+            ...(workRunId ? { work_run_id: workRunId } : {}),
+          },
+        );
+        if (!settlement?.success) {
+          return blocked(
+            `${message} The corresponding work item could not be settled.`,
+            reason,
+            turn,
+          );
+        }
+      } catch (error) {
+        return blocked(`${message} Work-item settlement failed: ${error.message}`, reason, turn);
+      }
+    }
+    return blocked(message, reason, turn);
+  }
+
+  const outcome = turn.status === 'completed' ? 'completed'
+    : turn.status === 'cancelled' ? 'cancelled' : 'failed';
+  if (typeof workStack?.settlePending !== 'function') {
+    return blocked(
+      'The terminal work turn is known, but durable work-item settlement is unavailable.',
+      'provider_outcome_uncertain',
+      turn,
+    );
+  }
+
+  let settlement;
+  try {
+    settlement = await workStack.settlePending(
+      residentId, item.id, outcome, {
+        turn_id: turn.id,
+        status: turn.status,
+        error: turn.error || null,
+        recovered_after_restart: true,
+        ...(workRunId ? { work_run_id: workRunId } : {}),
+      },
+    );
+  } catch (error) {
+    return blocked(
+      `The terminal work turn could not be reconciled with its claimed work item: ${error.message}`,
+      'provider_outcome_uncertain',
+      turn,
+    );
+  }
+  if (!settlement?.success) {
+    return blocked(
+      'The terminal work turn could not be reconciled with its stale lifecycle claim.',
+      'provider_outcome_uncertain',
+      turn,
+    );
+  }
+
+  return {
+    action: 'settled',
+    classification: turn.status === 'completed'
+      ? RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED
+      : RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+    outcome,
+    turn,
+    settlement,
+  };
+}
