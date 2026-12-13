@@ -1083,7 +1083,7 @@ function classifyResidentRecoveryRecord(record) {
     if (record.provider_outcome_uncertain === true || record.provider_recovery ||
         record.turn?.outcome_uncertain === true ||
         record.turn?.status === "uncertain" ||
-        calls.some(call => ["uncertain", "executing"].includes(call.status))) {
+        calls.some(call => ["uncertain", "executing", "awaiting_approval"].includes(call.status))) {
         return { key: "uncertain", label: "Outcome uncertain" };
     }
     if (record.blockers?.length ||
@@ -1223,7 +1223,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
                 callRow.appendChild(prior);
             }
             if (call.owner_review_required && !call.owner_review_resolved &&
-                ["failed", "uncertain", "executing"].includes(call.status)) {
+                ["failed", "uncertain", "executing", "awaiting_approval"].includes(call.status)) {
                 const reviewButtons = document.createElement("div");
                 reviewButtons.className = "resident-work-recovery-actions";
                 for (const [decision, label] of [
