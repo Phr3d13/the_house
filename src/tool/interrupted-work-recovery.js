@@ -64,9 +64,15 @@ export function listResidentInterruptedWorkCheckpoints(
           continuationCheckpointIds.has(checkpoint.id)) continue;
 
       const sourceItem = workItemsById.get(checkpoint.work_item_id);
+      // Keep the generic queue limited to checkpoints whose originating item
+      // can actually be continued. Completed/superseded items, active claims,
+      // and pruned items have separate lifecycle semantics and cannot pass the
+      // continuation assessment below.
+      if (!sourceItem || !['failed', 'cancelled', 'pending'].includes(sourceItem.status)) continue;
+
       const workRunId = checkpoint.work_run_id ||
-        sourceItem?.payload?.work_run_id ||
-        (sourceItem?.type === 'work_run' ? sourceItem.source_id : null);
+        sourceItem.payload?.work_run_id ||
+        (sourceItem.type === 'work_run' ? sourceItem.source_id : null);
       if (workRunId) continue;
 
       const sourceTurn = resolveCheckpointSourceTurn(
