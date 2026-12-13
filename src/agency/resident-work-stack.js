@@ -343,7 +343,10 @@ export class ResidentWorkStack {
           candidate.work_item_id === checkpoint.work_item_id &&
           ((attemptKey && (candidate.active_attempt_key === attemptKey ||
             candidate.associated_attempt_key === attemptKey)) ||
-            (sourceTurnId && candidate.source_turn_id === sourceTurnId)))
+            (sourceTurnId && (
+              candidate.source_turn_id === sourceTurnId ||
+              candidate.source_event_ids?.includes(sourceTurnId)
+            ))))
       : [checkpoint];
     let updated = null;
     for (const candidate of related) {
