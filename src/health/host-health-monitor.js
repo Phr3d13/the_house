@@ -569,6 +569,10 @@ export class HostHealthMonitor {
           note: 'Linux load average is a runnable/uninterruptible task average, not a direct CPU utilization percentage.',
         },
         io_pressure: telemetry?.pressure?.io || { status: 'unknown', reason: 'io_pressure_telemetry_unavailable' },
+        model_residency: resources?.model_residency || {
+          available: false,
+          reason: 'model_residency_observation_unavailable',
+        },
       },
     };
     this.latest = report;
