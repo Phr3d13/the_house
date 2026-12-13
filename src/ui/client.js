@@ -1017,8 +1017,40 @@ function appendResidentWorkRunControls(residentItem, resident) {
         } else if (run.status === "blocked_uncertain") {
             const note = document.createElement("div");
             note.className = "resident-work-run-meta";
-            note.textContent = "Automatic resume is disabled because a prior operation may have an unresolved outcome. Review interrupted work before continuing.";
+            note.textContent = run.recovery_requires_owner_attestation === true
+                ? "House could not match the expired work lease to one exact turn. No automatic retry is allowed; owner review must confirm provider state."
+                : "Automatic resume is disabled because a prior operation may have an unresolved provider or tool outcome. Review interrupted work before continuing.";
             actions.appendChild(note);
+            if (run.recovery_requires_owner_attestation === true) {
+                const ownerPaused = residentLifecycleStates.get(resident.id)?.owner_paused === true;
+                const addRecoveryDecision = (decision, label, title) => {
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.textContent = label;
+                    button.title = ownerPaused ? title : "Pause the resident before reviewing this structural recovery hold.";
+                    button.disabled = busy || !ownerPaused;
+                    button.addEventListener("click", event => {
+                        event.stopPropagation();
+                        void reconcileResidentWorkRunRecovery(resident.id, run, decision);
+                    });
+                    actions.appendChild(button);
+                };
+                addRecoveryDecision(
+                    "confirmed_provider_idle",
+                    "I verified the provider is idle",
+                    "Record an explicit owner attestation after independently verifying that the provider is no longer processing this work run.",
+                );
+                addRecoveryDecision(
+                    "unable_to_determine",
+                    "Cannot determine yet",
+                    "Record that provider state cannot currently be determined; the work run remains blocked.",
+                );
+                addRecoveryDecision(
+                    "deferred",
+                    "Defer review",
+                    "Record that you are deferring structural recovery review; the work run remains blocked.",
+                );
+            }
         }
         if (actions.childElementCount) card.appendChild(actions);
         panel.appendChild(card);
@@ -1073,6 +1105,56 @@ async function controlResidentWorkRun(residentId, run, action) {
         await refreshResidentLifecycles();
     } catch (error) {
         window.alert(`Could not ${action} work run: ${error.message}`);
+    } finally {
+        workRunControlInFlight.delete(residentId);
+        renderResidentList();
+    }
+}
+
+async function reconcileResidentWorkRunRecovery(residentId, run, decision) {
+    if (workRunControlInFlight.has(residentId)) return;
+    if (decision === "confirmed_provider_idle" &&
+        !window.confirm("Have you independently verified that no provider operation from this work run is still processing? House could not match the expired lease to one exact turn and cannot verify provider state automatically.")) return;
+    const evidenceNote = window.prompt(
+        decision === "confirmed_provider_idle"
+            ? "Record how you verified the provider is idle (up to 4000 characters):"
+            : decision === "unable_to_determine"
+                ? "Record why provider state cannot currently be determined:"
+                : "Record why you are deferring this work-run recovery review:",
+    );
+    if (typeof evidenceNote !== "string" || !evidenceNote.trim()) return;
+    workRunControlInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-runs/${encodeURIComponent(run.id)}/recovery`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    decision,
+                    ...(decision === "confirmed_provider_idle" ? { confirmation: "I_VERIFIED_PROVIDER_IDLE" } : {}),
+                    evidence_note: evidenceNote.trim(),
+                }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            const blockers = result.data?.provider_outcomes?.length || result.data?.capability_outcomes?.length;
+            throw new Error(result.error || (blockers ? "Resolve the listed turn-linked outcomes in Interrupted work first." : "Work-run recovery review failed"));
+        }
+        await Promise.all([
+            refreshResidentWorkRuns(residentId),
+            refreshResidentLifecycles(),
+            refreshResidentWorkRecovery(residentId),
+        ]);
+        if (decision === "confirmed_provider_idle") {
+            window.alert("Owner review recorded. The work run is now paused, and the resident remains owner-paused. Resume the run deliberately after clearing the resident pause.");
+        } else {
+            window.alert("Owner review recorded. The structural safety hold remains in place.");
+        }
+    } catch (error) {
+        window.alert(`Could not review structural work-run recovery: ${error.message}`);
     } finally {
         workRunControlInFlight.delete(residentId);
         renderResidentList();
