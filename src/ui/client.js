@@ -1930,7 +1930,7 @@ function renderToolCallNotice(call) {
     notice.dataset.toolCallId = call.call_id;
     notice.dataset.toolTurnId = call.turn_id;
     const capability = String(call.capability || "unknown capability");
-        const target = typeof call.display_target === "string" && call.display_target.trim()
+    const target = typeof call.display_target === "string" && call.display_target.trim()
         ? call.display_target.trim()
         : "";
     const labels = {
