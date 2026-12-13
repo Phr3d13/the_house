@@ -112,5 +112,5 @@ test('resident inference usage telemetry is exposed without conversation content
   assert.match(html, /id="inferenceUsagePanel"/);
   assert.match(clientSource, /loadInferenceUsage\(residentId\)/);
   assert.match(clientSource, /average_time_to_first_content_ms/);
-  assert.match(clientSource, /inference-usage-history/);
+  assert.match(html, /inference-usage-history/);
 });
