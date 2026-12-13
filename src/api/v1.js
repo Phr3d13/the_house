@@ -1395,9 +1395,11 @@ export class HouseAPI {
     }
   }
 
-  #assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes = null) {
+  #assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes = null, capabilityOutcomes = null) {
     const availableProviderOutcomes = Array.isArray(providerOutcomes)
       ? providerOutcomes : this.#listResidentProviderRecovery(residentId);
+    const availableCapabilityOutcomes = Array.isArray(capabilityOutcomes)
+      ? capabilityOutcomes : this.#listUnresolvedCapabilityOutcomes(residentId);
     const item = (lifecycle.items || []).find(entry =>
       entry.id === checkpoint.work_item_id) || null;
     const attemptKey = checkpoint.associated_attempt_key ||
@@ -1455,6 +1457,10 @@ export class HouseAPI {
     const residentProviderOutcomeHold = lifecycle.reason === 'provider_outcome_uncertain';
     const otherProviderOutcomesRemaining = availableProviderOutcomes.filter(record =>
       record.turn_id !== turn?.id).length;
+    const otherCapabilityOutcomesRemaining = availableCapabilityOutcomes.filter(record =>
+      record.turn_id !== turn?.id).length;
+    const residentCapabilityOutcomeHold = lifecycle.reason === 'capability_outcome_uncertain' &&
+      otherCapabilityOutcomesRemaining > 0;
     const canReviewToolCalls = turnTerminal && !providerOutcomeUncertain && !residentProviderOutcomeHold &&
       !schedulerActive && !inferenceActive && !itemClaimed &&
       !this.agencyCyclesInFlight.has(residentId);
@@ -1473,7 +1479,16 @@ export class HouseAPI {
       blockers.push(`${otherProviderOutcomesRemaining} additional provider outcome${otherProviderOutcomesRemaining === 1 ? ' remains' : 's remain'} unresolved.`);
     }
     if (lifecycle.reason === 'capability_outcome_uncertain') {
-      blockers.push('An interrupted capability operation still needs owner evidence before new work can run.');
+      if (unresolvedCalls.length > 0) {
+        // This checkpoint has its own capability operation(s) awaiting review;
+        // the operation rows below identify exactly which ones.
+      } else if (otherCapabilityOutcomesRemaining > 0) {
+        blockers.push(
+          `${otherCapabilityOutcomesRemaining} other capability outcome${otherCapabilityOutcomesRemaining === 1 ? '' : 's'} need owner review before any checkpoint can continue.`,
+        );
+      } else {
+        blockers.push('A resident-wide capability safety hold remains active, but no unresolved operation details are available. Refresh recovery status before continuing.');
+      }
     }
     if ((lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id)) {
       blockers.push('This checkpoint already has a continuation recorded.');
@@ -1510,6 +1525,8 @@ export class HouseAPI {
       provider_outcome_uncertain: providerOutcomeUncertain,
       resident_provider_outcome_hold: residentProviderOutcomeHold,
       resident_provider_outcomes_remaining: availableProviderOutcomes.length,
+      resident_capability_outcome_hold: residentCapabilityOutcomeHold,
+      resident_capability_outcomes_remaining: otherCapabilityOutcomesRemaining,
       can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
       blockers,
@@ -1530,7 +1547,7 @@ export class HouseAPI {
     const providerOutcomes = this.#listResidentProviderRecovery(residentId);
     const capabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
     const data = checkpoints.map(checkpoint =>
-      this.#assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes));
+      this.#assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes, capabilityOutcomes));
     return {
       success: true,
       data: {
