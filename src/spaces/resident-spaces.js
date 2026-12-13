@@ -3,7 +3,8 @@
  *
  * Durable items are stored in isolated Git repositories: one repository per
  * resident and one repository for House Space. Disposable scratch notes live
- * outside Git and expire automatically. Git is invoked with fixed argument
+ * outside Git and become eligible for bounded cleanup after their expiry
+ * grace period. Git is invoked with fixed argument
  * arrays (never through a shell); repository paths are generated internally.
  */
 import { execFile as execFileCallback } from 'node:child_process';
