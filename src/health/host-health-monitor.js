@@ -582,35 +582,41 @@ export class HostHealthMonitor {
   async assess(options = {}) {
     if (this.assessmentPromise) return this.assessmentPromise;
     const reason = options.reason || 'manual';
-    const promise = this.#collect(reason, options.forceIntegrityCheck === true);
-    this.assessmentPromise = promise;
-    let report;
-    try {
-      report = await promise;
-    } catch (error) {
-      // A top-level fallback keeps monitoring fail-soft if an unforeseen
-      // formatting or collection error escapes an individual probe wrapper.
-      this.latest = {
-        schema_version: 1,
-        captured_at: this.now().toISOString(),
-        reason,
-        status: 'unknown',
-        checks: {},
-        error: String(error?.message || error).slice(0, 300),
-      };
-      report = this.getLatest();
-    } finally {
-      if (this.assessmentPromise === promise) this.assessmentPromise = null;
-    }
-
-    // Resource-dependent controls consume the same completed snapshot. Their
-    // failures must not turn a successful health read into a failed assessment.
-    if (this.onAssessment) {
-      try { await this.onAssessment(report); }
-      catch (error) {
-        console.warn('[Host health] Assessment observer failed:', error?.message || error);
+    const operation = (async () => {
+      let report;
+      try {
+        report = await this.#collect(reason, options.forceIntegrityCheck === true);
+      } catch (error) {
+        // A top-level fallback keeps monitoring fail-soft if an unforeseen
+        // formatting or collection error escapes an individual probe wrapper.
+        this.latest = {
+          schema_version: 1,
+          captured_at: this.now().toISOString(),
+          reason,
+          status: 'unknown',
+          checks: {},
+          error: String(error?.message || error).slice(0, 300),
+        };
+        report = this.getLatest();
       }
+
+      // Resource-dependent controls consume the same completed snapshot. Their
+      // failures must not turn a successful health read into a failed assessment.
+      if (this.onAssessment) {
+        try { await this.onAssessment(report); }
+        catch (error) {
+          console.warn('[Host health] Assessment observer failed:', error?.message || error);
+        }
+      }
+      return report;
+    })();
+
+    this.assessmentPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      // Shutdown drains the observation and any resource action it admitted.
+      if (this.assessmentPromise === operation) this.assessmentPromise = null;
     }
-    return report;
   }
 }
