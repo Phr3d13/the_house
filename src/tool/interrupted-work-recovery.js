@@ -78,9 +78,17 @@ export function listResidentInterruptedWorkCheckpoints(
       const sourceTurn = resolveCheckpointSourceTurn(
         storage, residentId, checkpoint, sourceItem,
       );
-      const attemptKeyForCheckpoint = checkpoint.associated_attempt_key ||
-        checkpoint.active_attempt_key || sourceItem?.active_attempt_key ||
-        sourceItem?.last_attempt_key || sourceTurn?.idempotency_key || null;
+      // A single work item may have several attempts after known-safe retries.
+      // Only its currently retained attempt can be continued; older interrupted
+      // snapshots are historical and must not re-enter the recovery queue.
+      if (sourceItem.status === 'pending' && sourceItem.available_at) continue;
+      const currentAttemptKey = sourceItem.active_attempt_key ||
+        sourceItem.last_attempt_key || null;
+      const attemptKeyForCheckpoint = sourceTurn?.idempotency_key ||
+        checkpoint.associated_attempt_key || checkpoint.active_attempt_key ||
+        currentAttemptKey || null;
+      if (currentAttemptKey && attemptKeyForCheckpoint &&
+          attemptKeyForCheckpoint !== currentAttemptKey) continue;
       if (checkpoint.work_item_id && attemptKeyForCheckpoint &&
           continuationAttemptKeys.has(JSON.stringify([checkpoint.work_item_id, attemptKeyForCheckpoint]))) continue;
       if (sourceTurn &&
