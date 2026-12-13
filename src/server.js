@@ -198,6 +198,7 @@ export class HouseServer {
     this.toolApprovalManager = new ToolApprovalManager({ storage: this.storage });
     this.diagnostics = createDiagnosticTools({
       dataDir: this.dataDir,
+      ollamaBaseUrl: process.env.HOUSE_OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
       getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
       getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
     });
