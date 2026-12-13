@@ -463,6 +463,33 @@ test('owner capability reconciliation is unavailable until the originating turn 
   assert.equal(terminal.data.retry_authorized, false);
 });
 
+test('capability review is blocked while the provider outcome is uncertain', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+
+  const review = await harness.api.recordConversationTurnToolCallReview(
+    harness.conversation.id,
+    interrupted.turn.id,
+    'uncertain-call',
+    {
+      decision: 'confirmed_not_applied',
+      evidence_note: 'The provider outcome has not been reconciled.',
+    },
+  );
+  assert.equal(review.success, false);
+  assert.match(review.error, /provider outcome is confirmed idle/i);
+  assert.deepEqual(
+    harness.storage.listConversationTurnToolCallReviews(interrupted.turn.id, 'uncertain-call'),
+    [],
+  );
+});
+
 test('uncertain mutating calls block continuation until owner evidence resolves them', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });

@@ -3214,6 +3214,10 @@ export class HouseAPI {
         ? { source: 'prior_owner_interaction', message_id: lifecycleImageMessageId }
         : null;
       const executeAdmittedTurn = async (executionContext = {}) => {
+        // House admission has completed and the adapter is about to receive
+        // the turn. A crash from this point may have crossed a provider
+        // boundary; broker-backed runtimes refine this to dispatching/in_flight.
+        this.storage.markConversationTurnRuntimeStarting?.(turn.id);
         const turnRequest = {
           turn_id: turn.id,
           resident_id: residentId,
@@ -3734,6 +3738,16 @@ export class HouseAPI {
     if (!['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
       return ApiResponseSchema.parse({
         success: false, error: 'Capability outcomes can be reconciled only after the originating House turn is terminal',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const lifecycle = this.workStack?.list?.(turn.resident_id);
+    const providerOutcomeUncertain = lifecycle?.reason === 'provider_outcome_uncertain' ||
+      this.#listResidentProviderRecovery(turn.resident_id).some(record => record.turn_id === turn.id);
+    if (providerOutcomeUncertain) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Capability outcomes cannot be reconciled until the provider outcome is confirmed idle',
         timestamp: new Date().toISOString(),
       });
     }

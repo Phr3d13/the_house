@@ -1660,12 +1660,24 @@ export class DatabaseStorage {
       UPDATE conversation_turns
       SET status = 'running', started_at = CURRENT_TIMESTAMP,
           updated_at = CURRENT_TIMESTAMP, error = NULL,
-          -- Starting a House turn is not proof that no provider request was
-          -- dispatched. The broker records the durable dispatch boundary.
-          dispatch_state = 'unknown', last_inference_request_id = NULL
+          -- Running includes time spent waiting for House admission. Keep the
+          -- turn marked as not dispatched until it enters the runtime adapter.
+          dispatch_state = 'not_dispatched', last_inference_request_id = NULL
       WHERE id = :id AND status = 'pending'
     `).run({ ':id': id });
     return { started: Number(result.changes) === 1, turn: this.getConversationTurn(id) };
+  }
+
+  markConversationTurnRuntimeStarting(id) {
+    const result = this.db.prepare(`
+      UPDATE conversation_turns
+      SET dispatch_state = 'unknown', updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id AND status = 'running' AND dispatch_state = 'not_dispatched'
+    `).run({ ':id': id });
+    return {
+      marked: Number(result.changes) === 1,
+      turn: this.getConversationTurn(id),
+    };
   }
 
   /** Append a normalized event and return its globally ordered replay cursor. */
@@ -1920,8 +1932,9 @@ export class DatabaseStorage {
       `).all();
       const interruptedConversations = interruptedRows
         .map(row => row.conversation_id).filter(Boolean);
-      // Pending turns never crossed the runtime dispatch boundary. Only turns
-      // that were running at the crash imply an unknown provider outcome.
+      // Pending and admission-queued turns have not entered the runtime.
+      // A running turn is provider-uncertain only after its durable runtime
+      // boundary (unknown/dispatching/in-flight) or an unresolved attempt.
       this.db.prepare(`
         UPDATE house_provider_attempts SET status='uncertain',
           error_code=COALESCE(error_code,'house_restart_unresolved'),

@@ -147,6 +147,7 @@ test('pending and running turns can be explicitly recovered as interrupted', asy
     user_message: { id: 'running-user-message', content: 'Interrupted while running' },
   });
   storage.startConversationTurn(running.turn.id);
+  storage.markConversationTurnRuntimeStarting(running.turn.id);
   assert.equal(storage.recoverInterruptedConversationTurns(), 2);
   assert.equal(storage.getConversationTurn(pending.turn.id).status, 'interrupted');
   assert.equal(storage.getConversationTurn(running.turn.id).status, 'interrupted');
@@ -157,6 +158,27 @@ test('pending and running turns can be explicitly recovered as interrupted', asy
   assert.equal(safetyHold.last_status, 'blocked_uncertain');
   assert.equal(safetyHold.next_wake_at, null);
   assert.equal(storage.recoverInterruptedConversationTurns(), 0);
+});
+
+test('running turns still in House admission recover without a provider safety hold', async t => {
+  const storage = await createFixture(t);
+  const running = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'queued-running-turn',
+    user_message: { id: 'queued-running-user-message', content: 'Waiting for a House slot' },
+  });
+  storage.startConversationTurn(running.turn.id);
+
+  assert.equal(storage.getConversationTurn(running.turn.id).dispatch_state, 'not_dispatched');
+  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
+  const recovered = storage.getConversationTurn(running.turn.id);
+  assert.equal(recovered.status, 'interrupted');
+  assert.equal(recovered.dispatch_state, 'not_dispatched');
+  assert.notEqual(
+    storage.getResidentAutonomySettings('resident-turn-test').lifecycle?.reason,
+    'provider_outcome_uncertain',
+  );
 });
 
 test('restart recovery marks active work checkpoints interrupted for affected conversations', async t => {
