@@ -237,12 +237,56 @@ test('uncertain runtime outcomes remain unresolved until startup reconciliation'
     user_message: { id: 'uncertain-restart-user', content: 'Runtime may still be processing' },
   });
   storage.startConversationTurn(created.turn.id);
+  const exactTurnCheckpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    source_turn_id: created.turn.id,
+    intent: 'Exact source-turn checkpoint',
+  });
+  const exactAttemptCheckpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    work_item_id: 'uncertain-attempt-work',
+    active_attempt_key: created.turn.idempotency_key,
+    intent: 'Exact active-attempt checkpoint',
+  });
+  const exactAssociatedAttemptCheckpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    work_item_id: 'uncertain-associated-attempt-work',
+    associated_attempt_key: created.turn.idempotency_key,
+    intent: 'Exact associated-attempt checkpoint',
+  });
+  const legacySourceEventCheckpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    source_event_ids: [created.turn.id],
+    intent: 'Legacy exact source-event checkpoint',
+  });
+  const unrelatedCheckpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    intent: 'Unrelated checkpoint in the same conversation',
+  });
   const uncertain = storage.markConversationTurnUncertain(
     created.turn.id,
     'Stream disconnected; cancellation was not confirmed. Observed runtime run IDs: run-123.',
   );
   assert.equal(uncertain.status, 'running');
   assert.match(uncertain.error, /run-123/);
+  for (const checkpoint of [
+    exactTurnCheckpoint,
+    exactAttemptCheckpoint,
+    exactAssociatedAttemptCheckpoint,
+    legacySourceEventCheckpoint,
+  ]) {
+    assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted', checkpoint.intent);
+  }
+  assert.equal(
+    storage.getWorkCheckpoint(unrelatedCheckpoint.id).status,
+    'active',
+    'uncertainty for one turn must not interrupt unrelated work in the same conversation',
+  );
   assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 1);
   assert.equal(storage.recoverInterruptedConversationTurns(), 1);
   const recovered = storage.getConversationTurn(created.turn.id);
