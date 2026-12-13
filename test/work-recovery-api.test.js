@@ -590,12 +590,22 @@ test('autonomy turn creation links its checkpoint before inference and records t
   assert.ok(checkpointAfter.source_event_ids.includes(result.data.turn.id));
 });
 
-test('work-run API accepts the configured 30-minute slice timeout', async t => {
+test('work-run API accepts the configured 30-minute slice timeout and expanded action budget', async t => {
   const harness = await createHarness(t);
   harness.api.runtime = { isInitialized: true };
+  harness.storage.createWorkRun({
+    id: 'work-run-timeout',
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    title: 'Thirty-minute slice test',
+    objective: 'Exercise the maximum slice timeout.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
   let receivedTimeout;
+  let receivedMutationBudget;
   harness.api.addConversationMessage = async (conversationId, message, options) => {
     receivedTimeout = options.runtime_options.timeout;
+    receivedMutationBudget = options.runtime_options.maxToolMutations;
     const created = harness.storage.createConversationTurn({
       resident_id: harness.resident.id,
       conversation_id: conversationId,
@@ -623,7 +633,68 @@ test('work-run API accepts the configured 30-minute slice timeout', async t => {
     },
   );
   assert.equal(result.success, true);
+  assert.equal(result.data.action_budget, 16);
   assert.equal(receivedTimeout, 30 * 60 * 1000);
+  assert.equal(receivedMutationBudget, 16);
+});
+
+test('linked intention continuations retain long-running work-run budgets', async t => {
+  const harness = await createHarness(t);
+  harness.api.runtime = { isInitialized: true };
+  const run = harness.storage.createWorkRun({
+    id: 'linked-work-run',
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    title: 'Continue a durable investigation',
+    objective: 'Investigate, implement, and verify a substantial change across slices.',
+    max_duration_ms: 6 * 60 * 60 * 1000,
+    slice_timeout_ms: 30 * 60 * 1000,
+  });
+  harness.storage.updateWorkRun(run.id, { status: 'running' });
+
+  let invocation;
+  harness.api.addConversationMessage = async (conversationId, message, options) => {
+    invocation = { message, runtimeOptions: options.runtime_options };
+    const created = harness.storage.createConversationTurn({
+      resident_id: harness.resident.id,
+      conversation_id: conversationId,
+      idempotency_key: options.idempotency_key,
+      user_message: { id: 'linked-work-run-intention-user', content: message.content },
+    });
+    harness.storage.startConversationTurn(created.turn.id);
+    const completed = harness.storage.completeConversationTurn(created.turn.id, {
+      id: 'linked-work-run-intention-assistant',
+      content: 'Completed one durable continuation slice.',
+    });
+    return { success: true, data: { status: 'completed', turn: completed.turn } };
+  };
+
+  const result = await harness.api.runAgencyCycle(
+    harness.resident.id,
+    { timeout: 30 * 60 * 1000 },
+    {
+      idempotency_key: 'linked-work-run-intention-attempt',
+      source: 'work_run',
+      work_item: {
+        id: 'linked-work-run-intention-slice',
+        type: 'intention',
+        payload: {
+          work_run_id: run.id,
+          title: 'Continue a durable investigation',
+          description: run.objective,
+          next_action: 'Inspect the implementation and identify the next useful change.',
+        },
+      },
+    },
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.action_budget, 16);
+  assert.equal(invocation.runtimeOptions.timeout, 30 * 60 * 1000);
+  assert.equal(invocation.runtimeOptions.maxToolMutations, 16);
+  assert.match(invocation.message.content, /HOUSE LONG-RUNNING WORK RUN/);
+  assert.match(invocation.message.content, new RegExp(run.id));
+  assert.match(invocation.message.content, new RegExp(run.objective));
 });
 
 test('owner starts a durable six-hour work run without enabling ordinary autonomy', async t => {
