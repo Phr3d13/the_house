@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ResourceGovernor } from '../src/health/resource-governor.js';
+
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+const NOW = new Date('2026-12-13T18:00:00.000Z');
+
+function makeReport({
+  capturedAt = NOW.toISOString(),
+  memoryTotal = 16 * GIB,
+  memoryAvailable = 8 * GIB,
+  storageTotal = 500 * GIB,
+  storageAvailable = 200 * GIB,
+} = {}) {
+  return {
+    schema_version: 1,
+    captured_at: capturedAt,
+    checks: {
+      memory: {
+        capacity: {
+          status: 'healthy',
+          total_bytes: memoryTotal,
+          available_bytes: memoryAvailable,
+          available_ratio: memoryAvailable / memoryTotal,
+        },
+      },
+      storage: {
+        filesystem: {
+          status: 'healthy',
+          total_bytes: storageTotal,
+          available_bytes: storageAvailable,
+          available_ratio: storageAvailable / storageTotal,
+        },
+      },
+    },
+  };
+}
+
+function makeGovernor(report, options = {}) {
+  return new ResourceGovernor({
+    healthMonitor: { getLatest: () => report },
+    now: () => NOW,
+    ...options,
+  });
+}
+
+test('resource governor admits optional work when capacity is healthy', () => {
+  const governor = makeGovernor(makeReport());
+  const decision = governor.getDecision();
+
+  assert.equal(decision.mode, 'normal');
+  assert.deepEqual(decision.reasons, []);
+  assert.equal(decision.policy.routine_autonomy, true);
+  assert.equal(decision.policy.scheduled_dreaming, true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), false);
+  assert.equal(governor.shouldDeferDreaming(), false);
+});
+
+test('constrained memory or storage defers resident-initiated work and dreaming', () => {
+  const memoryPressure = makeGovernor(makeReport({ memoryAvailable: 1500 * MIB }));
+  const memoryDecision = memoryPressure.getDecision();
+  assert.equal(memoryDecision.mode, 'constrained');
+  assert.ok(memoryDecision.reasons.includes('memory_capacity_constrained'));
+  assert.equal(memoryPressure.shouldDeferWorkItem({ type: 'self_directed' }), true);
+  assert.equal(memoryPressure.shouldDeferWorkItem({ type: 'intention' }), true);
+  assert.equal(memoryPressure.shouldDeferWorkItem({ type: 'desire' }), true);
+  assert.equal(memoryPressure.shouldDeferDreaming(), true);
+
+  const storagePressure = makeGovernor(makeReport({ storageAvailable: 4 * GIB }));
+  const storageDecision = storagePressure.getDecision();
+  assert.equal(storageDecision.mode, 'constrained');
+  assert.ok(storageDecision.reasons.includes('storage_capacity_constrained'));
+  assert.equal(storagePressure.shouldDeferWorkItem({ type: 'self_directed' }), true);
+});
+
+test('constrained mode preserves incoming events, continuations, and owner-approved work', () => {
+  const governor = makeGovernor(makeReport({ memoryAvailable: 1500 * MIB }));
+
+  assert.equal(governor.shouldDeferWorkItem({ type: 'owner_message' }), false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'resident_message' }), false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'safety_event' }), false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'continuation' }), false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'work_run' }), false);
+  assert.equal(governor.shouldDeferWorkItem(
+    { type: 'intention', payload: { work_run_id: 'run-1' } },
+    { isOwnerAuthorizedWork: true },
+  ), false);
+});
+
+test('critical capacity defers all new background work but preserves event responses', () => {
+  const governor = makeGovernor(makeReport({ memoryAvailable: 300 * MIB }));
+  assert.equal(governor.getDecision().mode, 'critical');
+
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'intention' }), true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'work_run' }), true);
+  assert.equal(governor.shouldDeferWorkItem(
+    { type: 'intention', payload: { work_run_id: 'run-1' } },
+    { isOwnerAuthorizedWork: true },
+  ), true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'owner_message' }), false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'safety_event' }), false);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'continuation' }), false);
+});
+
+test('unknown or missing capacity fails closed for optional work', () => {
+  const governor = makeGovernor(null);
+  assert.equal(governor.getDecision().mode, 'unknown');
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'work_run' }), true);
+  assert.equal(governor.shouldDeferDreaming(), true);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'owner_message' }), false);
+});
+
+test('stale health reports cannot authorize optional work', () => {
+  const stale = makeReport({
+    capturedAt: new Date(NOW.getTime() - 10 * 60_000).toISOString(),
+  });
+  const governor = makeGovernor(stale, { maxReportAgeMs: 60_000 });
+  const decision = governor.getDecision();
+
+  assert.equal(decision.mode, 'unknown');
+  assert.deepEqual(decision.reasons, ['health_report_stale']);
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
+});
+
+test('resource pressure uses hysteresis before returning to normal', () => {
+  let report = makeReport({ memoryAvailable: 1500 * MIB });
+  const governor = makeGovernor(null, {
+    healthMonitor: undefined,
+  });
+  // Replace the monitor after construction so each decision sees the next
+  // immutable monitor snapshot, just as the periodic health monitor supplies.
+  governor.healthMonitor = { getLatest: () => report };
+
+  assert.equal(governor.getDecision().mode, 'constrained');
+  report = makeReport({ memoryAvailable: 2500 * MIB });
+  assert.equal(governor.getDecision().mode, 'constrained');
+  assert.ok(governor.getDecision().reasons.includes('constrained_recovery_hysteresis'));
+
+  report = makeReport({ memoryAvailable: 4 * GIB });
+  assert.equal(governor.getDecision().mode, 'normal');
+});
+
+test('critical mode remains latched until both resources clear the recovery margin', () => {
+  let report = makeReport({ memoryAvailable: 300 * MIB });
+  const governor = makeGovernor(report);
+  assert.equal(governor.getDecision().mode, 'critical');
+
+  report = makeReport({ memoryAvailable: 600 * MIB });
+  // Above the critical trip point, but below the recovery margin.
+  assert.equal(governor.getDecision().mode, 'critical');
+  assert.ok(governor.getDecision().reasons.includes('critical_recovery_hysteresis'));
+
+  report = makeReport({ memoryAvailable: 4 * GIB });
+  assert.equal(governor.getDecision().mode, 'normal');
+});
+
+test('invalid and null capacity values remain unknown rather than becoming zero', () => {
+  const report = makeReport();
+  report.checks.memory.capacity.available_bytes = null;
+  const governor = makeGovernor(report);
+
+  assert.equal(governor.getDecision().mode, 'unknown');
+  assert.ok(governor.getDecision().reasons.includes('memory_capacity_unavailable'));
+});
+
+test('decision snapshots identify the latest health evidence and policy state', () => {
+  const governor = makeGovernor(makeReport());
+  const decision = governor.getDecision();
+
+  assert.equal(decision.captured_at, NOW.toISOString());
+  assert.equal(decision.evaluated_at, NOW.toISOString());
+  assert.equal(decision.report_age_ms, 0);
+  assert.deepEqual(decision.policy, {
+    routine_autonomy: true,
+    scheduled_dreaming: true,
+    owner_authorized_work: true,
+    event_responses: true,
+  });
+});
