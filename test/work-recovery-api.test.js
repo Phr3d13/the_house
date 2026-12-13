@@ -691,6 +691,17 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
     origin: 'resident_tool',
     created_by: 'resident',
   });
+  const sourceTurnOnlySibling = harness.storage.createWorkCheckpoint({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    intent: 'Legacy checkpoint linked by exact source turn only',
+    next_action: 'Continue from the same source turn.',
+    status: 'active',
+    work_item_id: interrupted.item.id,
+    source_turn_id: interrupted.turn.id,
+    origin: 'resident_tool',
+    created_by: 'resident',
+  });
   assert.equal(
     harness.api.listResidentWorkRecovery(harness.resident.id).data.items.length,
     1,
@@ -724,6 +735,15 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
     harness.storage.getWorkCheckpoint(siblingCheckpoint.id).status,
     'interrupted',
     'an active sibling snapshot must be retired with the interrupted source attempt',
+  );
+  assert.equal(
+    harness.storage.getWorkCheckpoint(sourceTurnOnlySibling.id).recovery_continuation_id,
+    continued.data.work_item.id,
+    'exact source-turn provenance must retire siblings even without an attempt-key field',
+  );
+  assert.equal(
+    harness.storage.getWorkCheckpoint(sourceTurnOnlySibling.id).status,
+    'interrupted',
   );
   assert.deepEqual(
     harness.api.listResidentWorkRecovery(harness.resident.id).data.items,
