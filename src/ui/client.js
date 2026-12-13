@@ -1080,7 +1080,7 @@ async function controlResidentWorkRun(residentId, run, action) {
 
 function classifyResidentRecoveryRecord(record) {
     const calls = record.tool_calls || [];
-    if (record.provider_outcome_uncertain === true ||
+    if (record.provider_outcome_uncertain === true || record.provider_recovery ||
         record.turn?.outcome_uncertain === true ||
         record.turn?.status === "uncertain" ||
         calls.some(call => ["uncertain", "executing"].includes(call.status))) {
@@ -1096,14 +1096,16 @@ function classifyResidentRecoveryRecord(record) {
 function appendResidentWorkRecoveryControls(residentItem, resident) {
     const recovery = residentWorkRecoveryStates.get(resident.id);
     const records = recovery?.items || [];
-    if (!records.length) {
+    const providerOutcomes = recovery?.provider_outcomes || [];
+    const itemCount = records.length + providerOutcomes.length;
+    if (!itemCount) {
         residentWorkRecoveryOpen.delete(resident.id);
         return;
     }
 
     const attentionCount = records.filter(record =>
         classifyResidentRecoveryRecord(record).key !== "preserved"
-    ).length;
+    ).length + providerOutcomes.length;
     const panelId = `resident-work-recovery-${resident.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const wrapper = document.createElement("div");
     wrapper.className = "resident-work-recovery";
@@ -1114,17 +1116,17 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     toggle.setAttribute("aria-expanded", String(residentWorkRecoveryOpen.has(resident.id)));
     toggle.setAttribute("aria-controls", panelId);
     toggle.setAttribute("aria-label",
-        `Interrupted work: ${records.length} item${records.length === 1 ? "" : "s"}` +
+        `Interrupted work: ${itemCount} item${itemCount === 1 ? "" : "s"}` +
         (attentionCount ? `; ${attentionCount} need attention` : ""));
     toggle.title = attentionCount
-        ? `${records.length} interrupted work item(s); ${attentionCount} need attention`
-        : `${records.length} preserved interrupted work item(s)`;
+        ? `${itemCount} interrupted work item(s); ${attentionCount} need attention`
+        : `${itemCount} preserved interrupted work item(s)`;
     const icon = document.createElement("span");
     icon.setAttribute("aria-hidden", "true");
     icon.textContent = "▤";
     const count = document.createElement("span");
     count.className = "resident-work-recovery-count";
-    count.textContent = String(records.length);
+    count.textContent = String(itemCount);
     toggle.append(icon, count);
     if (attentionCount) {
         const attention = document.createElement("span");
@@ -1169,11 +1171,31 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
             next.textContent = `Next: ${record.checkpoint.next_action}`;
             card.appendChild(next);
         }
+        const checkpointEvidence = {
+            completed_steps: record.checkpoint?.completed_steps || [],
+            findings: record.checkpoint?.findings || [],
+            unresolved_questions: record.checkpoint?.unresolved_questions || [],
+        };
+        if (checkpointEvidence.completed_steps.length || checkpointEvidence.findings.length ||
+            checkpointEvidence.unresolved_questions.length) {
+            const details = document.createElement("details");
+            details.style.cssText = "margin-top:6px;font-size:.75rem";
+            const summary = document.createElement("summary");
+            summary.textContent = "Checkpoint findings and remaining questions";
+            const pre = document.createElement("pre");
+            pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto";
+            pre.textContent = JSON.stringify(checkpointEvidence, null, 2);
+            details.append(summary, pre);
+            card.appendChild(details);
+        }
         if (record.turn) {
             const turn = document.createElement("div");
             turn.className = "resident-work-recovery-meta";
             turn.textContent = `Original turn: ${record.turn.status}${record.turn.error ? ` · ${record.turn.error}` : ""}`;
             card.appendChild(turn);
+        }
+        if (record.provider_recovery) {
+            appendProviderRecoveryCard(card, resident.id, record.provider_recovery);
         }
         for (const call of record.tool_calls || []) {
             const callRow = document.createElement("div");
@@ -1181,6 +1203,19 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
             const callLabel = document.createElement("div");
             callLabel.textContent = `${call.capability} · ${call.status}${call.effect_class === "house_mutation" ? " · House mutation" : ""}`;
             callRow.appendChild(callLabel);
+            const evidenceDetails = document.createElement("details");
+            evidenceDetails.style.cssText = "margin-top:5px;font-size:.75rem";
+            const evidenceSummary = document.createElement("summary");
+            evidenceSummary.textContent = "Arguments and recorded result";
+            const evidencePre = document.createElement("pre");
+            evidencePre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto";
+            evidencePre.textContent = JSON.stringify({
+                arguments: call.arguments ?? {},
+                result: call.result ?? null,
+                error: call.error ?? null,
+            }, null, 2);
+            evidenceDetails.append(evidenceSummary, evidencePre);
+            callRow.appendChild(evidenceDetails);
             if (call.latest_owner_review) {
                 const prior = document.createElement("div");
                 prior.className = "resident-work-recovery-meta";
@@ -1235,8 +1270,108 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         panel.appendChild(card);
     }
 
+    for (const providerRecovery of providerOutcomes) {
+        if (records.some(record => record.turn?.id === providerRecovery.turn_id)) continue;
+        appendProviderRecoveryCard(panel, resident.id, providerRecovery);
+    }
     wrapper.appendChild(panel);
     residentItem.appendChild(wrapper);
+}
+
+function appendProviderRecoveryCard(container, residentId, recovery) {
+    const card = document.createElement("section");
+    card.className = "resident-work-recovery-record uncertain";
+    const title = document.createElement("strong");
+    title.textContent = "Provider operation · owner review required";
+    card.appendChild(title);
+    const explanation = document.createElement("div");
+    explanation.className = "resident-work-recovery-meta";
+    explanation.textContent = "House stopped consuming the stream, but cannot ask Ollama to prove that backend generation ended.";
+    card.appendChild(explanation);
+    for (const attempt of recovery.attempts || []) {
+        const detail = document.createElement("div");
+        detail.className = "resident-work-recovery-meta";
+        detail.textContent = `${attempt.provider_id}/${attempt.model_id} · ${attempt.status} · request ${attempt.request_id}`;
+        card.appendChild(detail);
+        if (attempt.latest_owner_review?.evidence_note) {
+            const prior = document.createElement("div");
+            prior.className = "resident-work-recovery-meta";
+            prior.textContent = `Previous review: ${attempt.latest_owner_review.decision} — ${attempt.latest_owner_review.evidence_note}`;
+            card.appendChild(prior);
+        }
+    }
+    if (recovery.legacy_untracked_dispatch) {
+        const legacy = document.createElement("div");
+        legacy.className = "resident-work-recovery-meta";
+        legacy.textContent = "Legacy turn has no per-request dispatch record; House is treating it as uncertain rather than guessing.";
+        card.appendChild(legacy);
+    }
+    const hint = document.createElement("div");
+    hint.className = "resident-work-recovery-meta";
+    hint.textContent = recovery.can_reconcile
+        ? "Only confirm after independently checking that the provider is no longer processing this request."
+        : "A paused resident and settled House execution are required before reconciliation.";
+    card.appendChild(hint);
+    const actions = document.createElement("div");
+    actions.className = "resident-work-recovery-actions";
+    const addAction = (decision, label) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.disabled = !recovery.can_reconcile || recoveryActionInFlight.has(residentId);
+        button.addEventListener("click", event => {
+            event.stopPropagation();
+            void reconcileResidentProviderOutcome(residentId, recovery, decision);
+        });
+        actions.appendChild(button);
+    };
+    addAction("confirmed_provider_idle", "I verified the provider is idle");
+    addAction("unable_to_determine", "Cannot determine yet");
+    addAction("deferred", "Defer review");
+    card.appendChild(actions);
+    container.appendChild(card);
+}
+
+async function reconcileResidentProviderOutcome(residentId, recovery, decision) {
+    if (recoveryActionInFlight.has(residentId)) return;
+    if (decision === "confirmed_provider_idle" &&
+        !window.confirm("Have you independently verified that the provider is no longer processing this interrupted request? House cannot verify this automatically.")) return;
+    const note = window.prompt(
+        decision === "confirmed_provider_idle"
+            ? "Record how you verified the provider is idle:"
+            : "Record why the provider remains unresolved or why you are deferring review:",
+    );
+    if (typeof note !== "string" || !note.trim()) return;
+    recoveryActionInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery/reconcile`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    turn_id: recovery.turn_id,
+                    decision,
+                    ...(decision === "confirmed_provider_idle" ? { confirmation: "I_VERIFIED_PROVIDER_IDLE" } : {}),
+                    evidence_note: note.trim(),
+                }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Provider recovery review failed");
+        await refreshResidentWorkRecovery(residentId);
+        const remaining = Number(result.data?.provider_outcomes_remaining || 0) +
+            Number(result.data?.capability_outcomes_remaining || 0);
+        window.alert(decision === "confirmed_provider_idle"
+            ? (remaining ? "Provider idle was recorded. Other unresolved outcomes still block new work." : "Provider idle was recorded. The resident remains owner-paused.")
+            : "Your review was recorded. The provider safety hold remains in place.");
+    } catch (error) {
+        window.alert(`Could not reconcile provider outcome: ${error.message}`);
+    } finally {
+        recoveryActionInFlight.delete(residentId);
+        renderResidentList();
+    }
 }
 
 async function reviewResidentRecoveryToolCall(residentId, record, call, decision) {
