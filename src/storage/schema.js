@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.21.0';
+export const SCHEMA_VERSION = '1.22.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -867,13 +867,57 @@ export const DATABASE_MIGRATIONS = [
       -- SQLite column removal is intentionally unsupported across builds.
     `,
   }
+
+  {
+    version: '1.22.0',
+    up: `
+      -- Persist content-free inference measurements and lifecycle.
+      CREATE TABLE inference_invocations (
+        request_id TEXT PRIMARY KEY NOT NULL,
+        turn_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('completed','failed','cancelled','uncertain','not_dispatched')),
+        finish_reason TEXT,
+        error_code TEXT,
+        input_tokens INTEGER CHECK(input_tokens IS NULL OR input_tokens >= 0),
+        output_tokens INTEGER CHECK(output_tokens IS NULL OR output_tokens >= 0),
+        total_tokens INTEGER CHECK(total_tokens IS NULL OR total_tokens >= 0),
+        cached_input_tokens INTEGER CHECK(cached_input_tokens IS NULL OR cached_input_tokens >= 0),
+        cache_write_tokens INTEGER CHECK(cache_write_tokens IS NULL OR cache_write_tokens >= 0),
+        reasoning_tokens INTEGER CHECK(reasoning_tokens IS NULL OR reasoning_tokens >= 0),
+        provider_duration_ms REAL CHECK(provider_duration_ms IS NULL OR provider_duration_ms >= 0),
+        wall_duration_ms REAL NOT NULL CHECK(wall_duration_ms >= 0),
+        time_to_first_content_ms REAL CHECK(time_to_first_content_ms IS NULL OR time_to_first_content_ms >= 0),
+        started_at TEXT NOT NULL,
+        dispatched_at TEXT,
+        first_content_at TEXT,
+        finished_at TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_inference_invocations_resident_started
+        ON inference_invocations(resident_id, started_at DESC);
+      CREATE INDEX idx_inference_invocations_turn
+        ON inference_invocations(turn_id);
+      CREATE INDEX idx_inference_invocations_provider_model
+        ON inference_invocations(provider_id, model_id, started_at DESC);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_inference_invocations_provider_model;
+      DROP INDEX IF EXISTS idx_inference_invocations_turn;
+      DROP INDEX IF EXISTS idx_inference_invocations_resident_started;
+      DROP TABLE IF EXISTS inference_invocations;
+    `,
+  }
 ]; 
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.12.0',
+      version: '1.22.0',
     },
   },
 ];

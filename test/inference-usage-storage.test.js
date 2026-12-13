@@ -31,6 +31,7 @@ test('inference invocation telemetry persists bounded metrics and supports resid
     output_tokens: 30,
     total_tokens: 150,
     cached_input_tokens: 10,
+    cache_write_tokens: 5,
     reasoning_tokens: 4,
     provider_duration_ms: 9000,
     wall_duration_ms: 9050,
@@ -52,6 +53,8 @@ test('inference invocation telemetry persists bounded metrics and supports resid
   assert.equal(summary.input_tokens, 120);
   assert.equal(summary.output_tokens, 30);
   assert.equal(summary.total_tokens, 150);
+  assert.equal(summary.cached_input_tokens, 10);
+  assert.equal(summary.cache_write_tokens, 5);
   assert.equal(summary.average_provider_duration_ms, 9000);
   assert.equal(summary.average_time_to_first_content_ms, 3500);
   const columns = storage.getDatabase().prepare('PRAGMA table_info(inference_invocations)').all().map(row => row.name);

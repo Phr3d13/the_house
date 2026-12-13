@@ -1319,7 +1319,7 @@ export class DatabaseStorage {
         SUM(CASE WHEN status = 'not_dispatched' THEN 1 ELSE 0 END) AS not_dispatched_count,
         SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
         SUM(total_tokens) AS total_tokens, SUM(cached_input_tokens) AS cached_input_tokens,
-        SUM(reasoning_tokens) AS reasoning_tokens,
+        SUM(cache_write_tokens) AS cache_write_tokens, SUM(reasoning_tokens) AS reasoning_tokens,
         AVG(provider_duration_ms) AS average_provider_duration_ms,
         AVG(time_to_first_content_ms) AS average_time_to_first_content_ms,
         AVG(wall_duration_ms) AS average_wall_duration_ms
