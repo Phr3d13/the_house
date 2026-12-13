@@ -218,6 +218,11 @@ test('resident can safely continue an interrupted checkpoint without replaying i
   assert.equal(harness.storage.getConversationTurn(interrupted.turn.id).status, 'failed');
   assert.equal(harness.turns.size, 1, 'continuation queues new work without creating or replaying the original turn');
   assert.equal(harness.workStack.list(residentId).items.find(item => item.id === interrupted.item.id).status, 'failed');
+  assert.equal(
+    harness.storage.getWorkCheckpoint(interrupted.checkpoint.id).recovery_continuation_id,
+    resumed.data.work_item.id,
+    'Jarvis recovery must durably retire the source checkpoint from the actionable queue',
+  );
 
   const claimedContinuation = await harness.workStack.claimNext(residentId, { workItemId: resumed.data.work_item.id });
   const continuationCheckpoint = harness.storage.getWorkCheckpoint(claimedContinuation.checkpoint_id);
@@ -237,6 +242,12 @@ test('resident can safely continue an interrupted checkpoint without replaying i
       item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length,
     1,
   );
+  const afterResume = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    principal, null, { turn_id: 'resident-review-turn-3', agency_cycle: true },
+  );
+  assert.equal(afterResume.success, true);
+  assert.deepEqual(afterResume.data.items, [], 'the source checkpoint is no longer listed after continuation');
 });
 
 test('resident recovery does not manufacture a continuation when the originating turn was never created', async () => {
@@ -489,4 +500,47 @@ test('resident-created checkpoints outside lifecycle work remain independent but
   assert.equal(result.data.conversation_id, 'conversation-independent');
   assert.equal(result.data.work_item_id, undefined);
   assert.equal(result.data.work_run_id, undefined);
+});
+
+
+test('resident interrupted-work listing excludes checkpoints managed by work runs', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-work-run-checkpoint-list';
+  await harness.workStack.enqueue(residentId, {
+    id: 'work-run-source-item',
+    type: 'work_run',
+    source_id: 'work-run-source',
+    payload: {
+      work_run_id: 'work-run-checkpoint-list',
+      title: 'A bounded slice of a long-running objective',
+      objective: 'Keep this recovery in the dedicated work-run workflow.',
+    },
+  });
+  const claimed = await harness.workStack.claimNext(residentId);
+  const turn = {
+    id: 'work-run-source-turn',
+    resident_id: residentId,
+    conversation_id: 'resident-autonomy-conversation',
+    idempotency_key: claimed.active_attempt_key,
+    status: 'failed',
+    dispatch_state: 'settled',
+    error: 'The bounded work-run slice was interrupted.',
+  };
+  harness.turns.set(turn.id, turn);
+  await harness.workStack.settle(residentId, claimed.id, claimed.lease_id, 'failed', {
+    turn_id: turn.id,
+    error: turn.error,
+  });
+  const checkpoint = harness.storage.listWorkCheckpoints(residentId, {
+    status: 'interrupted', limit: 10,
+  })[0];
+  assert.ok(checkpoint);
+  assert.equal(checkpoint.work_run_id, 'work-run-checkpoint-list');
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    createResidentPrincipal(residentId), null, { turn_id: 'resident-review-turn' },
+  );
+  assert.equal(listed.success, true);
+  assert.deepEqual(listed.data.items, []);
 });
