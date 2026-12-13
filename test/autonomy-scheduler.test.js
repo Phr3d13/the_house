@@ -2247,18 +2247,19 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
         dispatched.push(options);
         // Mirror the real API contract: the scheduler may persist this turn as
         // the work run's last_turn_id, so it must exist and belong to the run.
+        const attemptSuffix = options.idempotency_key.replace(/[^a-zA-Z0-9_-]/g, '_');
         const turn = storage.createConversationTurn({
           resident_id: residentId,
           conversation_id: conversation.id,
           idempotency_key: options.idempotency_key,
           user_message: {
-            id: 'work-run-pre-dispatch-next-user',
+            id: `work-run-pre-dispatch-next-user:${attemptSuffix}`,
             content: 'Resume the recovered work-run slice.',
           },
         }).turn;
         storage.startConversationTurn(turn.id);
         const completed = storage.completeConversationTurn(turn.id, {
-          id: 'work-run-pre-dispatch-next-assistant',
+          id: `work-run-pre-dispatch-next-assistant:${attemptSuffix}`,
           content: 'The recovered work-run slice completed.',
         });
         return {
