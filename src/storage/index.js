@@ -1193,6 +1193,141 @@ export class DatabaseStorage {
     return true;
   }
 
+
+  // ==================== Persistent Inference Telemetry ====================
+
+  recordInferenceInvocation(input = {}) {
+    const requiredText = (value, field) => {
+      if (typeof value !== 'string' || !value.trim() || value.length > 512) throw new TypeError(`Inference invocation ${field} must be a non-empty string of at most 512 characters`);
+      return value;
+    };
+    const optionalText = (value, field, maxLength = 120) => {
+      if (value === null || value === undefined) return null;
+      if (typeof value !== 'string' || value.length > maxLength || !/^[A-Za-z0-9_.:-]+$/.test(value)) throw new TypeError(`Inference invocation ${field} must be a bounded identifier`);
+      return value;
+    };
+    const optionalCount = (value, field) => {
+      if (value === null || value === undefined) return null;
+      if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`Inference invocation ${field} must be a non-negative safe integer`);
+      return value;
+    };
+    const optionalDuration = (value, field) => {
+      if (value === null || value === undefined) return null;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new TypeError(`Inference invocation ${field} must be a non-negative finite number`);
+      return value;
+    };
+    const timestamp = (value, field) => {
+      if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw new TypeError(`Inference invocation ${field} must be a valid timestamp`);
+      return new Date(value).toISOString();
+    };
+    const status = input.status;
+    if (!['completed', 'failed', 'cancelled', 'uncertain', 'not_dispatched'].includes(status)) throw new TypeError('Inference invocation status is unsupported');
+    const startedAt = timestamp(input.started_at, 'started_at');
+    const finishedAt = timestamp(input.finished_at, 'finished_at');
+    const dispatchedAt = input.dispatched_at == null ? null : timestamp(input.dispatched_at, 'dispatched_at');
+    const firstContentAt = input.first_content_at == null ? null : timestamp(input.first_content_at, 'first_content_at');
+    const wallDuration = optionalDuration(input.wall_duration_ms, 'wall_duration_ms');
+    if (wallDuration === null) throw new TypeError('Inference invocation wall_duration_ms is required');
+    const row = {
+      request_id: requiredText(input.request_id, 'request_id'),
+      turn_id: requiredText(input.turn_id, 'turn_id'),
+      resident_id: requiredText(input.resident_id, 'resident_id'),
+      provider_id: requiredText(input.provider_id, 'provider_id'),
+      model_id: requiredText(input.model_id, 'model_id'),
+      status,
+      finish_reason: optionalText(input.finish_reason, 'finish_reason'),
+      error_code: optionalText(input.error_code, 'error_code'),
+      input_tokens: optionalCount(input.input_tokens, 'input_tokens'),
+      output_tokens: optionalCount(input.output_tokens, 'output_tokens'),
+      total_tokens: optionalCount(input.total_tokens, 'total_tokens'),
+      cached_input_tokens: optionalCount(input.cached_input_tokens, 'cached_input_tokens'),
+      cache_write_tokens: optionalCount(input.cache_write_tokens, 'cache_write_tokens'),
+      reasoning_tokens: optionalCount(input.reasoning_tokens, 'reasoning_tokens'),
+      provider_duration_ms: optionalDuration(input.provider_duration_ms, 'provider_duration_ms'),
+      wall_duration_ms: wallDuration,
+      time_to_first_content_ms: optionalDuration(input.time_to_first_content_ms, 'time_to_first_content_ms'),
+      started_at: startedAt, dispatched_at: dispatchedAt,
+      first_content_at: firstContentAt, finished_at: finishedAt,
+    };
+    this.db.prepare(`
+      INSERT INTO inference_invocations (
+        request_id, turn_id, resident_id, provider_id, model_id, status,
+        finish_reason, error_code, input_tokens, output_tokens, total_tokens,
+        cached_input_tokens, cache_write_tokens, reasoning_tokens,
+        provider_duration_ms, wall_duration_ms, time_to_first_content_ms,
+        started_at, dispatched_at, first_content_at, finished_at
+      ) VALUES (
+        :request_id, :turn_id, :resident_id, :provider_id, :model_id, :status,
+        :finish_reason, :error_code, :input_tokens, :output_tokens, :total_tokens,
+        :cached_input_tokens, :cache_write_tokens, :reasoning_tokens,
+        :provider_duration_ms, :wall_duration_ms, :time_to_first_content_ms,
+        :started_at, :dispatched_at, :first_content_at, :finished_at
+      )
+      ON CONFLICT(request_id) DO UPDATE SET
+        turn_id = excluded.turn_id, resident_id = excluded.resident_id,
+        provider_id = excluded.provider_id, model_id = excluded.model_id,
+        status = excluded.status, finish_reason = excluded.finish_reason,
+        error_code = excluded.error_code, input_tokens = excluded.input_tokens,
+        output_tokens = excluded.output_tokens, total_tokens = excluded.total_tokens,
+        cached_input_tokens = excluded.cached_input_tokens, cache_write_tokens = excluded.cache_write_tokens,
+        reasoning_tokens = excluded.reasoning_tokens, provider_duration_ms = excluded.provider_duration_ms,
+        wall_duration_ms = excluded.wall_duration_ms, time_to_first_content_ms = excluded.time_to_first_content_ms,
+        started_at = excluded.started_at, dispatched_at = excluded.dispatched_at,
+        first_content_at = excluded.first_content_at, finished_at = excluded.finished_at
+    `).run(Object.fromEntries(Object.entries(row).map(([key, value]) => [`:${key}`, value])));
+    return this.getInferenceInvocation(row.request_id);
+  }
+
+  getInferenceInvocation(requestId) {
+    return this.db.prepare('SELECT * FROM inference_invocations WHERE request_id = :request_id')
+      .get({ ':request_id': requestId }) || null;
+  }
+
+  listInferenceInvocations({ resident_id = null, turn_id = null, provider_id = null, model_id = null, limit = 100, offset = 0 } = {}) {
+    const conditions = [];
+    const params = {};
+    for (const [field, value] of Object.entries({ resident_id, turn_id, provider_id, model_id })) {
+      if (value === null || value === undefined) continue;
+      if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Inference invocation filter ${field} must be a non-empty string`);
+      conditions.push(`${field} = :${field}`);
+      params[`:${field}`] = value;
+    }
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 1000)) : 100;
+    const boundedOffset = Number.isInteger(offset) ? Math.max(0, offset) : 0;
+    return this.db.prepare(`
+      SELECT * FROM inference_invocations
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY started_at DESC, rowid DESC LIMIT :limit OFFSET :offset
+    `).all({ ...params, ':limit': boundedLimit, ':offset': boundedOffset });
+  }
+
+  getInferenceUsageSummary({ resident_id = null, provider_id = null, model_id = null } = {}) {
+    const conditions = [];
+    const params = {};
+    for (const [field, value] of Object.entries({ resident_id, provider_id, model_id })) {
+      if (value === null || value === undefined) continue;
+      if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Inference summary filter ${field} must be a non-empty string`);
+      conditions.push(`${field} = :${field}`);
+      params[`:${field}`] = value;
+    }
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS invocation_count,
+        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count,
+        SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_count,
+        SUM(CASE WHEN status = 'uncertain' THEN 1 ELSE 0 END) AS uncertain_count,
+        SUM(CASE WHEN status = 'not_dispatched' THEN 1 ELSE 0 END) AS not_dispatched_count,
+        SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+        SUM(total_tokens) AS total_tokens, SUM(cached_input_tokens) AS cached_input_tokens,
+        SUM(reasoning_tokens) AS reasoning_tokens,
+        AVG(provider_duration_ms) AS average_provider_duration_ms,
+        AVG(time_to_first_content_ms) AS average_time_to_first_content_ms,
+        AVG(wall_duration_ms) AS average_wall_duration_ms
+      FROM inference_invocations ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+    `).get(params);
+    return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value ?? 0]));
+  }
+
   // ==================== Durable Conversation Turns ====================
 
   getConversationTurn(id) {

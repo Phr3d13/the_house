@@ -549,7 +549,7 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
   {
-    version: '1.12.0',
+    version: '1.22.0',
     up: `
       -- Persist assistant output as it streams so a browser refresh or server
       -- reconnect can restore the exact text already generated for a turn.

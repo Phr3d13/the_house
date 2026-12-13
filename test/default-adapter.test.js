@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import { createDefaultRuntimeAdapter } from '../src/runtime/default-adapter.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 
+test('native runtime factory passes House storage to the inference broker for durable telemetry', async t => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const storage = { recordInferenceInvocation() {} };
+  const runtime = await createDefaultRuntimeAdapter({ inferenceScheduler: scheduler, storage });
+  t.after(async () => {
+    await runtime.stop();
+    scheduler.close();
+  });
+  assert.equal(runtime.broker.storage, storage);
+});
+
 test('defaults to the House-native runtime when no profile is configured', async (t) => {
   const previousRuntime = process.env.HOUSE_RUNTIME;
   const previousNativeModel = process.env.HOUSE_NATIVE_MODEL;

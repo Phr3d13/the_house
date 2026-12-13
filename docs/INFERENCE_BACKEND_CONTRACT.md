@@ -33,6 +33,12 @@ The provider-neutral `usage` event accepts token counts (`input_tokens`, `output
 
 The broker adds admission waiting/acquisition, provider dispatch, execution-handle readiness, provider terminal state, request failure, handle closure, and admission release.
 
+## Persistent inference statistics
+
+When House storage is supplied to the native inference broker, each normalized invocation is recorded in the House-owned `inference_invocations` table. Records are keyed by `request_id` and associated with `turn_id`, `resident_id`, `provider_id`, and `model_id`. They retain lifecycle outcome, finish/error code, available token counts, provider duration, House-observed wall duration, time to first content, and timestamps for acceptance, dispatch, first content, and completion.
+
+This ledger is deliberately content-free: it does not store prompts, generated text, conversation messages, tool arguments/results, images, or raw provider payloads. Storage writes are best-effort and cannot change the outcome of an inference request. The storage layer exposes bounded invocation queries and aggregate usage summaries for later diagnostics and UI work. Resident deletion cascades to that resident's telemetry records.
+
 Lifecycle telemetry is separate from resident-visible inference events. It must never include prompts, model output, reasoning, tool arguments/results, image data, credentials, or raw HTTP bodies. Enable it with `HOUSE_DEBUG=1`; disable it by unsetting that variable.
 
 ## Deadlines

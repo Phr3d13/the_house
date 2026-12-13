@@ -41,7 +41,7 @@ function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
  * manage resident sessions, or authorize tools.
  */
 export class HouseInferenceBroker {
-  constructor({ scheduler, adapters = [], idleTimeoutMs = 30 * 60 * 1000, residencyManager = new ModelResidencyManager() } = {}) {
+  constructor({ scheduler, adapters = [], idleTimeoutMs = 30 * 60 * 1000, residencyManager = new ModelResidencyManager(), storage = null } = {}) {
     if (!scheduler || typeof scheduler.acquire !== 'function') {
       throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
     }
@@ -54,6 +54,10 @@ export class HouseInferenceBroker {
         typeof residencyManager.getKeepAlive !== 'function') {
       throw new TypeError('HouseInferenceBroker requires a valid model residency manager');
     }
+    if (storage !== null && typeof storage.recordInferenceInvocation !== 'function') {
+      throw new TypeError('HouseInferenceBroker storage must implement recordInferenceInvocation()');
+    }
+    this.storage = storage;
     this.scheduler = scheduler;
     this.residencyManager = residencyManager;
     this.idleTimeoutMs = idleTimeoutMs;
@@ -347,6 +351,7 @@ export class HouseInferenceBroker {
     }
 
     const debugStartedAt = Date.now();
+    const invocationStartedAt = new Date(debugStartedAt).toISOString();
     const initial = normalizeInferenceRequest(request);
     const modelLabel = `${initial.model.provider_id}/${initial.model.model_id}`;
     const reportLifecycle = (phase, details = {}) => {
@@ -417,6 +422,12 @@ export class HouseInferenceBroker {
     let iterator = null;
     let terminal = null;
     let dispatched = false;
+    let dispatchedAt = null;
+    let firstContentAt = null;
+    let invocationStatus = 'failed';
+    let finishReason = null;
+    let errorCode = null;
+    const usageMetrics = {};
     let admissionStartedAt = null;
     const emitted = [];
     const validate = createInferenceEventValidator(normalized.request_id);
@@ -455,6 +466,7 @@ export class HouseInferenceBroker {
       // immediately before the provider adapter begins its request.
       await onDispatch?.();
       dispatched = true;
+      dispatchedAt = new Date().toISOString();
       reportLifecycle('provider.dispatch_started');
       houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
       this.knownUnloadedModels.delete(modelKey);
@@ -484,6 +496,8 @@ export class HouseInferenceBroker {
         if (next.done) break;
         const event = validate(next.value);
         if (event.type !== 'activity') lastMeaningfulProgressAt = Date.now();
+        if (event.type === 'content.delta' && firstContentAt === null) firstContentAt = new Date().toISOString();
+        if (event.type === 'usage') Object.assign(usageMetrics, event.data);
         emitted.push(event);
         if (onEvent) await onEvent(event);
         if (['completed', 'failed', 'cancelled'].includes(event.type)) {
@@ -495,6 +509,9 @@ export class HouseInferenceBroker {
       if (!terminal) {
         throw new Error('Inference adapter stream ended without a terminal event');
       }
+      invocationStatus = terminal.type === 'completed' ? 'completed'
+        : terminal.type === 'cancelled' ? 'cancelled' : 'failed';
+      finishReason = terminal.type === 'completed' ? terminal.data.finish_reason : null;
       reportLifecycle('provider.terminal', {
         terminal_type: terminal.type,
         sequence: terminal.sequence,
@@ -522,6 +539,10 @@ export class HouseInferenceBroker {
         events: Object.freeze(emitted),
       });
     } catch (error) {
+      invocationStatus = error?.code === 'inference_cancellation_unconfirmed' || error?.cancellationConfirmed === false
+        ? 'uncertain' : !dispatched ? 'not_dispatched' : 'failed';
+      errorCode = typeof error?.code === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(error.code)
+        ? error.code : null;
       reportLifecycle('request.failed', {
         error_name: error?.name || 'Error',
         error_code: error?.code || null,
@@ -564,6 +585,7 @@ export class HouseInferenceBroker {
         });
         emitted.push(cancelled);
         if (onEvent) await onEvent(cancelled);
+        invocationStatus = 'cancelled';
         return Object.freeze({
           status: 'cancelled',
           request_id: normalized.request_id,
@@ -573,6 +595,45 @@ export class HouseInferenceBroker {
       }
       throw error;
     } finally {
+      if (this.storage) {
+        const finishedAt = new Date().toISOString();
+        const inputTokens = usageMetrics.input_tokens ?? null;
+        const outputTokens = usageMetrics.output_tokens ?? null;
+        const totalTokens = usageMetrics.total_tokens ??
+          (inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null);
+        const firstContentElapsed = firstContentAt && dispatchedAt
+          ? Math.max(0, Date.parse(firstContentAt) - Date.parse(dispatchedAt)) : null;
+        try {
+          this.storage.recordInferenceInvocation({
+            request_id: normalized.request_id,
+            turn_id: normalized.turn_id,
+            resident_id: normalized.resident_id,
+            provider_id: normalized.model.provider_id,
+            model_id: normalized.model.model_id,
+            status: invocationStatus,
+            finish_reason: finishReason,
+            error_code: errorCode,
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            total_tokens: totalTokens,
+            cached_input_tokens: usageMetrics.cached_input_tokens ?? null,
+            cache_write_tokens: usageMetrics.cache_write_tokens ?? null,
+            reasoning_tokens: usageMetrics.reasoning_tokens ?? null,
+            provider_duration_ms: usageMetrics.duration_ms ?? null,
+            wall_duration_ms: Math.max(0, Date.now() - debugStartedAt),
+            time_to_first_content_ms: firstContentElapsed,
+            started_at: invocationStartedAt,
+            dispatched_at: dispatchedAt,
+            first_content_at: firstContentAt,
+            finished_at: finishedAt,
+          });
+        } catch (storageError) {
+          houseDebug.error('inference', 'usage_persistence_failed', storageError, {
+            request_id: normalized.request_id, turn_id: normalized.turn_id,
+            resident_id: normalized.resident_id,
+          });
+        }
+      }
       houseDebug.log('inference', 'request_cleanup', { request_id: normalized.request_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt });
       if (deadlineTimer) clearTimeout(deadlineTimer);
       externalSignal?.removeEventListener('abort', abortFromExternal);

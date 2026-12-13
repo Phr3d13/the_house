@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+
+async function createStorage(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'house-inference-usage-'));
+  const storage = new DatabaseStorage(join(dir, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    if (storage.db) await storage.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return storage;
+}
+
+test('inference invocation telemetry persists bounded metrics and supports resident/turn/model queries', async t => {
+  const storage = await createStorage(t);
+  storage.createResident({ id: 'usage-resident', name: 'Usage Resident', system_prompt: 'Test', state: {} });
+  const input = {
+    request_id: 'usage-request-1',
+    turn_id: 'usage-turn-1',
+    resident_id: 'usage-resident',
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b',
+    status: 'completed',
+    finish_reason: 'stop',
+    input_tokens: 120,
+    output_tokens: 30,
+    total_tokens: 150,
+    cached_input_tokens: 10,
+    reasoning_tokens: 4,
+    provider_duration_ms: 9000,
+    wall_duration_ms: 9050,
+    time_to_first_content_ms: 3500,
+    started_at: '2026-12-12T20:00:00.000Z',
+    dispatched_at: '2026-12-12T20:00:00.010Z',
+    first_content_at: '2026-12-12T20:00:03.510Z',
+    finished_at: '2026-12-12T20:00:09.050Z',
+  };
+  const stored = storage.recordInferenceInvocation(input);
+  assert.equal(stored.request_id, input.request_id);
+  assert.equal(stored.input_tokens, 120);
+  assert.equal(stored.provider_duration_ms, 9000);
+  assert.deepEqual(storage.listInferenceInvocations({ resident_id: 'usage-resident' }).map(row => row.turn_id), ['usage-turn-1']);
+  assert.equal(storage.listInferenceInvocations({ turn_id: 'usage-turn-1', provider_id: 'ollama', model_id: 'qwen3:4b' }).length, 1);
+  const summary = storage.getInferenceUsageSummary({ resident_id: 'usage-resident', provider_id: 'ollama' });
+  assert.equal(summary.invocation_count, 1);
+  assert.equal(summary.completed_count, 1);
+  assert.equal(summary.input_tokens, 120);
+  assert.equal(summary.output_tokens, 30);
+  assert.equal(summary.total_tokens, 150);
+  assert.equal(summary.average_provider_duration_ms, 9000);
+  assert.equal(summary.average_time_to_first_content_ms, 3500);
+  const columns = storage.getDatabase().prepare('PRAGMA table_info(inference_invocations)').all().map(row => row.name);
+  assert.equal(columns.includes('prompt'), false);
+  assert.equal(columns.includes('content'), false);
+  assert.equal(columns.includes('messages'), false);
+});
+
+test('inference invocation telemetry validates metrics and cascades with resident deletion', async t => {
+  const storage = await createStorage(t);
+  storage.createResident({ id: 'usage-resident-delete', name: 'Usage Resident', system_prompt: 'Test', state: {} });
+  const input = {
+    request_id: 'usage-request-delete',
+    turn_id: 'usage-turn-delete',
+    resident_id: 'usage-resident-delete',
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b',
+    status: 'failed',
+    wall_duration_ms: 12,
+    started_at: '2026-12-12T20:00:00.000Z',
+    finished_at: '2026-12-12T20:00:00.012Z',
+  };
+  assert.throws(() => storage.recordInferenceInvocation({ ...input, input_tokens: -1 }), /non-negative safe integer/);
+  assert.throws(() => storage.recordInferenceInvocation({ ...input, provider_duration_ms: Infinity }), /non-negative finite number/);
+  storage.recordInferenceInvocation(input);
+  storage.deleteResident('usage-resident-delete');
+  assert.equal(storage.getInferenceInvocation('usage-request-delete'), null);
+});

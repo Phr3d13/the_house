@@ -46,6 +46,59 @@ function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true
   };
 }
 
+test('broker persists content-free invocation metrics with turn, resident, provider, and model identity', async () => {
+  const rows = [];
+  const storage = { recordInferenceInvocation(row) { rows.push(row); } };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [fakeAdapter({ events: [
+      event('req-telemetry', 1, 'content.delta', { text: 'Do not persist this response text.' }),
+      event('req-telemetry', 2, 'usage', {
+        input_tokens: 12, output_tokens: 3, total_tokens: 15,
+        cached_input_tokens: 2, reasoning_tokens: 1, duration_ms: 420,
+      }),
+      event('req-telemetry', 3, 'completed', { finish_reason: 'stop' }),
+    ] })],
+    storage,
+  });
+  const result = await broker.execute(request({ request_id: 'req-telemetry' }));
+  assert.equal(result.status, 'completed');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].request_id, 'req-telemetry');
+  assert.equal(rows[0].turn_id, 'turn-1');
+  assert.equal(rows[0].resident_id, 'resident-1');
+  assert.equal(rows[0].provider_id, 'fake');
+  assert.equal(rows[0].model_id, 'fake-model');
+  assert.equal(rows[0].status, 'completed');
+  assert.equal(rows[0].input_tokens, 12);
+  assert.equal(rows[0].output_tokens, 3);
+  assert.equal(rows[0].total_tokens, 15);
+  assert.equal(rows[0].cached_input_tokens, 2);
+  assert.equal(rows[0].reasoning_tokens, 1);
+  assert.equal(rows[0].provider_duration_ms, 420);
+  assert.equal(Number.isFinite(rows[0].wall_duration_ms), true);
+  assert.equal(Number.isFinite(rows[0].time_to_first_content_ms), true);
+  assert.equal(rows[0].dispatched_at !== null, true);
+  assert.equal(JSON.stringify(rows[0]).includes('Do not persist this response text.'), false);
+});
+
+test('broker records provider failures and telemetry storage failures do not alter inference outcomes', async () => {
+  const rows = [];
+  const storage = { recordInferenceInvocation(row) { rows.push(row); throw new Error('telemetry unavailable'); } };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [fakeAdapter({ events: [
+      event('req-failed-telemetry', 1, 'failed', { code: 'backend_error', message: 'private provider detail', retryable: false }),
+    ] })],
+    storage,
+  });
+  await assert.rejects(broker.execute(request({ request_id: 'req-failed-telemetry' })), error => error.code === 'backend_error');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'failed');
+  assert.equal(rows[0].error_code, 'backend_error');
+  assert.equal(JSON.stringify(rows[0]).includes('private provider detail'), false);
+});
+
 test('broker invokes the House dispatch marker exactly once after validation and before provider start', async () => {
   const scheduler = new InferenceScheduler();
   let marked = false;
