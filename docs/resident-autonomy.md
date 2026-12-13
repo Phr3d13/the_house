@@ -41,7 +41,7 @@ Content-Type: application/json
 {
   "enabled": true,
   "interval_minutes": 120,
-  "timeout_ms": 180000
+  "timeout_ms": 600000
 }
 ```
 
@@ -57,6 +57,8 @@ Content-Type: application/json
 ```
 
 Enabling autonomy schedules an initial opportunity immediately for an otherwise idle resident. It does not override resident-chosen rest, a bounded session rest, or an owner pause. Settings and wake metadata are persisted by House. The response exposes the enabled state, interval, timeout, last wake/status/error, and next wake where available.
+
+The default inference timeout is 600000 ms (10 minutes). Owners may configure a value from 1000 to 1800000 ms (30 minutes). This is the deadline for the whole bounded House turn, including any segmented inference requests; it is not reset for each segment. The default autonomy session allows up to three slices or sixty minutes, whichever is reached first, followed by a five-minute rest. A configured thirty-minute slice therefore has session headroom rather than being rejected by an equally long session budget.
 
 ## Separate conversations, shared continuity
 
