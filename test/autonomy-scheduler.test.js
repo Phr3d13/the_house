@@ -2960,3 +2960,86 @@ test('restart reconciliation keeps a work run open when an owner interjection is
   assert.equal(storage.listPendingWorkRunInterjections(run.id)[0].id, pending.id,
     'the scheduler must not consume the interjection before the turn dispatch path handles it');
 });
+
+
+test('restart reconciliation ignores read-only failures and approvals that never executed', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: false,
+    interval_minutes: 30,
+    timeout_ms: 60000,
+    next_wake_at: null,
+  };
+  const turns = new Map();
+  const storage = {
+    listResidents: () => [{ id: 'resident-read-only-recovery', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+    getConversationTurnByIdempotencyKey: (residentId, key) => structuredClone(
+      [...turns.values()].find(turn =>
+        turn.resident_id === residentId && turn.idempotency_key === key) || null,
+    ),
+    listConversationTurnToolCalls: turnId => turnId === 'read-only-recovery-turn'
+      ? [
+          {
+            call_id: 'failed-read',
+            capability: 'house_search_memories',
+            status: 'failed',
+            awaiting_approval: false,
+          },
+          {
+            call_id: 'approval-not-run',
+            capability: 'house_create_goal',
+            status: 'awaiting_approval',
+            awaiting_approval: true,
+          },
+        ]
+      : [],
+    listConversationTurnToolCallReviews: () => [],
+    listProviderAttempts: () => [],
+    listProviderRecoveryReviews: () => [],
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now, leaseMs: 1000 });
+  await stack.enqueue('resident-read-only-recovery', {
+    id: 'read-only-recovery-work',
+    type: 'continuation',
+  });
+  const claimed = await stack.claimNext('resident-read-only-recovery');
+  turns.set('read-only-recovery-turn', {
+    id: 'read-only-recovery-turn',
+    resident_id: 'resident-read-only-recovery',
+    idempotency_key: claimed.active_attempt_key,
+    status: 'interrupted',
+    dispatch_state: 'settled',
+    error: 'The turn stopped after a read-only failure and an unapproved request.',
+  });
+  clock.advance(1001);
+
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        throw new Error('A disabled resident must not dispatch during recovery.');
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list('resident-read-only-recovery');
+  assert.notEqual(lifecycle.reason, 'capability_outcome_uncertain');
+  assert.equal(
+    lifecycle.items.find(item => item.id === 'read-only-recovery-work').status,
+    'failed',
+    'the exact terminal turn can settle without a false resident-wide capability hold',
+  );
+  assert.notEqual(settings.last_status, 'blocked_uncertain');
+});
