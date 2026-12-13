@@ -1086,6 +1086,70 @@ test('read-only failures, terminal mutation failures, and unexecuted approvals d
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
+test('restart does not hold a resident for a terminally failed capability mutation', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack } = harness;
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'restart-terminal-failure-turn',
+    user_message: { id: 'restart-terminal-failure-user', content: 'A mutation returned a known failure.' },
+  }).turn;
+  storage.startConversationTurn(turn.id);
+  storage.db.prepare(
+    "UPDATE conversation_turns SET dispatch_state = 'settled' WHERE id = :id",
+  ).run({ ':id': turn.id });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'known-failure', capability: 'house_create_goal',
+    arguments: { title: 'Not created' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'known-failure', capability: 'house_create_goal',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'known-failure', capability: 'house_create_goal',
+    status: 'failed', error: 'The capability returned a terminal failure.',
+  });
+
+  storage.recoverInterruptedConversationTurns();
+
+  assert.equal(storage.getConversationTurn(turn.id).status, 'interrupted');
+  assert.notEqual(workStack.list(resident.id).reason, 'capability_outcome_uncertain');
+});
+
+test('restart preserves a hold for a mutating capability whose execution was uncertain', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack } = harness;
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'restart-uncertain-capability-turn',
+    user_message: { id: 'restart-uncertain-capability-user', content: 'A mutation may have run.' },
+  }).turn;
+  storage.startConversationTurn(turn.id);
+  storage.db.prepare(
+    "UPDATE conversation_turns SET dispatch_state = 'settled' WHERE id = :id",
+  ).run({ ':id': turn.id });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'uncertain-mutation', capability: 'house_create_goal',
+    arguments: { title: 'Possibly created' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'uncertain-mutation', capability: 'house_create_goal',
+    status: 'executing',
+  });
+
+  storage.recoverInterruptedConversationTurns();
+
+  assert.equal(storage.getConversationTurn(turn.id).status, 'interrupted');
+  assert.equal(
+    storage.getConversationTurnToolCall(turn.id, 'uncertain-mutation').status,
+    'uncertain',
+  );
+  assert.equal(workStack.list(resident.id).reason, 'capability_outcome_uncertain');
+});
+
 test('work recovery exposes unresolved capability outcomes with owner-review details', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness, { withUncertainCall: true, withFailedCall: true });
