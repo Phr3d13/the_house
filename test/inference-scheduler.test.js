@@ -130,6 +130,7 @@ test('inference scheduler prioritizes urgent lanes and preserves FIFO ties', asy
   const dreaming = enqueue('dreaming', 'dreaming');
   const autonomy = enqueue('autonomy', 'autonomy');
   const workRun = enqueue('work-run', 'work_run');
+  const evidence = enqueue('evidence', 'evidence');
   const recovery = enqueue('recovery', 'recovery');
   const interactiveA = enqueue('interactive-a', 'interactive');
   const interactiveB = enqueue('interactive-b', 'interactive');
@@ -146,13 +147,15 @@ test('inference scheduler prioritizes urgent lanes and preserves FIFO ties', asy
   releaseRecovery();
   const releaseWorkRun = await workRun;
   releaseWorkRun();
+  const releaseEvidence = await evidence;
+  releaseEvidence();
   const releaseAutonomy = await autonomy;
   releaseAutonomy();
   const releaseDreaming = await dreaming;
   releaseDreaming();
   assert.deepEqual(order, [
     'safety', 'interactive-a', 'interactive-b', 'recovery',
-    'work-run', 'autonomy', 'dreaming',
+    'work-run', 'evidence', 'autonomy', 'dreaming',
   ]);
   assert.equal(scheduler.getStats().active, 0);
 });
