@@ -81,10 +81,11 @@ export class ResourceGovernor {
       storage: { ...DEFAULT_THRESHOLDS.storage, ...(options.thresholds?.storage || {}) },
     };
     this.latestDecision = null;
+    this.lastKnownMode = null;
   }
 
   #unknownDecision(report, reason, reportAgeMs = null) {
-    const mode = this.latestDecision?.mode === 'critical' ? 'critical' : 'unknown';
+    const mode = this.lastKnownMode === 'critical' ? 'critical' : 'unknown';
     const decision = {
       schema_version: 1,
       mode,
@@ -150,7 +151,7 @@ export class ResourceGovernor {
     );
     const constrainedSignal = memoryConstrained || storageConstrained;
 
-    const previousMode = this.latestDecision?.mode;
+    const previousMode = this.lastKnownMode;
     const criticalRecoveryComplete =
       aboveThreshold(memory, memoryLimits.critical_recovery_bytes, memoryLimits.critical_recovery_ratio) &&
       aboveThreshold(storage, storageLimits.critical_recovery_bytes, storageLimits.critical_recovery_ratio);
@@ -188,6 +189,7 @@ export class ResourceGovernor {
       },
     };
     this.latestDecision = decision;
+    this.lastKnownMode = mode;
     return structuredClone(decision);
   }
 
