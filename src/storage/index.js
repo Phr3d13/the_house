@@ -17,6 +17,13 @@ function createId() {
   return uuidv7();
 }
 
+function mapWorkRun(row) {
+  return row ? {
+    ...row,
+    recovery_requires_owner_attestation: Number(row.recovery_requires_owner_attestation) === 1,
+  } : null;
+}
+
 function serializeToolJournalResult(result, maxLength = 16384) {
   const serialized = JSON.stringify(result);
   if (serialized.length <= maxLength) return serialized;
@@ -2444,15 +2451,15 @@ export class DatabaseStorage {
 
   getWorkRun(id) {
     if (typeof id !== 'string' || !id.trim()) return null;
-    return this.db.prepare('SELECT * FROM house_work_runs WHERE id = :id').get({ ':id': id }) || null;
+    return mapWorkRun(this.db.prepare('SELECT * FROM house_work_runs WHERE id = :id').get({ ':id': id }) || null);
   }
 
   getActiveWorkRunForResident(residentId) {
-    return this.db.prepare(`
+    return mapWorkRun(this.db.prepare(`
       SELECT * FROM house_work_runs
       WHERE resident_id = :resident_id AND status IN ('queued','running','paused','blocked_uncertain')
       ORDER BY created_at ASC LIMIT 1
-    `).get({ ':resident_id': residentId }) || null;
+    `).get({ ':resident_id': residentId }) || null);
   }
 
   listWorkRuns(residentId, options = {}) {
@@ -2463,7 +2470,60 @@ export class DatabaseStorage {
       WHERE resident_id = :resident_id
       ORDER BY created_at DESC, id DESC
       LIMIT :limit OFFSET :offset
-    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset });
+    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset })
+      .map(mapWorkRun);
+  }
+
+  listWorkRunRecoveryReviews({ resident_id = null, run_id = null } = {}) {
+    const conditions = [];
+    const params = {};
+    for (const [field, value] of Object.entries({ resident_id, run_id })) {
+      if (value === null || value === undefined) continue;
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new TypeError(`Work-run recovery filter ${field} is invalid`);
+      }
+      conditions.push(`${field} = :${field}`);
+      params[`:${field}`] = value;
+    }
+    return this.db.prepare(`
+      SELECT * FROM house_work_run_recovery_reviews
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY created_at ASC, rowid ASC
+    `).all(params);
+  }
+
+  recordWorkRunRecoveryReview(input = {}) {
+    if (!input.resident_id || !input.run_id ||
+        !['confirmed_provider_idle', 'unable_to_determine', 'deferred'].includes(input.decision)) {
+      throw new TypeError('A resident, work run, and supported recovery decision are required');
+    }
+    if (typeof input.evidence_note !== 'string' ||
+        !input.evidence_note.trim() || input.evidence_note.length > 4000) {
+      throw new TypeError('Work-run recovery requires an evidence note of at most 4000 characters');
+    }
+    if (input.external_reference !== null && input.external_reference !== undefined &&
+        (typeof input.external_reference !== 'string' || input.external_reference.length > 1000)) {
+      throw new TypeError('Work-run recovery external reference must be at most 1000 characters');
+    }
+    const run = this.getWorkRun(input.run_id);
+    if (!run || run.resident_id !== input.resident_id) {
+      throw new Error('Work-run recovery record does not belong to the resident');
+    }
+    this.db.prepare(`
+      INSERT INTO house_work_run_recovery_reviews
+        (id, resident_id, run_id, decision, evidence_note, external_reference)
+      VALUES (:id, :resident_id, :run_id, :decision, :evidence_note, :external_reference)
+    `).run({
+      ':id': createId(),
+      ':resident_id': input.resident_id,
+      ':run_id': input.run_id,
+      ':decision': input.decision,
+      ':evidence_note': input.evidence_note.trim(),
+      ':external_reference': input.external_reference ?? null,
+    });
+    return this.listWorkRunRecoveryReviews({
+      resident_id: input.resident_id, run_id: input.run_id,
+    }).at(-1);
   }
 
   createWorkRunInterjection(input = {}) {
@@ -2523,6 +2583,7 @@ export class DatabaseStorage {
     const allowed = [
       'status', 'started_at', 'completed_slices', 'next_action',
       'last_turn_id', 'last_checkpoint_id', 'error', 'deadline_at',
+      'recovery_requires_owner_attestation',
     ];
     const terminal = new Set(['completed', 'failed', 'cancelled', 'expired']);
     if (updates.status !== undefined &&
@@ -2532,6 +2593,10 @@ export class DatabaseStorage {
     if (updates.completed_slices !== undefined &&
         (!Number.isSafeInteger(updates.completed_slices) || updates.completed_slices < 0)) {
       throw new TypeError('Work run completed_slices must be a non-negative integer');
+    }
+    if (updates.recovery_requires_owner_attestation !== undefined &&
+        typeof updates.recovery_requires_owner_attestation !== 'boolean') {
+      throw new TypeError('Work run recovery_requires_owner_attestation must be a boolean');
     }
     if (updates.last_turn_id) {
       const turn = this.getConversationTurn(updates.last_turn_id);
@@ -2546,7 +2611,8 @@ export class DatabaseStorage {
     for (const key of allowed) {
       if (updates[key] !== undefined) {
         fields.push(`${key} = :${key}`);
-        params[`:${key}`] = updates[key];
+        params[`:${key}`] = key === 'recovery_requires_owner_attestation'
+          ? Number(updates[key] === true) : updates[key];
       }
     }
     if (updates.status && terminal.has(updates.status)) {

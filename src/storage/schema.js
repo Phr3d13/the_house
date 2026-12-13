@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.25.0';
+export const SCHEMA_VERSION = '1.26.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -972,13 +972,42 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_provider_attempts;
     `,
   },
+  {
+    version: '1.26.0',
+    up: `
+      -- Structural work-run recovery cannot always be tied to a specific turn.
+      -- Keep that distinction durable and record explicit owner attestations.
+      ALTER TABLE house_work_runs
+        ADD COLUMN recovery_requires_owner_attestation INTEGER NOT NULL DEFAULT 0
+        CHECK(recovery_requires_owner_attestation IN (0, 1));
+      CREATE TABLE house_work_run_recovery_reviews (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('confirmed_provider_idle','unable_to_determine','deferred')),
+        evidence_note TEXT NOT NULL CHECK(length(trim(evidence_note)) BETWEEN 1 AND 4000),
+        external_reference TEXT CHECK(external_reference IS NULL OR length(external_reference) <= 1000),
+        reviewed_by TEXT NOT NULL DEFAULT 'owner' CHECK(reviewed_by = 'owner'),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (run_id) REFERENCES house_work_runs(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_work_run_recovery_reviews
+        ON house_work_run_recovery_reviews(resident_id, run_id, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_run_recovery_reviews;
+      DROP TABLE IF EXISTS house_work_run_recovery_reviews;
+      ALTER TABLE house_work_runs DROP COLUMN recovery_requires_owner_attestation;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.25.0',
+      version: '1.26.0',
     },
   },
 ];
