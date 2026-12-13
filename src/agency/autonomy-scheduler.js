@@ -245,16 +245,6 @@ export class AutonomyScheduler {
           const message = outcomes.providerUncertain
             ? 'The previous work-run slice has an unresolved provider outcome; owner confirmation is required before any resident inference.'
             : `The previous work-run slice has ${outcomes.unresolvedToolCalls.length} capability side effect(s) requiring owner evidence before any resident inference.`;
-          for (const stale of this.workStack.list(residentId).items.filter(item =>
-            workRunIdFor(item) === run.id && item.status === 'claimed')) {
-            await this.workStack.settlePending(residentId, stale.id, 'failed', {
-              turn_id: previousTurn.id,
-              status: previousTurn.status,
-              error: message,
-              recovered_after_restart: true,
-              work_run_id: run.id,
-            });
-          }
           this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
           await this.#blockResidentRecovery(residentId, reason, message);
           lifecycle = this.workStack.list(residentId);
@@ -302,16 +292,6 @@ export class AutonomyScheduler {
 
       if (previousTurn && !['completed', 'interrupted', 'failed', 'cancelled', 'running', 'queued'].includes(previousTurn.status)) {
         const message = `The last work slice has an unknown lifecycle state (${previousTurn.status}); owner review is required before further inference.`;
-        for (const stale of this.workStack.list(residentId).items.filter(item =>
-          workRunIdFor(item) === run.id && item.status === 'claimed')) {
-          await this.workStack.settlePending(residentId, stale.id, 'failed', {
-            turn_id: previousTurn.id,
-            status: previousTurn.status,
-            error: message,
-            recovered_after_restart: true,
-            work_run_id: run.id,
-          });
-        }
         await blockRunForOwnerAttestation(message);
         continue;
       }
