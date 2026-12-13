@@ -10,7 +10,7 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
     res.end(JSON.stringify({ success: false, error: 'Invalid House event cursor' }));
     return () => {};
   }
-  let closed = false, writing = false, replaying = true;
+  let closed = false, writing = false, replaying = true, closeAfterReplayPage = false;
   const queue = [];
   let unsubscribe = () => {};
   let lastQueuedCursor = Number(rawCursor || 0);
@@ -40,7 +40,8 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
       }
     } finally {
       writing = false;
-      if (queue.length && !closed && !replaying && !res.destroyed) queueMicrotask(pump);
+      if (closeAfterReplayPage && queue.length === 0 && !closed) end();
+      else if (queue.length && !closed && !replaying && !res.destroyed) queueMicrotask(pump);
     }
   };
   const enqueue = event => {
@@ -69,7 +70,7 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
       cursor = eventBus.storage?.getHouseRuntimeEventBounds?.().latest_cursor || 0;
       lastQueuedCursor = cursor;
     }
-    const replay = eventBus.replayAfter(cursor);
+    const replay = eventBus.replayAfter(cursor, maxQueue);
     if (replay.reset_required) {
       const latest = replay.bounds?.latest_cursor || 0;
       queue.push({ schema_version: 1, event_id: `house-replay-reset:${latest}`, stream_cursor: latest,
@@ -78,6 +79,8 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
       lastQueuedCursor = latest;
     } else {
       for (const event of replay.events) enqueue(event);
+      const replayedThrough = replay.events.at(-1)?.stream_cursor ?? cursor;
+      closeAfterReplayPage = replay.bounds?.latest_cursor > replayedThrough;
     }
   }
   replaying = false; void pump();
