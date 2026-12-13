@@ -2175,7 +2175,12 @@ export class HouseAPI {
 
     // A retry with the same key returns the existing durable turn, including
     // while that turn is still running. It never starts a second model call.
-    const existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey);
+    // Lightweight storage adapters used by validation/isolated tests may
+    // not implement durable idempotency lookup. In that case, continue with
+    // the normal single-cycle guard rather than failing before input validation.
+    const existingTurn = typeof this.storage.getConversationTurnByIdempotencyKey === 'function'
+      ? this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey)
+      : null;
     if (existingTurn) {
       // A retry with the same key returns the durable attempt as-is. Do not
       // regenerate the work prompt or pass it through message creation: after
