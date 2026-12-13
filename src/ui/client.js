@@ -2478,6 +2478,12 @@ function renderLiveStream(stream) {
             nextUserMessage = nextUserMessage.nextElementSibling;
         }
         for (const element of stream.elements) chatContainer.insertBefore(element, nextUserMessage);
+    } else if (stream.userMessageId &&
+        ["failed", "interrupted", "cancelled"].includes(stream.terminalStatus)) {
+        // A restored partial turn may outlive the 100-message history window.
+        // If its originating user message is not in this snapshot, appending
+        // it here would make an old failed response look like a new reply.
+        for (const element of stream.elements) element.remove();
     } else {
         for (const element of stream.elements) {
             if (!element.isConnected || element.parentElement !== chatContainer) chatContainer.appendChild(element);
