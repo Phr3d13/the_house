@@ -826,9 +826,9 @@ export class HouseTextResidentRuntime {
         throw error;
       }
       const { ephemeral_images: ephemeralImages = [], ...durableCapabilityResult } = capabilityResult || {};
+      const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
+        !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
       try {
-        const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
-          !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
         await reportToolStep({
           status: durableCapabilityResult?.not_executed === true ? 'not_executed' :
             durableCapabilityResult?.success === true ? 'succeeded' :
