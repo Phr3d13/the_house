@@ -81,14 +81,12 @@ export function listResidentInterruptedWorkCheckpoints(
       // A single work item may have several attempts after known-safe retries.
       // Only its currently retained attempt can be continued; older interrupted
       // snapshots are historical and must not re-enter the recovery queue.
-      if (sourceItem.status === 'pending' && sourceItem.available_at) continue;
+      if (!isCheckpointCurrentWorkAttempt(checkpoint, sourceItem, sourceTurn)) continue;
       const currentAttemptKey = sourceItem.active_attempt_key ||
         sourceItem.last_attempt_key || null;
       const attemptKeyForCheckpoint = sourceTurn?.idempotency_key ||
         checkpoint.associated_attempt_key || checkpoint.active_attempt_key ||
         currentAttemptKey || null;
-      if (currentAttemptKey && attemptKeyForCheckpoint &&
-          attemptKeyForCheckpoint !== currentAttemptKey) continue;
       if (checkpoint.work_item_id && attemptKeyForCheckpoint &&
           continuationAttemptKeys.has(JSON.stringify([checkpoint.work_item_id, attemptKeyForCheckpoint]))) continue;
       if (sourceTurn &&
@@ -115,6 +113,22 @@ export function listResidentInterruptedWorkCheckpoints(
   }
 
   return results.slice(boundedOffset, end);
+}
+
+/**
+ * Whether a checkpoint describes the latest still-recoverable attempt on its
+ * source work item. The same check must guard direct resume requests as well
+ * as list output so callers cannot bypass the queue's filtering.
+ */
+export function isCheckpointCurrentWorkAttempt(checkpoint, sourceItem, sourceTurn = null) {
+  if (!checkpoint || !sourceItem) return false;
+  if (sourceItem.status === 'pending' && sourceItem.available_at) return false;
+  const currentAttemptKey = sourceItem.active_attempt_key ||
+    sourceItem.last_attempt_key || null;
+  const checkpointAttemptKey = sourceTurn?.idempotency_key ||
+    checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
+  return !currentAttemptKey || !checkpointAttemptKey ||
+    currentAttemptKey === checkpointAttemptKey;
 }
 
 /**
