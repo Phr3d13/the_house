@@ -2144,6 +2144,60 @@ test('expired work runs are settled even when their lifecycle item is still pend
 });
 
 
+test('a structural work-run hold blocks all resident inference until owner review', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-structural-admission-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const resident = storage.createResident({
+    id: 'structural-admission-resident',
+    name: 'Structural Admission Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'structural-admission-conversation',
+    resident_id: resident.id,
+  });
+  storage.updateResidentAutonomySettings(resident.id, {
+    ...storage.getResidentAutonomySettings(resident.id),
+    enabled: true,
+    next_wake_at: new Date().toISOString(),
+  });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Do not bypass the structural hold',
+    objective: 'No unrelated resident inference may start before owner review.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'blocked_uncertain',
+    recovery_requires_owner_attestation: true,
+    error: 'The original work lease could not be tied to an exact turn.',
+  });
+  let dispatches = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { dispatches += 1; return { success: true }; } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatches, 0);
+  assert.equal(scheduler.workStack.list(resident.id).mode, 'asleep');
+  assert.equal(scheduler.workStack.list(resident.id).reason, 'provider_outcome_uncertain');
+  assert.equal(storage.getResidentAutonomySettings(resident.id).last_status, 'blocked_uncertain');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+});
+
+
 test('a work run with an expired lease and no attempt identity requires run-level owner attestation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-structural-recovery-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));

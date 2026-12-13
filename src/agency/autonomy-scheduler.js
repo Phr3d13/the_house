@@ -887,10 +887,26 @@ export class AutonomyScheduler {
       }
       if (this.activeResidents.has(resident.id)) continue;
 
-      // Do this before work-run reconciliation: reconciliation can enqueue a
-      // follow-on slice, and no recovery path may mutate the queue while the
-      // previous provider generation remains uncertain.
+      // A structural work-run hold may have no turn ID for the ordinary
+      // provider/tool recovery UI to reconcile. Keep it as a resident-wide
+      // safety gate until the owner records a run-level attestation.
       const initialLifecycle = this.workStack.list(resident.id);
+      const structurallyBlockedRun = (this.storage.listWorkRuns?.(resident.id, { limit: 200 }) || [])
+        .find(run => run.status === 'blocked_uncertain' &&
+          run.recovery_requires_owner_attestation === true);
+      if (structurallyBlockedRun) {
+        if (initialLifecycle.mode !== 'asleep' ||
+            initialLifecycle.reason !== 'provider_outcome_uncertain') {
+          await this.#blockResidentRecovery(
+            resident.id,
+            'provider_outcome_uncertain',
+            'A structurally uncertain work run still requires explicit owner recovery review.',
+          );
+        }
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(initialLifecycle.reason)) {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
