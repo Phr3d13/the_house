@@ -328,6 +328,40 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   );
 });
 
+test('provider outcome uncertainty blocks checkpoint continuation even when the resident is owner-paused', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness);
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const assessment = harness.api.listResidentWorkRecovery(harness.resident.id).data.items[0];
+  assert.equal(assessment.provider_outcome_uncertain, true);
+  assert.equal(assessment.turn.outcome_uncertain, true);
+  assert.equal(assessment.safe_to_continue, false);
+  assert.equal(assessment.can_review_tool_calls, false);
+  assert.match(assessment.blockers.join(' '), /provider outcome is still uncertain/i);
+
+  const continued = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'Do not continue while the provider outcome is uncertain.' },
+  );
+  assert.equal(continued.success, false);
+  assert.equal(continued.code, 'WORK_RECOVERY_BLOCKED');
+  assert.equal(
+    harness.workStack.list(harness.resident.id).items.some(item =>
+      item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id),
+    false,
+  );
+  assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
+  assert.equal(harness.workStack.list(harness.resident.id).reason, 'provider_outcome_uncertain');
+});
+
 test('owner capability reconciliation is unavailable until the originating turn is terminal', async t => {
   const harness = await createHarness(t);
   const created = harness.storage.createConversationTurn({

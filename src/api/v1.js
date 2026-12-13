@@ -1207,10 +1207,15 @@ export class HouseAPI {
     const inferenceActive = (turnStats?.active || 0) > 0;
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const itemClaimed = item?.status === 'claimed';
-    const canReviewToolCalls = turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed;
+    const providerOutcomeUncertain = lifecycle.reason === 'provider_outcome_uncertain';
+    const canReviewToolCalls = !providerOutcomeUncertain &&
+      turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed;
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
+    if (providerOutcomeUncertain) {
+      blockers.push('The provider outcome is still uncertain. Reconcile the runtime outcome before reviewing capability calls or continuing this checkpoint.');
+    }
     if ((lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id)) {
       blockers.push('This checkpoint already has an owner-approved continuation.');
     }
@@ -1233,9 +1238,11 @@ export class HouseAPI {
         conversation_id: turn.conversation_id,
         status: turn.status,
         error: turn.error || null,
-        outcome_uncertain: ['running', 'interrupted'].includes(turn.status) && Boolean(turn.error),
+        outcome_uncertain: providerOutcomeUncertain ||
+          (['running', 'interrupted'].includes(turn.status) && Boolean(turn.error)),
       } : null,
       tool_calls: reviewedCalls,
+      provider_outcome_uncertain: providerOutcomeUncertain,
       can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
       blockers,

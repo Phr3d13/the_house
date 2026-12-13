@@ -1080,7 +1080,8 @@ async function controlResidentWorkRun(residentId, run, action) {
 
 function classifyResidentRecoveryRecord(record) {
     const calls = record.tool_calls || [];
-    if (record.turn?.outcome_uncertain === true ||
+    if (record.provider_outcome_uncertain === true ||
+        record.turn?.outcome_uncertain === true ||
         record.turn?.status === "uncertain" ||
         calls.some(call => ["uncertain", "executing"].includes(call.status))) {
         return { key: "uncertain", label: "Outcome uncertain" };

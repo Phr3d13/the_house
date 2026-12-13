@@ -32,6 +32,7 @@ test('interrupted work is tucked behind an accessible neutral control and classi
   assert.match(client, /Checkpoint preserved/);
   assert.match(client, /Review needed/);
   assert.match(client, /Outcome uncertain/);
+  assert.match(client, /record\.provider_outcome_uncertain === true/);
   assert.match(client, /aria-expanded/);
   assert.match(client, /residentWorkRecoveryOpen/);
   assert.match(client, /panel\.hidden = !open/);
