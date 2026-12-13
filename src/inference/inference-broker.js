@@ -69,6 +69,7 @@ export class HouseInferenceBroker {
     this.resourceGovernor = null;
     this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
+    this.residencyUpdateQueues = new Map();
     this.pendingResidencyReleases = new Set();
     // Briefly cache cold-model results so startup rest reconciliation can be
     // shared by residents assigned to the same model without suppressing later
@@ -99,6 +100,26 @@ export class HouseInferenceBroker {
       mode: 'unknown',
       reasons: ['resource_decision_unavailable'],
     };
+  }
+
+  async #retainModel(adapter, modelId, keepAlive) {
+    if (!adapter || typeof adapter.retainModel !== 'function') {
+      return { retained: false, reason: 'provider_retention_unsupported' };
+    }
+    const modelKey = `${adapter.providerId}/${modelId}`;
+    const previous = this.residencyUpdateQueues.get(modelKey) || Promise.resolve();
+    // Every provider keep-alive operation for one model is serialized. The
+    // latest requested state therefore lands last even when a prior local HTTP
+    // request is slow to settle.
+    const operation = previous.catch(() => {}).then(() => adapter.retainModel(modelId, keepAlive));
+    this.residencyUpdateQueues.set(modelKey, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.residencyUpdateQueues.get(modelKey) === operation) {
+        this.residencyUpdateQueues.delete(modelKey);
+      }
+    }
   }
 
   /**
@@ -157,7 +178,7 @@ export class HouseInferenceBroker {
       result.reconciled_models += 1;
       const keepAlive = providerKeepAlive(this.residencyManager.getKeepAlive(modelKey));
       try {
-        const retained = await adapter.retainModel(modelKey.slice(separator + 1), keepAlive);
+        const retained = await this.#retainModel(adapter, modelKey.slice(separator + 1), keepAlive);
         if (retained?.reason === 'model_not_loaded') {
           result.released_models += 1;
         } else if (retained?.retained === true) {
@@ -213,7 +234,7 @@ export class HouseInferenceBroker {
       return Object.freeze({ ...result, retention: 'deferred_until_inference_completes' });
     }
     try {
-      const retained = await adapter.retainModel(modelParts.join('/'), `${Math.ceil(result.lease.remaining_ms / 1000)}s`);
+      const retained = await this.#retainModel(adapter, modelParts.join('/'), `${Math.ceil(result.lease.remaining_ms / 1000)}s`);
       if (!retained?.retained) {
         this.residencyManager.releaseLease(result.lease.id, request.residentId);
         return Object.freeze({ granted: false, renewed: false, reason: retained?.reason || 'provider_retention_failed' });
@@ -348,7 +369,7 @@ export class HouseInferenceBroker {
       if (previousLeases.length) {
         // A different model assignment does not revoke a still-live handoff lease.
       } else if (previousAdapter?.retainModel && !this.residencyManager.isModelActive(previous.model)) {
-        try { await previousAdapter.retainModel(previous.model.slice(previousSeparator + 1), 0); }
+        try { await this.#retainModel(previousAdapter, previous.model.slice(previousSeparator + 1), 0); }
         catch { /* the previous model may already have unloaded */ }
       } else if (this.residencyManager.isModelActive(previous.model)) {
         this.pendingResidencyReleases.add(previous.model);
@@ -369,7 +390,7 @@ export class HouseInferenceBroker {
     }
     try {
       const keepAlive = providerKeepAlive(this.residencyManager.getKeepAlive(modelKey));
-      const result = await adapter.retainModel(modelId, keepAlive);
+      const result = await this.#retainModel(adapter, modelId, keepAlive);
       // A cold model is not a failed hold: the next inference will load it
       // with keep_alive=-1, then the post-inference refresh will pin it.
       if (!result?.retained && result?.reason !== 'model_not_loaded') {
@@ -427,7 +448,7 @@ export class HouseInferenceBroker {
     }
     // Explicit rest should cancel an indefinite Ollama keep-alive immediately.
     try {
-      const result = await adapter.retainModel(model.slice(separator + 1), 0);
+      const result = await this.#retainModel(adapter, model.slice(separator + 1), 0);
       if (result?.reason === 'model_not_loaded') {
         this.knownUnloadedModels.set(model, Date.now() + 30_000);
         return released;
@@ -809,7 +830,7 @@ export class HouseInferenceBroker {
         // warm allocation.
         try {
           const keepAlive = providerKeepAlive(this.residencyManager.getKeepAlive(modelKey));
-          const retained = await adapter.retainModel?.(normalized.model.model_id, keepAlive);
+          const retained = await this.#retainModel(adapter, normalized.model.model_id, keepAlive);
           if (!retained?.retained && retained?.reason !== 'model_not_loaded') {
             for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
           }
@@ -823,14 +844,14 @@ export class HouseInferenceBroker {
         const lease = deferredLeases[0];
         try {
           const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
-          const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
+          const retained = await this.#retainModel(adapter, normalized.model.model_id, `${remaining}s`);
           if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
         } catch {
           this.residencyManager.releaseLease(lease.id, lease.resident_id);
         }
         this.pendingResidencyReleases.delete(modelKey);
       } else if (this.pendingResidencyReleases.delete(modelKey)) {
-        try { await adapter.retainModel?.(normalized.model.model_id, 0); }
+        try { await this.#retainModel(adapter, normalized.model.model_id, 0); }
         catch { /* the model may already have unloaded */ }
       }
       if (release) {
