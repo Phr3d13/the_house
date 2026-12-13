@@ -82,6 +82,13 @@ async function createInterruptedWork(harness, {
       turn.turn.id,
       'Inference was interrupted, but backend cancellation could not be confirmed.',
     );
+    if (legacyUntrackedProviderOutcome) {
+      // Reproduce migrated pre-journal records. Fresh-schema turns default to
+      // not_dispatched; historical uncertain turns were migrated as unknown.
+      storage.db.prepare(
+        "UPDATE conversation_turns SET dispatch_state = 'unknown' WHERE id = :id",
+      ).run({ ':id': turn.turn.id });
+    }
   } else {
     storage.failConversationTurn(turn.turn.id, 'Simulated interrupted work');
   }
