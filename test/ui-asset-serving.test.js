@@ -118,8 +118,12 @@ test('resident inference usage telemetry is exposed without conversation content
 });
 
 
-test('server serves and fingerprints every imported recovery helper module', () => {
+test('server serves and fingerprints every imported browser helper module', () => {
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/work-recovery-counts\.js'\)/);
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/host-resource-status\.js'\)/);
+  assert.match(serverSource, /pathname === '\/src\/ui\/host-resource-status\.js'/);
   assert.match(serverSource, /work-recovery-counts\.js\?v=/);
+  assert.match(serverSource, /host-resource-status\.js\?v=/);
   assert.match(clientSource, /from "\.\/work-recovery-counts\.js"/);
-});
+  assert.match(clientSource, /from "\.\/host-resource-status\.js"/);
+});;
