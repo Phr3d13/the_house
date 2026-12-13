@@ -690,6 +690,11 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
     origin: 'resident_tool',
     created_by: 'resident',
   });
+  assert.equal(
+    harness.api.listResidentWorkRecovery(harness.resident.id).data.items.length,
+    1,
+    'multiple checkpoint snapshots from one attempt must produce one actionable queue entry',
+  );
 
   const continued = await harness.api.continueResidentWorkFromCheckpoint(
     harness.resident.id,
