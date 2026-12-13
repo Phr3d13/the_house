@@ -33,7 +33,7 @@ House already has durable pieces that should be connected rather than replaced:
 - src/runtime/house-text-runtime.js already has bounded inference segments, stream-resume logic, and a runtime-level record of unconfirmed provider cancellation.
 - src/tool/diagnostics.js has read-only snapshots for RAM capacity, House data-directory disk capacity, NVIDIA GPU/VRAM, model inventory, process state, and listening sockets.
 - src/api/v1.js has outcome holds and owner-facing recovery/review endpoints. The public health response is currently a liveness check, not a complete readiness or health assessment.
-- src/spaces/resident-spaces.js expires disposable scratch records; durable resident and House content is not general-purpose cleanup material.
+- src/spaces/resident-spaces.js stores disposable scratch separately from Git-backed content. Expired scratch is now removed only by the fixed, bounded maintenance runbook; reads/listing never trigger deletion.
 
 The gap is coordination. Recovery, owner review, provider uncertainty, resource observation, and escalation are spread across existing components. This document defines how to connect them.
 
@@ -128,7 +128,7 @@ The escalation should state the observed evidence, what House already did, what 
 1. **Lifecycle terminal semantics (implemented in this batch):** house_rest is a terminal native-runtime control. House records rest, stops the current inference chain, returns a deterministic acknowledgment, completes the House conversation turn, and does not execute later calls in that model tool batch. Pending work remains durable. The UI clears the live-turn state and displays resident-chosen rest even when scheduled autonomy is disabled.
 2. **Shared recovery coordinator (classification and stale-claim settlement implemented):** ordinary work and work runs now use one restart-safe attempt coordinator to resolve the exact turn, validate identity, inspect provider/capability evidence, and requeue or settle the claimed item. Active workers retain their claim; uncertain provider/tool effects use the existing outcome-review flow; structural ambiguity retains the separate owner-attestation flow. Run-level authorization/deadline/pause policy remains separate. Further work: consolidate edge settlement windows and add crash-injection coverage across every persistence boundary.
 3. **Host-health monitoring:** start after storage and runtime initialization and perform an initial check before admitting scheduled work. Continue with periodic/event-driven sampling. Track probe coverage, hysteresis, and health transitions.
-4. **Resource governor and inference admission (implemented first slices):** read-only capacity/pressure policy gates optional work, while purpose-specific inference lanes prioritize urgent work and age queued requests to prevent starvation. Next: separately allowlisted maintenance runbooks and resource-aware model lease decisions.
+4. **Resource governor and inference admission (first slices implemented):** read-only capacity/pressure policy gates optional work, while purpose-specific inference lanes prioritize urgent work and age queued requests to prevent starvation. The first separately allowlisted maintenance runbook is implemented for expired disposable scratch. Next: resource-aware model lease decisions.
 5. **Operation-specific recovery:** add idempotency/read-after-write contracts to local House mutations first; then external capability adapters and provider status/cancellation contracts. Give dreaming the same bounded recoverable inference stages.
 6. **Owner escalation and interfaces:** expose concise owner-action items and optional diagnostics through the protected owner view. Keep server UI and standalone client behavior in parity; residents should see truthful lifecycle state without exposing owner-only host details.
 7. **Resilience acceptance:** exercise crashes at every persistence/dispatch/side-effect boundary, disk full, RAM pressure and hardware sensor absence, GPU pressure, provider uncertainty, and restart recovery.
@@ -154,6 +154,23 @@ Priorities are deterministic. Requests at the same effective priority retain FIF
 The API classifies live conversations as `interactive`; safety events as `safety`; checkpoint recovery and replay of an uncompleted owner message as `recovery`; bounded owner work runs as `work_run`; resident intentions and ordinary autonomy as `autonomy`; completed tool-result ingestion and memory review as `evidence`, and desire review as `background`; and scheduled dreaming as `dreaming`. A manually requested dreaming pass inherits `interactive` priority because it is part of an explicit live interaction. The turn's lane is carried through native-runtime inference continuations and vision handoffs, while scheduled dreaming declares its own lane at the broker boundary.
 
 This is queue ordering, not preemption. Once an operation has a permit, House does not interrupt it or move it to another lane. The scheduler continues to operate at its configured concurrency; lane selection changes only which queued operation receives the next available permit. Per-resident FIFO remains in force, and queued cancellation/deadline behavior is unchanged.
+
+## Safe maintenance runbooks (first allowlisted operation)
+
+`HouseServer` owns a `MaintenanceRunbooks` coordinator. Runbooks are compiled into a fixed House allowlist; callers cannot provide target paths, shell commands, deletion patterns, or custom cleanup procedures. The first runbook is `prune_expired_disposable_space_scratch`.
+
+It operates only inside `spaces/ephemeral/<resident-id>/<item-uuid>.json` and requires every candidate to pass all of these checks:
+
+- The item is stored in the ephemeral Personal Space namespace under a valid resident directory and UUID filename.
+- The JSON parses, and its internal item ID, `scope: "personal"`, `resident_id`, `kind: "scratch"`, `disposable: true`, and expiry timestamp all match the file's location and expected shape.
+- Its expiry timestamp is at least 24 hours in the past. That is an additional grace period after the item's own TTL expires.
+- The file is a regular non-symlink file and remains byte-for-byte and inode/stat-identical between inspection and the final pre-delete check.
+
+Malformed, unmarked, symlinked, oversized, or otherwise ambiguous records are retained and counted for review. The scan is capped at 2,000 directory entries; one run can delete at most 50 files and 5 MiB. Each file deletion is revalidated under a per-resident House lock. A stale/changed candidate is skipped rather than deleted.
+
+The runbook performs one pass after the initial host-health assessment at startup, then repeats every 30 minutes by default. Shutdown stops its timer and drains a running pass before runtime or storage teardown. The owner-authenticated `GET /api/v1/health` response exposes the latest runbook status, counts, bounds, and timestamps. Start and completion events are appended to the existing House runtime-event journal before/after mutation; no separate maintenance ledger is created.
+
+This first runbook does **not** touch Git-backed Personal Space or House Space, memories, identity, permissions, goals, work items, checkpoints, conversations, SQLite/WAL files, tool journals, workspace files, diagnostic traces, packages, general caches, attachments, or operating-system temporary directories. It does not invoke inference, shell commands, root privileges, or process controls. Additional cleanup targets require their own explicit allowlist entry and operation-specific safety policy.
 
 ## Acceptance criteria
 
@@ -210,4 +227,4 @@ If a previously observed critical condition is followed by a missing, stale, or 
 
 Admission happens before a work item is claimed or a new scheduled self-directed item is created. Deferred durable items remain pending with their existing identity, attempt history, lease, checkpoint, and deadline; no queue entry is discarded, rewritten, or retried. The autonomy scheduler records `deferred_resource_pressure` in its existing resident settings and retries the admission decision on a later tick. Scheduled dreaming is gated both while a resident is asleep and after an autonomy slice.
 
-This phase does **not** interrupt active turns or tool side effects, alter global inference concurrency, unload a model, mutate storage, delete files, terminate processes, or invoke privileged system controls. A missing or stale health report narrows optional admission rather than being reported as healthy. Owner-visible interface work, resource-aware model lease decisions, and separately allowlisted safe storage maintenance remain future steps.
+This phase does **not** interrupt active turns or tool side effects, alter global inference concurrency, unload a model, delete durable files, terminate processes, or invoke privileged system controls. A missing or stale health report narrows optional admission rather than being reported as healthy. The first safe maintenance runbook is described below; resource-aware model lease decisions remain future work.
