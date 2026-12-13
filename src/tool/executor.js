@@ -8,6 +8,7 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { getCapabilityExecutionPolicy } from './idempotency.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
@@ -702,11 +703,12 @@ export class ToolExecutor {
             : [];
           const reviewedCalls = toolCalls.map(call => {
             const review = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
-            const requiresReview = Boolean(call.awaiting_approval) ||
-              ['executing', 'uncertain', 'failed'].includes(call.status) ||
-              !['requested', 'not_executed', 'succeeded'].includes(call.status);
+            const policy = getCapabilityExecutionPolicy(call.capability);
+            const requiresReview = !call.awaiting_approval &&
+              policy?.effect_class !== 'read_only' &&
+              ['executing', 'uncertain'].includes(call.status);
             const resolved = !requiresReview ||
-              (!call.awaiting_approval && ['confirmed_applied', 'confirmed_not_applied'].includes(review?.decision));
+              ['confirmed_applied', 'confirmed_not_applied'].includes(review?.decision);
             return {
               call_id: call.call_id, capability: call.capability, status: call.awaiting_approval
                 ? 'awaiting_approval' : call.status,
