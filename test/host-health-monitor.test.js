@@ -95,7 +95,7 @@ function makeMonitor(overrides = {}) {
       exists: filePath.endsWith('house.db'),
       size_bytes: filePath.endsWith('house.db') ? 4096 : 0,
     }),
-    getRuntime: () => ({ isInitialized: true, adapterId: 'test-runtime' }),
+    getRuntime: () => ({ isInitialized: true, adapterId: 'test-runtime', model: { provider_id: 'ollama', model_id: 'test-model' } }),
     getInferenceScheduler: () => ({ getStats: () => ({ maxConcurrent: 1, active: 0, queued: 0, closed: false }) }),
     getTurnCoordinator: () => ({ getStats: () => ({ active: 0, queued: 0, residents: 0, closed: false }) }),
     getAutonomyScheduler: () => ({ isRunning: true, activeResidents: new Set(), pendingWakeResidents: new Set() }),
@@ -120,6 +120,7 @@ test('host health monitor reports measured subsystem health and preserves unprob
   assert.equal(report.checks.inference.status, 'healthy');
   assert.equal(report.checks.inference.provider.installed_model_count, 2);
   assert.equal(report.checks.house.status, 'healthy');
+  assert.equal(report.observations.cpu.available, false, 'the test resource fixture omits CPU telemetry');
   assert.equal(report.status, 'unknown', 'the aggregate must not claim fully healthy while storage hardware telemetry is unknown');
 });
 
@@ -271,4 +272,24 @@ test('overlapping host health requests share one in-flight read-only assessment'
   const [firstReport, secondReport] = await Promise.all([first, second]);
   assert.deepEqual(firstReport, secondReport);
   assert.equal(probeCalls, 1);
+});
+
+
+test('host health monitor does not mark a non-Ollama runtime degraded because Ollama is absent', async () => {
+  const { monitor } = makeMonitor({
+    getRuntime: () => ({
+      isInitialized: true,
+      adapterId: 'other-runtime',
+      model: { provider_id: 'other-provider', model_id: 'model-x' },
+    }),
+    diagnostics: {
+      async providerStatus() {
+        throw new Error('Ollama probe must not run for another provider');
+      },
+    },
+  });
+  const report = await monitor.assess();
+  assert.equal(report.checks.inference.status, 'unknown');
+  assert.equal(report.checks.inference.provider.reason, 'provider_not_ollama');
+  assert.equal(report.checks.house.status, 'healthy');
 });
