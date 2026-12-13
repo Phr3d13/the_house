@@ -1167,18 +1167,21 @@ function classifyResidentRecoveryRecord(record) {
     if (record.provider_outcome_uncertain === true || record.provider_recovery ||
         record.turn?.outcome_uncertain === true ||
         record.turn?.status === "uncertain" ||
-        calls.some(call => ["uncertain", "executing"].includes(call.status) &&
+        calls.some(call => ["failed", "uncertain", "executing"].includes(call.status) &&
             call.owner_review_required && !call.owner_review_resolved)) {
-        return { key: "uncertain", label: "Outcome uncertain" };
+        return { key: "uncertain", label: "Outcome uncertain", needs_attention: true };
     }
     if (record.resident_provider_outcome_hold === true && record.provider_outcome_uncertain !== true) {
-        return { key: "review", label: "Waiting on other provider reviews" };
+        return { key: "review", label: "Waiting on other provider reviews", needs_attention: false };
+    }
+    if (record.resident_capability_outcome_hold === true) {
+        return { key: "review", label: "Waiting on other capability reviews", needs_attention: false };
     }
     if (record.blockers?.length ||
         calls.some(call => call.owner_review_required && !call.owner_review_resolved)) {
-        return { key: "review", label: "Review needed" };
+        return { key: "review", label: "Review needed", needs_attention: true };
     }
-    return { key: "preserved", label: "Checkpoint preserved" };
+    return { key: "preserved", label: "Checkpoint preserved", needs_attention: false };
 }
 
 function appendResidentWorkRecoveryControls(residentItem, resident) {
@@ -1195,7 +1198,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     }
 
     const attentionCount = records.filter(record =>
-        classifyResidentRecoveryRecord(record).key !== "preserved"
+        classifyResidentRecoveryRecord(record).needs_attention === true
     ).length + standaloneProviderOutcomes.length + standaloneCapabilityOutcomes.length;
     const panelId = `resident-work-recovery-${resident.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const wrapper = document.createElement("div");
@@ -1263,6 +1266,13 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
             waiting.textContent = record.turn?.owner_confirmed_provider_idle === true
                 ? `This checkpoint's provider outcome is confirmed idle. ${remaining} other provider outcome${remaining === 1 ? ' remains' : 's remain'} before any checkpoint can continue.`
                 : `This checkpoint is waiting on ${remaining} other unresolved provider outcome${remaining === 1 ? '' : 's'} before any checkpoint can continue.`;
+            card.appendChild(waiting);
+        }
+        if (record.resident_capability_outcome_hold === true) {
+            const waiting = document.createElement("div");
+            waiting.className = "resident-work-recovery-meta";
+            const remaining = Number(record.resident_capability_outcomes_remaining) || 0;
+            waiting.textContent = `${remaining} other capability outcome${remaining === 1 ? '' : 's'} need owner review before any checkpoint can continue. Review those operation cards below; this checkpoint itself does not need another side-effect review.`;
             card.appendChild(waiting);
         }
 
