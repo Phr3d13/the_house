@@ -197,7 +197,7 @@ test('resident can safely continue an interrupted checkpoint without replaying i
     conversation_id: interrupted.checkpoint.conversation_id,
     intent: 'Resident-authored checkpoint for the same interrupted attempt',
     next_action: 'Continue from the resident-authored findings.',
-    status: 'interrupted',
+    status: 'active',
     work_item_id: interrupted.item.id,
     associated_attempt_key: interrupted.item.active_attempt_key,
     source_turn_id: interrupted.turn.id,
@@ -239,6 +239,11 @@ test('resident can safely continue an interrupted checkpoint without replaying i
     harness.storage.getWorkCheckpoint(siblingCheckpoint.id).recovery_continuation_id,
     resumed.data.work_item.id,
     'one continuation must retire every checkpoint snapshot for the same work attempt',
+  );
+  assert.equal(
+    harness.storage.getWorkCheckpoint(siblingCheckpoint.id).status,
+    'interrupted',
+    'active sibling snapshots must not be left behind to become stale queue records',
   );
 
   const claimedContinuation = await harness.workStack.claimNext(residentId, { workItemId: resumed.data.work_item.id });
