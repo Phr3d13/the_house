@@ -123,3 +123,89 @@ test('space search is bounded, scoped, and returns matching tags and content', a
   assert.equal(matches.length, 1);
   assert.equal(matches[0].relevance.coverage, 1);
 });
+
+
+test('safe scratch maintenance is bounded and deletes only verified disposable notes beyond the grace period', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'house-spaces-maintenance-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const nowMs = Date.parse('2026-12-13T18:00:00.000Z');
+  const spaces = new ResidentSpaces({ dataDir: root, now: () => nowMs });
+  const residentId = 'resident-alpha';
+  const expiredOne = await spaces.create({
+    residentId, kind: 'scratch', title: 'Expired scratch one',
+    content: 'Disposable data one.', disposable: true, ttl_hours: 1,
+  });
+  const expiredTwo = await spaces.create({
+    residentId, kind: 'scratch', title: 'Expired scratch two',
+    content: 'Disposable data two.', disposable: true, ttl_hours: 1,
+  });
+  const withinGrace = await spaces.create({
+    residentId, kind: 'scratch', title: 'Recently expired scratch',
+    content: 'Keep during grace.', disposable: true, ttl_hours: 1,
+  });
+  const unmarked = await spaces.create({
+    residentId, kind: 'scratch', title: 'Unmarked scratch',
+    content: 'Do not infer disposability.', disposable: true, ttl_hours: 1,
+  });
+  const durableScratch = await spaces.create({
+    residentId, kind: 'scratch', title: 'Durable scratch',
+    content: 'Git-backed and must remain.',
+  });
+  const durableDocument = await spaces.create({
+    residentId, kind: 'document', title: 'Durable document',
+    content: 'Never part of scratch cleanup.',
+  });
+
+  const fs = await import('node:fs/promises');
+  const directory = path.join(spaces.ephemeralRoot, residentId);
+  const expiredAt = new Date(nowMs - 25 * 60 * 60 * 1000).toISOString();
+  const withinGraceAt = new Date(nowMs - 12 * 60 * 60 * 1000).toISOString();
+
+  for (const note of [expiredOne, expiredTwo]) {
+    const target = path.join(directory, `${note.id}.json`);
+    const stored = JSON.parse(await fs.readFile(target, 'utf8'));
+    stored.expires_at = expiredAt;
+    await fs.writeFile(target, JSON.stringify(stored));
+  }
+  {
+    const target = path.join(directory, `${withinGrace.id}.json`);
+    const stored = JSON.parse(await fs.readFile(target, 'utf8'));
+    stored.expires_at = withinGraceAt;
+    await fs.writeFile(target, JSON.stringify(stored));
+  }
+  {
+    const target = path.join(directory, `${unmarked.id}.json`);
+    const stored = JSON.parse(await fs.readFile(target, 'utf8'));
+    stored.expires_at = expiredAt;
+    stored.disposable = false;
+    await fs.writeFile(target, JSON.stringify(stored));
+  }
+  const malformedId = randomUUID();
+  const malformedFile = path.join(directory, `${malformedId}.json`);
+  await fs.writeFile(malformedFile, '{not valid JSON');
+
+  const preview = await spaces.inspectDisposableScratch({ nowMs, maxItems: 1 });
+  assert.equal(preview.eligible_count, 2);
+  assert.equal(preview.selected_count, 1);
+  assert.equal(preview.bounded, true);
+  assert.ok(preview.review_required_count >= 2);
+  assert.equal(preview.candidates.length, 1);
+  assert.ok(preview.candidates.every(candidate =>
+    candidate.resident_id === residentId &&
+    [expiredOne.id, expiredTwo.id].includes(candidate.item_id)));
+
+  const result = await spaces.cleanupDisposableScratch({ nowMs, maxItems: 10 });
+  assert.equal(result.deleted_count, 2);
+  assert.ok(result.bytes_reclaimed > 0);
+  assert.ok(result.review_required_count >= 2);
+  assert.equal(await spaces.read({ residentId, item_id: expiredOne.id }), null);
+  assert.equal(await spaces.read({ residentId, item_id: expiredTwo.id }), null);
+  assert.ok(await spaces.read({ residentId, item_id: withinGrace.id }));
+  assert.ok(await spaces.read({ residentId, item_id: unmarked.id }) === null,
+    'unmarked ephemeral data remains hidden from resident scratch tools');
+  await assert.rejects(fs.access(malformedFile), { code: 'ENOENT' }).catch(() => {});
+  assert.ok((await fs.readFile(malformedFile, 'utf8')).includes('not valid JSON'),
+    'malformed records are retained for review');
+  assert.ok(await spaces.read({ residentId, item_id: durableScratch.id }));
+  assert.ok(await spaces.read({ residentId, item_id: durableDocument.id }));
+});
