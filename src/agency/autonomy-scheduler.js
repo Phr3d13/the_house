@@ -253,6 +253,15 @@ export class AutonomyScheduler {
       if (!['queued', 'running'].includes(run.status)) continue;
       const deadlineMs = Date.parse(run.deadline_at || '');
       const related = lifecycle.items.filter(item => workRunIdFor(item) === run.id);
+      const blockRunForOwnerAttestation = async message => {
+        this.storage.updateWorkRun(run.id, {
+          status: 'blocked_uncertain',
+          error: message,
+          recovery_requires_owner_attestation: true,
+        });
+        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+        lifecycle = this.workStack.list(residentId);
+      };
 
       // The total run deadline is authoritative even when its lifecycle item
       // is still pending or holds an unexpired lease. Check it before deciding
@@ -296,9 +305,7 @@ export class AutonomyScheduler {
       });
       if (staleClaims.length > 1) {
         const message = 'Multiple expired slice leases exist for one work run; owner review is required before any slice can resume.';
-        this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
-        lifecycle = this.workStack.list(residentId);
+        await blockRunForOwnerAttestation(message);
         continue;
       }
       let requeuedBeforeTurnCreation = false;
@@ -306,15 +313,13 @@ export class AutonomyScheduler {
         const attemptKey = stale.active_attempt_key;
         if (typeof attemptKey !== 'string' || !attemptKey.trim()) {
           const message = 'An expired work lease has no durable attempt identity; House cannot prove which slice it belongs to.';
-          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-          await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+          await blockRunForOwnerAttestation(message);
           requeuedBeforeTurnCreation = false;
           break;
         }
         if (typeof this.storage.getConversationTurnByIdempotencyKey !== 'function') {
           const message = 'The storage adapter cannot verify the expired work attempt identity.';
-          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-          await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+          await blockRunForOwnerAttestation(message);
           break;
         }
         const attemptTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
@@ -331,8 +336,7 @@ export class AutonomyScheduler {
           );
           if (!returned?.success) {
             const message = 'An expired work lease could not be safely returned to the queue.';
-            this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-            await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+            await blockRunForOwnerAttestation(message);
             break;
           }
           requeuedBeforeTurnCreation = true;
@@ -342,8 +346,7 @@ export class AutonomyScheduler {
             (run.conversation_id && attemptTurn.conversation_id !== run.conversation_id) ||
             attemptTurn.idempotency_key !== attemptKey) {
           const message = 'The expired work lease resolved to a turn outside its resident, conversation, or attempt identity.';
-          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-          await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+          await blockRunForOwnerAttestation(message);
           break;
         }
         // The exact attempt turn outranks a possibly stale run.last_turn_id.
@@ -439,9 +442,7 @@ export class AutonomyScheduler {
         const stats = this.turnCoordinator?.getResidentStats?.(residentId);
         if (stats?.active || stats?.queued) continue;
         const message = 'The last work slice is still recorded as active, so House cannot prove it is safe to continue.';
-        this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
-        lifecycle = this.workStack.list(residentId);
+        await blockRunForOwnerAttestation(message);
         continue;
       }
       if (previousTurn && ['interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
@@ -486,9 +487,7 @@ export class AutonomyScheduler {
             work_run_id: run.id,
           });
         }
-        this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
-        lifecycle = this.workStack.list(residentId);
+        await blockRunForOwnerAttestation(message);
         continue;
       }
 

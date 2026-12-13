@@ -1255,7 +1255,9 @@ export class HouseAPI {
     const providerTurns = new Set(providers.map(item => item.turn_id));
     const capabilityTurns = new Set(capabilities.map(item => item.turn_id));
     for (const run of this.storage.listWorkRuns?.(residentId, { limit: 500 }) || []) {
-      if (run.status === 'blocked_uncertain' && run.last_turn_id &&
+      if (run.status === 'blocked_uncertain' &&
+          run.recovery_requires_owner_attestation !== true &&
+          run.last_turn_id &&
           !providerTurns.has(run.last_turn_id) && !capabilityTurns.has(run.last_turn_id)) {
         this.storage.updateWorkRun(run.id, { status: 'paused', error: 'Interrupted slice reconciled. Resume this work run deliberately when ready.' });
       }
@@ -1607,6 +1609,122 @@ export class HouseAPI {
       details: { work_run_id: run.id, active_slice_cancelled: cancellation?.success === true },
     });
     return { success: true, data: { run: updated, cancellation }, timestamp: new Date().toISOString() };
+  }
+
+  async reconcileResidentWorkRunRecovery(residentId, runId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) {
+      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    const lifecycle = this.workStack?.list?.(residentId);
+    if (lifecycle?.owner_paused !== true) {
+      return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident before reviewing a structurally uncertain work run.', timestamp: new Date().toISOString() };
+    }
+    const run = this.storage.getWorkRun?.(runId);
+    if (!run || run.resident_id !== residentId) {
+      return { success: false, code: 'WORK_RUN_NOT_FOUND', error: 'Work run not found for this resident.', timestamp: new Date().toISOString() };
+    }
+    if (run.status !== 'blocked_uncertain' || run.recovery_requires_owner_attestation !== true) {
+      return { success: false, code: 'WORK_RUN_OWNER_REVIEW_NOT_REQUIRED', error: 'This work run does not have a structural recovery hold requiring run-level owner review.', timestamp: new Date().toISOString() };
+    }
+    if (!['confirmed_provider_idle', 'unable_to_determine', 'deferred'].includes(body.decision)) {
+      return { success: false, code: 'INVALID_WORK_RUN_RECOVERY_DECISION', error: 'Choose whether the provider is confirmed idle, cannot be determined, or review is deferred.', timestamp: new Date().toISOString() };
+    }
+    if (typeof body.evidence_note !== 'string' || !body.evidence_note.trim() || body.evidence_note.length > 4000) {
+      return { success: false, code: 'WORK_RUN_RECOVERY_EVIDENCE_REQUIRED', error: 'An evidence note of 1 to 4000 characters is required.', timestamp: new Date().toISOString() };
+    }
+    if (body.decision === 'confirmed_provider_idle' && body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') {
+      return { success: false, code: 'PROVIDER_IDLE_CONFIRMATION_REQUIRED', error: 'Explicitly confirm that you verified the provider is no longer running work from this run.', timestamp: new Date().toISOString() };
+    }
+
+    try {
+      let settledClaims = [];
+      if (body.decision === 'confirmed_provider_idle') {
+        const activeHouseTurns = [...this.#iterateResidentConversationTurns(residentId, ['pending', 'running'])];
+        const stats = this.turnCoordinator?.getResidentStats?.(residentId) || {};
+        const runtimeActive = Boolean(this.runtime?.activeTurns?.get?.(residentId)?.turnId);
+        const schedulerActive = this.autonomyScheduler?.activeResidents?.has?.(residentId) === true;
+        if (activeHouseTurns.length || (stats.active || 0) > 0 || (stats.queued || 0) > 0 ||
+            runtimeActive || schedulerActive || this.agencyCyclesInFlight.has(residentId)) {
+          return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House still reports an active or queued turn/worker for this resident. Wait until all House execution has settled before confirming this work-run recovery.', timestamp: new Date().toISOString() };
+        }
+        const providers = this.#listResidentProviderRecovery(residentId);
+        const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
+        if (providers.length || capabilities.length) {
+          return { success: false, code: 'WORK_RUN_OUTCOMES_STILL_UNRESOLVED', error: 'Resolve the listed provider and capability outcomes through Interrupted work before using this structural work-run review.', data: { provider_outcomes: providers, capability_outcomes: capabilities }, timestamp: new Date().toISOString() };
+        }
+        const allLifecycle = this.workStack.list(residentId);
+        const liveClaims = allLifecycle.items.filter(item => {
+          if (item.status !== 'claimed') return false;
+          const leaseExpiry = Date.parse(item.lease_expires_at || '');
+          return Number.isFinite(leaseExpiry) && leaseExpiry > Date.now();
+        });
+        if (liveClaims.length) {
+          return { success: false, code: 'WORK_LEASE_STILL_ACTIVE', error: 'A work item still has an unexpired lease. Wait for that lease to settle before reviewing the structural hold.', timestamp: new Date().toISOString() };
+        }
+        const runItems = allLifecycle.items.filter(item => workRunIdFor(item) === run.id);
+        for (const item of runItems.filter(entry => entry.status === 'claimed')) {
+          const settled = await this.workStack.settlePending(residentId, item.id, 'failed', {
+            reason: 'owner_confirmed_provider_idle_for_structural_work_run_recovery',
+            work_run_id: run.id,
+            reviewed_by: 'owner',
+          });
+          if (!settled?.success) {
+            return { success: false, code: 'WORK_LEASE_SETTLEMENT_FAILED', error: 'A stale claimed work item could not be settled safely. The work run remains blocked.', data: { work_item_id: item.id }, timestamp: new Date().toISOString() };
+          }
+          settledClaims.push(item.id);
+        }
+      }
+
+      const review = this.storage.recordWorkRunRecoveryReview({
+        resident_id: residentId,
+        run_id: run.id,
+        decision: body.decision,
+        evidence_note: body.evidence_note,
+        external_reference: body.external_reference ?? null,
+      });
+      if (body.decision !== 'confirmed_provider_idle') {
+        return {
+          success: true,
+          data: { run: this.storage.getWorkRun(run.id), review, hold_remains: true },
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      const updated = this.storage.updateWorkRun(run.id, {
+        status: 'paused',
+        error: 'Owner confirmed the provider is idle after structural recovery review. Resume this work run deliberately when ready.',
+        recovery_requires_owner_attestation: false,
+      });
+      await this.workStack.setMode(residentId, 'asleep', 'owner_reconciled_work_run_recovery', { allowPending: true });
+      const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+      this.storage.updateResidentAutonomySettings?.(residentId, {
+        ...settings,
+        next_wake_at: null,
+        last_status: 'owner_reconciled_work_run_recovery',
+        last_error: null,
+      });
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'decision',
+        status: 'recorded',
+        summary: 'Owner reconciled a structurally uncertain work run',
+        details: { work_run_id: run.id, decision: body.decision, review_id: review.id },
+      });
+      return {
+        success: true,
+        data: {
+          run: updated,
+          review,
+          settled_work_item_ids: settledClaims,
+          owner_paused: this.workStack.list(residentId).owner_paused === true,
+          resume_required: true,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      return { success: false, code: 'WORK_RUN_RECOVERY_FAILED', error: error.message, timestamp: new Date().toISOString() };
+    }
   }
 
   async continueResidentWorkFromCheckpoint(residentId, checkpointId, body = {}) {

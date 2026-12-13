@@ -57,6 +57,10 @@ test('House owner UI lists and controls long-running work runs without exposing 
   assert.match(api, /listResidentWorkRuns/);
   assert.match(api, /controlResidentWorkRun/);
   assert.match(api, /WORK_RUN_BLOCKED_UNCERTAIN/);
+  assert.match(api, /reconcileResidentWorkRunRecovery/);
+  assert.match(api, /recovery_requires_owner_attestation/);
+  assert.match(server, /work-runs.*recovery/);
+  assert.match(client, /reconcileResidentWorkRunRecovery/);
 });
 
 

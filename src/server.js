@@ -1510,6 +1510,19 @@ export class HouseServer {
             body: result,
           };
         }
+        match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)\/recovery$/);
+        if (match && method === 'POST') {
+          const result = await this.api.reconcileResidentWorkRunRecovery(match[1], match[2], body || {});
+          return {
+            statusCode: result.success ? 200 : [
+              'HOUSE_EXECUTION_STILL_ACTIVE',
+              'WORK_RUN_OUTCOMES_STILL_UNRESOLVED',
+              'WORK_LEASE_STILL_ACTIVE',
+              'WORK_LEASE_SETTLEMENT_FAILED',
+            ].includes(result.code) ? 409 : 400,
+            body: result,
+          };
+        }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
         if (match && method === 'POST') {
           const result = await this.api.controlResidentWorkRun(match[1], match[2], body || {});

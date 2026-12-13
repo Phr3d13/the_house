@@ -2144,6 +2144,67 @@ test('expired work runs are settled even when their lifecycle item is still pend
 });
 
 
+test('a work run with an expired lease and no attempt identity requires run-level owner attestation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-structural-recovery-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const resident = storage.createResident({
+    id: 'structural-work-run-resident',
+    name: 'Structural Work Run Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'structural-work-run-conversation',
+    resident_id: resident.id,
+  });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Recover a missing attempt identity',
+    objective: 'Do not guess which provider attempt owns an expired lease.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, { status: 'running' });
+  const stack = new ResidentWorkStack({ storage });
+  const queued = await stack.enqueue(resident.id, {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+  });
+  const claimed = await stack.claimNext(resident.id);
+  assert.equal(claimed.id, queued.item.id);
+  const settings = storage.getResidentAutonomySettings(resident.id);
+  const lifecycle = stack.list(resident.id);
+  const claim = lifecycle.items.find(item => item.id === claimed.id);
+  claim.active_attempt_key = null;
+  claim.lease_expires_at = new Date(Date.now() - 1000).toISOString();
+  storage.updateResidentAutonomySettings(resident.id, { ...settings, lifecycle });
+
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: { async runAgencyCycle() { throw new Error('An uncertain work run must not dispatch.'); } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const blocked = storage.getWorkRun(run.id);
+  assert.equal(blocked.status, 'blocked_uncertain');
+  assert.equal(blocked.recovery_requires_owner_attestation, true);
+  assert.equal(stack.list(resident.id).reason, 'provider_outcome_uncertain');
+  assert.equal(stack.list(resident.id).items.find(item => item.id === claimed.id).status, 'claimed');
+});
+
+
 test('resuming a reconciled work run dispatches a fresh slice when its prior House turn completed but its slice was blocked', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-reconciled-completed-turn-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));

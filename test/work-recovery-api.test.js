@@ -217,6 +217,133 @@ test('durable provider attempts can be reconciled by a paused owner without rewr
 });
 
 
+test('structural work-run recovery requires paused owner attestation and keeps the run paused', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, api, workStack } = harness;
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Recover a structurally uncertain work run',
+    objective: 'Resume only after owner attestation and a fresh bounded slice.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'blocked_uncertain',
+    recovery_requires_owner_attestation: true,
+    error: 'An expired lease has no durable attempt identity.',
+  });
+  await workStack.enqueue(resident.id, {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+  });
+  const claimed = await workStack.claimNext(resident.id);
+  const settings = storage.getResidentAutonomySettings(resident.id);
+  const lifecycle = workStack.list(resident.id);
+  const claim = lifecycle.items.find(item => item.id === claimed.id);
+  claim.lease_expires_at = new Date(Date.now() - 1000).toISOString();
+  storage.updateResidentAutonomySettings(resident.id, { ...settings, lifecycle });
+
+  const withoutPause = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Checked the provider process.',
+  });
+  assert.equal(withoutPause.code, 'RESIDENT_NOT_PAUSED');
+
+  await workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+  api.turnCoordinator = { getResidentStats: () => ({ active: 1, queued: 0 }) };
+  const active = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Checked the provider process.',
+  });
+  assert.equal(active.code, 'HOUSE_EXECUTION_STILL_ACTIVE');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+
+  api.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
+  const deferred = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'deferred',
+    evidence_note: 'I cannot verify the provider state yet.',
+  });
+  assert.equal(deferred.success, true);
+  assert.equal(deferred.data.hold_remains, true);
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+
+  const missingConfirmation = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    evidence_note: 'I checked the provider process.',
+  });
+  assert.equal(missingConfirmation.code, 'PROVIDER_IDLE_CONFIRMATION_REQUIRED');
+
+  const reviewed = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Verified the relevant provider process has stopped and no request remains active.',
+  });
+  assert.equal(reviewed.success, true);
+  assert.equal(reviewed.data.resume_required, true);
+  assert.equal(reviewed.data.owner_paused, true);
+  assert.equal(reviewed.data.run.status, 'paused');
+  assert.equal(reviewed.data.run.recovery_requires_owner_attestation, false);
+  assert.equal(storage.getWorkRun(run.id).status, 'paused');
+  assert.equal(workStack.list(resident.id).owner_paused, true);
+  assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_work_run_recovery');
+  assert.equal(workStack.list(resident.id).items.find(item => item.id === claimed.id).status, 'failed');
+  const reviews = storage.listWorkRunRecoveryReviews({ resident_id: resident.id, run_id: run.id });
+  assert.deepEqual(reviews.map(item => item.decision), ['deferred', 'confirmed_provider_idle']);
+});
+
+
+test('structural work-run attestation cannot bypass unresolved turn-linked outcomes', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, api, workStack } = harness;
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Do not bypass turn-linked recovery',
+    objective: 'Resolve the exact provider outcome through the turn recovery path first.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'blocked_uncertain',
+    recovery_requires_owner_attestation: true,
+    error: 'Multiple stale leases require structural review.',
+  });
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'structural-review-unresolved-provider',
+    user_message: { id: 'structural-review-unresolved-provider', content: 'Original provider request.' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+  const timestamp = new Date().toISOString();
+  const attempt = storage.beginProviderAttempt({
+    request_id: 'structural-review-unresolved-provider-request',
+    turn_id: turn.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+    started_at: timestamp,
+    dispatched_at: timestamp,
+  });
+  storage.markProviderAttemptRunning(attempt.request_id);
+  await workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  const result = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Reviewed the provider runtime.',
+  });
+  assert.equal(result.code, 'WORK_RUN_OUTCOMES_STILL_UNRESOLVED');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+  assert.equal(storage.getWorkRun(run.id).recovery_requires_owner_attestation, true);
+});
+
+
 test('completed House turns with uncertain provider attempts remain visible and reconcilable by the owner', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, workStack, api } = harness;
