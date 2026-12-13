@@ -25,10 +25,6 @@ export const RECOVERY_ATTEMPT_CLASSIFICATIONS = Object.freeze({
 const TERMINAL_TURN_STATUSES = new Set([
   'completed', 'failed', 'interrupted', 'cancelled',
 ]);
-const REVIEWED_CAPABILITY_DECISIONS = new Set([
-  'confirmed_applied',
-  'confirmed_not_applied',
-]);
 const READ_ONLY_LIST_ACTION_CAPABILITIES = new Set([
   'house_manage_intention',
   'house_manage_desire',
