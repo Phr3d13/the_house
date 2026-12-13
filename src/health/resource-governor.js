@@ -32,6 +32,48 @@ const DEFAULT_THRESHOLDS = Object.freeze({
     recovery_bytes: 7.5 * GIB,
     recovery_ratio: 0.125,
   }),
+  pressure: Object.freeze({
+    cpu: Object.freeze({
+      constrained_some_avg60: 25,
+      critical_some_avg60: 60,
+      constrained_recovery_avg60: 15,
+      critical_recovery_avg60: 40,
+    }),
+    memory: Object.freeze({
+      constrained_some_avg60: 10,
+      critical_some_avg60: 30,
+      constrained_full_avg60: 1,
+      critical_full_avg60: 5,
+      constrained_recovery_some_avg60: 6,
+      critical_recovery_some_avg60: 20,
+      constrained_recovery_full_avg60: 0.5,
+      critical_recovery_full_avg60: 2,
+    }),
+    io: Object.freeze({
+      constrained_some_avg60: 10,
+      critical_some_avg60: 30,
+      constrained_full_avg60: 1,
+      critical_full_avg60: 5,
+      constrained_recovery_some_avg60: 6,
+      critical_recovery_some_avg60: 20,
+      constrained_recovery_full_avg60: 0.5,
+      critical_recovery_full_avg60: 2,
+    }),
+    gpu: Object.freeze({
+      constrained_temperature_celsius: 85,
+      critical_temperature_celsius: 90,
+      constrained_recovery_temperature_celsius: 80,
+      critical_recovery_temperature_celsius: 85,
+      constrained_free_ratio: 0.15,
+      critical_free_ratio: 0.05,
+      constrained_utilization_percent: 80,
+      critical_utilization_percent: 95,
+      constrained_recovery_free_ratio: 0.20,
+      critical_recovery_free_ratio: 0.10,
+      constrained_recovery_utilization_percent: 70,
+      critical_recovery_utilization_percent: 85,
+    }),
+  }),
 });
 
 const MANDATORY_WORK_CLASSIFICATIONS = new Set([
@@ -39,16 +81,22 @@ const MANDATORY_WORK_CLASSIFICATIONS = new Set([
   'external_signal',
 ]);
 
+function parseFiniteNumber(value) {
+  if (typeof value !== 'number' &&
+      !(typeof value === 'string' && value.trim().length > 0)) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parsePercent(value) {
+  const parsed = parseFiniteNumber(value);
+  return parsed !== null && parsed >= 0 && parsed <= 100 ? parsed : null;
+}
+
 function readCapacity(snapshot) {
-  const parseCapacityNumber = value => {
-    if (typeof value !== 'number' &&
-        !(typeof value === 'string' && value.trim().length > 0)) return null;
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  };
   if (!snapshot) return null;
-  const total = parseCapacityNumber(snapshot.total_bytes);
-  const available = parseCapacityNumber(snapshot.available_bytes);
+  const total = parseFiniteNumber(snapshot.total_bytes);
+  const available = parseFiniteNumber(snapshot.available_bytes);
   if (!Number.isFinite(total) || total <= 0 ||
       !Number.isFinite(available) || available < 0 || available > total) {
     return null;
@@ -68,6 +116,247 @@ function aboveThreshold(capacity, bytes, ratio) {
   return capacity.available_bytes >= bytes && capacity.available_ratio >= ratio;
 }
 
+function readPsiLine(signal, line) {
+  const source = signal?.[line];
+  if (!source || typeof source !== 'object') return null;
+  return parsePercent(source.avg60);
+}
+
+function applyPressureHysteresis({
+  key,
+  available,
+  rawLevel,
+  previousLevel,
+  criticalRecoveryComplete,
+  constrainedRecoveryComplete,
+  reasons,
+}) {
+  let level = rawLevel;
+  if (!available) {
+    level = previousLevel;
+    if (previousLevel > 0) reasons.push(key + '_pressure_recovery_unverified');
+  } else if (previousLevel === 2 && !criticalRecoveryComplete) {
+    level = 2;
+    reasons.push(key + '_pressure_critical_recovery_hysteresis');
+  } else if (previousLevel === 1 && rawLevel === 0 && !constrainedRecoveryComplete) {
+    level = 1;
+    reasons.push(key + '_pressure_constrained_recovery_hysteresis');
+  }
+
+  if (rawLevel === 2) reasons.push(key + '_pressure_critical');
+  else if (rawLevel === 1) reasons.push(key + '_pressure_constrained');
+  return level;
+}
+
+function evaluateCpuPressure(report, previousLevel, limits) {
+  const signal = report.observations?.cpu?.pressure;
+  const some = readPsiLine(signal, 'some');
+  const available = some !== null && signal?.status !== 'unknown';
+  const reasons = [];
+  const rawLevel = !available ? 0
+    : some >= limits.critical_some_avg60 ? 2
+      : some >= limits.constrained_some_avg60 ? 1 : 0;
+  const criticalRecoveryComplete = some !== null &&
+    some < limits.critical_recovery_avg60;
+  const constrainedRecoveryComplete = some !== null &&
+    some < limits.constrained_recovery_avg60;
+  const level = applyPressureHysteresis({
+    key: 'cpu',
+    available,
+    rawLevel,
+    previousLevel,
+    criticalRecoveryComplete,
+    constrainedRecoveryComplete,
+    reasons,
+  });
+  return {
+    level,
+    reasons,
+    resource: {
+      status: available ? 'available' : 'unknown',
+      level: level === 2 ? 'critical' : level === 1 ? 'constrained' : 'normal',
+      some_avg60_percent: some,
+    },
+  };
+}
+
+function evaluatePsiPressure(reportSignal, key, previousLevel, limits) {
+  const some = readPsiLine(reportSignal, 'some');
+  const full = readPsiLine(reportSignal, 'full');
+  const available = (some !== null || full !== null) && reportSignal?.status !== 'unknown';
+  const reasons = [];
+  const rawLevel = !available ? 0
+    : (some !== null && some >= limits.critical_some_avg60) ||
+      (full !== null && full >= limits.critical_full_avg60) ? 2
+      : (some !== null && some >= limits.constrained_some_avg60) ||
+        (full !== null && full >= limits.constrained_full_avg60) ? 1 : 0;
+  const criticalRecoveryComplete = some !== null && full !== null &&
+    some < limits.critical_recovery_some_avg60 &&
+    full < limits.critical_recovery_full_avg60;
+  const constrainedRecoveryComplete = some !== null && full !== null &&
+    some < limits.constrained_recovery_some_avg60 &&
+    full < limits.constrained_recovery_full_avg60;
+  const level = applyPressureHysteresis({
+    key,
+    available,
+    rawLevel,
+    previousLevel,
+    criticalRecoveryComplete,
+    constrainedRecoveryComplete,
+    reasons,
+  });
+  return {
+    level,
+    reasons,
+    resource: {
+      status: available ? 'available' : 'unknown',
+      level: level === 2 ? 'critical' : level === 1 ? 'constrained' : 'normal',
+      some_avg60_percent: some,
+      full_avg60_percent: full,
+    },
+  };
+}
+
+function evaluateGpuPressure(report, previousLevel, limits) {
+  const devices = Array.isArray(report.checks?.gpu?.devices)
+    ? report.checks.gpu.devices : [];
+  const normalized = devices.map((device, index) => {
+    const total = parseFiniteNumber(device?.memory_total_mib);
+    const free = parseFiniteNumber(device?.memory_free_mib);
+    const utilization = parsePercent(device?.utilization_percent);
+    const temperature = parseFiniteNumber(device?.temperature_celsius);
+    const validVram = total !== null && total > 0 &&
+      free !== null && free >= 0 && free <= total;
+    const validTemperature = temperature !== null && temperature >= 0 && temperature <= 150;
+    return {
+      index,
+      name: typeof device?.name === 'string' ? device.name : null,
+      free_ratio: validVram ? free / total : null,
+      utilization_percent: utilization,
+      temperature_celsius: validTemperature ? temperature : null,
+      valid_vram: validVram,
+      valid_temperature: validTemperature,
+    };
+  });
+  const available = normalized.some(device =>
+    device.valid_vram || device.valid_temperature || device.utilization_percent !== null);
+  const reasons = [];
+  let rawLevel = 0;
+  for (const device of normalized) {
+    if (device.temperature_celsius !== null) {
+      if (device.temperature_celsius >= limits.critical_temperature_celsius) {
+        rawLevel = Math.max(rawLevel, 2);
+      } else if (device.temperature_celsius >= limits.constrained_temperature_celsius) {
+        rawLevel = Math.max(rawLevel, 1);
+      }
+    }
+    // Low free VRAM is common when a resident model is loaded. Treat it as
+    // pressure only when the GPU is also busy; occupancy alone is not a hold.
+    if (device.valid_vram && device.utilization_percent !== null) {
+      if (device.free_ratio <= limits.critical_free_ratio &&
+          device.utilization_percent >= limits.critical_utilization_percent) {
+        rawLevel = Math.max(rawLevel, 2);
+      } else if (device.free_ratio <= limits.constrained_free_ratio &&
+          device.utilization_percent >= limits.constrained_utilization_percent) {
+        rawLevel = Math.max(rawLevel, 1);
+      }
+    }
+  }
+
+  const temperatureCoverage = normalized.length > 0 &&
+    normalized.every(device => device.valid_temperature);
+  const vramCoverage = normalized.length > 0 &&
+    normalized.every(device => device.valid_vram && device.utilization_percent !== null);
+  const criticalRecoveryComplete = temperatureCoverage && vramCoverage &&
+    normalized.every(device =>
+      device.temperature_celsius < limits.critical_recovery_temperature_celsius &&
+      !(device.free_ratio <= limits.critical_recovery_free_ratio &&
+        device.utilization_percent >= limits.critical_recovery_utilization_percent));
+  const constrainedRecoveryComplete = temperatureCoverage && vramCoverage &&
+    normalized.every(device =>
+      device.temperature_celsius < limits.constrained_recovery_temperature_celsius &&
+      !(device.free_ratio <= limits.constrained_recovery_free_ratio &&
+        device.utilization_percent >= limits.constrained_recovery_utilization_percent));
+
+  if (rawLevel === 2) {
+    if (normalized.some(device => device.temperature_celsius !== null &&
+        device.temperature_celsius >= limits.critical_temperature_celsius)) {
+      reasons.push('gpu_temperature_critical');
+    }
+    if (normalized.some(device => device.valid_vram &&
+        device.utilization_percent !== null &&
+        device.free_ratio <= limits.critical_free_ratio &&
+        device.utilization_percent >= limits.critical_utilization_percent)) {
+      reasons.push('gpu_vram_pressure_critical');
+    }
+  } else if (rawLevel === 1) {
+    if (normalized.some(device => device.temperature_celsius !== null &&
+        device.temperature_celsius >= limits.constrained_temperature_celsius)) {
+      reasons.push('gpu_temperature_constrained');
+    }
+    if (normalized.some(device => device.valid_vram &&
+        device.utilization_percent !== null &&
+        device.free_ratio <= limits.constrained_free_ratio &&
+        device.utilization_percent >= limits.constrained_utilization_percent)) {
+      reasons.push('gpu_vram_pressure_constrained');
+    }
+  }
+
+  const level = applyPressureHysteresis({
+    key: 'gpu',
+    available,
+    rawLevel,
+    previousLevel,
+    criticalRecoveryComplete,
+    constrainedRecoveryComplete,
+    reasons,
+  });
+  return {
+    level,
+    reasons,
+    resource: {
+      status: available ? 'available' : 'unknown',
+      level: level === 2 ? 'critical' : level === 1 ? 'constrained' : 'normal',
+      devices: normalized.map(({ index, name, free_ratio, utilization_percent, temperature_celsius }) => ({
+        index,
+        name,
+        free_ratio,
+        utilization_percent,
+        temperature_celsius,
+      })),
+    },
+  };
+}
+
+function evaluatePressure(report, previousLevels, limits) {
+  const cpu = evaluateCpuPressure(report, previousLevels.cpu || 0, limits.cpu);
+  const memory = evaluatePsiPressure(
+    report.checks?.memory?.pressure, 'memory', previousLevels.memory || 0, limits.memory,
+  );
+  const io = evaluatePsiPressure(
+    report.observations?.io_pressure, 'io', previousLevels.io || 0, limits.io,
+  );
+  const gpu = evaluateGpuPressure(report, previousLevels.gpu || 0, limits.gpu);
+  const levels = {
+    cpu: cpu.level,
+    memory: memory.level,
+    io: io.level,
+    gpu: gpu.level,
+  };
+  return {
+    levels,
+    reasons: [...cpu.reasons, ...memory.reasons, ...io.reasons, ...gpu.reasons],
+    resources: {
+      cpu: cpu.resource,
+      memory: memory.resource,
+      io: io.resource,
+      gpu: gpu.resource,
+    },
+    criticalRecoveryComplete: Object.values(levels).every(level => level < 2),
+    constrainedRecoveryComplete: Object.values(levels).every(level => level === 0),
+  };
+}
+
 export class ResourceGovernor {
   constructor(options = {}) {
     if (!options.healthMonitor || typeof options.healthMonitor.getLatest !== 'function') {
@@ -83,9 +372,16 @@ export class ResourceGovernor {
     this.thresholds = {
       memory: { ...DEFAULT_THRESHOLDS.memory, ...(options.thresholds?.memory || {}) },
       storage: { ...DEFAULT_THRESHOLDS.storage, ...(options.thresholds?.storage || {}) },
+      pressure: {
+        cpu: { ...DEFAULT_THRESHOLDS.pressure.cpu, ...(options.thresholds?.pressure?.cpu || {}) },
+        memory: { ...DEFAULT_THRESHOLDS.pressure.memory, ...(options.thresholds?.pressure?.memory || {}) },
+        io: { ...DEFAULT_THRESHOLDS.pressure.io, ...(options.thresholds?.pressure?.io || {}) },
+        gpu: { ...DEFAULT_THRESHOLDS.pressure.gpu, ...(options.thresholds?.pressure?.gpu || {}) },
+      },
     };
     this.latestDecision = null;
     this.lastKnownMode = null;
+    this.lastPressureLevels = { cpu: 0, memory: 0, io: 0, gpu: 0 };
   }
 
   #unknownDecision(report, reason, reportAgeMs = null) {
@@ -100,6 +396,12 @@ export class ResourceGovernor {
       resources: {
         memory: { status: 'unknown' },
         storage: { status: 'unknown' },
+        pressure: {
+          cpu: { status: 'unknown' },
+          memory: { status: 'unknown' },
+          io: { status: 'unknown' },
+          gpu: { status: 'unknown' },
+        },
       },
       policy: {
         routine_autonomy: false,
@@ -146,25 +448,32 @@ export class ResourceGovernor {
     const storageCritical = belowThreshold(
       storage, storageLimits.critical_bytes, storageLimits.critical_ratio,
     );
-    const criticalSignal = memoryCritical || storageCritical;
     const memoryConstrained = belowThreshold(
       memory, memoryLimits.constrained_bytes, memoryLimits.constrained_ratio,
     );
     const storageConstrained = belowThreshold(
       storage, storageLimits.constrained_bytes, storageLimits.constrained_ratio,
     );
-    const constrainedSignal = memoryConstrained || storageConstrained;
+
+    const pressure = evaluatePressure(report, this.lastPressureLevels, this.thresholds.pressure);
+    this.lastPressureLevels = pressure.levels;
+    const pressureCritical = Object.values(pressure.levels).some(level => level === 2);
+    const pressureConstrained = Object.values(pressure.levels).some(level => level >= 1);
+    const criticalSignal = memoryCritical || storageCritical || pressureCritical;
+    const constrainedSignal = memoryConstrained || storageConstrained || pressureConstrained;
 
     const previousMode = this.lastKnownMode;
     const criticalRecoveryComplete =
       aboveThreshold(memory, memoryLimits.critical_recovery_bytes, memoryLimits.critical_recovery_ratio) &&
-      aboveThreshold(storage, storageLimits.critical_recovery_bytes, storageLimits.critical_recovery_ratio);
+      aboveThreshold(storage, storageLimits.critical_recovery_bytes, storageLimits.critical_recovery_ratio) &&
+      pressure.criticalRecoveryComplete;
     const constrainedRecoveryComplete =
       aboveThreshold(memory, memoryLimits.recovery_bytes, memoryLimits.recovery_ratio) &&
-      aboveThreshold(storage, storageLimits.recovery_bytes, storageLimits.recovery_ratio);
+      aboveThreshold(storage, storageLimits.recovery_bytes, storageLimits.recovery_ratio) &&
+      pressure.constrainedRecoveryComplete;
 
     let mode = 'normal';
-    const reasons = [];
+    const reasons = [...pressure.reasons];
     if (memoryCritical) reasons.push('memory_capacity_critical');
     if (storageCritical) reasons.push('storage_capacity_critical');
     if (criticalSignal || (previousMode === 'critical' && !criticalRecoveryComplete)) {
@@ -184,7 +493,11 @@ export class ResourceGovernor {
       evaluated_at: this.now().toISOString(),
       report_age_ms: reportAgeMs,
       reasons,
-      resources: { memory, storage },
+      resources: {
+        memory,
+        storage,
+        pressure: pressure.resources,
+      },
       policy: {
         routine_autonomy: mode === 'normal',
         scheduled_dreaming: mode === 'normal',
