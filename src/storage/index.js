@@ -2005,13 +2005,6 @@ export class DatabaseStorage {
     // so use the same explicit transaction pattern as the other atomic writes.
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const interruptedRows = this.db.prepare(`
-        SELECT DISTINCT conversation_id, resident_id
-        FROM conversation_turns
-        WHERE status IN ('pending', 'running')
-      `).all();
-      const interruptedConversations = interruptedRows
-        .map(row => row.conversation_id).filter(Boolean);
       // Pending and admission-queued turns have not entered the runtime.
       // A running turn is provider-uncertain only after its durable runtime
       // boundary (unknown/dispatching/in-flight) or an unresolved attempt.
@@ -2049,6 +2042,41 @@ export class DatabaseStorage {
         WHERE status = 'executing'
           AND turn_id IN (SELECT id FROM conversation_turns WHERE status IN ('pending','running'))
       `).run();
+      // Interrupt only checkpoints with durable provenance for one of the
+      // exact turns being recovered. A conversation can contain many unrelated
+      // turns and checkpoints; conversation membership alone is not linkage.
+      // source_event_ids is retained as an exact-ID fallback for checkpoints
+      // written before source_turn_id was populated consistently.
+      this.db.prepare(`
+        UPDATE house_work_checkpoints
+        SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'active'
+          AND (
+            source_turn_id IN (
+              SELECT t.id
+              FROM conversation_turns t
+              WHERE t.resident_id = house_work_checkpoints.resident_id
+                AND t.status IN ('pending','running')
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM conversation_turns t
+              WHERE t.resident_id = house_work_checkpoints.resident_id
+                AND t.status IN ('pending','running')
+                AND (
+                  t.idempotency_key = house_work_checkpoints.active_attempt_key
+                  OR t.idempotency_key = house_work_checkpoints.associated_attempt_key
+                )
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM json_each(COALESCE(house_work_checkpoints.source_event_ids, '[]')) source
+              JOIN conversation_turns t ON t.id = source.value
+              WHERE t.resident_id = house_work_checkpoints.resident_id
+                AND t.status IN ('pending','running')
+            )
+          )
+      `).run();
       const result = this.db.prepare(`
         UPDATE conversation_turns
         SET status='interrupted',
@@ -2061,13 +2089,6 @@ export class DatabaseStorage {
             finished_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
         WHERE status IN ('pending','running')
       `).run();
-      for (const conversationId of interruptedConversations) {
-        this.db.prepare(`
-          UPDATE house_work_checkpoints
-          SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
-          WHERE conversation_id = :conversation_id AND status = 'active'
-        `).run({ ':conversation_id': conversationId });
-      }
       const unresolvedCapabilityCalls=this.db.prepare(`
         SELECT t.resident_id, t.status AS turn_status,
                c.capability, c.arguments, c.result, c.status, c.awaiting_approval
