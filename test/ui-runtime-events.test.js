@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
+const apiSource = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
 
 test('browser client subscribes to House normalized runtime events', () => {
   assert.match(source, /new EventSource\("\/api\/v1\/events"/);
@@ -242,6 +243,12 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.ok(source.includes("Jarvis used ${capability}."));
   assert.match(source, /userMessage\.after\(notice\)/);
   assert.match(source, /tool-use-notice/);
+});
+
+test('House runtime events carry the originating user message ID from turn creation', () => {
+  assert.equal((apiSource.match(/userMessageId: userMessage\.id/g) || []).length, 2);
+  assert.match(apiSource, /userMessageId: turn\.user_message_id/);
+  assert.match(apiSource, /#createTurnEventEmitter\(\{ turnId, residentId, conversationId, userMessageId, adapterId \}\)/);
 });
 
 test('tool notices wait for their originating prompt and reconcile with live call IDs', () => {
