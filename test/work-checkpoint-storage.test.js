@@ -895,6 +895,12 @@ test('a new retry checkpoint never inherits the previous attempt turn ID', async
     user_message: { id: 'retry-provenance-second-user', content: 'Second attempt.' },
   }).turn;
   storage.startConversationTurn(secondTurn.id);
+  // Reproduce a checkpoint written by the old claim-time logic: it carries
+  // the previous result's turn ID even though its attempt key is current.
+  storage.updateWorkCheckpoint(secondCheckpoint.id, {
+    source_turn_id: firstTurn.id,
+    source_event_ids: [firstTurn.id],
+  });
   storage.recoverInterruptedConversationTurns();
 
   const recoveredSecondCheckpoint = storage.getWorkCheckpoint(secondCheckpoint.id);
