@@ -29,7 +29,8 @@ export function normalizeInferenceLane(lane = 'standard') {
 }
 
 const AGING_PRIORITY_STEP = 10;
-const MAX_AGED_PRIORITY = Math.max(...Object.values(INFERENCE_LANE_PRIORITIES));
+// Keep the emergency lane reserved; other work can age up to the next point below it.
+const MAX_AGED_PRIORITY = INFERENCE_LANE_PRIORITIES.safety - 1;
 
 export class InferenceScheduler {
   constructor(options = {}) {
