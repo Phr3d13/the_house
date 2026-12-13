@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
-import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
+import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 
 // Helper function to create UUIDs
 function createId() {
@@ -2069,7 +2069,8 @@ export class DatabaseStorage {
         `).run({ ':conversation_id': conversationId });
       }
       const unresolvedCapabilityCalls=this.db.prepare(`
-        SELECT t.resident_id, c.capability, c.awaiting_approval
+        SELECT t.resident_id, t.status AS turn_status,
+               c.capability, c.status, c.awaiting_approval
         FROM conversation_turns t
         JOIN conversation_turn_tool_calls c ON c.turn_id=t.id
         WHERE t.status='interrupted'
@@ -2086,8 +2087,11 @@ export class DatabaseStorage {
       // recovery hold. Read-only calls and approvals that never crossed the
       // execution boundary are not interrupted side effects.
       const capabilityUncertainResidents=[...new Set(unresolvedCapabilityCalls
-        .filter(row => Number(row.awaiting_approval) !== 1 &&
-          getCapabilityExecutionPolicy(row.capability)?.effect_class !== 'read_only')
+        .filter(row => requiresCapabilityOutcomeReview({
+          capability: row.capability,
+          status: row.status,
+          awaiting_approval: Number(row.awaiting_approval) === 1,
+        }, row.turn_status))
         .map(row => row.resident_id).filter(Boolean))];
       for(const residentId of uncertainResidents){
         this.#markResidentProviderOutcomeUncertain(
