@@ -2746,6 +2746,8 @@ test('restart places a resident-wide safety hold when a completed work-run turn 
       const lifecycle = stack.list(residentId);
       assert.equal(dispatches, 0, 'no resident inference may start while the prior side effect is unresolved');
       assert.equal(run.status, 'blocked_uncertain');
+      assert.notEqual(run.recovery_requires_owner_attestation, true,
+        'provider and capability evidence must use their ordinary outcome-review workflows');
       assert.equal(lifecycle.reason, scenario === 'provider'
         ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain');
       assert.equal(lifecycle.mode, 'asleep');
