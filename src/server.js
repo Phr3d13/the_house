@@ -1521,14 +1521,6 @@ export class HouseServer {
       // Owner-only long-running work run inspection and lifecycle controls.
       {
         let match = path.match(/^residents\/([^/]+)\/work-runs$/);
-        if (match && method === 'POST') {
-          const result = await this.api.startResidentWorkRun(match[1], body || {});
-          return {
-            statusCode: result.success ? 202 :
-              ['WORK_RUN_ALREADY_ACTIVE', 'RESIDENT_OWNER_PAUSED', 'WORK_RUN_BLOCKED_BY_RECOVERY'].includes(result.code) ? 409 : 400,
-            body: result,
-          };
-        }
         if (match && method === 'GET') {
           return { statusCode: 200, body: this.api.listResidentWorkRuns(match[1], {
             limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 200),
