@@ -1018,7 +1018,7 @@ function appendResidentWorkRunControls(residentItem, resident) {
             const note = document.createElement("div");
             note.className = "resident-work-run-meta";
             note.textContent = run.recovery_requires_owner_attestation === true
-                ? "House could not match the expired work lease to one exact turn. No automatic retry is allowed; owner review must confirm provider state."
+                ? "House cannot safely reconcile this work run from its durable lease/turn records. No automatic retry is allowed; owner review must verify provider state."
                 : "Automatic resume is disabled because a prior operation may have an unresolved provider or tool outcome. Review interrupted work before continuing.";
             actions.appendChild(note);
             if (run.recovery_requires_owner_attestation === true) {
@@ -1114,7 +1114,7 @@ async function controlResidentWorkRun(residentId, run, action) {
 async function reconcileResidentWorkRunRecovery(residentId, run, decision) {
     if (workRunControlInFlight.has(residentId)) return;
     if (decision === "confirmed_provider_idle" &&
-        !window.confirm("Have you independently verified that no provider operation from this work run is still processing? House could not match the expired lease to one exact turn and cannot verify provider state automatically.")) return;
+        !window.confirm("Have you independently verified that no provider operation from this work run is still processing? House has placed this run on hold because its durable recovery records are ambiguous. It cannot verify provider state automatically.")) return;
     const evidenceNote = window.prompt(
         decision === "confirmed_provider_idle"
             ? "Record how you verified the provider is idle (up to 4000 characters):"
