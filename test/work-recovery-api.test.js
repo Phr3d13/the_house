@@ -32,6 +32,7 @@ async function createInterruptedWork(harness, {
   withUncertainCall = false,
   suffix = '',
   providerOutcomeUncertain = false,
+  legacyUntrackedProviderOutcome = false,
 } = {}) {
   const { storage, resident, conversation, workStack } = harness;
   const turnKey = suffix ? `interrupted-work-turn-${suffix}` : 'interrupted-work-turn';
@@ -43,7 +44,7 @@ async function createInterruptedWork(harness, {
     user_message: { id: turnKey, content: 'Investigate a durable work item' },
   });
   storage.startConversationTurn(turn.turn.id);
-  if (providerOutcomeUncertain) {
+  if (providerOutcomeUncertain && !legacyUntrackedProviderOutcome) {
     const requestId = `provider-attempt-${suffix || 'original'}`;
     storage.beginProviderAttempt({
       request_id: requestId,
@@ -76,7 +77,7 @@ async function createInterruptedWork(harness, {
       error: 'Simulated interruption after execution began',
     });
   }
-  if (providerOutcomeUncertain) {
+  if (providerOutcomeUncertain || legacyUntrackedProviderOutcome) {
     storage.interruptConversationTurnForRecovery(
       turn.turn.id,
       'Inference was interrupted, but backend cancellation could not be confirmed.',
@@ -711,11 +712,11 @@ test('a reconciled checkpoint is not mislabeled uncertain while other provider o
   const harness = await createHarness(t);
   const reviewed = await createInterruptedWork(harness, {
     suffix: 'reviewed',
-    providerOutcomeUncertain: true,
+    legacyUntrackedProviderOutcome: true,
   });
   await createInterruptedWork(harness, {
     suffix: 'still-pending',
-    providerOutcomeUncertain: true,
+    legacyUntrackedProviderOutcome: true,
   });
   await harness.workStack.setMode(
     harness.resident.id,
