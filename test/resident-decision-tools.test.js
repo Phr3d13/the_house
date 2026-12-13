@@ -262,12 +262,32 @@ test('resident recovery refuses interrupted work with an unresolved capability s
   const harness = createHarness();
   const residentId = 'resident-uncertain-capability';
   const interrupted = await createInterruptedCheckpoint(harness, residentId);
-  harness.toolCalls.set(interrupted.turn.id, [{
-    call_id: 'uncertain-write',
-    capability: 'house_workspace_write',
-    status: 'uncertain',
-    awaiting_approval: false,
-  }]);
+  harness.toolCalls.set(interrupted.turn.id, [
+    {
+      call_id: 'uncertain-write',
+      capability: 'house_workspace_write',
+      status: 'uncertain',
+      awaiting_approval: false,
+    },
+    {
+      call_id: 'failed-write',
+      capability: 'house_create_goal',
+      status: 'failed',
+      awaiting_approval: false,
+    },
+    {
+      call_id: 'uncertain-read',
+      capability: 'house_workspace_search',
+      status: 'uncertain',
+      awaiting_approval: false,
+    },
+    {
+      call_id: 'pending-write',
+      capability: 'house_create_goal',
+      status: 'requested',
+      awaiting_approval: true,
+    },
+  ]);
 
   const listed = await harness.executor.executeResidentCapability(
     residentId, 'house_manage_interrupted_work', { action: 'list' },
@@ -276,6 +296,14 @@ test('resident recovery refuses interrupted work with an unresolved capability s
   assert.equal(listed.success, true);
   assert.equal(listed.data.items[0].safe_to_resume, false);
   assert.match(listed.data.items[0].blockers.join(' '), /owner evidence/i);
+  const calls = listed.data.items[0].tool_calls;
+  for (const callId of ['failed-write', 'uncertain-read', 'pending-write']) {
+    const call = calls.find(entry => entry.call_id === callId);
+    assert.ok(call);
+    assert.equal(call.owner_review_required, false, `${callId} is not an unresolved mutating execution`);
+    assert.equal(call.owner_review_resolved, true);
+  }
+  assert.equal(calls.find(entry => entry.call_id === 'uncertain-write').owner_review_required, true);
 
   const resumed = await harness.executor.executeResidentCapability(
     residentId, 'house_manage_interrupted_work', {
