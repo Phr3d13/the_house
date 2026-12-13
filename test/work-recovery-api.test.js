@@ -1083,6 +1083,9 @@ test('read-only failures, terminal mutation failures, and unexecuted approvals d
     user_message: { id: 'active-capability-user', content: 'A mutating capability is still running.' },
   }).turn;
   storage.startConversationTurn(activeTurn.id);
+  storage.db.prepare(
+    "UPDATE conversation_turns SET dispatch_state = 'settled' WHERE id = :id",
+  ).run({ ':id': activeTurn.id });
   storage.recordConversationTurnToolCall({
     turn_id: activeTurn.id,
     call_id: 'active-mutation',
