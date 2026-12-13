@@ -1217,7 +1217,6 @@ export class HouseAPI {
 
   #listUnresolvedCapabilityOutcomes(residentId) {
     const unresolved = [];
-    const lifecycle = this.workStack?.list?.(residentId) || {};
     const providerOutcomes = this.#listResidentProviderRecovery(residentId);
     const schedulerStats = this.autonomyScheduler?.getStats?.() || null;
     const turnStats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
