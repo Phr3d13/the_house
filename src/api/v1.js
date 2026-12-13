@@ -1164,10 +1164,23 @@ export class HouseAPI {
     return { success: true, data: this.storage.listWorkCheckpoints(residentId, query), timestamp: new Date().toISOString() };
   }
 
+  *#iterateResidentConversationTurns(residentId, statuses) {
+    if (typeof this.storage.listResidentConversationTurns !== 'function') return;
+    const pageSize = 1000;
+    let offset = 0;
+    while (true) {
+      const page = this.storage.listResidentConversationTurns(residentId, {
+        statuses, limit: pageSize, offset,
+      }) || [];
+      yield* page;
+      if (page.length < pageSize) return;
+      offset += page.length;
+    }
+  }
+
   #listResidentProviderRecovery(residentId) {
-    const turns = this.storage.listResidentConversationTurns?.(residentId, { statuses: ['running','interrupted'], limit: 1000 }) || [];
     const records = [];
-    for (const turn of turns) {
+    for (const turn of this.#iterateResidentConversationTurns(residentId, ['running','interrupted'])) {
       const attempts = this.storage.listProviderAttempts?.({ turn_id: turn.id, limit: 500 }) || [];
       const unresolved = attempts.filter(attempt => {
         if (!['dispatching','running','uncertain'].includes(attempt.status)) return false;
@@ -1202,9 +1215,10 @@ export class HouseAPI {
   }
 
   #listUnresolvedCapabilityOutcomes(residentId) {
-    const turns = this.storage.listResidentConversationTurns?.(residentId, { statuses: ['running','interrupted','completed','failed','cancelled'], limit: 1000 }) || [];
     const unresolved = [];
-    for (const turn of turns) {
+    for (const turn of this.#iterateResidentConversationTurns(
+      residentId, ['running','interrupted','completed','failed','cancelled'],
+    )) {
       for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
         if (!Boolean(call.awaiting_approval) && !['executing','uncertain','failed'].includes(call.status)) continue;
         const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;

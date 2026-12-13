@@ -463,6 +463,102 @@ test('owner capability reconciliation is unavailable until the originating turn 
   assert.equal(terminal.data.retry_authorized, false);
 });
 
+test('older unresolved provider and capability outcomes remain visible past the recovery page size', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const oldTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'old-unresolved-turn',
+    user_message: { id: 'old-unresolved-user', content: 'An older interrupted operation.' },
+  }).turn;
+  storage.startConversationTurn(oldTurn.id);
+  storage.markConversationTurnRuntimeStarting(oldTurn.id);
+  storage.recordConversationTurnToolCall({
+    turn_id: oldTurn.id,
+    call_id: 'old-uncertain-call',
+    capability: 'house_create_goal',
+    arguments: { title: 'Possibly created long ago' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: oldTurn.id,
+    call_id: 'old-uncertain-call',
+    capability: 'house_create_goal',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: oldTurn.id,
+    call_id: 'old-uncertain-call',
+    capability: 'house_create_goal',
+    status: 'uncertain',
+    error: 'The operation may have applied before the restart.',
+  });
+  storage.beginProviderAttempt({
+    request_id: 'old-provider-request',
+    turn_id: oldTurn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+  });
+  storage.interruptConversationTurnForRecovery(
+    oldTurn.id,
+    'House restarted while the provider request was unresolved.',
+  );
+
+  // Push the unresolved turn beyond the first 1,000 most-recent turns.
+  for (let index = 0; index < 1001; index += 1) {
+    const turn = storage.createConversationTurn({
+      resident_id: resident.id,
+      conversation_id: conversation.id,
+      idempotency_key: `newer-terminal-turn-${index}`,
+      user_message: {
+        id: `newer-terminal-user-${index}`,
+        content: 'A newer completed turn.',
+      },
+    }).turn;
+    storage.startConversationTurn(turn.id);
+    storage.completeConversationTurn(turn.id, {
+      id: `newer-terminal-assistant-${index}`,
+      content: 'Completed.',
+    });
+  }
+
+  await workStack.setMode(
+    resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  const before = await api.getResidentRuntimeRecovery(resident.id);
+  assert.equal(before.success, true);
+  assert.ok(before.data.provider_outcomes.some(item => item.turn_id === oldTurn.id));
+
+  const providerReview = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: oldTurn.id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'I verified that the old Ollama request is no longer running.',
+  });
+  assert.equal(providerReview.success, true);
+  assert.equal(providerReview.data.capability_outcomes_remaining, 1);
+  assert.equal(providerReview.data.lifecycle.reason, 'capability_outcome_uncertain');
+
+  const capabilityReview = await api.recordConversationTurnToolCallReview(
+    conversation.id,
+    oldTurn.id,
+    'old-uncertain-call',
+    {
+      decision: 'confirmed_not_applied',
+      evidence_note: 'I inspected the resident goals and confirmed it was not created.',
+    },
+  );
+  assert.equal(capabilityReview.success, true);
+  assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
+});
+
 test('capability review is blocked while the provider outcome is uncertain', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });
