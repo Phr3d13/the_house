@@ -565,6 +565,7 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   storage.db.exec(`
     PRAGMA foreign_keys = OFF;
     BEGIN IMMEDIATE;
+    DROP TABLE IF EXISTS house_work_run_recovery_reviews;
     CREATE TABLE house_work_runs_legacy (
       id TEXT PRIMARY KEY NOT NULL,
       resident_id TEXT NOT NULL,
@@ -632,7 +633,7 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);

@@ -164,7 +164,11 @@ export class ResidentWorkStack {
     const uncertaintyReasons=['provider_outcome_uncertain','capability_outcome_uncertain'];
     const previousHold=uncertaintyReasons.includes(previousLifecycle?.reason);
     const requestedHold=uncertaintyReasons.includes(state.reason);
-    if((previousHold||requestedHold)&&state.reason!=='owner_reconciled_interrupted_work'){
+    const reviewedHoldReasons = new Set([
+      'owner_reconciled_interrupted_work',
+      'owner_reconciled_work_run_recovery',
+    ]);
+    if((previousHold||requestedHold)&&!reviewedHoldReasons.has(state.reason)){
       state.mode='asleep';state.phase='asleep';state.current_action=null;state.current_intention_id=null;
       state.reason=requestedHold?state.reason:previousLifecycle.reason;
       state.rest_until=null;state.rest_kind=null;state.rest_source_turn_id=null;

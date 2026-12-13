@@ -1657,14 +1657,14 @@ export class HouseAPI {
     try {
       let settledClaims = [];
       if (body.decision === 'confirmed_provider_idle') {
-        const execution = inspectHouseExecution();
-        if (execution.blocked) {
-          return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House still reports an active/queued turn or worker that is not a stale running turn for this work run. Wait for it to settle before confirming this recovery.', timestamp: new Date().toISOString() };
-        }
         const providers = this.#listResidentProviderRecovery(residentId);
         const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
         if (providers.length || capabilities.length) {
           return { success: false, code: 'WORK_RUN_OUTCOMES_STILL_UNRESOLVED', error: 'Resolve the listed provider and capability outcomes through Interrupted work before using this structural work-run review.', data: { provider_outcomes: providers, capability_outcomes: capabilities }, timestamp: new Date().toISOString() };
+        }
+        const execution = inspectHouseExecution();
+        if (execution.blocked) {
+          return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House still reports an active/queued turn or worker that is not a stale running turn for this work run. Wait for it to settle before confirming this recovery.', timestamp: new Date().toISOString() };
         }
         const allLifecycle = this.workStack.list(residentId);
         const liveClaims = allLifecycle.items.filter(item => {
