@@ -56,6 +56,7 @@ export class AutonomyScheduler {
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
+    this.resourceGovernor = options.resourceGovernor || null;
     this.residencyBroker = options.residencyBroker || null;
     this.resolveModelKey = options.resolveModelKey || null;
     this.maxSessionSlices = options.maxSessionSlices ?? 3;
@@ -428,6 +429,44 @@ export class AutonomyScheduler {
       throw new TypeError('Dreaming coordinator must expose runIfDue()');
     }
     this.dreamingCoordinator = coordinator;
+  }
+
+  setResourceGovernor(governor) {
+    if (governor !== null && governor !== undefined &&
+        (typeof governor.shouldDeferWorkItem !== 'function' ||
+         typeof governor.shouldDeferDreaming !== 'function' ||
+         typeof governor.getDecision !== 'function')) {
+      throw new TypeError('Resource governor must expose getDecision(), shouldDeferWorkItem(), and shouldDeferDreaming()');
+    }
+    this.resourceGovernor = governor || null;
+  }
+
+  #shouldDeferWorkItem(item) {
+    return this.resourceGovernor?.shouldDeferWorkItem?.(item, {
+      isOwnerAuthorizedWork: isWorkRunWorkItem(item),
+    }) === true;
+  }
+
+  #shouldDeferScheduledDreaming() {
+    return this.resourceGovernor?.shouldDeferDreaming?.() === true;
+  }
+
+  #recordResourceDeferral(residentId, workType) {
+    const current = this.storage.getResidentAutonomySettings(residentId) || {};
+    const decision = this.resourceGovernor?.getDecision?.() || null;
+    if (current.last_status !== 'deferred_resource_pressure') {
+      this.storage.updateResidentAutonomySettings(residentId, {
+        ...current,
+        last_status: 'deferred_resource_pressure',
+        last_error: null,
+      });
+      houseDebug.log('autonomy', 'work_deferred_resource_pressure', {
+        resident_id: residentId,
+        work_type: workType || null,
+        mode: decision?.mode || 'unknown',
+        reasons: Array.isArray(decision?.reasons) ? decision.reasons : [],
+      });
+    }
   }
 
   wakeResident(residentId, options = {}) {
@@ -859,7 +898,11 @@ export class AutonomyScheduler {
       // explicit resident-choice rest guard above blocks all background
       // inference, including dreaming. DreamingCoordinator enforces its own
       // interval/threshold for ordinary session rest.
-      if (autonomyEnabled && lifecycle.mode === 'asleep' && pendingWork.length === 0 && this.dreamingCoordinator) {
+      const dreamingDeferred = autonomyEnabled && lifecycle.mode === 'asleep' &&
+        pendingWork.length === 0 && this.dreamingCoordinator &&
+        this.#shouldDeferScheduledDreaming();
+      if (autonomyEnabled && lifecycle.mode === 'asleep' &&
+          pendingWork.length === 0 && this.dreamingCoordinator && !dreamingDeferred) {
         try {
           await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
           await this.dreamingCoordinator.runIfDue(resident.id);
@@ -871,11 +914,12 @@ export class AutonomyScheduler {
           .filter(isRecoverable)
           .filter(isRunnableWorkItem)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
-        if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
+        if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && !dreamingDeferred) {
           await this.workStack.setPhase(resident.id, 'asleep', { reason: 'dreaming_complete_no_desire' });
           lifecycle = this.workStack.list(resident.id);
         }
       }
+      if (dreamingDeferred) this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
       const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
@@ -1024,6 +1068,18 @@ export class AutonomyScheduler {
       }
       this.deferredResidents.delete(resident.id);
 
+      // Make the resource decision before claiming or creating a work item.
+      // Deferral leaves durable queue entries untouched for a later healthy tick.
+      const selectedItem = pendingWork.find(item => !this.#shouldDeferWorkItem(item)) || null;
+      if (hasPendingWork && !selectedItem) {
+        this.#recordResourceDeferral(resident.id, pendingWork[0]?.type || 'background_work');
+        continue;
+      }
+      if (!hasPendingWork && this.#shouldDeferWorkItem({ type: 'self_directed' })) {
+        this.#recordResourceDeferral(resident.id, 'self_directed');
+        continue;
+      }
+
       if (!hasPendingWork) {
         await this.workStack.enqueue(resident.id, {
           id: `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`,
@@ -1035,7 +1091,6 @@ export class AutonomyScheduler {
       // Explicit long-running work is processed one bounded slice at a time.
       // When ordinary autonomy is disabled, claim only the selected work-run
       // item; never consume unrelated resident work from that queue.
-      const selectedItem = pendingWork[0] || null;
       const selectedRunId = workRunIdFor(selectedItem);
       let selectedRun = selectedRunId ? this.storage.getWorkRun?.(selectedRunId) : null;
       if (selectedRunId && (!selectedRun || !['queued', 'running'].includes(selectedRun.status))) continue;
@@ -1227,7 +1282,8 @@ export class AutonomyScheduler {
         const residentChoseRestAfterSlice = afterSliceLifecycle.mode === 'asleep' &&
           (afterSliceLifecycle.rest_kind === 'resident_choice' || afterSliceLifecycle.reason === 'resident_rest');
         if (autonomyEnabled && result?.success && cycleStatus === 'completed' &&
-            this.dreamingCoordinator && !ownerPausedAfterSlice && !residentChoseRestAfterSlice) {
+            this.dreamingCoordinator && !ownerPausedAfterSlice && !residentChoseRestAfterSlice &&
+            !this.#shouldDeferScheduledDreaming()) {
           try {
             const dream = await this.dreamingCoordinator.runIfDue(resident.id);
             if (dream?.status === 'completed') {
