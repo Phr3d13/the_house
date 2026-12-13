@@ -373,8 +373,9 @@ export class HostHealthMonitor {
         fresh: false,
         checked_at: this.now().toISOString(),
       };
-      this.lastIntegrityCheckAt = nowMs;
-      this.lastIntegrityCheck = result;
+      // A failed read is transient evidence, not a completed consistency
+      // check. Retry on the next ordinary monitoring cycle rather than
+      // suppressing useful recovery information for the full 15-minute cache.
       return result;
     }
   }
