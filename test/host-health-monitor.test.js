@@ -19,6 +19,11 @@ function healthyResources(overrides = {}) {
         used_bytes: 300 * GIB,
       },
     },
+    cpu: {
+      logical_cores: 8,
+      model: 'Test CPU',
+      load_average: [0.25, 0.5, 0.75],
+    },
     gpu: {
       available: true,
       devices: [{
@@ -120,7 +125,9 @@ test('host health monitor reports measured subsystem health and preserves unprob
   assert.equal(report.checks.inference.status, 'healthy');
   assert.equal(report.checks.inference.provider.installed_model_count, 2);
   assert.equal(report.checks.house.status, 'healthy');
-  assert.equal(report.observations.cpu.available, false, 'the test resource fixture omits CPU telemetry');
+  assert.equal(report.observations.cpu.available, true);
+  assert.equal(report.observations.cpu.logical_cores, 8);
+  assert.deepEqual(report.observations.cpu.load_average, [0.25, 0.5, 0.75]);
   assert.equal(report.status, 'unknown', 'the aggregate must not claim fully healthy while storage hardware telemetry is unknown');
 });
 
