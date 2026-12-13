@@ -1180,7 +1180,9 @@ export class HouseAPI {
 
   #listResidentProviderRecovery(residentId) {
     const records = [];
-    for (const turn of this.#iterateResidentConversationTurns(residentId, ['running','interrupted'])) {
+    for (const turn of this.#iterateResidentConversationTurns(
+      residentId, ['running','interrupted','completed','failed','cancelled'],
+    )) {
       const attempts = this.storage.listProviderAttempts?.({ turn_id: turn.id, limit: 500 }) || [];
       const unresolved = attempts.filter(attempt => {
         if (!['dispatching','running','uncertain'].includes(attempt.status)) return false;

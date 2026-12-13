@@ -216,6 +216,83 @@ test('durable provider attempts can be reconciled by a paused owner without rewr
   assert.equal((await api.getResidentRuntimeRecovery(resident.id)).data.provider_outcomes.length, 0);
 });
 
+
+test('completed House turns with uncertain provider attempts remain visible and reconcilable by the owner', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'completed-turn-uncertain-provider',
+    user_message: { id: 'completed-turn-uncertain-provider-user', content: 'Run a bounded operation.' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const timestamp = new Date().toISOString();
+  const attempt = storage.beginProviderAttempt({
+    request_id: 'completed-turn-uncertain-provider-request',
+    turn_id: created.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+    started_at: timestamp,
+    dispatched_at: timestamp,
+  });
+  storage.markProviderAttemptRunning(attempt.request_id);
+  storage.finishProviderAttempt({
+    request_id: attempt.request_id,
+    status: 'uncertain',
+    error_code: 'transport_outcome_uncertain',
+    finished_at: timestamp,
+  });
+  const completed = storage.completeConversationTurn(created.turn.id, {
+    id: 'completed-turn-uncertain-provider-assistant',
+    content: 'The House turn completed, but provider telemetry remains uncertain.',
+  });
+  assert.equal(completed.turn.status, 'completed');
+  assert.equal(storage.getProviderAttempt(attempt.request_id).status, 'uncertain');
+
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Recover a completed but uncertain slice',
+    objective: 'Do not resume until the provider outcome has been reviewed.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'blocked_uncertain',
+    last_turn_id: created.turn.id,
+    error: 'The previous slice has an unresolved provider outcome.',
+  });
+  await workStack.setMode(
+    resident.id, 'asleep', 'provider_outcome_uncertain', { allowPending: true },
+  );
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  const visible = await api.getResidentRuntimeRecovery(resident.id);
+  assert.equal(visible.success, true);
+  assert.equal(visible.data.status, 'review_required');
+  assert.equal(visible.data.provider_outcomes.length, 1);
+  assert.equal(visible.data.provider_outcomes[0].turn_id, created.turn.id);
+  assert.equal(visible.data.provider_outcomes[0].turn_status, 'completed');
+  assert.equal(visible.data.provider_outcomes[0].attempts[0].request_id, attempt.request_id);
+  assert.equal(visible.data.provider_outcomes[0].can_reconcile, true);
+
+  const reconciled = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: created.turn.id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'I verified the local provider is no longer processing this request.',
+  });
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.data.provider_outcomes_remaining, 0);
+  assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
+  assert.equal(workStack.list(resident.id).owner_paused, true);
+  assert.equal(storage.getWorkRun(run.id).status, 'paused',
+    'the work run becomes deliberately resumable after its provider hold is reconciled');
+  assert.equal(storage.getProviderAttempt(attempt.request_id).status, 'uncertain',
+    'owner evidence must not rewrite historical provider telemetry');
+});
+
 test('autonomy turn creation links its checkpoint before inference and records the turn ID', async t => {
   const harness = await createHarness(t);
   const queued = await harness.workStack.enqueue(harness.resident.id, {
