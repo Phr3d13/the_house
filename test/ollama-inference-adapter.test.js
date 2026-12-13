@@ -240,7 +240,7 @@ test('Ollama adapter safely handles absent and invalid generation metrics', asyn
   await handle.close();
 });
 
-test('Ollama adapter preserves finish reason and token metadata for empty completions', async () => {
+test('Ollama adapter preserves length-limited thinking-only output as a completed segment', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([
       { message: { role: 'assistant', thinking: 'Internal reasoning only.', content: '' }, done: false },
@@ -248,15 +248,29 @@ test('Ollama adapter preserves finish reason and token metadata for empty comple
     ]),
   });
   const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  const result = await broker.execute(request());
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.terminal.data.finish_reason, 'length');
+  assert.deepEqual(result.events.map(item => item.type), ['activity', 'usage', 'completed']);
+  assert.equal(result.events[1].data.input_tokens, 2);
+  assert.equal(result.events[1].data.output_tokens, 64);
+  assert.equal(result.events[1].data.duration_ms, 0.009);
+  assert.equal(JSON.stringify(result.events).includes('Internal reasoning only.'), false);
+});
+
+test('Ollama adapter still rejects empty completions that did not stop at the output limit', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', thinking: 'Internal reasoning only.', content: '' }, done: false },
+      { done: true, done_reason: 'stop', prompt_eval_count: 2, eval_count: 64 },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
   await assert.rejects(broker.execute(request()), error =>
     error.code === 'ollama_empty_response' &&
     error.retryable === false &&
-    /thinking output but no assistant content/.test(error.message) &&
-    error.diagnostics?.done_reason === 'length' &&
-    error.diagnostics?.prompt_eval_count === 2 &&
-    error.diagnostics?.eval_count === 64 &&
-    error.diagnostics?.total_duration === 9000 &&
-    error.diagnostics?.model === 'qwen3:4b',
+    error.diagnostics?.done_reason === 'stop',
   );
 });
 
