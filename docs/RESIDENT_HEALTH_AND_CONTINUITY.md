@@ -166,6 +166,6 @@ A missing probe is represented as `unknown`; an unavailable local Ollama endpoin
 
 Configuration:
 - `HOUSE_HOST_HEALTH_INTERVAL_MS` — periodic assessment interval (default 60000).
-- `HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS` — minimum time between full database integrity checks (default 900000).
+- `HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS` — minimum time between SQLite consistency checks (default 900000).
 
 This phase does not change inference concurrency, pause residents, retry operations, kill processes, clean files, compact storage, or modify system settings. Those controls remain out of scope until the observations have been validated on real hosts and a separate allowlisted resource-governance policy is designed.
