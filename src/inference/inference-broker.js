@@ -42,7 +42,7 @@ function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
  * manage resident sessions, or authorize tools.
  */
 export class HouseInferenceBroker {
-  constructor({ scheduler, adapters = [], idleTimeoutMs = 30 * 60 * 1000, residencyManager = new ModelResidencyManager(), storage = null } = {}) {
+  constructor({ scheduler, adapters = [], idleTimeoutMs = 30 * 60 * 1000, residencyManager = new ModelResidencyManager(), resourceGovernor = null, storage = null } = {}) {
     if (!scheduler || typeof scheduler.acquire !== 'function') {
       throw new TypeError('HouseInferenceBroker requires the House inference scheduler');
     }
@@ -61,6 +61,7 @@ export class HouseInferenceBroker {
     this.storage = storage;
     this.scheduler = scheduler;
     this.residencyManager = residencyManager;
+    this.resourceGovernor = null;
     this.idleTimeoutMs = idleTimeoutMs;
     this.adapters = new Map();
     this.pendingResidencyReleases = new Set();
@@ -70,6 +71,108 @@ export class HouseInferenceBroker {
     this.knownUnloadedModels = new Map();
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
+    if (resourceGovernor) this.setResourceGovernor(resourceGovernor);
+  }
+
+  setResourceGovernor(governor) {
+    if (governor !== null && typeof governor?.getDecision !== 'function') {
+      throw new TypeError('Inference broker resource governor must expose getDecision()');
+    }
+    this.resourceGovernor = governor || null;
+    if (this.resourceGovernor) this.#syncResourceMode();
+    return Boolean(this.resourceGovernor);
+  }
+
+  #syncResourceMode() {
+    if (!this.resourceGovernor) return null;
+    let decision = null;
+    try { decision = this.resourceGovernor.getDecision(); } catch { /* unknown below */ }
+    const mode = ['normal', 'constrained', 'critical', 'unknown'].includes(decision?.mode)
+      ? decision.mode : 'unknown';
+    this.residencyManager.setResourceMode(mode);
+    return decision && typeof decision === 'object' ? decision : {
+      mode: 'unknown',
+      reasons: ['resource_decision_unavailable'],
+    };
+  }
+
+  /**
+   * Apply a fresh House resource decision to warm model residency. A resident's
+   * identity/assignment hold remains durable in memory; only its idle provider
+   * keep-alive is adjusted. Active inferences and unexpired temporary leases
+   * are never reclaimed by this reconciliation.
+   */
+  async applyResourceDecision(decision = null) {
+    if (this.closed) return { applied: false, reason: 'broker_closed' };
+    const resolved = decision && typeof decision === 'object'
+      ? decision : this.#syncResourceMode();
+    const mode = ['normal', 'constrained', 'critical', 'unknown'].includes(resolved?.mode)
+      ? resolved.mode : 'unknown';
+    const transition = this.residencyManager.setResourceMode(mode);
+    const result = {
+      applied: true,
+      mode,
+      previous_mode: transition.previous,
+      changed: transition.changed,
+      reconciled_models: 0,
+      retained_models: 0,
+      released_models: 0,
+      deferred_active_models: 0,
+      protected_lease_models: 0,
+      failed_models: 0,
+    };
+
+    // Unknown measurements do not prove that an awake resident's model must
+    // be evicted. New leases are blocked, but existing resident preferences
+    // remain warm until House has actionable capacity evidence.
+    if (mode === 'unknown' || !transition.changed) return Object.freeze(result);
+
+    const holds = this.residencyManager.getResidentHolds?.() || [];
+    const leases = this.residencyManager.getLeases?.() || [];
+    const models = [...new Set(holds.map(hold => hold.model))].slice(0, 50);
+    for (const modelKey of models) {
+      if (this.residencyManager.isModelActive?.(modelKey)) {
+        result.deferred_active_models += 1;
+        continue;
+      }
+      if (leases.some(lease => lease.model === modelKey)) {
+        result.protected_lease_models += 1;
+        continue;
+      }
+      const separator = modelKey.indexOf('/');
+      if (separator <= 0 || separator === modelKey.length - 1) {
+        result.failed_models += 1;
+        continue;
+      }
+      const adapter = this.adapters.get(modelKey.slice(0, separator));
+      if (!adapter || typeof adapter.retainModel !== 'function') {
+        result.failed_models += 1;
+        continue;
+      }
+      result.reconciled_models += 1;
+      const keepAlive = this.residencyManager.getKeepAlive(modelKey);
+      try {
+        const retained = await adapter.retainModel(modelKey.slice(separator + 1), keepAlive);
+        if (retained?.reason === 'model_not_loaded') {
+          result.released_models += 1;
+        } else if (retained?.retained === true) {
+          if (keepAlive === 0) result.released_models += 1;
+          else result.retained_models += 1;
+        } else {
+          result.failed_models += 1;
+        }
+      } catch (error) {
+        result.failed_models += 1;
+        houseDebug.log('residency', 'resource_reconciliation_failed', {
+          model: modelKey,
+          resource_mode: mode,
+          error: String(error?.message || error).slice(0, 200),
+        }, 'warn');
+      }
+    }
+
+    houseDebug.log('residency', 'resource_reconciliation_completed', result);
+    return Object.freeze(result);
   }
 
   registerAdapter(adapter) {
@@ -87,6 +190,7 @@ export class HouseInferenceBroker {
   }
 
   async requestResidencyLease(request) {
+    this.#syncResourceMode();
     const result = this.residencyManager.requestLease(request);
     if (!result.granted) return result;
     // A successful lease may load and pin a previously cold model.
@@ -224,6 +328,7 @@ export class HouseInferenceBroker {
   }
 
   async setResidentAwake({ residentId, modelKey, reason = 'resident_awake' } = {}) {
+    this.#syncResourceMode();
     this.knownUnloadedModels.delete(modelKey);
     const previous = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const hold = this.residencyManager.setResidentAwake(residentId, modelKey, reason);
@@ -255,7 +360,8 @@ export class HouseInferenceBroker {
       return Object.freeze({ retained: true, deferred: true, hold });
     }
     try {
-      const result = await adapter.retainModel(modelId, -1);
+      const keepAlive = this.residencyManager.getKeepAlive(modelKey);
+      const result = await adapter.retainModel(modelId, keepAlive);
       // A cold model is not a failed hold: the next inference will load it
       // with keep_alive=-1, then the post-inference refresh will pin it.
       if (!result?.retained && result?.reason !== 'model_not_loaded') {
@@ -274,6 +380,7 @@ export class HouseInferenceBroker {
   }
 
   async setResidentAsleep(residentId, modelKey = null) {
+    this.#syncResourceMode();
     const hold = this.residencyManager.getResidentHolds?.().find(item => item.resident_id === residentId);
     const released = this.residencyManager.setResidentAsleep(residentId);
     // The model key lets startup recovery clear an Ollama -1 keep-alive left
@@ -286,6 +393,11 @@ export class HouseInferenceBroker {
     const remainingHolds = this.residencyManager.getResidentHolds?.() || [];
     if (remainingHolds.some(item => item.model === model)) {
       console.info(`[Inference broker] Resident model ${model} remains held by another resident`);
+      return released;
+    }
+    const activeLeases = this.residencyManager.getLeases?.().filter(item => item.model === model) || [];
+    if (activeLeases.length) {
+      console.info(`[Inference broker] Resident model ${model} remains protected by ${activeLeases.length} active residency lease(s)`);
       return released;
     }
     if (this.residencyManager.isModelActive(model)) {
@@ -327,6 +439,7 @@ export class HouseInferenceBroker {
   }
 
   getResidencyStatus() {
+    this.#syncResourceMode();
     const status = this.residencyManager.getStatus();
     houseDebug.log('residency', 'status_snapshot', {
       active_inferences: status.active?.length ?? null,
@@ -378,6 +491,7 @@ export class HouseInferenceBroker {
     reportLifecycle('request.accepted', { message_count: initial.messages.length, tool_count: initial.tools.length });
     houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: modelLabel, inference_lane: inferenceLane, message_count: initial.messages.length, tool_count: initial.tools.length });
     const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
+    this.#syncResourceMode();
     const normalized = normalizeInferenceRequest({
       ...initial,
       options: {
@@ -678,12 +792,14 @@ export class HouseInferenceBroker {
       }
       this.residencyManager.endInference(normalized.request_id);
       const awakeHolds = this.residencyManager.getResidentHolds?.().filter(hold => hold.model === modelKey) || [];
+      const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
       if (awakeHolds.length) {
-        // A resident may have become awake while this inference was already
-        // dispatched with a shorter keep-alive hint. Refresh the provider hold
-        // after the active request has fully closed.
+        // Re-evaluate the resource policy after generation ends. Under pressure
+        // a resident keeps its assigned model preference, but not an indefinite
+        // warm allocation.
         try {
-          const retained = await adapter.retainModel?.(normalized.model.model_id, -1);
+          const keepAlive = this.residencyManager.getKeepAlive(modelKey);
+          const retained = await adapter.retainModel?.(normalized.model.model_id, keepAlive);
           if (!retained?.retained && retained?.reason !== 'model_not_loaded') {
             for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
           }
@@ -691,21 +807,21 @@ export class HouseInferenceBroker {
           for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
         }
         this.pendingResidencyReleases.delete(modelKey);
+      } else if (deferredLeases.length) {
+        // A lease remains authoritative even if the resident who requested it
+        // went to sleep during this inference.
+        const lease = deferredLeases[0];
+        try {
+          const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
+          const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
+          if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
+        } catch {
+          this.residencyManager.releaseLease(lease.id, lease.resident_id);
+        }
+        this.pendingResidencyReleases.delete(modelKey);
       } else if (this.pendingResidencyReleases.delete(modelKey)) {
         try { await adapter.retainModel?.(normalized.model.model_id, 0); }
         catch { /* the model may already have unloaded */ }
-      } else {
-        const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
-        if (deferredLeases.length) {
-          const lease = deferredLeases[0];
-          try {
-            const remaining = Math.max(1, Math.ceil(lease.remaining_ms / 1000));
-            const retained = await adapter.retainModel?.(normalized.model.model_id, `${remaining}s`);
-            if (!retained?.retained) this.residencyManager.releaseLease(lease.id, lease.resident_id);
-          } catch {
-            this.residencyManager.releaseLease(lease.id, lease.resident_id);
-          }
-        }
       }
       if (release) {
         release();
