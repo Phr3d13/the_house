@@ -309,6 +309,7 @@ export function buildHouseResidentContext({
     lifecycle_work_type: lifecycleWorkItem?.type || null,
     work_run_id: workRunId,
     duration_ms: Math.round((performance.now() - assemblyStartedAt) * 100) / 100,
+    measurement: contextMeasurement,
     history: {
       source_messages: Array.isArray(rawHistory) ? rawHistory.length : 0,
       included_messages: history.length,
