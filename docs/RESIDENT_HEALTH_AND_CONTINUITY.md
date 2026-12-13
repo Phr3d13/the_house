@@ -178,9 +178,9 @@ The first resource-governor slice is wired to the read-only HostHealthMonitor. I
 The policy has four modes:
 
 - **normal:** current RAM and House data-directory capacity are above the constrained thresholds; routine autonomy and scheduled dreaming may run.
-- **constrained:** available RAM is below 2 GiB or 10%, or filesystem capacity is below 5 GiB or 10%. Defer resident-initiated background items and scheduled dreaming. Incoming owner/resident requests, safety events, continuations, and explicitly approved work runs remain eligible.
-- **critical:** available RAM is below 512 MiB or 5%, or filesystem capacity is below 1 GiB or 5%. Do not admit new background slices, including approved work runs. Incoming requests, safety events, and continuations remain eligible so resource protection does not strand an active conversation.
-- **unknown:** the health report is missing, stale (older than three monitor intervals, with a three-minute minimum), or lacks valid RAM/filesystem capacity values. Treat optional work as unsafe to admit until a fresh usable report exists; preserve incoming requests, safety events, and continuations.
+- **constrained:** available RAM is below 2 GiB or 10%, or filesystem capacity is below 5 GiB or 10%. Defer resident-initiated background items, ordinary post-turn continuations, and scheduled dreaming. Incoming owner/resident requests and safety events remain eligible. Checkpoint-approved recovery continuations and owner-authorized work runs may proceed.
+- **critical:** available RAM is below 512 MiB or 5%, or filesystem capacity is below 1 GiB or 5%. Do not admit new background slices, including approved work runs and checkpoint-approved recovery continuations. Incoming owner/resident requests and safety events remain eligible.
+- **unknown:** the health report is missing, stale (older than three monitor intervals, with a three-minute minimum), or lacks valid RAM/filesystem capacity values. Treat optional work as unsafe to admit until a fresh usable report exists; preserve incoming requests and safety events.
 
 Thresholds use both absolute free capacity and percentage free, matching the monitor's critical capacity boundaries. Hysteresis prevents immediate return to normal: constrained mode requires at least 3 GiB and 12.5% RAM plus 7.5 GiB and 12.5% filesystem capacity; critical mode first requires at least 768 MiB and 7.5% RAM plus 1.5 GiB and 7.5% filesystem capacity. The monitor continues to own its existing health status and SQLite integrity cadence.
 
