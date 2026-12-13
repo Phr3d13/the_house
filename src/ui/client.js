@@ -1247,6 +1247,25 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     panel.addEventListener("click", event => event.stopPropagation());
     appendLegacyProviderBatchReview(panel, resident.id, providerOutcomes);
 
+    const waitingCheckpoints = records.filter(record =>
+        record.resident_capability_outcome_hold === true
+    );
+    if (waitingCheckpoints.length) {
+        const remaining = Math.max(...waitingCheckpoints.map(record =>
+            Number(record.resident_capability_outcomes_remaining) || 0
+        ));
+        const notice = document.createElement("div");
+        notice.className = "resident-work-recovery-meta";
+        notice.textContent = `${waitingCheckpoints.length} checkpoint${waitingCheckpoints.length === 1 ? " is" : "s are"} waiting for ${remaining} other capability outcome${remaining === 1 ? "" : "s"} to be reviewed. These waiting checkpoints are not additional side-effect reviews.`;
+        panel.appendChild(notice);
+    }
+    appendCapabilityRecoveryGroups(panel, resident.id, standaloneCapabilityOutcomes);
+
+    if (records.length) {
+        const checkpointHeading = document.createElement("strong");
+        checkpointHeading.textContent = `Interrupted checkpoints · ${records.length}`;
+        panel.appendChild(checkpointHeading);
+    }
     for (const record of records) {
         const classification = classifyResidentRecoveryRecord(record);
         const card = document.createElement("article");
@@ -1268,14 +1287,6 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
                 : `This checkpoint is waiting on ${remaining} other unresolved provider outcome${remaining === 1 ? '' : 's'} before any checkpoint can continue.`;
             card.appendChild(waiting);
         }
-        if (record.resident_capability_outcome_hold === true) {
-            const waiting = document.createElement("div");
-            waiting.className = "resident-work-recovery-meta";
-            const remaining = Number(record.resident_capability_outcomes_remaining) || 0;
-            waiting.textContent = `${remaining} other capability outcome${remaining === 1 ? '' : 's'} need owner review before any checkpoint can continue. Review those operation cards below.`;
-            card.appendChild(waiting);
-        }
-
         if (record.checkpoint?.next_action) {
             const next = document.createElement("div");
             next.className = "resident-work-recovery-meta";
@@ -1386,7 +1397,6 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     for (const providerRecovery of standaloneProviderOutcomes) {
         appendProviderRecoveryCard(panel, resident.id, providerRecovery);
     }
-    appendCapabilityRecoveryGroups(panel, resident.id, standaloneCapabilityOutcomes);
     wrapper.appendChild(panel);
     residentItem.appendChild(wrapper);
 }
