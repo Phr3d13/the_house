@@ -361,6 +361,30 @@ export class DatabaseStorage {
           this.db.exec('PRAGMA foreign_keys = ON');
         }
         continue;
+      } else if (migration.version === '1.22.0') {
+        // A prior startup may have applied one or both columns before failing
+        // to record the migration version. Reconcile each schema element
+        // independently so startup safely resumes from a partially applied
+        // migration instead of failing on duplicate columns.
+        const columnCheck = this.db.prepare(
+          "PRAGMA table_info(conversation_turns)"
+        ).all();
+        const columnNames = new Set(columnCheck.map(col => col.name));
+
+        if (!columnNames.has('stream_content')) {
+          this.db.exec("ALTER TABLE conversation_turns ADD COLUMN stream_content TEXT NOT NULL DEFAULT ''");
+        }
+        if (!columnNames.has('stream_sequence')) {
+          this.db.exec('ALTER TABLE conversation_turns ADD COLUMN stream_sequence INTEGER NOT NULL DEFAULT 0');
+        }
+        this.db.exec(`
+          CREATE INDEX IF NOT EXISTS idx_conversation_turns_partial_stream
+          ON conversation_turns(conversation_id, status, updated_at)
+        `);
+        this.db.prepare(
+          'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
+        ).run({ ':version': migration.version });
+        columnsExist = true;
       } else if (migration.version === '1.2.0') {
         // Check if runtime_info column exists
         const columnCheck = this.db.prepare(
