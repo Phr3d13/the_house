@@ -1,0 +1,515 @@
+/**
+ * Read-only host and House health observation.
+ *
+ * This component never changes scheduler limits, retries work, clears data,
+ * or invokes privileged repair actions. It reports evidence and uncertainty.
+ */
+import { readFile, readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+const DEFAULT_INTERVAL_MS = 60_000;
+const DEFAULT_INTEGRITY_INTERVAL_MS = 15 * 60_000;
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+
+function asFiniteNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function parseMeminfo(content) {
+  const values = {};
+  for (const match of content.matchAll(/^([A-Za-z_()]+):\s+(\d+)\s+kB$/gm)) {
+    values[match[1]] = Number(match[2]) * 1024;
+  }
+  return values;
+}
+
+function parsePressure(content) {
+  const lines = {};
+  for (const line of String(content || '').trim().split('\n').filter(Boolean)) {
+    const fields = line.trim().split(/\s+/);
+    const kind = fields.shift();
+    const values = {};
+    for (const field of fields) {
+      const [key, raw] = field.split('=');
+      if (key && raw !== undefined) values[key] = asFiniteNumber(raw);
+    }
+    if (kind) lines[kind] = values;
+  }
+  return lines;
+}
+
+async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
+  try {
+    const controllers = (await readdir(root)).filter(name => /^mc\d+$/.test(name));
+    if (!controllers.length) {
+      return { status: 'unknown', available: false, reason: 'edac_controllers_not_present' };
+    }
+
+    let correctable = 0;
+    let uncorrectable = 0;
+    let counterFiles = 0;
+    const controllerResults = [];
+
+    for (const controller of controllers) {
+      const directory = path.join(root, controller);
+      const names = await readdir(directory).catch(() => []);
+      const paths = [
+        ['ce_count', 'correctable'],
+        ['ue_count', 'uncorrectable'],
+      ];
+      for (const name of names.filter(entry => /^dimm\d+$/.test(entry))) {
+        paths.push(
+          [path.join(name, 'dimm_ce_count'), 'correctable'],
+          [path.join(name, 'dimm_ue_count'), 'uncorrectable'],
+        );
+      }
+
+      let localCorrectable = 0;
+      let localUncorrectable = 0;
+      for (const [relative, kind] of paths) {
+        try {
+          const raw = (await readFile(path.join(directory, relative), 'utf8')).trim();
+          if (!/^\d+$/.test(raw)) continue;
+          const count = Number(raw);
+          counterFiles += 1;
+          if (kind === 'correctable') localCorrectable += count;
+          else localUncorrectable += count;
+        } catch {
+          // Counter files are optional across EDAC drivers and kernel versions.
+        }
+      }
+      correctable += localCorrectable;
+      uncorrectable += localUncorrectable;
+      controllerResults.push({
+        controller,
+        correctable: localCorrectable,
+        uncorrectable: localUncorrectable,
+      });
+    }
+
+    if (!counterFiles) {
+      return {
+        status: 'unknown',
+        available: false,
+        reason: 'edac_counters_not_exposed',
+        controllers: controllers.length,
+      };
+    }
+    return {
+      status: uncorrectable > 0 || correctable > 0 ? 'degraded' : 'healthy',
+      available: true,
+      scope: 'kernel_edac_counters_since_boot',
+      correctable,
+      uncorrectable,
+      controllers: controllerResults,
+      note: 'Zero reported EDAC events do not prove all memory hardware is healthy.',
+    };
+  } catch (error) {
+    return {
+      status: 'unknown',
+      available: false,
+      reason: error.code === 'EACCES' ? 'edac_access_denied' : 'edac_unavailable',
+    };
+  }
+}
+
+export async function collectHostTelemetry(options = {}) {
+  const platform = options.platform || process.platform;
+  if (platform !== 'linux') {
+    return {
+      available: false,
+      platform,
+      reason: 'linux_procfs_and_edac_telemetry_not_supported_on_this_platform',
+      memory: { status: 'unknown', reason: 'swap_telemetry_unavailable' },
+      pressure: {
+        memory: { status: 'unknown', reason: 'pressure_stall_information_unavailable' },
+        cpu: { status: 'unknown', reason: 'pressure_stall_information_unavailable' },
+        io: { status: 'unknown', reason: 'pressure_stall_information_unavailable' },
+      },
+      memory_hardware: { status: 'unknown', reason: 'edac_telemetry_not_supported' },
+    };
+  }
+
+  let meminfo = null;
+  try {
+    meminfo = parseMeminfo(await readFile('/proc/meminfo', 'utf8'));
+  } catch {
+    // The capacity snapshot may still be available from the portable OS API.
+  }
+
+  const [memoryPressure, cpuPressure, ioPressure, memoryHardware] = await Promise.all([
+    readFile('/proc/pressure/memory', 'utf8').then(parsePressure).catch(() => null),
+    readFile('/proc/pressure/cpu', 'utf8').then(parsePressure).catch(() => null),
+    readFile('/proc/pressure/io', 'utf8').then(parsePressure).catch(() => null),
+    readEdacCounters(options.edacRoot),
+  ]);
+
+  return {
+    available: Boolean(meminfo || memoryPressure || cpuPressure || ioPressure || memoryHardware.available),
+    platform,
+    memory: meminfo && Number.isFinite(meminfo.SwapTotal) && Number.isFinite(meminfo.SwapFree)
+      ? {
+          status: 'healthy',
+          swap_total_bytes: meminfo.SwapTotal,
+          swap_free_bytes: meminfo.SwapFree,
+          swap_used_bytes: Math.max(0, meminfo.SwapTotal - meminfo.SwapFree),
+        }
+      : { status: 'unknown', reason: 'swap_telemetry_unavailable' },
+    pressure: {
+      memory: memoryPressure
+        ? { status: 'available', ...memoryPressure }
+        : { status: 'unknown', reason: 'memory_pressure_file_unavailable' },
+      cpu: cpuPressure
+        ? { status: 'available', ...cpuPressure }
+        : { status: 'unknown', reason: 'cpu_pressure_file_unavailable' },
+      io: ioPressure
+        ? { status: 'available', ...ioPressure }
+        : { status: 'unknown', reason: 'io_pressure_file_unavailable' },
+    },
+    memory_hardware: memoryHardware,
+  };
+}
+
+async function statFile(filePath, { missingIsZero = false } = {}) {
+  try {
+    const info = await stat(filePath);
+    return { available: true, exists: true, size_bytes: Number(info.size) };
+  } catch (error) {
+    if (error.code === 'ENOENT' && missingIsZero) {
+      return { available: true, exists: false, size_bytes: 0 };
+    }
+    return {
+      available: false,
+      exists: false,
+      reason: error.code === 'EACCES' ? 'access_denied' : 'file_unavailable',
+    };
+  }
+}
+
+function evaluateCapacity(snapshot, { minimumBytes, minimumRatio }) {
+  if (!snapshot?.available) {
+    return { status: 'unknown', reason: snapshot?.reason || 'capacity_probe_unavailable' };
+  }
+  const total = asFiniteNumber(snapshot.total_bytes);
+  const available = asFiniteNumber(snapshot.available_bytes);
+  if (!(total > 0) || available === null || available < 0) {
+    return { status: 'unknown', reason: 'capacity_values_invalid' };
+  }
+  const availableRatio = available / total;
+  return {
+    status: available < minimumBytes || availableRatio < minimumRatio ? 'degraded' : 'healthy',
+    total_bytes: total,
+    available_bytes: available,
+    used_bytes: asFiniteNumber(snapshot.used_bytes),
+    available_ratio: availableRatio,
+    warning_threshold: { minimum_available_bytes: minimumBytes, minimum_available_ratio: minimumRatio },
+  };
+}
+
+function safeCall(callback, fallback) {
+  if (typeof callback !== 'function') return Promise.resolve(fallback);
+  return Promise.resolve().then(callback).catch(error => ({
+    ...fallback,
+    reason: 'probe_failed',
+    error: String(error?.message || error).slice(0, 300),
+  }));
+}
+
+function aggregateStatus(checks) {
+  const statuses = Object.values(checks).map(check => check?.status || 'unknown');
+  if (statuses.includes('degraded')) return 'degraded';
+  if (statuses.includes('isolated')) return 'isolated';
+  if (statuses.includes('recovering')) return 'recovering';
+  if (statuses.includes('owner_action_required')) return 'owner_action_required';
+  if (statuses.includes('unknown')) return 'unknown';
+  return 'healthy';
+}
+
+export class HostHealthMonitor {
+  constructor(options = {}) {
+    this.diagnostics = options.diagnostics || {};
+    this.storage = options.storage || null;
+    this.getRuntime = options.getRuntime || (() => null);
+    this.getInferenceScheduler = options.getInferenceScheduler || (() => null);
+    this.getTurnCoordinator = options.getTurnCoordinator || (() => null);
+    this.getAutonomyScheduler = options.getAutonomyScheduler || (() => null);
+    this.getActionScheduler = options.getActionScheduler || (() => null);
+    this.collectHostTelemetry = options.collectHostTelemetry || collectHostTelemetry;
+    this.statFile = options.statFile || statFile;
+    this.now = options.now || (() => new Date());
+    this.setIntervalFn = options.setIntervalFn || setInterval;
+    this.clearIntervalFn = options.clearIntervalFn || clearInterval;
+    this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+    this.integrityCheckIntervalMs = options.integrityCheckIntervalMs ?? DEFAULT_INTEGRITY_INTERVAL_MS;
+    if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 1000 || this.intervalMs > 24 * 60 * 60_000) {
+      throw new TypeError('Host health interval must be between 1000ms and 24 hours');
+    }
+    if (!Number.isSafeInteger(this.integrityCheckIntervalMs) ||
+        this.integrityCheckIntervalMs < 1000 || this.integrityCheckIntervalMs > 7 * 24 * 60 * 60_000) {
+      throw new TypeError('Host health integrity interval must be between 1000ms and 7 days');
+    }
+    this.timer = null;
+    this.isRunning = false;
+    this.assessmentPromise = null;
+    this.latest = null;
+    this.lastIntegrityCheckAt = 0;
+    this.lastIntegrityCheck = null;
+  }
+
+  async start() {
+    if (this.isRunning) return this.getLatest();
+    this.isRunning = true;
+    // A failed probe is represented in the report and never prevents House startup.
+    await this.assess({ reason: 'startup', forceIntegrityCheck: true });
+    if (this.isRunning && !this.timer) {
+      this.timer = this.setIntervalFn(() => {
+        void this.assess({ reason: 'periodic' }).catch(error => {
+          console.warn('[Host health] Periodic assessment failed:', error?.message || error);
+        });
+      }, this.intervalMs);
+      this.timer?.unref?.();
+    }
+    return this.getLatest();
+  }
+
+  async stop() {
+    this.isRunning = false;
+    if (this.timer) {
+      this.clearIntervalFn(this.timer);
+      this.timer = null;
+    }
+    if (this.assessmentPromise) await this.assessmentPromise;
+  }
+
+  getLatest() {
+    return this.latest ? structuredClone(this.latest) : null;
+  }
+
+  async checkNow() {
+    return this.assess({ reason: 'manual', forceIntegrityCheck: false });
+  }
+
+  async #databaseIntegrity(force = false) {
+    const nowMs = this.now().getTime();
+    if (!force && this.lastIntegrityCheck &&
+        nowMs - this.lastIntegrityCheckAt < this.integrityCheckIntervalMs) {
+      return { ...this.lastIntegrityCheck, fresh: false };
+    }
+    const database = this.storage?.getDatabase?.() || this.storage?.db || null;
+    if (!database || typeof database.prepare !== 'function') {
+      return { status: 'unknown', reason: 'database_connection_unavailable', fresh: false };
+    }
+    try {
+      const quickRows = database.prepare('PRAGMA quick_check').all();
+      const quickValues = quickRows.map(row => String(row.quick_check || Object.values(row)[0] || ''));
+      const quickOk = quickValues.length > 0 && quickValues.every(value => value.toLowerCase() === 'ok');
+      const foreignKeyRows = database.prepare('PRAGMA foreign_key_check').all();
+      const result = {
+        status: quickOk && foreignKeyRows.length === 0 ? 'healthy' : 'degraded',
+        quick_check: quickValues,
+        foreign_key_violation_count: foreignKeyRows.length,
+        fresh: true,
+        checked_at: this.now().toISOString(),
+      };
+      this.lastIntegrityCheckAt = nowMs;
+      this.lastIntegrityCheck = result;
+      return result;
+    } catch (error) {
+      const result = {
+        status: 'unknown',
+        reason: 'database_integrity_probe_failed',
+        error: String(error?.message || error).slice(0, 300),
+        fresh: false,
+        checked_at: this.now().toISOString(),
+      };
+      this.lastIntegrityCheckAt = nowMs;
+      this.lastIntegrityCheck = result;
+      return result;
+    }
+  }
+
+  async #databaseFiles() {
+    const databasePath = this.storage?.databasePath;
+    if (typeof databasePath !== 'string' || !databasePath || databasePath === ':memory:') {
+      return { status: 'unknown', reason: 'database_file_path_unavailable' };
+    }
+    const resolved = path.resolve(databasePath);
+    const [database, wal, shm, journal] = await Promise.all([
+      this.statFile(resolved),
+      this.statFile(`${resolved}-wal`, { missingIsZero: true }),
+      this.statFile(`${resolved}-shm`, { missingIsZero: true }),
+      this.statFile(`${resolved}-journal`, { missingIsZero: true }),
+    ]);
+    return {
+      status: database.available ? 'healthy' : 'unknown',
+      database,
+      wal,
+      shared_memory: shm,
+      journal,
+      total_observed_bytes: [database, wal, shm, journal]
+        .filter(item => item.available)
+        .reduce((sum, item) => sum + item.size_bytes, 0),
+    };
+  }
+
+  async #collect(reason, forceIntegrityCheck) {
+    const capturedAt = this.now().toISOString();
+    const [resources, provider, telemetry] = await Promise.all([
+      safeCall(this.diagnostics.systemResources?.bind(this.diagnostics), { available: false, reason: 'resource_probe_unavailable' }),
+      safeCall(this.diagnostics.providerStatus?.bind(this.diagnostics), { available: false, reason: 'provider_probe_unavailable' }),
+      safeCall(this.collectHostTelemetry, { available: false, reason: 'host_telemetry_unavailable' }),
+    ]);
+
+    const memoryCapacity = evaluateCapacity({
+      available: true,
+      total_bytes: resources?.memory?.total_bytes,
+      available_bytes: resources?.memory?.available_bytes,
+      used_bytes: resources?.memory?.used_bytes,
+    }, { minimumBytes: 512 * MIB, minimumRatio: 0.05 });
+    const memory = {
+      status: memoryCapacity.status,
+      capacity: memoryCapacity,
+      swap: telemetry?.memory || { status: 'unknown', reason: 'swap_telemetry_unavailable' },
+      pressure: telemetry?.pressure || {
+        memory: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
+        cpu: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
+        io: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
+      },
+      hardware_errors: telemetry?.memory_hardware || { status: 'unknown', reason: 'hardware_error_telemetry_unavailable' },
+      note: 'Available RAM is a capacity measurement, not a test of physical RAM health.',
+    };
+
+    const diskSnapshot = resources?.disk?.house_data_directory;
+    const filesystemCapacity = evaluateCapacity(diskSnapshot, {
+      minimumBytes: GIB,
+      minimumRatio: 0.05,
+    });
+    const [integrity, databaseFiles] = await Promise.all([
+      this.#databaseIntegrity(forceIntegrityCheck),
+      this.#databaseFiles(),
+    ]);
+    const storageStatus = [filesystemCapacity.status, integrity.status, databaseFiles.status]
+      .includes('degraded') ? 'degraded'
+      : [filesystemCapacity.status, integrity.status, databaseFiles.status].includes('unknown')
+        ? 'unknown' : 'healthy';
+    const storage = {
+      status: storageStatus,
+      filesystem: filesystemCapacity,
+      database_integrity: integrity,
+      database_files: databaseFiles,
+      hardware_health: { status: 'unknown', reason: 'smart_nvme_health_probe_not_enabled_in_read_only_phase' },
+    };
+
+    const gpuDevices = Array.isArray(resources?.gpu?.devices) ? resources.gpu.devices : [];
+    const gpuValid = resources?.gpu?.available === true && gpuDevices.length > 0 &&
+      gpuDevices.every(device =>
+        Number.isFinite(asFiniteNumber(device.memory_total_mib)) &&
+        Number.isFinite(asFiniteNumber(device.memory_free_mib)) &&
+        Number.isFinite(asFiniteNumber(device.temperature_celsius)),
+      );
+    const gpuHot = gpuValid && gpuDevices.some(device => device.temperature_celsius >= 90);
+    const gpu = {
+      status: !gpuValid ? 'unknown' : gpuHot ? 'degraded' : 'healthy',
+      available: gpuValid,
+      reason: gpuValid ? null : resources?.gpu?.reason || 'gpu_telemetry_unavailable',
+      devices: gpuDevices,
+      ...(gpuHot ? { warning: 'One or more reported GPU temperatures are at or above 90°C.' } : {}),
+    };
+
+    const providerStatus = provider?.available === true
+      ? 'healthy'
+      : provider?.reason === 'ollama_endpoint_not_allowed' || provider?.reason === 'provider_probe_unavailable'
+        ? 'unknown' : 'degraded';
+    const inference = {
+      status: providerStatus,
+      provider,
+      note: 'Provider availability is observed without dispatching an inference request.',
+    };
+
+    const inferenceScheduler = this.getInferenceScheduler()?.getStats?.() || null;
+    const turnCoordinator = this.getTurnCoordinator()?.getStats?.() || null;
+    const runtime = this.getRuntime();
+    const runtimeInitialized = runtime?.isInitialized === true;
+    const lease = this.storage?.getInstanceLease?.() || null;
+    const leaseValid = Boolean(
+      lease && this.storage?.instanceLeaseOwnerId &&
+      lease.owner_id === this.storage.instanceLeaseOwnerId,
+    );
+    const autonomyScheduler = this.getAutonomyScheduler();
+    const actionScheduler = this.getActionScheduler();
+    const houseProblems = [];
+    if (lease && !leaseValid) houseProblems.push('database_instance_lease_mismatch');
+    if (this.storage?.db && !lease) houseProblems.push('database_instance_lease_unavailable');
+    if (runtime && !runtimeInitialized) houseProblems.push('runtime_not_initialized');
+    if (inferenceScheduler?.closed) houseProblems.push('inference_scheduler_closed');
+    if (turnCoordinator?.closed) houseProblems.push('turn_coordinator_closed');
+    const house = {
+      status: houseProblems.length ? 'degraded'
+        : !lease || !runtime || !inferenceScheduler || !turnCoordinator ? 'unknown' : 'healthy',
+      problems: houseProblems,
+      process: { pid: process.pid, uptime_seconds: Math.floor(process.uptime()) },
+      database_lease: {
+        status: leaseValid ? 'healthy' : lease ? 'degraded' : 'unknown',
+        owned_by_this_process: leaseValid,
+      },
+      runtime: {
+        status: runtimeInitialized ? 'healthy' : runtime ? 'degraded' : 'unknown',
+        adapter_id: runtime?.adapterId || null,
+      },
+      inference_scheduler: inferenceScheduler
+        ? { status: inferenceScheduler.closed ? 'degraded' : 'healthy', ...inferenceScheduler }
+        : { status: 'unknown', reason: 'inference_scheduler_unavailable' },
+      turn_coordinator: turnCoordinator
+        ? { status: turnCoordinator.closed ? 'degraded' : 'healthy', ...turnCoordinator }
+        : { status: 'unknown', reason: 'turn_coordinator_unavailable' },
+      autonomy_scheduler: autonomyScheduler ? {
+        status: autonomyScheduler.isRunning ? 'healthy' : 'unknown',
+        running: autonomyScheduler.isRunning === true,
+        active_residents: autonomyScheduler.activeResidents?.size ?? null,
+        pending_wake_residents: autonomyScheduler.pendingWakeResidents?.size ?? null,
+      } : { status: 'unknown', reason: 'autonomy_scheduler_unavailable' },
+      action_scheduler: actionScheduler ? {
+        status: actionScheduler.isRunning ? 'healthy' : 'unknown',
+        running: actionScheduler.isRunning === true,
+        active_operations: actionScheduler.activeOperations?.size ?? null,
+      } : { status: 'unknown', reason: 'action_scheduler_unavailable' },
+    };
+
+    const checks = { memory, storage, gpu, inference, house };
+    const report = {
+      schema_version: 1,
+      captured_at: capturedAt,
+      reason,
+      status: aggregateStatus(checks),
+      checks,
+    };
+    this.latest = report;
+    return this.getLatest();
+  }
+
+  async assess(options = {}) {
+    if (this.assessmentPromise) return this.assessmentPromise;
+    const reason = options.reason || 'manual';
+    const promise = this.#collect(reason, options.forceIntegrityCheck === true);
+    this.assessmentPromise = promise;
+    try {
+      return await promise;
+    } catch (error) {
+      // A top-level fallback keeps monitoring fail-soft if an unforeseen
+      // formatting or collection error escapes an individual probe wrapper.
+      this.latest = {
+        schema_version: 1,
+        captured_at: this.now().toISOString(),
+        reason,
+        status: 'unknown',
+        checks: {},
+        error: String(error?.message || error).slice(0, 300),
+      };
+      return this.getLatest();
+    } finally {
+      if (this.assessmentPromise === promise) this.assessmentPromise = null;
+    }
+  }
+}
