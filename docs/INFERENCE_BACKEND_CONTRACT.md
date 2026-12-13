@@ -56,3 +56,13 @@ A future House-controlled inference backend should implement this same contract 
 ## Current limitation
 
 Lifecycle instrumentation makes the HTTP request/response/stream timeline observable, but it does not override Node's built-in fetch/Undici transport timeout policy. In particular, a headers timeout can still fail an Ollama request before the House absolute deadline. Treat the resulting provider failure as a transport-layer failure; use the lifecycle timeline to determine whether headers arrived and whether any stream bytes were received. Transport timeout configuration belongs at the adapter boundary and should be made explicit when the chosen transport implementation is changed or pinned.
+
+
+## House context measurement
+
+House measures context at two boundaries without retaining source content:
+
+- `buildHouseResidentContext()` reports character counts for the resident system prompt, conversation summary/history, goals, tasks, lifecycle work, work-run state, intentions, and checkpoints.
+- Immediately before each provider-neutral inference dispatch, the native runtime reports message counts and character counts for system messages, conversational messages, tool exchanges, and tool schemas. It also reports decoded image bytes separately.
+- These are exact House-side size measurements, not provider tokenizer counts or claims about the provider's effective context-window occupancy. Token counts remain provider-reported usage metrics.
+- The `context` diagnostics category emits metadata only. It never records prompt text, tool arguments/results, image bytes, or generated content. The owner `/debug context` command reports the assembled House context component counts without displaying their contents.
