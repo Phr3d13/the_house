@@ -1283,6 +1283,10 @@ export class HouseTextResidentRuntime {
         // successful segments and receive a new durable inference request ID.
         inferenceInvocations += 1;
         if (invocationError) {
+          // The provider stream failed without a backend cancellation
+          // acknowledgement. A cancellation during the recovery gap must
+          // therefore remain outcome-uncertain until a later segment settles.
+          active.backendCancellationConfirmed = false;
           const mayResume = invocationError.retryable === true &&
             !turnSignal.aborted &&
             invocationError.cancellationConfirmed !== false &&
