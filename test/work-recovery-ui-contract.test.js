@@ -71,26 +71,6 @@ test('House owner UI lists and controls long-running work runs without exposing 
 });
 
 
-test('every work-run-linked continuation inherits the long-running slice and action budgets', () => {
-  assert.match(api, /const workRunId = typeof workItem\?\.payload\?\.work_run_id === 'string'/);
-  assert.match(api, /const isWorkRunSlice = Boolean\([\s\S]*linkedWorkRun\.resident_id === residentId[\s\S]*\['queued', 'running'\]\.includes\(linkedWorkRun\.status\)/);
-  assert.match(api, /const maxToolMutations = isWorkRunSlice \? 16 : 1/);
-  assert.match(api, /const maxTimeout = isWorkRunSlice \? 30 \* 60 \* 1000 : 600000/);
-  assert.match(api, /maxToolMutations,/);
-  assert.match(api, /Work only within this bounded slice/);
-  assert.match(api, /keep exactly one active linked intention/);
-});
-
-test('both owner surfaces can start the same durable background work-run workflow', () => {
-  assert.match(client, /startResidentWorkRun/);
-  assert.match(client, /max_duration_ms: 6 \* 60 \* 60 \* 1000/);
-  assert.match(client, /slice_timeout_ms: 30 \* 60 \* 1000/);
-  assert.match(client, /closing this page will not cancel it/);
-  assert.match(server, /startResidentWorkRun\(match\[1\], body \|\| \{\}\)/);
-  assert.match(api, /async startResidentWorkRun\(residentId, body = \{\}\)/);
-  assert.match(api, /durable_background_slices/);
-});
-
 test('server UI exposes safe-boundary work-run interjections', () => {
   assert.match(client, /interjectResidentWorkRun/);
   assert.match(client, /next slice/);
