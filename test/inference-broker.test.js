@@ -613,5 +613,33 @@ test('broker reconciles only idle unleased resident holds and refuses new leases
   ]);
   assert.ok(!retentionCalls.some(call => call.modelId === 'model-b' && call.keepAlive === 0),
     'an unexpired temporary lease is never unloaded by pressure reconciliation');
+
+  let releaseConstrained;
+  const constrainedGate = new Promise(resolve => { releaseConstrained = resolve; });
+  const orderedCalls = [];
+  const orderedAdapter = {
+    ...fakeAdapter(),
+    providerId: 'ollama',
+    async retainModel(modelId, keepAlive) {
+      orderedCalls.push(keepAlive);
+      if (keepAlive === '30s') await constrainedGate;
+      return { retained: true };
+    },
+  };
+  const orderedManager = new ModelResidencyManager();
+  orderedManager.setResidentAwake('resident-order', 'ollama/model-order');
+  const orderedBroker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [orderedAdapter],
+    residencyManager: orderedManager,
+  });
+  const constrainedPass = orderedBroker.applyResourceDecision({ mode: 'constrained' });
+  await Promise.resolve();
+  assert.deepEqual(orderedCalls, ['30s']);
+  const criticalPass = orderedBroker.applyResourceDecision({ mode: 'critical' });
+  releaseConstrained();
+  await Promise.all([constrainedPass, criticalPass]);
+  assert.deepEqual(orderedCalls, ['30s', 0],
+    'a delayed constrained keep-alive update cannot overwrite a newer critical unload');
 });
 
