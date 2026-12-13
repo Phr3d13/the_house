@@ -48,7 +48,11 @@ test('Ollama adapter maps normalized requests to local /api/chat and emits norma
   assert.deepEqual(body.options, { temperature: 0.2, top_p: 0.8, num_predict: 64, stop: ['END'] });
   assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'content.delta', 'usage', 'completed']);
   assert.equal(result.events[0].data.text, 'Hello ');
-  assert.deepEqual(result.events[2].data, { input_tokens: 12, output_tokens: 3, total_tokens: 15 });
+  assert.equal(result.events[2].data.input_tokens, 12);
+  assert.equal(result.events[2].data.output_tokens, 3);
+  assert.equal(result.events[2].data.total_tokens, 15);
+  assert.equal(Number.isFinite(result.events[2].data.time_to_first_content_ms), true);
+  assert.equal(result.events[2].data.duration_ms, undefined);
 });
 
 test('Ollama starts the HTTP request at startInference, before stream consumption', async () => {
