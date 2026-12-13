@@ -26,6 +26,22 @@ export function listResidentInterruptedWorkCheckpoints(
   const continuationCheckpointIds = new Set(items
     .map(item => item?.payload?.recovery_checkpoint_id)
     .filter(value => typeof value === 'string' && value));
+  const continuationAttemptKeys = new Set(items
+    .map(item => {
+      const payload = item?.payload || {};
+      return payload.recovery_from_work_item_id && payload.recovery_from_attempt_key
+        ? JSON.stringify([payload.recovery_from_work_item_id, payload.recovery_from_attempt_key])
+        : null;
+    })
+    .filter(Boolean));
+  const continuationTurnKeys = new Set(items
+    .map(item => {
+      const payload = item?.payload || {};
+      return payload.recovery_from_work_item_id && payload.recovery_from_turn_id
+        ? JSON.stringify([payload.recovery_from_work_item_id, payload.recovery_from_turn_id])
+        : null;
+    })
+    .filter(Boolean));
   const results = [];
   const pageSize = 500;
   let rawOffset = 0;
@@ -51,6 +67,15 @@ export function listResidentInterruptedWorkCheckpoints(
         sourceItem?.payload?.work_run_id ||
         (sourceItem?.type === 'work_run' ? sourceItem.source_id : null);
       if (workRunId) continue;
+
+      const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
+      if (checkpoint.work_item_id && attemptKey &&
+          continuationAttemptKeys.has(JSON.stringify([checkpoint.work_item_id, attemptKey]))) continue;
+      const sourceTurnId = checkpoint.source_turn_id ||
+        (Array.isArray(checkpoint.source_event_ids)
+          ? checkpoint.source_event_ids.find(value => typeof value === 'string') : null);
+      if (checkpoint.work_item_id && sourceTurnId &&
+          continuationTurnKeys.has(JSON.stringify([checkpoint.work_item_id, sourceTurnId]))) continue;
 
       results.push(checkpoint);
       if (results.length >= end) return results.slice(boundedOffset, end);
