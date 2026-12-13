@@ -328,11 +328,9 @@ export class ResidentWorkStack {
     }
     const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
     if (!checkpoint || checkpoint.resident_id !== residentId) return null;
-    if (checkpoint.recovery_continuation_id) {
-      if (checkpoint.recovery_continuation_id !== continuationWorkItemId) {
-        throw new Error('Checkpoint is already linked to another recovery continuation');
-      }
-      return checkpoint;
+    if (checkpoint.recovery_continuation_id &&
+        checkpoint.recovery_continuation_id !== continuationWorkItemId) {
+      throw new Error('Checkpoint is already linked to another recovery continuation');
     }
     if (checkpoint.status !== 'interrupted') return null;
     const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
