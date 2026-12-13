@@ -183,15 +183,6 @@ test('running turns still in House admission recover without a provider safety h
 
 test('restart recovery marks active work checkpoints interrupted for affected conversations', async t => {
   const storage = await createFixture(t);
-  const checkpoint = storage.createWorkCheckpoint({
-    resident_id: 'resident-turn-test',
-    conversation_id: 'conversation-turn-test',
-    intent: 'Investigate the interrupted work',
-    completed_steps: ['Read the relevant implementation'],
-    findings: ['The recovery path did not update checkpoint status'],
-    unresolved_questions: ['Does the next step remain safe?'],
-    next_action: 'Resume by verifying the current implementation.',
-  });
   const unrelated = storage.createWorkCheckpoint({
     resident_id: 'resident-turn-test',
     intent: 'Unrelated resident-owned work',
@@ -204,6 +195,16 @@ test('restart recovery marks active work checkpoints interrupted for affected co
     user_message: { id: 'checkpoint-recovery-user', content: 'Continue this work' },
   });
   storage.startConversationTurn(turn.turn.id);
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    source_turn_id: turn.turn.id,
+    intent: 'Investigate the interrupted work',
+    completed_steps: ['Read the relevant implementation'],
+    findings: ['The recovery path did not update checkpoint status'],
+    unresolved_questions: ['Does the next step remain safe?'],
+    next_action: 'Resume by verifying the current implementation.',
+  });
 
   assert.equal(storage.recoverInterruptedConversationTurns(), 1);
   assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
