@@ -147,6 +147,7 @@ export class HouseAPI {
         turnId: turn.id,
         residentId,
         conversationId: turn.conversation_id,
+        userMessageId: turn.user_message_id,
         adapterId: this.runtime?.adapterId || 'unspecified',
       });
     }
@@ -154,11 +155,12 @@ export class HouseAPI {
     this.turnEventEmitters.delete(turn.id);
   }
 
-  #createTurnEventEmitter({ turnId, residentId, conversationId, adapterId }) {
+  #createTurnEventEmitter({ turnId, residentId, conversationId, userMessageId, adapterId }) {
     return createRuntimeEventEmitter({
       turnId,
       residentId,
       conversationId,
+      userMessageId,
       adapterId,
       sourceKind: 'house',
       sink: async event => {
@@ -2917,6 +2919,7 @@ export class HouseAPI {
         turnId: turn.id,
         residentId,
         conversationId: conversation_id,
+        userMessageId: userMessage.id,
         adapterId: 'unspecified',
       });
       this.turnEventEmitters.set(turn.id, emit);
@@ -2949,6 +2952,7 @@ export class HouseAPI {
         turnId: turn.id,
         residentId,
         conversationId: conversation_id,
+        userMessageId: userMessage.id,
         adapterId: this.runtime?.adapterId || 'unspecified',
       });
       this.turnEventEmitters.set(turn.id, emitRuntimeEvent);
