@@ -101,7 +101,7 @@ export class HouseTurnCoordinator {
         ...lease.context,
         inferenceAdmission,
       });
-      withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase }));
+      withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase, inference_lane: lane }));
       try {
         const result = await withTrace(() => operation(executionContext));
         withTrace(() => houseDebug.log('turn', 'execution_completed', { phase: request.phase }));
