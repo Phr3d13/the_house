@@ -200,7 +200,7 @@ export async function collectHostTelemetry(options = {}) {
     platform,
     memory: meminfo && Number.isFinite(meminfo.SwapTotal) && Number.isFinite(meminfo.SwapFree)
       ? {
-          status: 'healthy',
+          status: 'available',
           swap_total_bytes: meminfo.SwapTotal,
           swap_free_bytes: meminfo.SwapFree,
           swap_used_bytes: Math.max(0, meminfo.SwapTotal - meminfo.SwapFree),
