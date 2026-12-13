@@ -89,6 +89,7 @@ export class AutonomyScheduler {
     this.residencyBroker = options.residencyBroker || null;
     this.resolveModelKey = options.resolveModelKey || null;
     this.maxSessionSlices = options.maxSessionSlices ?? 3;
+    // Leave room for a maximum thirty-minute inference slice plus scheduler settlement.
     this.maxSessionDurationMs = options.maxSessionDurationMs ?? 60 * 60_000;
     this.sessionRestMs = options.sessionRestMs ?? 5 * 60_000;
     if (!Number.isSafeInteger(this.maxSessionSlices) || this.maxSessionSlices < 1 || this.maxSessionSlices > 100) {
