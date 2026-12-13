@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
+import { resolveCheckpointSourceTurn } from '../tool/interrupted-work-recovery.js';
 
 /**
  * Durable resident work stack and lifecycle state.
@@ -1342,32 +1343,24 @@ export class ResidentWorkStack {
         // durable work item still carries an unexpired claim. Do not reactivate
         // that checkpoint merely because the lease has not expired yet: the
         // originating House turn is already terminal and must be reviewed.
-        if (existing?.conversation_id) {
-          // The work attempt key is also the autonomy turn's durable
-          // idempotency key. Recover that exact turn if House exited after
-          // creation but before its ID was appended to the checkpoint. Never
-          // infer provenance from conversation chronology.
-          const sourceTurnId = (existing.source_event_ids || []).find(sourceId =>
-            typeof sourceId === 'string' && this.storage.getConversationTurn?.(sourceId));
-          const sourceTurn = sourceTurnId
-            ? this.storage.getConversationTurn(sourceTurnId)
-            : null;
-          const attemptTurn = !sourceTurn && existing.active_attempt_key &&
-            typeof this.storage.getConversationTurnByIdempotencyKey === 'function'
-            ? this.storage.getConversationTurnByIdempotencyKey(residentId, existing.active_attempt_key)
-            : null;
-          const linkedTurn = sourceTurn || attemptTurn;
-          if (linkedTurn) {
-            if (!(existing.source_event_ids || []).includes(linkedTurn.id)) {
-              existing = this.storage.updateWorkCheckpoint(existing.id, {
-                source_event_ids: [...new Set([...(existing.source_event_ids || []), linkedTurn.id])].slice(-20),
-              });
-            }
-            if (['failed', 'cancelled', 'interrupted'].includes(linkedTurn.status)) {
-              status = 'interrupted';
-            } else if (linkedTurn.status === 'completed') {
-              status = 'completed';
-            }
+        const linkedTurn = resolveCheckpointSourceTurn(
+          this.storage, residentId, existing, item,
+        );
+        if (linkedTurn) {
+          const sourceEventIds = [...new Set([
+            ...(existing.source_event_ids || []), linkedTurn.id,
+          ])].slice(-20);
+          if (existing.source_turn_id !== linkedTurn.id ||
+              JSON.stringify(existing.source_event_ids || []) !== JSON.stringify(sourceEventIds)) {
+            existing = this.storage.updateWorkCheckpoint(existing.id, {
+              source_turn_id: linkedTurn.id,
+              source_event_ids: sourceEventIds,
+            });
+          }
+          if (['failed', 'cancelled', 'interrupted'].includes(linkedTurn.status)) {
+            status = 'interrupted';
+          } else if (linkedTurn.status === 'completed') {
+            status = 'completed';
           }
         }
 
