@@ -632,3 +632,59 @@ test('resident interrupted-work listing excludes completed, claimed, and orphane
     'only a failed/cancelled/pending source item with an actionable checkpoint belongs in this queue',
   );
 });
+
+
+test('Jarvis cannot directly resume an obsolete checkpoint from an earlier retry attempt', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-obsolete-attempt';
+  const principal = createResidentPrincipal(residentId);
+  const latest = await createInterruptedCheckpoint(harness, residentId);
+  const oldTurn = {
+    id: 'older-retry-turn',
+    resident_id: residentId,
+    conversation_id: latest.turn.conversation_id,
+    idempotency_key: 'older-retry-attempt',
+    status: 'failed',
+    dispatch_state: 'settled',
+    error: 'An earlier retry attempt failed.',
+  };
+  harness.turns.set(oldTurn.id, oldTurn);
+  const oldCheckpoint = harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    conversation_id: oldTurn.conversation_id,
+    intent: 'Obsolete earlier-attempt checkpoint',
+    next_action: 'This must not be resumed.',
+    status: 'interrupted',
+    work_item_id: latest.item.id,
+    active_attempt_key: oldTurn.idempotency_key,
+    associated_attempt_key: oldTurn.idempotency_key,
+    source_turn_id: oldTurn.id,
+  });
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    principal, null, { turn_id: 'obsolete-attempt-review-list' },
+  );
+  assert.equal(listed.success, true);
+  assert.deepEqual(
+    listed.data.items.map(item => item.checkpoint.id),
+    [latest.checkpoint.id],
+    'Jarvis lists only the latest attempt',
+  );
+
+  const result = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', {
+      action: 'resume',
+      checkpoint_id: oldCheckpoint.id,
+      note: 'Do not resume an obsolete attempt.',
+    },
+    principal, null, { turn_id: 'obsolete-attempt-review-resume' },
+  );
+  assert.equal(result.success, false);
+  assert.match(result.error, /newer work-item attempt/i);
+  assert.equal(
+    harness.workStack.list(residentId).items.some(item =>
+      item.payload?.recovery_checkpoint_id === oldCheckpoint.id),
+    false,
+  );
+});
