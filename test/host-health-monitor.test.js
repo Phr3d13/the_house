@@ -214,7 +214,7 @@ test('host health monitor distinguishes an unavailable provider from unsupported
   assert.equal(unavailableReport.checks.inference.status, 'degraded');
 });
 
-test('host health monitor rate-limits full database integrity scans between configured intervals', async () => {
+test('host health monitor rate-limits SQLite consistency checks between configured intervals', async () => {
   let clock = new Date('2026-12-13T12:00:00.000Z');
   const storage = makeStorage();
   const { monitor } = makeMonitor({
