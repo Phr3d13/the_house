@@ -68,8 +68,8 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
       let localUncorrectable = 0;
       let controllerCeAvailable = false;
       let controllerUeAvailable = false;
-      let dimmCeAvailable = false;
-      let dimmUeAvailable = false;
+      let dimmCeCounterFiles = 0;
+      let dimmUeCounterFiles = 0;
 
       // Controller counters usually aggregate DIMM values. Prefer those
       // totals and use per-DIMM counters only for metrics not exposed by the
@@ -105,10 +105,10 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
             const count = Number(raw);
             counterFiles += 1;
             if (kind === 'correctable') {
-              dimmCeAvailable = true;
+              dimmCeCounterFiles += 1;
               localCorrectable += count;
             } else {
-              dimmUeAvailable = true;
+              dimmUeCounterFiles += 1;
               localUncorrectable += count;
             }
           } catch {
@@ -116,8 +116,10 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
           }
         }
       }
-      const correctableAvailable = controllerCeAvailable || dimmCeAvailable;
-      const uncorrectableAvailable = controllerUeAvailable || dimmUeAvailable;
+      const correctableAvailable = controllerCeAvailable ||
+        (dimmNames.length > 0 && dimmCeCounterFiles === dimmNames.length);
+      const uncorrectableAvailable = controllerUeAvailable ||
+        (dimmNames.length > 0 && dimmUeCounterFiles === dimmNames.length);
       correctable += localCorrectable;
       uncorrectable += localUncorrectable;
       controllerResults.push({
