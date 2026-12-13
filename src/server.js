@@ -59,6 +59,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, '..', 'index.html'),
     resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -1224,13 +1225,29 @@ export class HouseServer {
       }
     }
 
+    // Serve the shared interrupted-work count helpers used by both browser clients.
+    if (method === 'GET' && pathname === '/src/ui/work-recovery-counts.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to serve UI work-recovery helpers:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI work-recovery helpers' } };
+      }
+    }
+
     // Serve the browser client module. Without this route the HTML loads,
     // but its module request receives a JSON 404, so none of the UI controls
     // are initialized and the resident list is never fetched.
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
-          .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`);
+          .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },

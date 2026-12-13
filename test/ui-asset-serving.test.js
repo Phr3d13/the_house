@@ -17,6 +17,8 @@ test('server serves HTML and browser modules from the installed source tree, not
   assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, '\.\.', 'index\.html'\)/);
   assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, 'ui\/client\.js'\)/);
   assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, 'ui\/model-catalog\.js'\)/);
+  assert.match(serverSource, /readFile\(resolve\(SERVER_SOURCE_DIR, 'ui\/work-recovery-counts\.js'\)/);
+  assert.match(serverSource, /pathname === '\/src\/ui\/work-recovery-counts\.js'/);
   assert.doesNotMatch(serverSource, /readFile\(resolve\(this\.dataDir, '\.\.', '(?:index\.html|src\/ui\/client\.js)'\)/);
 });
 
@@ -113,4 +115,11 @@ test('resident inference usage telemetry is exposed without conversation content
   assert.match(clientSource, /loadInferenceUsage\(residentId\)/);
   assert.match(clientSource, /average_time_to_first_content_ms/);
   assert.match(html, /inference-usage-history/);
+});
+
+
+test('server serves and fingerprints every imported recovery helper module', () => {
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/work-recovery-counts\.js'\)/);
+  assert.match(serverSource, /work-recovery-counts\.js\?v=/);
+  assert.match(clientSource, /from "\.\/work-recovery-counts\.js"/);
 });
