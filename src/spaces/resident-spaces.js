@@ -63,6 +63,7 @@ function validateItem(input) {
 const DEFAULT_SCRATCH_GRACE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_SCRATCH_MAX_ITEMS = 50;
 const DEFAULT_SCRATCH_MAX_BYTES = 5 * 1024 * 1024;
+const DEFAULT_SCRATCH_MAX_SCAN_BYTES = 10 * 1024 * 1024;
 const DEFAULT_SCRATCH_MAX_SCAN_ENTRIES = 2000;
 const MAX_SCRATCH_RECORD_BYTES = 384 * 1024;
 const SCRATCH_FILE_NAME = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.json$/i;
@@ -239,10 +240,12 @@ export class ResidentSpaces {
     const graceMs = options.graceMs ?? DEFAULT_SCRATCH_GRACE_MS;
     const maxItems = options.maxItems ?? DEFAULT_SCRATCH_MAX_ITEMS;
     const maxBytes = options.maxBytes ?? DEFAULT_SCRATCH_MAX_BYTES;
+    const maxScanBytes = options.maxScanBytes ?? DEFAULT_SCRATCH_MAX_SCAN_BYTES;
     const maxScanEntries = options.maxScanEntries ?? DEFAULT_SCRATCH_MAX_SCAN_ENTRIES;
     if (!Number.isFinite(nowMs) || !Number.isSafeInteger(graceMs) || graceMs < 0 ||
         !Number.isSafeInteger(maxItems) || maxItems < 1 || maxItems > 100 ||
         !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 10 * 1024 * 1024 ||
+        !Number.isSafeInteger(maxScanBytes) || maxScanBytes < 1 || maxScanBytes > 50 * 1024 * 1024 ||
         !Number.isSafeInteger(maxScanEntries) || maxScanEntries < 1 || maxScanEntries > 5000) {
       throw new TypeError('Disposable scratch maintenance limits are invalid or exceed House safety bounds');
     }
@@ -252,6 +255,7 @@ export class ResidentSpaces {
       grace_ms: graceMs,
       max_items: maxItems,
       max_bytes: maxBytes,
+      max_scan_bytes: maxScanBytes,
       max_scan_entries: maxScanEntries,
     };
     const capturedAt = new Date(nowMs).toISOString();
@@ -262,7 +266,7 @@ export class ResidentSpaces {
       if (error.code === 'ENOENT') {
         return {
           status: 'ready', captured_at: capturedAt, policy,
-          entries_scanned: 0, eligible_count: 0, review_required_count: 0,
+          entries_scanned: 0, bytes_scanned: 0, eligible_count: 0, review_required_count: 0,
           bounded: false, candidates: [],
         };
       }
@@ -271,12 +275,13 @@ export class ResidentSpaces {
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
       return {
         status: 'unknown', reason: 'ephemeral_scratch_root_is_not_a_real_directory',
-        captured_at: capturedAt, policy, entries_scanned: 0,
+        captured_at: capturedAt, policy, entries_scanned: 0, bytes_scanned: 0,
         eligible_count: 0, review_required_count: 0, bounded: false, candidates: [],
       };
     }
 
     let entriesScanned = 0;
+    let bytesScanned = 0;
     let eligibleCount = 0;
     let reviewRequiredCount = 0;
     let selectedBytes = 0;
@@ -333,7 +338,20 @@ export class ResidentSpaces {
               reviewRequiredCount += 1;
               continue;
             }
+            if (bytesScanned + info.size > maxScanBytes) {
+              bounded = true;
+              continue;
+            }
             raw = await fs.readFile(target, 'utf8');
+            if (raw.length !== info.size || raw.length > MAX_SCRATCH_RECORD_BYTES) {
+              reviewRequiredCount += 1;
+              continue;
+            }
+            if (bytesScanned + raw.length > maxScanBytes) {
+              bounded = true;
+              continue;
+            }
+            bytesScanned += raw.length;
           } catch {
             reviewRequiredCount += 1;
             continue;
@@ -372,6 +390,7 @@ export class ResidentSpaces {
       captured_at: capturedAt,
       policy,
       entries_scanned: entriesScanned,
+      bytes_scanned: bytesScanned,
       eligible_count: eligibleCount,
       review_required_count: reviewRequiredCount,
       bounded,
@@ -387,6 +406,7 @@ export class ResidentSpaces {
       captured_at: scan.captured_at,
       policy: scan.policy,
       entries_scanned: scan.entries_scanned,
+      bytes_scanned: scan.bytes_scanned,
       eligible_count: scan.eligible_count,
       selected_count: scan.candidates.length,
       review_required_count: scan.review_required_count,
