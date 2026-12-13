@@ -19,10 +19,16 @@ test('server client exposes interrupted checkpoint review and guarded continuati
   assert.match(client, /original turn will not be replayed/);
 });
 
-test('work recovery routes are owner API routes and do not expose a replay endpoint', () => {
+test('work recovery routes use the shared actionable-checkpoint selector for both UIs', async () => {
+  const recovery = await readFile(new URL('../src/tool/interrupted-work-recovery.js', import.meta.url), 'utf8');
   assert.match(server, /residents.*work-recovery/);
   assert.match(server, /checkpoints.*continue/);
   assert.doesNotMatch(server, /work-recovery.*replay/);
+  assert.match(api, /listResidentInterruptedWorkCheckpoints/);
+  assert.match(api, /resolveCheckpointSourceTurn/);
+  assert.match(recovery, /!\['failed', 'cancelled', 'pending'\]\.includes\(sourceItem\.status\)/);
+  assert.match(recovery, /seenAttemptKeys/);
+  assert.match(recovery, /exclude_work_runs: true/);
   assert.match(api, /original_turn_replayed: false/);
   assert.match(api, /automatic_retry: false/);
 });
