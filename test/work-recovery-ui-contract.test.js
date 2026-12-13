@@ -113,5 +113,8 @@ test('recovery badge counts only provider and capability outcomes rendered outsi
   assert.match(client, /records\.length \+ standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
   assert.match(client, /records\.filter\(record =>[\s\S]*standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
   assert.match(client, /for \(const providerRecovery of standaloneProviderOutcomes\)/);
-  assert.match(client, /for \(const outcome of standaloneCapabilityOutcomes\)/);
+  assert.match(client, /appendCapabilityRecoveryGroups\(panel, resident\.id, standaloneCapabilityOutcomes\)/);
+  assert.match(client, /function appendCapabilityRecoveryGroups\(container, residentId, outcomes\)/);
+  assert.match(client, /for \(const outcome of outcomes\)/);
+  assert.match(client, /for \(const outcome of items\) appendCapabilityRecoveryCard\(group, residentId, outcome\)/);
 });
