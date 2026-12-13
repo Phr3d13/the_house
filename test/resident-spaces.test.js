@@ -195,6 +195,11 @@ test('safe scratch maintenance is bounded and deletes only verified disposable n
     candidate.resident_id === residentId &&
     [expiredOne.id, expiredTwo.id].includes(candidate.item_id)));
 
+  const byteLimited = await spaces.inspectDisposableScratch({ nowMs, maxScanBytes: 1 });
+  assert.equal(byteLimited.bytes_scanned, 0);
+  assert.equal(byteLimited.selected_count, 0);
+  assert.equal(byteLimited.bounded, true, 'the scan stops reading when its byte budget is exhausted');
+
   const result = await spaces.cleanupDisposableScratch({ nowMs, maxItems: 10 });
   assert.equal(result.deleted_count, 2);
   assert.ok(result.bytes_reclaimed > 0);
