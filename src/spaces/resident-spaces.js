@@ -477,6 +477,7 @@ export class ResidentSpaces {
       captured_at: scan.captured_at,
       policy: scan.policy,
       entries_scanned: scan.entries_scanned,
+      bytes_scanned: scan.bytes_scanned,
       eligible_count: scan.eligible_count,
       selected_count: scan.candidates.length,
       deleted_count: deletedCount,
