@@ -516,7 +516,20 @@ export class AutonomyScheduler {
       // a bounded continuation so the normal claim path can attach the
       // interjection to the next slice.
       const pendingInterjections = this.storage.listPendingWorkRunInterjections?.(run.id) || [];
-      if (previousTurn?.status === 'completed' && !activeIntention && pendingInterjections.length === 0) {
+      const completionLifecycle = this.workStack.list(residentId);
+      const turnWorkItems = completionLifecycle.items.filter(item =>
+        workRunIdFor(item) === run.id && item.result?.turn_id === previousTurn?.id);
+      const latestRunState = this.storage.getWorkRun?.(run.id) || run;
+      // A House turn may be completed even though its slice was failed and
+      // blocked for an unresolved provider/tool outcome. Only close the run
+      // when the lifecycle ledger confirms that the slice itself settled
+      // completed. The durable slice counter is a fallback for older pruned
+      // lifecycle records that no longer retain the matching work item.
+      const previousSliceCompleted = turnWorkItems.length
+        ? turnWorkItems.some(item => item.status === 'completed')
+        : Number(latestRunState.completed_slices || 0) > 0;
+      if (previousTurn?.status === 'completed' && previousSliceCompleted &&
+          !activeIntention && pendingInterjections.length === 0) {
         this.storage.updateWorkRun(run.id, { status: 'completed', error: null });
         continue;
       }

@@ -2143,6 +2143,151 @@ test('expired work runs are settled even when their lifecycle item is still pend
   assert.equal(stack.list('expired-work-run-resident').items.find(item => item.id === queued.item.id).status, 'failed');
 });
 
+
+test('resuming a reconciled work run dispatches a fresh slice when its prior House turn completed but its slice was blocked', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-reconciled-completed-turn-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const resident = storage.createResident({
+    id: 'work-run-reconciled-completed-resident',
+    name: 'Reconciled Completed Turn Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'work-run-reconciled-completed-conversation',
+    resident_id: resident.id,
+  });
+  storage.updateResidentAutonomySettings(resident.id, {
+    ...storage.getResidentAutonomySettings(resident.id),
+    enabled: false,
+    next_wake_at: null,
+  });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Continue after provider reconciliation',
+    objective: 'Complete the approved objective in bounded slices.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, { status: 'running' });
+  const stack = new ResidentWorkStack({ storage });
+  const queued = await stack.enqueue(resident.id, {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+  });
+  const claimed = await stack.claimNext(resident.id);
+  assert.equal(claimed.id, queued.item.id);
+
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: claimed.active_attempt_key,
+    user_message: { id: 'work-run-reconciled-completed-user', content: 'First bounded slice.' },
+  }).turn;
+  storage.startConversationTurn(turn.id);
+  const timestamp = new Date().toISOString();
+  const attempt = storage.beginProviderAttempt({
+    request_id: 'work-run-reconciled-completed-provider',
+    turn_id: turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+    started_at: timestamp,
+    dispatched_at: timestamp,
+  });
+  storage.markProviderAttemptRunning(attempt.request_id);
+  storage.finishProviderAttempt({
+    request_id: attempt.request_id,
+    status: 'uncertain',
+    error_code: 'transport_outcome_uncertain',
+    finished_at: timestamp,
+  });
+  const completedTurn = storage.completeConversationTurn(turn.id, {
+    id: 'work-run-reconciled-completed-assistant',
+    content: 'House turn completed, but the provider outcome still required review.',
+  }).turn;
+  assert.equal(completedTurn.status, 'completed');
+
+  const failedSlice = await stack.settle(resident.id, claimed.id, claimed.lease_id, 'failed', {
+    turn_id: turn.id,
+    status: 'completed',
+    error: 'The slice was held for provider reconciliation.',
+    recovered_after_restart: true,
+    work_run_id: run.id,
+  });
+  assert.equal(failedSlice.success, true);
+  storage.updateWorkRun(run.id, {
+    status: 'blocked_uncertain',
+    last_turn_id: turn.id,
+    completed_slices: 0,
+    error: 'The previous slice has an unresolved provider outcome.',
+  });
+  await stack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  await stack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  let scheduler;
+  const dispatched = [];
+  scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: {
+      async runAgencyCycle(residentId, _body, options) {
+        dispatched.push(options);
+        const suffix = options.idempotency_key.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const nextTurn = storage.createConversationTurn({
+          resident_id: residentId,
+          conversation_id: conversation.id,
+          idempotency_key: options.idempotency_key,
+          user_message: { id: `work-run-reconciled-next-user:${suffix}`, content: 'Continue the work run.' },
+        }).turn;
+        storage.startConversationTurn(nextTurn.id);
+        const completed = storage.completeConversationTurn(nextTurn.id, {
+          id: `work-run-reconciled-next-assistant:${suffix}`,
+          content: 'The fresh bounded continuation completed.',
+        });
+        return { success: true, data: { status: 'completed', turn: completed.turn } };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  const api = new HouseAPI(storage, { workStack: stack, autonomyScheduler: scheduler });
+
+  const reconciled = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: turn.id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'I verified that the local provider was no longer processing this request.',
+  });
+  assert.equal(reconciled.success, true);
+  assert.equal(storage.getWorkRun(run.id).status, 'paused');
+  assert.equal(storage.getConversationTurn(turn.id).status, 'completed',
+    'owner reconciliation must not rewrite the already-completed House turn');
+
+  await stack.setOwnerPaused(resident.id, false);
+  const resumed = await api.controlResidentWorkRun(resident.id, run.id, { action: 'resume' });
+  assert.equal(resumed.success, true);
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1,
+    'the completed House turn must not cause the blocked work-run slice to be silently skipped');
+  assert.equal(dispatched[0].work_item.type, 'work_run');
+  assert.match(dispatched[0].work_item.id, new RegExp(`^${run.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:resume:1:`));
+  assert.equal(storage.getConversationTurnByIdempotencyKey(resident.id, dispatched[0].idempotency_key).status, 'completed');
+  assert.equal(storage.getWorkRun(run.id).completed_slices, 1);
+  assert.equal(storage.getWorkRun(run.id).last_turn_id,
+    storage.getConversationTurnByIdempotencyKey(resident.id, dispatched[0].idempotency_key).id);
+});
+
 test('owner work run controls pause, resume, cancel, and block uncertain outcomes', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-controls-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
