@@ -25,6 +25,7 @@ import { ToolApprovalManager } from './tool/tool-approval-manager.js';
 import { createDiagnosticTools } from './tool/diagnostics.js';
 import { HostHealthMonitor } from './health/host-health-monitor.js';
 import { ResourceGovernor } from './health/resource-governor.js';
+import { MaintenanceRunbooks } from './maintenance/runbooks.js';
 import { createWorkspaceTools } from './tool/workspace.js';
 import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -254,7 +255,15 @@ export class HouseServer {
       maxReportAgeMs: options.resourceHealthMaxAgeMs,
     });
     this.autonomyScheduler.setResourceGovernor(this.resourceGovernor);
-    
+
+    // Fixed House-owned maintenance procedures have no resident-supplied
+    // paths or commands. The first bounded pass occurs after initial health
+    // observation and before autonomous work is admitted.
+    this.maintenanceRunbooks = options.maintenanceRunbooks || new MaintenanceRunbooks({
+      spaces: this.residentSpaces,
+      intervalMs: options.maintenanceIntervalMs ??
+        Number(process.env.HOUSE_MAINTENANCE_INTERVAL_MS ?? 30 * 60_000),
+    });
   }
 
   /**
@@ -501,6 +510,11 @@ export class HouseServer {
       return await operation;
     } catch (error) {
       try {
+        await this.maintenanceRunbooks?.stop?.();
+      } catch (maintenanceError) {
+        console.error('[House server] Maintenance cleanup after startup failure failed:', maintenanceError);
+      }
+      try {
         await this.hostHealthMonitor?.stop?.();
       } catch (monitorError) {
         console.error('[House server] Health monitor cleanup after startup failure failed:', monitorError);
@@ -528,6 +542,7 @@ export class HouseServer {
     // resident work. Probe failures are reported as unknown/degraded and do
     // not block startup.
     await this.hostHealthMonitor.start();
+    await this.maintenanceRunbooks.start();
 
     this.server = createServer(async (req, res) => {
       // Increment active request counter
@@ -699,6 +714,7 @@ export class HouseServer {
             success: Boolean(report),
             data: report,
             resource_governor: this.resourceGovernor?.getDecision?.() || null,
+            maintenance: this.maintenanceRunbooks?.getSnapshot?.() || null,
             timestamp: new Date().toISOString(),
           }));
           return;
@@ -905,6 +921,19 @@ export class HouseServer {
     // close() stops new connections synchronously. Keep the server handle until
     // its callback confirms all active handlers have drained later in shutdown.
     this.isRunning = false;
+
+    // Stop allowlisted filesystem maintenance before tearing down House
+    // observation, schedulers, runtime, or durable storage.
+    const maintenanceStopped = this.maintenanceRunbooks
+      ? await attempt('Maintenance runbooks shutdown', () => this.maintenanceRunbooks.stop())
+      : true;
+    if (!maintenanceStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: maintenance did not drain; runtime and storage were intentionally kept available. Retry shutdown after the runbook settles.',
+      );
+    }
 
     // Stop the health timer and drain any read-only snapshot before the
     // schedulers, runtime, and database are torn down.
