@@ -26,7 +26,7 @@ import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
-import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
+import { inspectTurnRecoveryAttempts } from '../tool/recovery-coordinator.js';
 import { parseOwnerChatDebugCommand, OWNER_CHAT_DEBUG_HELP } from '../diagnostics/chat-commands.js';
 import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
 import {
@@ -1194,29 +1194,37 @@ export class HouseAPI {
     for (const turn of this.#iterateResidentConversationTurns(
       residentId, ['running','interrupted','completed','failed','cancelled'],
     )) {
-      const attempts = this.storage.listProviderAttempts?.({ turn_id: turn.id, limit: 500 }) || [];
-      const unresolved = attempts.filter(attempt => {
-        if (!['dispatching','running','uncertain'].includes(attempt.status)) return false;
-        const latest = this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: attempt.request_id })?.at(-1) || null;
-        return latest?.decision !== 'confirmed_provider_idle';
-      }).map(attempt => ({
-        request_id: attempt.request_id, provider_id: attempt.provider_id, model_id: attempt.model_id,
-        status: attempt.status, error_code: attempt.error_code || null,
-        started_at: attempt.started_at, dispatched_at: attempt.dispatched_at, finished_at: attempt.finished_at || null,
-        latest_owner_review: this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: attempt.request_id })?.at(-1) || null,
-      }));
-      const legacy = attempts.length === 0 && isLegacyProviderOutcomeUncertain(turn);
-      const legacyReview = legacy ? (this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null })?.at(-1) || null) : null;
-      const unresolvedLegacy = legacy && legacyReview?.decision !== 'confirmed_provider_idle';
+      const recovery = inspectTurnRecoveryAttempts(this.storage, turn);
+      const unresolved = recovery.unresolvedProviderAttempts.map((entry) => {
+        const attempt = entry.attempt;
+        return {
+          request_id: attempt.request_id,
+          provider_id: attempt.provider_id,
+          model_id: attempt.model_id,
+          status: attempt.status,
+          error_code: attempt.error_code || null,
+          started_at: attempt.started_at,
+          dispatched_at: attempt.dispatched_at,
+          finished_at: attempt.finished_at || null,
+          latest_owner_review: entry.latest_owner_review,
+        };
+      });
+      const unresolvedLegacy = recovery.legacyProviderUncertain;
+      const legacyReview = unresolvedLegacy ? recovery.legacyProviderReview : null;
       if (!unresolved.length && !unresolvedLegacy) continue;
       const phase = this.turnCoordinator?.getTurnExecutionPhase?.(turn.id) || null;
       const runtimeActive = this.runtime?.activeTurns?.get?.(residentId)?.turnId === turn.id;
       const stats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
       const lifecycle = this.workStack?.list?.(residentId) || {};
       records.push({
-        turn_id: turn.id, conversation_id: turn.conversation_id, turn_status: turn.status,
-        turn_error: turn.error || null, dispatch_state: turn.dispatch_state || 'unknown',
-        attempts: unresolved, legacy_untracked_dispatch: unresolvedLegacy, legacy_owner_review: legacyReview,
+        turn_id: turn.id,
+        conversation_id: turn.conversation_id,
+        turn_status: turn.status,
+        turn_error: turn.error || null,
+        dispatch_state: turn.dispatch_state || 'unknown',
+        attempts: unresolved,
+        legacy_untracked_dispatch: unresolvedLegacy,
+        legacy_owner_review: legacyReview,
         can_reconcile: lifecycle.owner_paused === true && !phase && !runtimeActive &&
           !stats?.active && !stats?.queued && !this.agencyCyclesInFlight.has(residentId) &&
           !this.autonomyScheduler?.activeResidents?.has?.(residentId),
