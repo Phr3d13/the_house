@@ -660,7 +660,7 @@ export class ToolExecutor {
 
           const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
           const blockers = [];
-          if (!isCheckpointCurrentWorkAttempt(checkpoint, item, turn)) {
+          if (item && !isCheckpointCurrentWorkAttempt(checkpoint, item, turn)) {
             blockers.push('A newer work-item attempt exists, or a safe retry is already scheduled; this older checkpoint cannot be continued.');
           }
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
