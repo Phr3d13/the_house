@@ -2867,7 +2867,14 @@ export class DatabaseStorage {
                 active_attempt_key = :attempt_key
                 OR associated_attempt_key = :attempt_key
               ))
-              OR (:source_turn_id IS NOT NULL AND source_turn_id = :source_turn_id)
+              OR (:source_turn_id IS NOT NULL AND (
+                source_turn_id = :source_turn_id
+                OR EXISTS (
+                  SELECT 1
+                  FROM json_each(COALESCE(house_work_checkpoints.source_event_ids, '[]')) source
+                  WHERE source.value = :source_turn_id
+                )
+              ))
             )
           )
         )
