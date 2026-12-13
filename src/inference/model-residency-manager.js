@@ -16,6 +16,8 @@ const DEFAULTS = Object.freeze({
   defaultKeepAlive: '30s',
 });
 
+const RESOURCE_MODES = new Set(['normal', 'constrained', 'critical', 'unknown']);
+
 function duration(value, fallback) {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 1) {
@@ -42,6 +44,23 @@ export class ModelResidencyManager {
     this.active = new Map();
     this.leases = new Map();
     this.residentHolds = new Map();
+    this.resourceMode = 'normal';
+  }
+
+  setResourceMode(mode) {
+    if (!RESOURCE_MODES.has(mode)) {
+      throw new TypeError('Residency resource mode must be normal, constrained, critical, or unknown');
+    }
+    const previous = this.resourceMode;
+    this.resourceMode = mode;
+    if (previous !== mode) {
+      houseDebug.log('residency', 'resource_mode_changed', { previous, mode });
+    }
+    return Object.freeze({ previous, mode, changed: previous !== mode });
+  }
+
+  getResourceMode() {
+    return this.resourceMode;
   }
 
   beginInference(modelKey, requestId) {
@@ -117,11 +136,34 @@ export class ModelResidencyManager {
       lease.modelKey === modelKey && lease.residentId === residentId
     );
     if (existing) {
+      // Resource pressure may stop a lease from being extended, but it never
+      // revokes an already-granted lease before its bounded expiry.
+      if (this.resourceMode !== 'normal') {
+        return Object.freeze({
+          granted: true,
+          renewed: false,
+          lease: this.#publicLease(existing),
+          retention: 'existing_lease_unchanged',
+        });
+      }
       existing.expiresAt = Date.now() + ttlMs;
       existing.reason = reason.trim();
       existing.expectedReturnMs = expected;
       houseDebug.log('residency', 'lease_renewed', { resident_id: residentId, model: modelKey, lease_id: existing.id, ttl_ms: ttlMs });
       return Object.freeze({ granted: true, renewed: true, lease: this.#publicLease(existing) });
+    }
+
+    if (this.resourceMode !== 'normal') {
+      houseDebug.log('residency', 'lease_denied_resource_pressure', {
+        resident_id: residentId, model: modelKey, resource_mode: this.resourceMode,
+      });
+      return Object.freeze({
+        granted: false,
+        renewed: false,
+        reason: `resource_pressure_${this.resourceMode}`,
+        resource_mode: this.resourceMode,
+        active_models: [...new Set([...this.active.values()].map(item => item.modelKey))],
+      });
     }
 
     if (this.leases.size >= this.maxWarmLeases) {
@@ -156,11 +198,20 @@ export class ModelResidencyManager {
 
   getKeepAlive(modelKey) {
     this.#prune();
-    if ([...this.residentHolds.values()].some(item => item.model === modelKey)) return '-1';
+    const lease = [...this.leases.values()].find(item => item.modelKey === modelKey);
+    if (lease) return `${Math.max(1, Math.ceil(Math.max(0, lease.expiresAt - Date.now()) / 1000))}s`;
+
+    const held = [...this.residentHolds.values()].some(item => item.model === modelKey);
+    if (held) {
+      if (this.resourceMode === 'constrained') return this.defaultKeepAlive;
+      if (this.resourceMode === 'critical') return '0';
+      // Unknown telemetry blocks new temporary residency but does not evict
+      // resident-preferred models without evidence of actual pressure.
+      return '-1';
+    }
+
     const active = [...this.active.values()].some(item => item.modelKey === modelKey);
     if (active) return this.defaultKeepAlive;
-    const lease = [...this.leases.values()].find(item => item.modelKey === modelKey);
-    if (lease) return `${Math.ceil(Math.max(0, lease.expiresAt - Date.now()) / 1000)}s`;
     return '0';
   }
 
@@ -172,6 +223,7 @@ export class ModelResidencyManager {
         default_lease_ms: this.defaultLeaseMs,
         max_lease_ms: this.maxLeaseMs,
         default_keep_alive: this.defaultKeepAlive,
+        resource_mode: this.resourceMode,
       }),
       active: Object.freeze([...this.active.entries()].map(([requestId, item]) => Object.freeze({
         request_id: requestId, model: item.modelKey, started_at: new Date(item.startedAt).toISOString(),
