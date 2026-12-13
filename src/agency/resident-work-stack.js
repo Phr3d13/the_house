@@ -47,21 +47,21 @@ function cleanText(value, max = MAX_PAYLOAD_CHARS) {
 }
 function normalizeItem(input, now) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new TypeError('A work item must be an object');
+    throw notExecutedError('A work item must be an object');
   }
   const type = String(input.type || '');
-  if (!Object.hasOwn(PRIORITY, type)) throw new TypeError(`Unsupported work item type: ${type}`);
+  if (!Object.hasOwn(PRIORITY, type)) throw notExecutedError(`Unsupported work item type: ${type}`);
   const id = typeof input.id === 'string' && input.id.trim()
     ? input.id.trim()
     : `work:${randomUUID()}`;
-  if (id.length > 200) throw new Error('Work item ID must not exceed 200 characters');
+  if (id.length > 200) throw notExecutedError('Work item ID must not exceed 200 characters');
   if (input.source_id !== undefined && input.source_id !== null &&
       (typeof input.source_id !== 'string' || input.source_id.length > 200)) {
-    throw new Error('Work item source ID must be a string no longer than 200 characters');
+    throw notExecutedError('Work item source ID must be a string no longer than 200 characters');
   }
   const payload = input.payload === undefined ? null : JSON.parse(JSON.stringify(input.payload));
   if (JSON.stringify(payload).length > MAX_PAYLOAD_CHARS) {
-    throw new Error(`Work item payload exceeds the ${MAX_PAYLOAD_CHARS}-character limit`);
+    throw notExecutedError(`Work item payload exceeds the ${MAX_PAYLOAD_CHARS}-character limit`);
   }
   return {
     id,
@@ -572,14 +572,14 @@ export class ResidentWorkStack {
 
   enqueueResidentRecovery(residentId, { checkpointId, originalWorkItemId, item: input } = {}) {
     if (typeof checkpointId !== 'string' || !checkpointId.trim()) {
-      throw new TypeError('A checkpoint ID is required for resident recovery');
+      throw notExecutedError('A checkpoint ID is required for resident recovery');
     }
     if (typeof originalWorkItemId !== 'string' || !originalWorkItemId.trim()) {
-      throw new TypeError('The originating work item ID is required for resident recovery');
+      throw notExecutedError('The originating work item ID is required for resident recovery');
     }
     if (input?.type !== 'continuation' || input?.payload?.recovery_checkpoint_id !== checkpointId ||
         input?.payload?.recovery_actor !== 'resident') {
-      throw new TypeError('Resident recovery must enqueue a continuation explicitly linked to its checkpoint');
+      throw notExecutedError('Resident recovery must enqueue a continuation explicitly linked to its checkpoint');
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
