@@ -128,7 +128,7 @@ The escalation should state the observed evidence, what House already did, what 
 1. **Lifecycle terminal semantics (implemented in this batch):** house_rest is a terminal native-runtime control. House records rest, stops the current inference chain, returns a deterministic acknowledgment, completes the House conversation turn, and does not execute later calls in that model tool batch. Pending work remains durable. The UI clears the live-turn state and displays resident-chosen rest even when scheduled autonomy is disabled.
 2. **Shared recovery coordinator (classification and stale-claim settlement implemented):** ordinary work and work runs now use one restart-safe attempt coordinator to resolve the exact turn, validate identity, inspect provider/capability evidence, and requeue or settle the claimed item. Active workers retain their claim; uncertain provider/tool effects use the existing outcome-review flow; structural ambiguity retains the separate owner-attestation flow. Run-level authorization/deadline/pause policy remains separate. Further work: consolidate edge settlement windows and add crash-injection coverage across every persistence boundary.
 3. **Host-health monitoring:** start after storage and runtime initialization and perform an initial check before admitting scheduled work. Continue with periodic/event-driven sampling. Track probe coverage, hysteresis, and health transitions.
-4. **Safe maintenance and resource governor:** add the storage tiers and allowlisted runbooks, then adapt inference admission and optional-work scheduling to pressure.
+4. **Resource governor (first admission slice implemented):** a read-only policy now gates optional autonomy and scheduled dreaming from fresh RAM/filesystem capacity observations. Next: add richer pressure signals, inference-lane prioritization, and separately allowlisted maintenance runbooks.
 5. **Operation-specific recovery:** add idempotency/read-after-write contracts to local House mutations first; then external capability adapters and provider status/cancellation contracts. Give dreaming the same bounded recoverable inference stages.
 6. **Owner escalation and interfaces:** expose concise owner-action items and optional diagnostics through the protected owner view. Keep server UI and standalone client behavior in parity; residents should see truthful lifecycle state without exposing owner-only host details.
 7. **Resilience acceptance:** exercise crashes at every persistence/dispatch/side-effect boundary, disk full, RAM pressure and hardware sensor absence, GPU pressure, provider uncertainty, and restart recovery.
@@ -169,3 +169,21 @@ Configuration:
 - `HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS` — minimum time between SQLite consistency checks (default 900000).
 
 This phase does not change inference concurrency, pause residents, retry operations, kill processes, clean files, compact storage, or modify system settings. Those controls remain out of scope until the observations have been validated on real hosts and a separate allowlisted resource-governance policy is designed.
+
+
+## ResourceGovernor (first admission controls)
+
+The first resource-governor slice is wired to the read-only HostHealthMonitor. It consumes the latest snapshot without starting additional probes and publishes its current decision alongside the owner-authenticated `GET /api/v1/health` response.
+
+The policy has four modes:
+
+- **normal:** current RAM and House data-directory capacity are above the constrained thresholds; routine autonomy and scheduled dreaming may run.
+- **constrained:** available RAM is below 2 GiB or 10%, or filesystem capacity is below 5 GiB or 10%. Defer resident-initiated background items and scheduled dreaming. Incoming owner/resident requests, safety events, continuations, and explicitly approved work runs remain eligible.
+- **critical:** available RAM is below 512 MiB or 5%, or filesystem capacity is below 1 GiB or 5%. Do not admit new background slices, including approved work runs. Incoming requests, safety events, and continuations remain eligible so resource protection does not strand an active conversation.
+- **unknown:** the health report is missing, stale (older than three monitor intervals, with a three-minute minimum), or lacks valid RAM/filesystem capacity values. Treat optional work as unsafe to admit until a fresh usable report exists; preserve incoming requests, safety events, and continuations.
+
+Thresholds use both absolute free capacity and percentage free, matching the monitor's critical capacity boundaries. Hysteresis prevents immediate return to normal: constrained mode requires at least 3 GiB and 12.5% RAM plus 7.5 GiB and 12.5% filesystem capacity; critical mode first requires at least 768 MiB and 7.5% RAM plus 1.5 GiB and 7.5% filesystem capacity. The monitor continues to own its existing health status and SQLite integrity cadence.
+
+Admission happens before a work item is claimed or a new scheduled self-directed item is created. Deferred durable items remain pending with their existing identity, attempt history, lease, checkpoint, and deadline; no queue entry is discarded, rewritten, or retried. The autonomy scheduler records `deferred_resource_pressure` in its existing resident settings and retries the admission decision on a later tick. Scheduled dreaming is gated both while a resident is asleep and after an autonomy slice.
+
+This phase does **not** interrupt active turns or tool side effects, alter global inference concurrency, unload a model, mutate storage, delete files, terminate processes, or invoke privileged system controls. A missing or stale health report narrows optional admission rather than being reported as healthy. Richer CPU/PSI/VRAM policies, owner-visible interface work, model lease decisions, and safe storage maintenance remain future steps.
