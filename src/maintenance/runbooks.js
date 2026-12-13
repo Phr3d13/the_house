@@ -189,6 +189,27 @@ export class MaintenanceRunbooks {
         };
         this.latestRun = report;
         this.runCount += 1;
+        if (startedEventPersisted && this.eventBus) {
+          try {
+            await this.eventBus.publish({
+              schema_version: 1,
+              event_id: randomUUID(),
+              type: 'maintenance.runbook.failed',
+              turn_id: runId,
+              resident_id: 'house',
+              timestamp: report.completed_at,
+              data: {
+                runbook_id: runbookId,
+                source,
+                status: report.status,
+                error: report.error,
+                cleanup_completed_before_error: cleanupCompleted,
+              },
+            });
+          } catch {
+            // The started event remains durable evidence if settlement cannot be journaled.
+          }
+        }
         houseDebug.log('maintenance', 'runbook_failed', {
           runbook_id: runbookId,
           run_id: runId,
@@ -215,7 +236,9 @@ export class MaintenanceRunbooks {
     await this.run(RUNBOOK_ID, { source: 'startup' });
     if (this.isStarted && !this.timer) {
       this.timer = this.setIntervalFn(() => {
-        void this.run(RUNBOOK_ID, { source: 'scheduled' });
+        void this.run(RUNBOOK_ID, { source: 'scheduled' }).catch(error => {
+          console.warn('[House maintenance] Scheduled runbook failed:', error?.message || error);
+        });
       }, this.intervalMs);
       this.timer?.unref?.();
     }
