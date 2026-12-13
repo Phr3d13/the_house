@@ -2846,7 +2846,8 @@ export class DatabaseStorage {
     // those snapshots for this exact work-item/attempt, not just the selected
     // row. Preserve any older marker rather than rewriting its audit history.
     const attemptKey = existing.associated_attempt_key || existing.active_attempt_key || null;
-    const relatedAttempt = existing.work_item_id && attemptKey;
+    const sourceTurnId = existing.source_turn_id || null;
+    const relatedAttempt = existing.work_item_id && (attemptKey || sourceTurnId);
     this.db.prepare(`
       UPDATE house_work_checkpoints
       SET status = 'interrupted',
@@ -2862,8 +2863,11 @@ export class DatabaseStorage {
             :related_attempt = 1
             AND work_item_id = :work_item_id
             AND (
-              active_attempt_key = :attempt_key
-              OR associated_attempt_key = :attempt_key
+              (:attempt_key IS NOT NULL AND (
+                active_attempt_key = :attempt_key
+                OR associated_attempt_key = :attempt_key
+              ))
+              OR (:source_turn_id IS NOT NULL AND source_turn_id = :source_turn_id)
             )
           )
         )
@@ -2874,6 +2878,7 @@ export class DatabaseStorage {
       ':related_attempt': relatedAttempt ? 1 : 0,
       ':work_item_id': existing.work_item_id || null,
       ':attempt_key': attemptKey,
+      ':source_turn_id': sourceTurnId,
     });
     const updated = this.getWorkCheckpoint(checkpointId);
     if (updated?.recovery_continuation_id !== continuationWorkItemId) {
