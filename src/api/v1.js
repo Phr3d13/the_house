@@ -2293,7 +2293,8 @@ export class HouseAPI {
               : workItem?.payload?.recovery_checkpoint_id || workItem?.type === 'owner_message' ? 'recovery'
                 : workItem?.type === 'work_run' || typeof workItem?.payload?.work_run_id === 'string' ? 'work_run'
                   : workItem?.type === 'resident_message' ? 'interactive'
-                    : ['tool_result', 'memory_review', 'desire'].includes(workItem?.type) ? 'background'
+                    : ['tool_result', 'memory_review'].includes(workItem?.type) ? 'evidence'
+                      : workItem?.type === 'desire' ? 'background'
                       : workItem ? 'autonomy' : ownerTriggered ? 'interactive' : 'autonomy',
             ...(typeof workItem?.payload?.work_run_id === 'string'
               ? { work_run_id: workItem.payload.work_run_id } : {}),
@@ -3344,7 +3345,8 @@ export class HouseAPI {
       : lifecycleWorkItem?.payload?.recovery_checkpoint_id || lifecycleWorkItem?.type === 'owner_message' ? 'recovery'
         : lifecycleWorkItem?.type === 'work_run' || typeof suppliedRuntimeOptions.work_run_id === 'string' ? 'work_run'
           : lifecycleWorkItem?.type === 'resident_message' ? 'interactive'
-            : ['tool_result', 'memory_review', 'desire'].includes(lifecycleWorkItem?.type) ? 'background'
+            : ['tool_result', 'memory_review'].includes(lifecycleWorkItem?.type) ? 'evidence'
+              : lifecycleWorkItem?.type === 'desire' ? 'background'
               : suppliedRuntimeOptions.agencyCycle === true ? 'autonomy' : 'interactive';
     const dispatchRuntimeOptions = {
       ...suppliedRuntimeOptions,
