@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
+import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 
 function workRunIdFor(item) {
   return typeof item?.payload?.work_run_id === 'string' && item.payload.work_run_id
@@ -21,23 +22,14 @@ function isWorkRunWorkItem(item) {
   return Boolean(workRunIdFor(item));
 }
 
-function isUnsafeInterruptedToolCall(call) {
-  return call?.awaiting_approval === true ||
-    ['awaiting_approval', 'executing', 'uncertain', 'failed'].includes(call?.status);
-}
-
 function inspectInterruptedTurnOutcomes(storage, turn) {
   const toolCalls = storage.listConversationTurnToolCalls?.(turn.id) || [];
   const unresolvedToolCalls = toolCalls.filter(call => {
+    if (!requiresCapabilityOutcomeReview(call, turn.status)) return false;
     const latestReview = storage.listConversationTurnToolCallReviews?.(
       turn.id, call.call_id,
     )?.at(-1) || null;
-    const requiresReview = call.awaiting_approval === true ||
-      !['requested', 'not_executed', 'succeeded'].includes(call.status);
-    return requiresReview && (
-      call.awaiting_approval === true ||
-      !['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision)
-    );
+    return !['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
   });
 
   const providerAttempts = storage.listProviderAttempts?.({
@@ -448,7 +440,7 @@ export class AutonomyScheduler {
       if (previousTurn && ['interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
         const calls=this.storage.listConversationTurnToolCalls?.(previousTurn.id)||[];
         const unsafeCalls=calls.filter(call=>{
-          if(!isUnsafeInterruptedToolCall(call))return false;
+          if(!requiresCapabilityOutcomeReview(call,previousTurn.status))return false;
           const latest=this.storage.listConversationTurnToolCallReviews?.(previousTurn.id,call.call_id)?.at(-1)||null;
           return !['confirmed_applied','confirmed_not_applied'].includes(latest?.decision);
         });
