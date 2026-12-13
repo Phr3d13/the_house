@@ -786,7 +786,7 @@ test('autonomy scheduler reserves enough session time for the configured inferen
   let calls = 0;
   const scheduler = new AutonomyScheduler({
     storage, api: { async runAgencyCycle() { calls += 1; return { success: true, data: { status: 'completed' } }; } },
-    workStack: stack, now: clock.now,
+    workStack: stack, now: clock.now, maxSessionDurationMs: 30 * 60_000,
   });
   scheduler.start();
   await scheduler.tick();
@@ -3093,4 +3093,35 @@ test('autonomy timeout policy migrates old defaults but preserves custom values'
   ).get({ ':key': 'resident_autonomy:previous-default' }).value);
   assert.equal(persisted.timeout_ms, 600000,
     'the upgraded policy is persisted instead of being recomputed on every read');
+});
+
+
+test('a thirty-minute autonomy slice fits inside a fresh sixty-minute session budget', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 60, timeout_ms: 1800000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-thirty-minute-slice', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.setMode('resident-thirty-minute-slice', 'awake', 'test_session');
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(_id, body) {
+        dispatched.push(body.timeout);
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.deepEqual(dispatched, [1800000]);
 });
