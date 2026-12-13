@@ -258,6 +258,8 @@ test('tool notices wait for their originating prompt and reconcile with live cal
   assert.match(source, /const liveNotice = liveStream\?\.toolNotices\?\.find/);
   assert.match(source, /if \(!userMessage\) \{\s*notice\.remove\(\);\s*return;/);
   assert.doesNotMatch(source, /else chatContainer\.appendChild\(notice\)/);
+  assert.match(source, /Keep the elements detached until renderMessage/);
+  assert.match(source, /if \(element\.parentElement === chatContainer\) element\.remove\(\)/);
 });
 
 
