@@ -125,10 +125,13 @@ export class ResidentSpaces {
   #readEphemeralItem(raw, residentId, itemId) {
     try {
       const item = JSON.parse(raw);
-      const expiresAtMs = Date.parse(item?.expires_at || '');
-      if (!item || item.id !== itemId || item.scope !== 'personal' ||
-          item.resident_id !== residentId || item.kind !== 'scratch' ||
-          item.disposable !== true || !Number.isFinite(expiresAtMs)) return null;
+      if (typeof item?.expires_at !== 'string') return null;
+      const expiresAtMs = Date.parse(item.expires_at);
+      if (!Number.isFinite(expiresAtMs) ||
+          new Date(expiresAtMs).toISOString() !== item.expires_at ||
+          item.id !== itemId || item.scope !== 'personal' ||
+          item.resident_id !== residentId || item.created_by_resident_id !== residentId ||
+          item.kind !== 'scratch' || item.disposable !== true) return null;
       return { item, expiresAtMs };
     } catch {
       return null;
