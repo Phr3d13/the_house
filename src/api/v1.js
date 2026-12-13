@@ -1481,7 +1481,7 @@ export class HouseAPI {
         blockers.push('A resident-wide capability safety hold remains active, but no unresolved operation details are available. Refresh recovery status before continuing.');
       }
     }
-    if (!isCheckpointCurrentWorkAttempt(checkpoint, item, turn)) {
+    if (item && !isCheckpointCurrentWorkAttempt(checkpoint, item, turn)) {
       blockers.push('A newer work-item attempt exists, or a safe retry is already scheduled; this older checkpoint cannot be continued.');
     }
     if (checkpoint.recovery_continuation_id ||
