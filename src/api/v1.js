@@ -1029,8 +1029,8 @@ export class HouseAPI {
       return { success: false, error: 'interval_minutes must be an integer between 60 and 1440', timestamp: new Date().toISOString() };
     }
     if (body.timeout_ms !== undefined &&
-        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 600000)) {
-      return { success: false, error: 'timeout_ms must be an integer between 1000 and 600000', timestamp: new Date().toISOString() };
+        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 1800000)) {
+      return { success: false, error: 'timeout_ms must be an integer between 1000 and 1800000', timestamp: new Date().toISOString() };
     }
 
     const current = this.storage.getResidentAutonomySettings(residentId);
@@ -2066,8 +2066,8 @@ export class HouseAPI {
 
     const workItem = options.work_item && typeof options.work_item === 'object'
       ? options.work_item : null;
-    const timeout = body.timeout === undefined ? 180000 : Number(body.timeout);
-    const maxTimeout = workItem?.type === 'work_run' ? 30 * 60 * 1000 : 600000;
+    const timeout = body.timeout === undefined ? 600000 : Number(body.timeout);
+    const maxTimeout = 30 * 60 * 1000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
         success: false,
