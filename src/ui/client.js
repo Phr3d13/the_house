@@ -1011,7 +1011,8 @@ async function controlResidentWorkRun(residentId, run, action) {
 
 function classifyResidentRecoveryRecord(record) {
     const calls = record.tool_calls || [];
-    if (record.turn?.status === "uncertain" ||
+    if (record.turn?.outcome_uncertain === true ||
+        record.turn?.status === "uncertain" ||
         calls.some(call => ["uncertain", "executing"].includes(call.status))) {
         return { key: "uncertain", label: "Outcome uncertain" };
     }
@@ -1562,6 +1563,8 @@ async function loadConversationHistory(conversationId, revision = residentSelect
             renderConversationMessages(messages, state.tool_calls || []);
         }
         restoreConversationStreamCheckpoints(state, residentId);
+        const uncertainPartialTurn = (state.partial_turns || []).find(turn => turn.outcome_uncertain && turn.error);
+        if (uncertainPartialTurn) showUncertainTurnNotice(uncertainPartialTurn);
         const historyRenderMs = performance.now() - renderStartedAt;
         setResidentThinking(
             Boolean(activeTurn),
@@ -1638,6 +1641,8 @@ async function syncConversationState() {
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
         restoreConversationStreamCheckpoints(state, residentId);
+        const uncertainPartialTurn = (state.partial_turns || []).find(turn => turn.outcome_uncertain && turn.error);
+        if (uncertainPartialTurn) showUncertainTurnNotice(uncertainPartialTurn);
         updateTurnControls();
         setResidentThinking(
             Boolean(activeTurn),
@@ -2080,13 +2085,14 @@ function showSystemMessage(text) {
  * is confirmed, so the owner must not blindly resend the same request.
  */
 function showUncertainTurnNotice(turn) {
-    if (!turn || turn.status !== "running" || !turn.error) return;
+    if (!turn || !["running", "interrupted"].includes(turn.status) || !turn.error) return;
     const key = `${turn.id || turn.user_message_id || "unknown"}:${turn.error}`;
     if (reportedUncertainTurnErrors.has(key)) return;
     reportedUncertainTurnErrors.add(key);
-    showSystemMessage(
-        `The resident's turn is unresolved. The runtime may still be working; do not resend this message until the turn is checked. Runtime detail: ${turn.error}`
-    );
+    const detail = turn.status === "interrupted"
+        ? "House has stopped processing this turn, but the inference provider did not confirm backend cancellation. Treat the provider outcome as uncertain; review the interrupted work before continuing."
+        : "The resident's turn is unresolved. The runtime may still be working; do not resend this message until the turn is checked.";
+    showSystemMessage(`${detail} Runtime detail: ${turn.error}`);
 }
 
 /**
@@ -2190,7 +2196,8 @@ async function sendMessage() {
         optimisticElement?.remove();
         if (turn.user_message) renderMessage(turn.user_message);
         if (turn.assistant_message) renderMessage(turn.assistant_message);
-        if (turnStatus === "running" && (turn.outcome_uncertain || turn.error || canonicalTurn?.error)) {
+        if (["running", "interrupted"].includes(turnStatus) &&
+            (turn.outcome_uncertain || turn.error || canonicalTurn?.error)) {
             showUncertainTurnNotice({
                 ...(canonicalTurn || {}),
                 ...turn,
@@ -2582,7 +2589,9 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
         stream.active = false;
         stream.terminalStatus = turn.status;
         stream.statusLabel = ({
-            interrupted: "Response interrupted · partial output preserved",
+            interrupted: turn.outcome_uncertain
+                ? "Response interrupted · provider outcome uncertain · partial output preserved"
+                : "Response interrupted · partial output preserved",
             failed: "Response failed · partial output preserved",
             cancelled: "Response stopped · partial output preserved",
         })[turn.status] || "Partial response preserved";

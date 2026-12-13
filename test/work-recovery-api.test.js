@@ -84,6 +84,74 @@ async function createInterruptedWork(harness, { withUncertainCall = false } = {}
   return { turn: turn.turn, item: settled.item, checkpoint };
 }
 
+test('uncertain runtime outcomes terminalize the House turn and reconcile its journal/checkpoint atomically', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'uncertain-provider-turn',
+    user_message: { id: 'uncertain-provider-turn', content: 'Run a bounded operation.' },
+  });
+  storage.startConversationTurn(created.turn.id);
+
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'awaiting-approval',
+    capability: 'house_create_goal', arguments: { title: 'Not dispatched' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'awaiting-approval',
+    capability: 'house_create_goal', status: 'awaiting_approval',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'executing-call',
+    capability: 'house_create_goal', arguments: { title: 'Possibly applied' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'executing-call',
+    capability: 'house_create_goal', status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'succeeded-call',
+    capability: 'house_update_checkpoint', arguments: { checkpoint_id: 'known-checkpoint' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'succeeded-call',
+    capability: 'house_update_checkpoint', status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: created.turn.id, call_id: 'succeeded-call',
+    capability: 'house_update_checkpoint', status: 'succeeded', result: { success: true },
+  });
+
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: 'Verify the interrupted operation safely.',
+    next_action: 'Check whether the goal exists before proceeding.',
+    status: 'active',
+    source_turn_id: created.turn.id,
+  });
+
+  const interrupted = storage.markConversationTurnUncertain(
+    created.turn.id,
+    'Inference was interrupted, but backend cancellation could not be confirmed',
+  );
+  assert.equal(interrupted.status, 'interrupted');
+  assert.ok(interrupted.finished_at);
+  assert.match(interrupted.error, /backend cancellation could not be confirmed/);
+
+  assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'awaiting-approval').status, 'not_executed');
+  assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'awaiting-approval').awaiting_approval, 0);
+  assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'executing-call').status, 'uncertain');
+  assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'succeeded-call').status, 'succeeded');
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
+
+  const repeated = storage.markConversationTurnUncertain(created.turn.id, 'A later duplicate must not replace the original outcome.');
+  assert.equal(repeated.status, 'interrupted');
+  assert.match(repeated.error, /backend cancellation could not be confirmed/);
+});
+
 test('autonomy turn creation links its checkpoint before inference and records the turn ID', async t => {
   const harness = await createHarness(t);
   const queued = await harness.workStack.enqueue(harness.resident.id, {

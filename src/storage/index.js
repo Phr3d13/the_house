@@ -1601,12 +1601,58 @@ export class DatabaseStorage {
   }
 
   markConversationTurnUncertain(id, error) {
-    this.db.prepare(`
-      UPDATE conversation_turns
-      SET status = 'running', error = :error, updated_at = CURRENT_TIMESTAMP
-      WHERE id = :id AND status = 'running'
-    `).run({ ':id': id, ':error': String(error || 'Runtime outcome is uncertain; backend cancellation was not confirmed') });
-    return this.getConversationTurn(id);
+    const reason = String(error || 'Runtime outcome is uncertain; backend cancellation was not confirmed');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turn = this.getConversationTurn(id);
+      if (!turn || turn.status !== 'running') {
+        this.db.exec('COMMIT');
+        return turn;
+      }
+
+      // House has unwound the local runtime and will not consume this provider
+      // stream or dispatch further capabilities. Keep provider uncertainty
+      // visible, but do not leave the House-owned turn active forever.
+      this.db.prepare(`
+        UPDATE conversation_turn_tool_calls
+        SET status = 'not_executed', awaiting_approval = 0,
+            error = COALESCE(error, 'House runtime ended before capability execution began'),
+            finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE turn_id = :turn_id AND status = 'requested'
+      `).run({ ':turn_id': id });
+      this.db.prepare(`
+        UPDATE conversation_turn_tool_calls
+        SET status = 'uncertain',
+            error = COALESCE(error, 'House runtime ended while capability execution outcome was unknown'),
+            finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE turn_id = :turn_id AND status = 'executing'
+      `).run({ ':turn_id': id });
+
+      const updated = this.db.prepare(`
+        UPDATE conversation_turns
+        SET status = 'interrupted', error = :error,
+            finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND status = 'running'
+      `).run({ ':id': id, ':error': reason });
+
+      if (Number(updated.changes) === 1) {
+        // Match startup reconciliation: active checkpoints attached to the
+        // same conversation become interrupted recovery candidates.
+        this.db.prepare(`
+          UPDATE house_work_checkpoints
+          SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
+          WHERE conversation_id = :conversation_id AND status = 'active'
+        `).run({ ':conversation_id': turn.conversation_id });
+      }
+
+      this.db.exec('COMMIT');
+      return this.getConversationTurn(id);
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch { /* transaction already closed */ }
+      throw error;
+    }
   }
 
   failConversationTurn(id, error) {

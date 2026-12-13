@@ -473,16 +473,19 @@ test('autonomy scheduler rests after uncertain provider outcome and preserves qu
   const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
   const stack = new ResidentWorkStack({ storage, now: clock.now });
   await stack.enqueue('resident-provider-uncertain', { id: 'uncertain-work', type: 'continuation' });
+  await stack.enqueue('resident-provider-uncertain', { id: 'queued-behind-uncertain-work', type: 'continuation' });
   let calls = 0;
   const api = {
     async runAgencyCycle() {
       calls += 1;
       return {
-        success: false,
+        // Mirrors addConversationMessage: House has interrupted its own turn,
+        // while cancellation of the provider-side generation remains unknown.
+        success: true,
         data: {
-          status: 'failed',
-          error: 'Inference cancellation could not be confirmed',
-          error_code: 'inference_cancellation_unconfirmed',
+          status: 'interrupted',
+          turn: { id: 'uncertain-provider-turn', status: 'interrupted' },
+          error: 'Inference was interrupted, but backend cancellation could not be confirmed',
           outcome_uncertain: true,
           dispatch_state: 'uncertain',
         },
@@ -497,6 +500,13 @@ test('autonomy scheduler rests after uncertain provider outcome and preserves qu
   assert.equal(pausedLifecycle.reason, 'provider_outcome_uncertain');
   assert.equal(settings.last_status, 'blocked_uncertain');
   assert.equal(settings.next_wake_at, null);
+  assert.equal(
+    stack.list('resident-provider-uncertain').items.find(item => item.id === 'queued-behind-uncertain-work').status,
+    'pending',
+    'queued work must remain preserved while provider outcome is uncertain',
+  );
+  await scheduler.tick();
+  assert.equal(calls, 1, 'a follow-up tick must not dispatch another inference');
 
   // Even after the ordinary autonomy interval elapses, the uncertain provider
   // outcome must not be retried automatically. Session-duration reconciliation
@@ -508,6 +518,7 @@ test('autonomy scheduler rests after uncertain provider outcome and preserves qu
   assert.equal(calls, 1, 'uncertain backend outcome blocks further autonomous inference');
   assert.equal(lifecycle.mode, 'asleep');
   assert.equal(lifecycle.items.find(item => item.id === 'uncertain-work').status, 'failed');
+  assert.equal(lifecycle.items.find(item => item.id === 'queued-behind-uncertain-work').status, 'pending');
   assert.equal(settings.last_status, 'blocked_uncertain');
   assert.equal(settings.next_wake_at, null);
 });

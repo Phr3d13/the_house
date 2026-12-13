@@ -1207,7 +1207,13 @@ export class HouseAPI {
     return {
       checkpoint,
       work_item: item,
-      turn: turn ? { id: turn.id, conversation_id: turn.conversation_id, status: turn.status, error: turn.error || null } : null,
+      turn: turn ? {
+        id: turn.id,
+        conversation_id: turn.conversation_id,
+        status: turn.status,
+        error: turn.error || null,
+        outcome_uncertain: turn.status === 'interrupted' && Boolean(turn.error),
+      } : null,
       tool_calls: reviewedCalls,
       can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
@@ -2852,7 +2858,7 @@ export class HouseAPI {
           assistant_message: assistantMessage,
           status: turn.status,
           ...(turn.error ? { error: turn.error } : {}),
-          outcome_uncertain: turn.status === 'running' && Boolean(turn.error),
+          outcome_uncertain: ['running', 'interrupted'].includes(turn.status) && Boolean(turn.error),
           duplicate: true,
         },
         timestamp: new Date().toISOString(),
@@ -3235,6 +3241,12 @@ export class HouseAPI {
         const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
           ? this.storage.markConversationTurnUncertain(turn.id, uncertaintyReason)
           : this.storage.getConversationTurn(turn.id);
+        if (uncertainTurn?.status === 'interrupted') {
+          await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
+            error: uncertainTurn.error || uncertaintyReason,
+            outcome_uncertain: true,
+          });
+        }
         return ApiResponseSchema.parse({
           success: true,
           data: {
@@ -3416,6 +3428,7 @@ export class HouseAPI {
           user_message_id: turn.user_message_id,
           conversation_id: turn.conversation_id,
           error: turn.error || null,
+          outcome_uncertain: turn.status === 'interrupted' && Boolean(turn.error),
           stream_content: turn.stream_content || '',
           stream_sequence: Number(turn.stream_sequence) || 0,
           updated_at: turn.updated_at || null,

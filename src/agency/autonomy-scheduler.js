@@ -957,7 +957,16 @@ export class AutonomyScheduler {
           },
         );
         const latest = this.storage.getResidentAutonomySettings(resident.id);
-        const cycleStatus = result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' : result?.success ? (result.data?.status || 'completed') : 'failed';
+        const outcomeUncertain = result?.outcome_uncertain === true ||
+          result?.backend_confirmed === false ||
+          result?.data?.outcome_uncertain === true ||
+          result?.data?.dispatch_state === 'uncertain' ||
+          result?.data?.backend_confirmed === false ||
+          result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
+          result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
+        const cycleStatus = result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
+          outcomeUncertain ? 'failed' :
+            result?.success ? (result.data?.status || 'completed') : 'failed';
         const cycleError = result?.data?.error || result?.error ||
           (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         const retryScheduled = cycleStatus === 'failed' &&
@@ -1028,12 +1037,6 @@ export class AutonomyScheduler {
 
         const afterDream = this.workStack.list(resident.id);
         const ownerPaused = afterDream.owner_paused === true;
-        const outcomeUncertain = cycleStatus === 'failed' && (
-          result?.data?.outcome_uncertain === true ||
-          result?.data?.dispatch_state === 'uncertain' ||
-          result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
-          result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED'
-        );
         const residentChoseRest = afterDream.mode === 'asleep' &&
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
