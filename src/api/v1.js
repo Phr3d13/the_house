@@ -1227,14 +1227,15 @@ export class HouseAPI {
       !this.agencyCyclesInFlight.has(residentId);
 
     for (const turn of this.#iterateResidentConversationTurns(
-      residentId, ['running','interrupted','completed','failed','cancelled'],
+      residentId, ['interrupted','completed','failed','cancelled'],
     )) {
       const turnTerminal = ['completed','failed','cancelled','interrupted'].includes(turn.status);
       for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
         const awaitingApproval = Boolean(call.awaiting_approval);
         const policy = getCapabilityExecutionPolicy(call.capability);
-        // An approval has not executed yet. A read-only call cannot produce a
-        // side effect. Neither belongs in interrupted-operation recovery.
+        // Active turns are handled by the runtime, not recovery. An approval
+        // has not executed, a read-only call cannot produce a side effect, and
+        // a recorded failure is terminal; none is an unresolved execution.
         if (awaitingApproval || policy?.effect_class === 'read_only' ||
             !['executing','uncertain'].includes(call.status)) continue;
         const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
