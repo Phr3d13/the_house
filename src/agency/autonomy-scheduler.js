@@ -8,8 +8,11 @@
 import { randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
-import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
-import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
+import {
+  classifyWorkAttemptTurnLookup,
+  inspectTurnRecoveryAttempts,
+  RECOVERY_ATTEMPT_CLASSIFICATIONS,
+} from '../tool/recovery-coordinator.js';
 
 function workRunIdFor(item) {
   return typeof item?.payload?.work_run_id === 'string' && item.payload.work_run_id
@@ -22,38 +25,6 @@ function isWorkRunWorkItem(item) {
   return Boolean(workRunIdFor(item));
 }
 
-function inspectInterruptedTurnOutcomes(storage, turn) {
-  const toolCalls = storage.listConversationTurnToolCalls?.(turn.id) || [];
-  const unresolvedToolCalls = toolCalls.filter(call => {
-    if (!requiresCapabilityOutcomeReview(call, turn.status)) return false;
-    const latestReview = storage.listConversationTurnToolCallReviews?.(
-      turn.id, call.call_id,
-    )?.at(-1) || null;
-    return !['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
-  });
-
-  const providerAttempts = storage.listProviderAttempts?.({
-    turn_id: turn.id, limit: 500,
-  }) || [];
-  const unresolvedProviderAttempts = providerAttempts.filter(attempt => {
-    if (!['dispatching', 'running', 'uncertain'].includes(attempt.status)) return false;
-    const latestReview = storage.listProviderRecoveryReviews?.({
-      turn_id: turn.id, request_id: attempt.request_id,
-    })?.at(-1) || null;
-    return latestReview?.decision !== 'confirmed_provider_idle';
-  });
-  const legacyProviderUncertain = providerAttempts.length === 0 &&
-    isLegacyProviderOutcomeUncertain(turn) &&
-    storage.listProviderRecoveryReviews?.({
-      turn_id: turn.id, request_id: null,
-    })?.at(-1)?.decision !== 'confirmed_provider_idle';
-
-  return {
-    unresolvedToolCalls,
-    unresolvedProviderAttempts,
-    providerUncertain: unresolvedProviderAttempts.length > 0 || legacyProviderUncertain,
-  };
-}
 
 export class AutonomyScheduler {
   constructor(options = {}) {
@@ -153,9 +124,14 @@ export class AutonomyScheduler {
       }
 
       const turn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
-      if (!turn) {
-        // House persists the turn before provider dispatch. No exact turn for
-        // this attempt key therefore proves the worker stopped before dispatch.
+      const lookupClassification = classifyWorkAttemptTurnLookup({
+        attemptKey,
+        lookupAvailable: true,
+        turn,
+      });
+      if (lookupClassification === RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) {
+        // House persists the turn before provider dispatch. An exact successful
+        // lookup with no turn proves this attempt stopped before turn creation.
         const requeued = await this.workStack.settle(
           residentId, item.id, item.lease_id, 'pending', {
             reason: 'worker_lease_expired_before_turn_creation',
@@ -201,7 +177,7 @@ export class AutonomyScheduler {
         return;
       }
 
-      const outcomes = inspectInterruptedTurnOutcomes(this.storage, turn);
+      const outcomes = inspectTurnRecoveryAttempts(this.storage, turn);
       if (outcomes.unresolvedToolCalls.length || outcomes.providerUncertain) {
         const reason = outcomes.providerUncertain
           ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
@@ -316,11 +292,14 @@ export class AutonomyScheduler {
           break;
         }
         const attemptTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
-        if (!attemptTurn) {
-          // No House turn exists for this attempt key, so the crash was before
-          // turn creation and provider dispatch. Return the same item to pending
-          // with its active key intact; a retry will either create that turn or
-          // find it if the process exited just after the durable insert.
+        const lookupClassification = classifyWorkAttemptTurnLookup({
+          attemptKey,
+          lookupAvailable: true,
+          turn: attemptTurn,
+        });
+        if (lookupClassification === RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) {
+          // No House turn exists for this exact key, so provider dispatch was
+          // never reached. Return the same work item without changing identity.
           const returned = await this.workStack.settle(
             residentId, stale.id, stale.lease_id, 'pending', {
               reason: 'worker_lease_expired_before_turn_creation',
@@ -359,7 +338,7 @@ export class AutonomyScheduler {
       // A terminal turn can still contain an unresolved provider or capability
       // outcome. Inspect it before marking its slice/checkpoint complete.
       if (previousTurn && ['completed', 'interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
-        const outcomes = inspectInterruptedTurnOutcomes(this.storage, previousTurn);
+        const outcomes = inspectTurnRecoveryAttempts(this.storage, previousTurn);
         if (outcomes.unresolvedToolCalls.length || outcomes.providerUncertain) {
           const reason = outcomes.providerUncertain
             ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
@@ -438,37 +417,9 @@ export class AutonomyScheduler {
         await blockRunForOwnerAttestation(message);
         continue;
       }
-      if (previousTurn && ['interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
-        const calls=this.storage.listConversationTurnToolCalls?.(previousTurn.id)||[];
-        const unsafeCalls=calls.filter(call=>{
-          if(!requiresCapabilityOutcomeReview(call,previousTurn.status))return false;
-          const latest=this.storage.listConversationTurnToolCallReviews?.(previousTurn.id,call.call_id)?.at(-1)||null;
-          return !['confirmed_applied','confirmed_not_applied'].includes(latest?.decision);
-        });
-        const attempts=this.storage.listProviderAttempts?.({turn_id:previousTurn.id,limit:500})||[];
-        const unresolvedProviderAttempt=attempts.some(attempt=>{
-          if(!['dispatching','running','uncertain'].includes(attempt.status))return false;
-          const latest=this.storage.listProviderRecoveryReviews?.({turn_id:previousTurn.id,request_id:attempt.request_id})?.at(-1)||null;
-          return latest?.decision!=='confirmed_provider_idle';
-        });
-        const legacyProviderUncertain = attempts.length === 0 &&
-          isLegacyProviderOutcomeUncertain(previousTurn) &&
-          this.storage.listProviderRecoveryReviews?.({
-            turn_id: previousTurn.id, request_id: null,
-          })?.at(-1)?.decision !== 'confirmed_provider_idle';
-        const backendOutcomeUncertain=unresolvedProviderAttempt||legacyProviderUncertain;
-        if (unsafeCalls.length || backendOutcomeUncertain) {
-          const reason = backendOutcomeUncertain
-            ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
-          const message = unsafeCalls.length
-            ? `The previous slice has ${unsafeCalls.length} tool operation(s) requiring owner reconciliation.`
-            : 'The previous provider operation may still be running; House cannot safely dispatch another slice.';
-          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-          await this.#blockResidentRecovery(residentId, reason, message);
-          lifecycle = this.workStack.list(residentId);
-          continue;
-        }
-      }
+      // Provider and capability uncertainty was classified once above by the
+      // shared attempt inspector. Do not run a second, divergent interpretation
+      // of the same durable journals here.
 
       if (previousTurn && !['completed', 'interrupted', 'failed', 'cancelled', 'running', 'queued'].includes(previousTurn.status)) {
         const message = `The last work slice has an unknown lifecycle state (${previousTurn.status}); owner review is required before further inference.`;
