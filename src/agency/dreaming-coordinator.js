@@ -132,7 +132,7 @@ export class DreamingCoordinator {
     this.active = new Map();
   }
 
-  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults) {
+  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming') {
     const requestId = `dreaming:${residentId}:${sessionId}:${purpose}:${randomUUID()}`;
     const startedAt = Date.now();
     let content = '';
@@ -163,6 +163,7 @@ export class DreamingCoordinator {
       deadline_at: new Date(this.now().getTime() + 120_000).toISOString(),
       signal,
       }, {
+        lane,
         onEvent: event => {
           if (event.type === 'content.delta') content += event.data.text;
         },
@@ -306,6 +307,7 @@ export class DreamingCoordinator {
         });
       }
       const reflectionErrors = [];
+      const inferenceLane = trigger === 'manual' ? 'interactive' : 'dreaming';
       houseDebug.log('dreaming', 'reflection_started', { resident_id: residentId, trigger, batch_count: Math.ceil(experiences.length / this.batchSize) });
       const result = await runDreaming({
         residentId,
@@ -319,7 +321,7 @@ export class DreamingCoordinator {
             return await this.#infer(residentId, 'reflect_batch', {
               batch_index: batchIndex, experiences: batch,
               instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
-            }, controller.signal, model, sessionId, stageResults);
+            }, controller.signal, model, sessionId, stageResults, inferenceLane);
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
@@ -332,7 +334,7 @@ export class DreamingCoordinator {
             return await this.#infer(residentId, 'consolidate_reflections', {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
               instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
-            }, controller.signal, model, sessionId, stageResults);
+            }, controller.signal, model, sessionId, stageResults, inferenceLane);
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
