@@ -2839,7 +2839,7 @@ export class DatabaseStorage {
         existing.recovery_continuation_id !== continuationWorkItemId) {
       throw new Error('This checkpoint is already linked to a different recovery continuation');
     }
-    if (existing.status !== 'interrupted') return null;
+    if (!existing.recovery_continuation_id && existing.status !== 'interrupted') return null;
 
     // One interrupted attempt can have a House-generated checkpoint plus
     // resident-authored snapshots. A single continuation supersedes all of
