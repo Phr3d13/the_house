@@ -64,6 +64,6 @@ test('missing or malformed health evidence stays unknown and never displays fals
   malformed.data.checks.memory.capacity.available_bytes = null;
   malformed.resource_governor.resources.memory.available_bytes = Number.NaN;
   const view = describeHostResourceStatus(malformed);
-  assert.equal(view.mode, 'normal');
+  assert.equal(view.mode, 'unknown');
   assert.equal(view.memory, 'Unavailable');
 });
