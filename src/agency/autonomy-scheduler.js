@@ -290,6 +290,14 @@ export class AutonomyScheduler {
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     const lifecycle = this.workStack.list(residentId);
     if (lifecycle.owner_paused === true) return false;
+    if (lifecycle.reason === 'provider_outcome_uncertain') {
+      houseDebug.log('autonomy', 'resident_wake_blocked_uncertain', {
+        resident_id: residentId,
+        source: options.ownerActivation === true ? 'owner_activation' :
+          options.externalEvent === true ? 'external_event' : 'scheduler',
+      });
+      return false;
+    }
     const sameTurnRestEcho = lifecycle.mode === 'asleep' &&
       lifecycle.rest_kind === 'resident_choice' &&
       typeof options.sourceTurnId === 'string' &&
@@ -546,6 +554,16 @@ export class AutonomyScheduler {
         continue;
       }
       if (this.activeResidents.has(resident.id)) continue;
+
+      // Do this before work-run reconciliation: reconciliation can enqueue a
+      // follow-on slice, and no recovery path may mutate the queue while the
+      // previous provider generation remains uncertain.
+      const initialLifecycle = this.workStack.list(resident.id);
+      if (initialLifecycle.reason === 'provider_outcome_uncertain') {
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
 
       await this.#reconcileWorkRuns(resident.id);
       let settings = this.storage.getResidentAutonomySettings(resident.id);

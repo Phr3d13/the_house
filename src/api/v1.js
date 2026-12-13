@@ -908,6 +908,17 @@ export class HouseAPI {
       return { success: false, error: 'Durable resident lifecycle controls are unavailable', timestamp: new Date().toISOString() };
     }
 
+    const lifecycleBeforeControl = this.workStack.list(residentId);
+    if (action === 'resume' && lifecycleBeforeControl.reason === 'provider_outcome_uncertain') {
+      return {
+        success: false,
+        code: 'PROVIDER_OUTCOME_UNCERTAIN',
+        error: 'The resident cannot be resumed while the previous provider outcome remains uncertain. Reconcile the interrupted turn first.',
+        data: { lifecycle: lifecycleBeforeControl },
+        timestamp: new Date().toISOString(),
+      };
+    }
+
     const paused = action !== 'resume';
     const reason = typeof body.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 500) : `owner_${action}`;
@@ -1016,8 +1027,16 @@ export class HouseAPI {
     }
 
     const current = this.storage.getResidentAutonomySettings(residentId);
+    const lifecycle = this.workStack?.list?.(residentId);
+    const providerOutcomeUncertain = lifecycle?.reason === 'provider_outcome_uncertain';
     const next = { ...current, ...body };
-    if (next.enabled) {
+    if (next.enabled && providerOutcomeUncertain) {
+      // Autonomy preference and execution eligibility are separate. Keep the
+      // preference the owner selected, but do not schedule or wake work through
+      // an unresolved provider-outcome safety barrier.
+      next.next_wake_at = null;
+      next.last_status = 'blocked_uncertain';
+    } else if (next.enabled) {
       const intervalChanged = body.interval_minutes !== undefined &&
         body.interval_minutes !== current.interval_minutes;
       if (!current.enabled || intervalChanged || !current.next_wake_at) {
@@ -1027,7 +1046,9 @@ export class HouseAPI {
       next.next_wake_at = null;
     }
     const data = this.storage.updateResidentAutonomySettings(residentId, next);
-    if (data.enabled) this.autonomyScheduler?.wakeResident?.(residentId, { ownerActivation: true });
+    if (data.enabled && !providerOutcomeUncertain) {
+      this.autonomyScheduler?.wakeResident?.(residentId, { ownerActivation: true });
+    }
     this.storage.addAgencyActivity({
       resident_id: residentId,
       activity_type: 'decision',

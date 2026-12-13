@@ -154,6 +154,28 @@ export class ResidentWorkStack {
   }
 
   #write(residentId, settings, state) {
+    // Provider cancellation uncertainty is a hard lifecycle barrier, not an
+    // ordinary rest state. Preserve it across every work-stack mutation so a
+    // queue insertion, resident tool update, or administrative write cannot
+    // accidentally wake the resident before a dedicated reconciliation flow
+    // has established that the prior provider generation is safe.
+    const previousLifecycle = settings.lifecycle && typeof settings.lifecycle === 'object'
+      ? settings.lifecycle : null;
+    if (previousLifecycle?.reason === 'provider_outcome_uncertain' ||
+        state.reason === 'provider_outcome_uncertain') {
+      state.mode = 'asleep';
+      state.phase = 'asleep';
+      state.current_action = null;
+      state.current_intention_id = null;
+      state.reason = 'provider_outcome_uncertain';
+      state.rest_until = null;
+      state.rest_kind = null;
+      state.rest_source_turn_id = null;
+      state.session_slices = 0;
+      state.session_started_at = null;
+      state.session_id = null;
+    }
+
     const items = Array.isArray(state.items) ? state.items : [];
     const nonTerminalItems = items.filter(item => !TERMINAL.has(item.status));
     if (nonTerminalItems.length > MAX_ITEMS) {
@@ -313,7 +335,8 @@ export class ResidentWorkStack {
       if (duplicate) return { item: duplicate, duplicate: true, state };
       const policy = getWorkItemPolicy(item.type);
       const mayInterruptRest = policy?.wake === 'interrupt_rest';
-      const shouldWake = !wasAsleep || mayInterruptRest;
+      const providerOutcomeUncertain = state.reason === 'provider_outcome_uncertain';
+      const shouldWake = !providerOutcomeUncertain && (!wasAsleep || mayInterruptRest);
 
       if (item.type === 'continuation') {
         const queuedContinuation = state.items.find(existing =>
@@ -400,6 +423,9 @@ export class ResidentWorkStack {
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
+      if (state.reason === 'provider_outcome_uncertain') {
+        return { success: false, code: 'PROVIDER_OUTCOME_UNCERTAIN', state };
+      }
       if (state.owner_paused !== true) {
         return { success: false, code: 'OWNER_PAUSE_REQUIRED' };
       }
@@ -455,6 +481,7 @@ export class ResidentWorkStack {
   claimNext(residentId, { leaseMs = this.leaseMs, workItemId = null } = {}) {
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
+      if (state.reason === 'provider_outcome_uncertain') return null;
       const now = this.now();
       const nowMs = now.getTime();
       for (const item of state.items) {
@@ -645,6 +672,13 @@ export class ResidentWorkStack {
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
+      if (mode === 'awake' && state.reason === 'provider_outcome_uncertain') {
+        return {
+          success: false,
+          code: 'PROVIDER_OUTCOME_UNCERTAIN',
+          state: JSON.parse(JSON.stringify(state)),
+        };
+      }
       if (mode === 'asleep' && options.allowPending !== true && state.items.some(item =>
         ['pending', 'claimed'].includes(item.status))) {
         return { success: false, code: 'WORK_REMAINS_PENDING', state };
