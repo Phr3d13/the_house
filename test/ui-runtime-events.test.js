@@ -6,7 +6,10 @@ const source = await readFile(new URL('../src/ui/client.js', import.meta.url), '
 const apiSource = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
 
 test('browser client subscribes to House normalized runtime events', () => {
-  assert.match(source, /new EventSource\("\/api\/v1\/events"/);
+  assert.match(source, /const eventUrl = savedCursor && \/\^\\d+\$\/\.test\(savedCursor\)/);
+  assert.match(source, /\/api\/v1\/events\?after=\$\{encodeURIComponent\(savedCursor\)\}/);
+  assert.match(source, /: "\/api\/v1\/events"/);
+  assert.match(source, /new EventSource\(eventUrl,\s*\{\s*withCredentials: true\s*\}\)/);
   for (const type of ['resident.lifecycle.changed', 'turn.started', 'assistant.content.delta', 'turn.completed', 'turn.failed', 'turn.cancelled']) {
     assert.ok(source.includes(`addEventListener("${type}"`) || source.includes(`["turn.completed", "turn.failed", "turn.cancelled"]`),
       `expected browser event handling for ${type}`);

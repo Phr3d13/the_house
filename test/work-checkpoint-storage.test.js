@@ -608,6 +608,9 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     -- Rewind migration bookkeeping and all post-1.18 schema additions so
     -- initialization replays the complete forward migration chain.
     DROP TABLE IF EXISTS inference_invocations;
+    -- The current schema also includes the durable event journal migration.
+    -- Remove it and its version marker so the full forward chain is replayed.
+    DROP TABLE IF EXISTS house_runtime_events;
     DROP INDEX IF EXISTS idx_conversation_turns_partial_stream;
     ALTER TABLE conversation_turns DROP COLUMN stream_sequence;
     ALTER TABLE conversation_turns DROP COLUMN stream_content;
@@ -619,7 +622,7 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
