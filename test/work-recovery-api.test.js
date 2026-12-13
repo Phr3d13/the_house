@@ -969,6 +969,40 @@ test('older unresolved provider and capability outcomes remain visible past the 
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
+test('work recovery exposes unresolved capability outcomes with owner-review details', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const before = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.equal(before.success, true);
+  assert.equal(before.data.capability_outcomes.length, 1);
+  const outcome = before.data.capability_outcomes[0];
+  assert.equal(outcome.turn_id, interrupted.turn.id);
+  assert.equal(outcome.conversation_id, harness.conversation.id);
+  assert.equal(outcome.call.call_id, 'uncertain-call');
+  assert.equal(outcome.call.capability, 'house_create_goal');
+  assert.equal(outcome.call.status, 'uncertain');
+  assert.deepEqual(outcome.call.arguments, { title: 'Possibly created goal' });
+  assert.equal(outcome.call.error, 'Simulated interruption after execution began');
+  assert.equal(outcome.can_review_tool_calls, true);
+
+  const review = await harness.api.recordConversationTurnToolCallReview(
+    harness.conversation.id,
+    interrupted.turn.id,
+    'uncertain-call',
+    {
+      decision: 'confirmed_not_applied',
+      evidence_note: 'I checked the resident goal list and confirmed the goal was not created.',
+    },
+  );
+  assert.equal(review.success, true);
+
+  const after = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.deepEqual(after.data.capability_outcomes, []);
+  assert.equal(after.data.items[0].safe_to_continue, true);
+});
+
 test('capability review is blocked while the provider outcome is uncertain', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness, { withUncertainCall: true });

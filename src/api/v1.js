@@ -1217,14 +1217,43 @@ export class HouseAPI {
 
   #listUnresolvedCapabilityOutcomes(residentId) {
     const unresolved = [];
+    const lifecycle = this.workStack?.list?.(residentId) || {};
+    const providerOutcomes = this.#listResidentProviderRecovery(residentId);
+    const schedulerStats = this.autonomyScheduler?.getStats?.() || null;
+    const turnStats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
+    const schedulerActive = schedulerStats?.active_residents?.includes(residentId) === true;
+    const inferenceActive = (turnStats?.active || 0) > 0;
+    const canReviewResidentCalls = providerOutcomes.length === 0 &&
+      !schedulerActive && !inferenceActive &&
+      !this.agencyCyclesInFlight.has(residentId);
+
     for (const turn of this.#iterateResidentConversationTurns(
       residentId, ['running','interrupted','completed','failed','cancelled'],
     )) {
+      const turnTerminal = ['completed','failed','cancelled','interrupted'].includes(turn.status);
       for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
         if (!Boolean(call.awaiting_approval) && !['executing','uncertain','failed'].includes(call.status)) continue;
         const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
         if (['confirmed_applied','confirmed_not_applied'].includes(latest?.decision)) continue;
-        unresolved.push({ turn_id: turn.id, call_id: call.call_id, capability: call.capability });
+        const policy = getCapabilityExecutionPolicy(call.capability);
+        unresolved.push({
+          turn_id: turn.id,
+          conversation_id: turn.conversation_id,
+          turn_status: turn.status,
+          call: {
+            call_id: call.call_id,
+            capability: call.capability,
+            status: call.awaiting_approval ? 'awaiting_approval' : call.status,
+            effect_class: policy?.effect_class || 'unknown',
+            owner_review_required: true,
+            owner_review_resolved: false,
+            latest_owner_review: latest,
+            arguments: call.arguments ?? {},
+            result: call.result ?? null,
+            error: call.error || null,
+          },
+          can_review_tool_calls: turnTerminal && canReviewResidentCalls,
+        });
       }
     }
     return unresolved;
@@ -1512,6 +1541,7 @@ export class HouseAPI {
       offset: Math.max(Number(query.offset) || 0, 0),
     });
     const providerOutcomes = this.#listResidentProviderRecovery(residentId);
+    const capabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
     const data = checkpoints.map(checkpoint =>
       this.#assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes));
     return {
@@ -1521,6 +1551,7 @@ export class HouseAPI {
         owner_paused: lifecycle.owner_paused === true,
         items: data,
         provider_outcomes: providerOutcomes,
+        capability_outcomes: capabilityOutcomes,
         automatic_retry: false,
         replay_original_turns: false,
       },
