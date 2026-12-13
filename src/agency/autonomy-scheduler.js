@@ -1184,7 +1184,16 @@ export class AutonomyScheduler {
         const pendingIntentionWork = afterDream.items.some(item =>
           admittedWorkItem(item) && item.type === 'intention' && item.status === 'pending'
         );
-        if (!residentChoseRest && !moreWork && !pendingIntentionWork && cycleStatus === 'completed') {
+        // A work run may already have another bounded slice queued when the
+        // current slice completes (for example, a sibling slice that was
+        // pending while a crashed claim was recovered). That durable work
+        // keeps the run open even when the resident has no active intention.
+        const pendingWorkRunSlice = isWorkRunSlice && afterDream.items.some(item =>
+          workRunIdFor(item) === workRun.id && item.type === 'work_run' &&
+          item.status === 'pending'
+        );
+        if (!residentChoseRest && !moreWork && !pendingIntentionWork &&
+            !pendingWorkRunSlice && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
           // the model to emit a private scheduler marker.
