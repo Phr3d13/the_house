@@ -15,6 +15,7 @@ import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { RESIDENT_MUTATING_CAPABILITIES } from '../security/resident-capabilities.js';
+import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 
 // Vision diagnostics use the central category-filtered logger. Keep these
 // records metadata-only: image-derived observations and user image text belong
