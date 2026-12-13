@@ -2157,6 +2157,108 @@ test('slice settlement never overwrites a concurrent owner work run cancellation
 });
 
 
+test('restart requeues a claimed work-run slice when its own turn was never created', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-work-run-pre-dispatch-restart-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const resident = storage.createResident({
+    id: 'work-run-pre-dispatch-resident',
+    name: 'Pre-dispatch Recovery Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'work-run-pre-dispatch-conversation',
+    resident_id: resident.id,
+  });
+  storage.updateResidentAutonomySettings(resident.id, {
+    ...storage.getResidentAutonomySettings(resident.id),
+    enabled: false,
+    next_wake_at: null,
+  });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Preserve a claimed slice',
+    objective: 'Do not mistake a newly claimed slice for the previous completed slice.',
+    max_duration_ms: 4 * 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, { status: 'running' });
+
+  const stack = new ResidentWorkStack({ storage });
+  const first = await stack.enqueue(resident.id, {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+  });
+  const firstClaim = await stack.claimNext(resident.id);
+  const completedTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: firstClaim.active_attempt_key,
+    user_message: { id: 'work-run-prior-turn-user', content: 'Prior completed slice.' },
+  }).turn;
+  storage.startConversationTurn(completedTurn.id);
+  storage.completeConversationTurn(completedTurn.id, {
+    id: 'work-run-prior-turn-assistant',
+    content: 'The prior slice completed.',
+  });
+  await stack.settle(resident.id, firstClaim.id, firstClaim.lease_id, 'completed', {
+    turn_id: completedTurn.id, status: 'completed',
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'running', last_turn_id: completedTurn.id, completed_slices: 1,
+  });
+
+  const second = await stack.enqueue(resident.id, {
+    id: `${run.id}:slice:2`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+  });
+  const secondClaim = await stack.claimNext(resident.id);
+  assert.equal(secondClaim.id, second.item.id);
+  const originalAttemptKey = secondClaim.active_attempt_key;
+  const settings = storage.getResidentAutonomySettings(resident.id);
+  const lifecycle = stack.list(resident.id);
+  lifecycle.items.find(item => item.id === secondClaim.id).lease_expires_at =
+    new Date(Date.now() - 1000).toISOString();
+  storage.updateResidentAutonomySettings(resident.id, { ...settings, lifecycle });
+
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options);
+        return {
+          success: true,
+          data: { status: 'completed', turn: { id: 'work-run-pre-dispatch-next-turn' } },
+        };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1, 'the unstarted slice must be returned to the scheduler');
+  assert.equal(dispatched[0].work_item.id, secondClaim.id);
+  assert.equal(dispatched[0].idempotency_key, originalAttemptKey,
+    'pre-dispatch recovery must preserve the attempt key rather than mint a duplicate attempt');
+  assert.equal(storage.getWorkRun(run.id).completed_slices, 2);
+  assert.equal(storage.getWorkRun(run.id).last_turn_id, 'work-run-pre-dispatch-next-turn');
+  assert.equal(stack.list(resident.id).items.find(item => item.id === secondClaim.id).status, 'completed');
+});
+
 test('restart reconciliation keeps a work run open when an owner interjection is pending', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-interjection-restart-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));

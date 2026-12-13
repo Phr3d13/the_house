@@ -112,17 +112,81 @@ export class AutonomyScheduler {
       let previousTurn = run.last_turn_id
         ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
 
-      // A crash may happen after the House turn is completed but before the
-      // scheduler settles its claimed work item. Reconcile that exact slice as
-      // completed rather than recording a false failure. The completed item
-      // result is the durable per-slice evidence used to make the run counter
-      // update idempotent across another crash during recovery.
+      // A claimed slice can outlive the process that owned its lease. Resolve
+      // its own idempotency key before using run.last_turn_id: that field may
+      // still point at the *previous* completed slice if the crash happened
+      // after claim but before this attempt created its House turn.
+      const staleClaims = related.filter(item => {
+        if (item.status !== 'claimed') return false;
+        const expiresAt = Date.parse(item.lease_expires_at || '');
+        return !Number.isFinite(expiresAt) || expiresAt <= now.getTime();
+      });
+      let requeuedBeforeTurnCreation = false;
+      for (const stale of staleClaims) {
+        const attemptKey = stale.active_attempt_key;
+        if (typeof attemptKey !== 'string' || !attemptKey.trim()) {
+          this.storage.updateWorkRun(run.id, {
+            status: 'blocked_uncertain',
+            error: 'An expired work lease has no durable attempt identity; House cannot prove which slice it belongs to.',
+          });
+          requeuedBeforeTurnCreation = false;
+          break;
+        }
+        const attemptTurn = this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null;
+        if (!attemptTurn) {
+          // No House turn exists for this attempt key, so the crash was before
+          // turn creation and provider dispatch. Return the same item to pending
+          // with its active key intact; a retry will either create that turn or
+          // find it if the process exited just after the durable insert.
+          const returned = await this.workStack.settle(
+            residentId, stale.id, stale.lease_id, 'pending', {
+              reason: 'worker_lease_expired_before_turn_creation',
+              work_run_id: run.id,
+            },
+          );
+          if (!returned?.success) {
+            this.storage.updateWorkRun(run.id, {
+              status: 'blocked_uncertain',
+              error: 'An expired work lease could not be safely returned to the queue.',
+            });
+            break;
+          }
+          requeuedBeforeTurnCreation = true;
+          continue;
+        }
+        if (attemptTurn.resident_id !== residentId ||
+            (run.conversation_id && attemptTurn.conversation_id !== run.conversation_id) ||
+            attemptTurn.idempotency_key !== attemptKey) {
+          this.storage.updateWorkRun(run.id, {
+            status: 'blocked_uncertain',
+            error: 'The expired work lease resolved to a turn outside its resident, conversation, or attempt identity.',
+          });
+          break;
+        }
+        // The exact attempt turn outranks a possibly stale run.last_turn_id.
+        previousTurn = attemptTurn;
+        if (run.last_turn_id !== attemptTurn.id) {
+          this.storage.updateWorkRun(run.id, { last_turn_id: attemptTurn.id });
+        }
+      }
+      if (requeuedBeforeTurnCreation) {
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
+      if (this.storage.getWorkRun(run.id)?.status === 'blocked_uncertain') {
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
+
+      // A crash may happen after the exact House turn is completed but before
+      // the scheduler settles its claimed work item. Only its matching durable
+      // attempt key can prove that this is the same slice.
       if (previousTurn?.status === 'completed') {
         const staleForCompletedTurn = related.filter(item =>
           item.status === 'claimed' &&
-          (!item.result?.turn_id || item.result.turn_id === previousTurn.id));
+          item.active_attempt_key === previousTurn.idempotency_key);
         for (const stale of staleForCompletedTurn) {
-          const settlement = await this.workStack.settlePending(residentId, stale.id, 'completed', {
+          await this.workStack.settlePending(residentId, stale.id, 'completed', {
             turn_id: previousTurn.id,
             status: 'completed',
             recovered_after_restart: true,
