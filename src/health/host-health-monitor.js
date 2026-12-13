@@ -287,6 +287,10 @@ export class HostHealthMonitor {
     this.getTurnCoordinator = options.getTurnCoordinator || (() => null);
     this.getAutonomyScheduler = options.getAutonomyScheduler || (() => null);
     this.getActionScheduler = options.getActionScheduler || (() => null);
+    this.onAssessment = options.onAssessment || null;
+    if (this.onAssessment !== null && typeof this.onAssessment !== 'function') {
+      throw new TypeError('HostHealthMonitor onAssessment must be a function');
+    }
     this.collectHostTelemetry = options.collectHostTelemetry || collectHostTelemetry;
     this.statFile = options.statFile || statFile;
     this.now = options.now || (() => new Date());
@@ -576,8 +580,9 @@ export class HostHealthMonitor {
     const reason = options.reason || 'manual';
     const promise = this.#collect(reason, options.forceIntegrityCheck === true);
     this.assessmentPromise = promise;
+    let report;
     try {
-      return await promise;
+      report = await promise;
     } catch (error) {
       // A top-level fallback keeps monitoring fail-soft if an unforeseen
       // formatting or collection error escapes an individual probe wrapper.
@@ -589,9 +594,19 @@ export class HostHealthMonitor {
         checks: {},
         error: String(error?.message || error).slice(0, 300),
       };
-      return this.getLatest();
+      report = this.getLatest();
     } finally {
       if (this.assessmentPromise === promise) this.assessmentPromise = null;
     }
+
+    // Resource-dependent controls consume the same completed snapshot. Their
+    // failures must not turn a successful health read into a failed assessment.
+    if (this.onAssessment) {
+      try { await this.onAssessment(report); }
+      catch (error) {
+        console.warn('[Host health] Assessment observer failed:', error?.message || error);
+      }
+    }
+    return report;
   }
 }
