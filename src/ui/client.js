@@ -2764,10 +2764,16 @@ function setHouseEventStreamStatus(state, detail = "") {
     indicator.title = [detail || `Event stream ${state}.`, lastEvent].join("\n");
 }
 
-function noteHouseEventReceived(type) {
+function noteHouseEventReceived(type, event = null) {
     houseEventCount += 1;
     houseEventLastAt = new Date();
     houseEventLastType = type;
+    const cursor = event?.lastEventId || (() => {
+        try { return JSON.parse(event?.data || "{}")?.stream_cursor; } catch { return null; }
+    })();
+    if (cursor && /^\\d+$/.test(String(cursor))) {
+        try { sessionStorage.setItem("houseEventCursor", String(cursor)); } catch {}
+    }
     if (houseEventSource?.readyState === EventSource.OPEN) {
         setHouseEventStreamStatus("connected");
     }
@@ -2780,7 +2786,12 @@ function connectHouseEventStream() {
         return;
     }
     setHouseEventStreamStatus("connecting");
-    const source = new EventSource("/api/v1/events", { withCredentials: true });
+    let savedCursor = null;
+    try { savedCursor = sessionStorage.getItem("houseEventCursor"); } catch {}
+    const eventUrl = savedCursor && /^\\d+$/.test(savedCursor)
+        ? `/api/v1/events?after=${encodeURIComponent(savedCursor)}`
+        : "/api/v1/events";
+    const source = new EventSource(eventUrl, { withCredentials: true });
     houseEventSource = source;
     source.addEventListener("client.update_available", event => {
         let payload;
@@ -2790,6 +2801,15 @@ function connectHouseEventStream() {
         clientUpdatePending = true;
         showClientUpdateNotice();
         maybeReloadForClientUpdate();
+    });
+
+    source.addEventListener("house.replay.reset", event => {
+        noteHouseEventReceived("house.replay.reset", event);
+        // The requested cursor aged out of the bounded journal. Reconcile from
+        // canonical House state; this is not a turn failure or a restart.
+        void syncConversationState();
+        void refreshResidentLifecycles();
+        if (selectedResidentId) void syncRuntimeRecovery(selectedResidentId);
     });
 
     source.addEventListener("resident.lifecycle.changed", event => {
@@ -3044,9 +3064,9 @@ function connectHouseEventStream() {
 
     for (const type of [
         "resident.lifecycle.changed", "turn.started", "turn.progress", "tool.call.status", "assistant.content.delta",
-        "turn.completed", "turn.failed", "turn.cancelled", "turn.uncertain",
+        "turn.completed", "turn.failed", "turn.cancelled", "turn.uncertain", "house.replay.reset",
     ]) {
-        source.addEventListener(type, () => noteHouseEventReceived(type));
+        source.addEventListener(type, event => noteHouseEventReceived(type, event));
     }
 
     source.onopen = () => {

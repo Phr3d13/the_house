@@ -78,3 +78,31 @@ test('House event bus clear removes all subscribers', () => {
   bus.clear();
   assert.equal(bus.subscriberCount, 0);
 });
+
+
+test('durable event bus assigns a global cursor and replays events in journal order', async () => {
+  const rows = [];
+  const storage = {
+    appendHouseRuntimeEvent(value) { rows.push(value); return rows.length; },
+    getHouseRuntimeEventBounds() { return { oldest_cursor: rows.length ? 1 : null, latest_cursor: rows.length }; },
+    listHouseRuntimeEventsAfter(cursor) {
+      return rows.slice(cursor).map((value, index) => ({ ...value, stream_cursor: cursor + index + 1 }));
+    },
+  };
+  const bus = new HouseEventBus({ storage });
+  const live = [];
+  bus.subscribe(value => live.push(value));
+  await bus.publish(event);
+  await bus.publish({ ...event, event_id: 'turn-2:1', turn_id: 'turn-2', sequence: 1 });
+  assert.deepEqual(live.map(value => value.stream_cursor), [1, 2]);
+  assert.deepEqual(bus.replayAfter(0).events.map(value => value.stream_cursor), [1, 2]);
+  assert.equal(bus.replayAfter(2).events.length, 0);
+});
+
+test('durable event bus does not fan out when journal persistence fails', async () => {
+  const bus = new HouseEventBus({ storage: { appendHouseRuntimeEvent() { throw new Error('disk unavailable'); } } });
+  let delivered = false;
+  bus.subscribe(() => { delivered = true; });
+  await assert.rejects(() => bus.publish(event), /disk unavailable/);
+  assert.equal(delivered, false);
+});

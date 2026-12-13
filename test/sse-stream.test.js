@@ -80,3 +80,50 @@ test('SSE transport disconnects a slow client when its bounded queue overflows',
 test('SSE transport requires a valid event bus and response', () => {
   assert.throws(() => attachHouseEventStream({}), /requires request, response, and event bus/);
 });
+
+
+test('SSE transport replays events after the supplied durable cursor', async () => {
+  const stored = [
+    { ...event, stream_cursor: 4 },
+    { ...event, event_id: 'turn-1:2', sequence: 2, data: { text: ' world' }, stream_cursor: 5 },
+  ];
+  const storage = {
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 4, latest_cursor: 5 }),
+    listHouseRuntimeEventsAfter: cursor => stored.filter(item => item.stream_cursor > cursor),
+  };
+  const bus = new HouseEventBus({ storage });
+  const req = new EventEmitter();
+  req.headers = { 'last-event-id': '4' };
+  req.url = '/api/v1/events';
+  const res = new FakeResponse();
+  attachHouseEventStream({ req, res, eventBus: bus, heartbeatMs: 60_000 });
+  await tick();
+  assert.ok(res.chunks.some(chunk => chunk.includes('id: 5')));
+  assert.ok(res.chunks.some(chunk => chunk.includes('"text":" world"')));
+  res.emit('close');
+});
+
+test('SSE transport emits a reset marker when the requested cursor has expired', async () => {
+  const storage = {
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 20, latest_cursor: 25 }),
+    listHouseRuntimeEventsAfter: () => [],
+  };
+  const bus = new HouseEventBus({ storage });
+  const req = new EventEmitter();
+  req.headers = { 'last-event-id': '2' };
+  req.url = '/api/v1/events';
+  const res = new FakeResponse();
+  attachHouseEventStream({ req, res, eventBus: bus, heartbeatMs: 60_000 });
+  await tick();
+  assert.ok(res.chunks.some(chunk => chunk.includes('event: house.replay.reset')));
+  assert.ok(res.chunks.some(chunk => chunk.includes('id: 25')));
+  res.emit('close');
+});
+
+test('SSE transport rejects malformed replay cursors', () => {
+  const req = new EventEmitter();
+  req.headers = { 'last-event-id': 'not-a-cursor' };
+  const res = new FakeResponse();
+  attachHouseEventStream({ req, res, eventBus: new HouseEventBus() });
+  assert.equal(res.status, 400);
+});

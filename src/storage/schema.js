@@ -868,7 +868,7 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
   {
-    version: '1.24.0',
+    version: '1.23.0',
     up: `
       -- Persist content-free inference measurements and lifecycle.
       CREATE TABLE inference_invocations (
