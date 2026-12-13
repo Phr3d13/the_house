@@ -265,6 +265,7 @@ test('overlapping host health requests share one in-flight read-only assessment'
 
   const first = monitor.assess();
   const second = monitor.assess();
+  await Promise.resolve();
   assert.equal(probeCalls, 1);
   resolveResources(healthyResources());
   const [firstReport, secondReport] = await Promise.all([first, second]);
