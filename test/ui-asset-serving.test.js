@@ -126,4 +126,4 @@ test('server serves and fingerprints every imported browser helper module', () =
   assert.match(serverSource, /host-resource-status\.js\?v=/);
   assert.match(clientSource, /from "\.\/work-recovery-counts\.js"/);
   assert.match(clientSource, /from "\.\/host-resource-status\.js"/);
-});;
+});
