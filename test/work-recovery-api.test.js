@@ -136,6 +136,11 @@ async function createInterruptedWork(harness, {
   const checkpoint = storage.getLatestWorkCheckpointForWorkItem(resident.id, claimed.id);
   assert.ok(checkpoint);
   assert.equal(checkpoint.status, 'interrupted');
+  assert.equal(
+    checkpoint.source_turn_id,
+    turn.turn.id,
+    'settling a lifecycle item must persist its exact originating turn on the checkpoint',
+  );
   return { turn: turn.turn, item: settled.item, checkpoint };
 }
 
@@ -688,6 +693,14 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
   assert.equal(harness.workStack.list(harness.resident.id).items.find(item =>
     item.id === continued.data.work_item.id).status, 'pending');
+  const recoveredCheckpoint = harness.storage.getWorkCheckpoint(interrupted.checkpoint.id);
+  assert.equal(recoveredCheckpoint.recovery_continuation_id, continued.data.work_item.id);
+  assert.ok(recoveredCheckpoint.recovered_at);
+  assert.deepEqual(
+    harness.api.listResidentWorkRecovery(harness.resident.id).data.items,
+    [],
+    'a checkpoint with a durable continuation is history, not another recovery queue item',
+  );
 
   const repeated = await harness.api.continueResidentWorkFromCheckpoint(
     harness.resident.id,
@@ -1910,5 +1923,56 @@ test('completed legacy turns with migration-default unknown dispatch are not lis
     result.data.provider_outcomes.some(record => record.turn_id === failedUncertain.turn.id),
     true,
     'an explicit legacy backend-cancellation uncertainty remains visible for owner review',
+  );
+});
+
+
+test('generic owner recovery excludes work-run checkpoints handled by long-running-work controls', async t => {
+  const harness = await createHarness(t);
+  const run = harness.storage.createWorkRun({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    title: 'A separately managed work run',
+    objective: 'This checkpoint belongs to a work run and should not appear in generic interrupted work.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  await harness.workStack.enqueue(harness.resident.id, {
+    id: `${run.id}:slice:1`,
+    type: 'work_run',
+    source_id: run.id,
+    payload: {
+      work_run_id: run.id,
+      title: run.title,
+      objective: run.objective,
+      conversation_id: harness.conversation.id,
+    },
+  });
+  const claimed = await harness.workStack.claimNext(harness.resident.id);
+  const turn = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: claimed.active_attempt_key,
+    user_message: { id: 'work-run-recovery-turn', content: 'A bounded work-run slice.' },
+  }).turn;
+  harness.storage.startConversationTurn(turn.id);
+  harness.storage.failConversationTurn(turn.id, 'Simulated interrupted work-run slice');
+  const settled = await harness.workStack.settle(
+    harness.resident.id,
+    claimed.id,
+    claimed.lease_id,
+    'failed',
+    { turn_id: turn.id, error: 'Simulated interrupted work-run slice' },
+  );
+  assert.equal(settled.success, true);
+  const checkpoint = harness.storage.getWorkCheckpoint(settled.item.checkpoint_id);
+  assert.equal(checkpoint.status, 'interrupted');
+  assert.equal(checkpoint.work_run_id, run.id);
+
+  const genericRecovery = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.deepEqual(genericRecovery.data.items, []);
+  assert.equal(
+    harness.api.listResidentWorkRuns(harness.resident.id).data.runs.some(item => item.id === run.id),
+    true,
+    'the separate work-run workflow must continue to own this recovery case',
   );
 });
