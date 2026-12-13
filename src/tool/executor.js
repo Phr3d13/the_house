@@ -9,7 +9,10 @@ import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
-import { listResidentInterruptedWorkCheckpoints } from './interrupted-work-recovery.js';
+import {
+  listResidentInterruptedWorkCheckpoints,
+  resolveCheckpointSourceTurn,
+} from './interrupted-work-recovery.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
@@ -650,16 +653,9 @@ export class ToolExecutor {
         const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
         const inspectCheckpoint = checkpoint => {
           const item = lifecycle.items.find(entry => entry.id === checkpoint.work_item_id) || null;
-          const attemptKey = checkpoint.associated_attempt_key ||
-            checkpoint.active_attempt_key || item?.active_attempt_key || null;
-          const explicitTurnId = checkpoint.source_turn_id || item?.result?.turn_id || null;
-          let turn = explicitTurnId
-            ? this.storage.getConversationTurn?.(explicitTurnId) || null
-            : (attemptKey ? this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null : null);
-          const validTurn = Boolean(turn && turn.resident_id === residentId &&
-            (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id) &&
-            (explicitTurnId || !attemptKey || turn.idempotency_key === attemptKey));
-          if (!validTurn) turn = null;
+          const turn = resolveCheckpointSourceTurn(
+            this.storage, residentId, checkpoint, item,
+          );
 
           const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
           const blockers = [];
