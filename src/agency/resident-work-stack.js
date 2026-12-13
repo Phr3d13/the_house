@@ -336,8 +336,9 @@ export class ResidentWorkStack {
     const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
     const related = checkpoint.work_item_id && attemptKey &&
       typeof this.storage.listWorkCheckpoints === 'function'
-      ? this.storage.listWorkCheckpoints(residentId, { status: 'interrupted', limit: 1000 })
-        .filter(candidate => candidate.work_item_id === checkpoint.work_item_id &&
+      ? this.storage.listWorkCheckpoints(residentId, { limit: 1000 })
+        .filter(candidate => ['active', 'interrupted'].includes(candidate.status) &&
+          candidate.work_item_id === checkpoint.work_item_id &&
           (candidate.active_attempt_key === attemptKey ||
             candidate.associated_attempt_key === attemptKey))
       : [checkpoint];
@@ -346,6 +347,7 @@ export class ResidentWorkStack {
       if (candidate.recovery_continuation_id &&
           candidate.recovery_continuation_id !== continuationWorkItemId) continue;
       const result = this.storage.updateWorkCheckpoint?.(candidate.id, {
+        status: 'interrupted',
         recovery_continuation_id: continuationWorkItemId,
         recovered_at: candidate.recovered_at || this.now().toISOString(),
       }) || null;
