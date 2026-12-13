@@ -134,7 +134,7 @@ test('safe scratch maintenance is bounded and deletes only verified disposable n
   const residentId = 'resident-alpha';
   const expiredOne = await spaces.create({
     residentId, kind: 'scratch', title: 'Expired scratch one',
-    content: 'Disposable data one.', disposable: true, ttl_hours: 1,
+    content: 'Disposable data one 🌈.', disposable: true, ttl_hours: 1,
   });
   const expiredTwo = await spaces.create({
     residentId, kind: 'scratch', title: 'Expired scratch two',
