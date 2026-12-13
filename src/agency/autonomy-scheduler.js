@@ -286,15 +286,8 @@ export class AutonomyScheduler {
         });
       }
 
-      // Any remaining expired claim belongs to a prior worker whose outcome
-      // cannot be proven completed from the run's last durable turn.
-      for (const stale of this.workStack.list(residentId).items.filter(item =>
-        workRunIdFor(item) === run.id && item.status === 'claimed')) {
-        await this.workStack.settlePending(residentId, stale.id, 'failed', {
-          reason: 'worker_lease_expired_during_work_run_recovery',
-          work_run_id: run.id,
-        });
-      }
+      // Expired claims are settled only by the shared attempt coordinator.
+      // An active result deliberately retains its claim while the worker drains.
       if (previousTurn && ['running', 'queued'].includes(previousTurn.status)) {
         // A running record without an admitted House turn is not enough proof
         // that the old provider operation stopped. Never overlap it.
