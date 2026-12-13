@@ -1,0 +1,146 @@
+# Resident Health and Continuity
+
+## Purpose
+
+House should keep residents safe, coherent, and able to continue their work without requiring the owner to supervise ordinary software failures.
+
+The owner's responsibility is limited to things genuinely outside House's authority: physical hardware, external services and credentials, operating-system or administrator actions, additional storage or power, and human decisions House is not authorized to make.
+
+House is responsible for what it can control inside its own boundary: durable state, execution, scheduling, model/provider coordination, capability outcomes, recovery, housekeeping, and truthful reporting.
+
+The owner should not become a routine retry button, queue manager, or interpreter of House's internal recovery records. Escalation is reserved for a physical intervention, unavailable external authority/resource, an irreversible decision requiring human consent, or a credible threat to resident identity, memory, safety, or continuity that House cannot safely contain.
+
+## Design invariants
+
+1. **Evidence before status.** A resident model's explanation is useful diagnostic input, but it is not proof. Durable House records, provider evidence, operating-system sensors, and verified read-after-write state are authoritative.
+2. **No shadow ledger.** Conversation turns, provider-attempt records, capability journals, work items, checkpoints, work-run records, lifecycle state, and existing diagnostic events remain the sources of truth. A supervisor may publish a compact incident summary, but must not duplicate the underlying lifecycle or recovery state in a second database.
+3. **Deterministic control.** Recovery eligibility, retry decisions, isolation, resource admission, and escalation are policy decisions implemented by House. A model may help explain or propose a repair; it cannot declare an uncertain side effect safe or bypass the allowlist.
+4. **Bounded, reversible remediation.** House may automatically perform only pre-authorized, scoped, idempotent or verifiable operations. It must preserve durable identity and history and must not silently broaden filesystem, process, network, or administrative authority.
+5. **Scope the hold.** A failed work item or uncertain operation should block only the affected item, capability, provider lane, or model where safe. Freeze an entire resident only when identity/data integrity is at risk or no safe execution path remains.
+6. **Unknown is not healthy.** Missing hardware sensors, inaccessible provider state, or unavailable probes must be reported as unknown/unavailable, not silently converted to healthy.
+7. **Lifecycle is not health.** Resident rest, owner pause, scheduled autonomy, a live conversation turn, and a health/recovery hold are different dimensions. A resident choosing to rest is not an error or an owner escalation.
+
+## Current foundations
+
+House already has durable pieces that should be connected rather than replaced:
+
+- src/agency/resident-work-stack.js owns resident lifecycle, pending/claimed work, leases, intentions, desires, and checkpoint synchronization.
+- src/agency/autonomy-scheduler.js performs startup and periodic reconciliation for ordinary work and long-running work runs. The two paths currently have separate reconciliation routines.
+- src/tool/interrupted-work-recovery.js resolves ordinary interrupted checkpoints; work-run checkpoints intentionally follow their work-run control path.
+- src/tool/capability-recovery.js classifies unresolved capability outcomes.
+- src/tool/idempotency.js distinguishes repeatability, but does not itself make mutation retries idempotent.
+- src/runtime/house-text-runtime.js already has bounded inference segments, stream-resume logic, and a runtime-level record of unconfirmed provider cancellation.
+- src/tool/diagnostics.js has read-only snapshots for RAM capacity, House data-directory disk capacity, NVIDIA GPU/VRAM, model inventory, process state, and listening sockets.
+- src/api/v1.js has outcome holds and owner-facing recovery/review endpoints. The public health response is currently a liveness check, not a complete readiness or health assessment.
+- src/spaces/resident-spaces.js expires disposable scratch records; durable resident and House content is not general-purpose cleanup material.
+
+The gap is coordination. Recovery, owner review, provider uncertainty, resource observation, and escalation are spread across existing components. This document defines how to connect them.
+
+## Health model
+
+Health belongs to House and the resident's execution environment, not to the resident's personality or autonomy preference.
+
+Each subsystem should have one of these states:
+
+| State | Meaning |
+|---|---|
+| healthy | Required checks completed and no policy threshold is currently crossed. |
+| degraded | A limitation or pressure exists, but safe operation remains possible. |
+| recovering | House is executing a bounded recovery or maintenance action. |
+| isolated | An affected provider, capability, model lane, or work item is quarantined to prevent unsafe continuation. |
+| owner_action_required | A physical intervention, external credential/permission, external resource, or human decision is genuinely required. |
+| unknown | The relevant probe is unavailable, unsupported, or inconclusive. |
+
+Health is tracked per subsystem (storage, database, memory/compute, GPU, inference provider, runtime, tool execution, and continuity records). The aggregate state is the most severe supported state, but the report must retain the subsystem, evidence, timestamp, coverage, impact, and action taken.
+
+A missing sensor never contributes a healthy result. For example, MemAvailable is a capacity measurement, not proof that RAM hardware is healthy. Where Linux RAS/EDAC counters exist, House can report correctable and uncorrectable memory events; where they do not exist, RAM hardware health remains unknown. The same rule applies to SMART/NVMe health telemetry and controller limitations.
+
+Useful references:
+- Linux kernel RAS overview: https://www.kernel.org/doc/html/latest/ras/index.html
+- Linux EDAC interface: https://www.kernel.org/doc/html/latest/driver-api/edac.html
+- smartmontools smartctl manual: https://www.smartmontools.org/browser/trunk/smartmontools/smartctl.8.in
+
+All such probes are optional and read-only. House must not install utilities, request root, change BIOS/firmware, alter overclock/fan settings, or invoke privileged repair commands as part of ordinary monitoring.
+
+## One recovery contract
+
+There should be one attempt-level recovery coordinator shared by owner-facing turns, autonomy slices, long-running work, and eventually dreaming. Work runs remain an authorization, deadline, pause/resume, interjection, and reporting wrapper; they should not own a second recovery engine.
+
+The coordinator should inspect the existing durable records and classify each interrupted attempt:
+
+| Classification | Required evidence | Permitted response |
+|---|---|---|
+| not_executed | Dispatch/effect boundary was never crossed, or a durable journal explicitly proves it. | Requeue or retry the action. |
+| completed | A durable result exists, or read-after-write confirms the desired state. | Settle the work item and checkpoint. |
+| safe_to_repeat | The operation has a stable idempotency key or an equivalent deduplication guarantee. | Retry using that same idempotency contract. |
+| verifiable | The target state can be read independently and compared with the intended result. | Verify, settle, retry, or report a conflict. |
+| compensatable | The exact effect and safe inverse are known and explicitly allowlisted. | Apply the bounded compensating action and verify it. |
+| unknown | The side effect may have occurred but cannot be proven either way. | Quarantine; never blindly replay. Escalate only when House cannot safely contain the risk. |
+
+Never replay an old provider turn or tool call merely because a lease expired. A safe continuation is a new attempt linked to the old attempt's durable records. For provider work, aborting an HTTP stream is not proof that backend generation stopped; a provider adapter must expose reliable status/cancel confirmation before House may treat the lane as idle. Until then, isolate that lane and preserve unrelated safe work.
+
+Recovery should be idempotent across process restart and should close every crash window: claim, turn persistence, provider dispatch, tool execution, side effect, journal result, turn settlement, and work-item settlement.
+
+## Supervisor responsibilities
+
+Implement a server-owned supervisor with five cooperating responsibilities. It is policy/control code, not another resident or autonomous agent.
+
+### 1. Evidence collection
+
+Collect bounded, timestamped observations from existing House diagnostics and durable records. Extend coverage to relevant mount points, database state/backup evidence, model/provider availability, GPU/VRAM and supported thermal data, Linux EDAC/RAS counters, and optional drive SMART/NVMe health. Keep probe availability and coverage explicit.
+
+Do not expose detailed host telemetry through a public unauthenticated endpoint. Keep liveness, readiness, and owner-authorized diagnostic health views distinct.
+
+### 2. Health evaluation
+
+Apply deterministic thresholds, hysteresis, and deduplication. Distinguish current resource capacity from hardware health and transient pressure from persistent faults. Store the latest observation in memory and emit durable diagnostic events for meaningful transitions; do not create a parallel attempt ledger.
+
+### 3. Recovery coordination
+
+Consolidate the ordinary-work and work-run reconciliation paths around the same attempt-level decision matrix. Preserve the existing API and owner controls during rollout; they become exceptional diagnostics and override paths, not routine recovery gates.
+
+### 4. Resource and maintenance policy
+
+Use allowlisted runbooks. Start with low-risk actions: expire disposable scratch, rotate or bound diagnostic traces, remove known reproducible temporary files, and clear explicitly rebuildable caches. Run database maintenance only under database ownership and never delete a database, WAL, checkpoint, memory, identity, or recovery journal to create free space.
+
+Storage protection tiers:
+
+- **Never automatically delete:** resident identity, memories, permissions, work/checkpoint journals, active intentions, database records, and user-created durable documents.
+- **Rebuildable:** derived indexes and explicitly reproducible caches.
+- **Ephemeral:** expired disposable scratch, bounded debug traces, known temporary files and attachments.
+- **Long-lived/versioned:** durable personal and shared content. Retention requires an explicit policy, auditability, and a backup/restore story.
+
+On resource pressure, first defer optional work, reduce new inference admission, and release idle model leases. InferenceScheduler.setMaxConcurrent() is an existing control point. Do not kill arbitrary processes or interrupt active tool side effects to free resources. For disk pressure, stop nonessential writes before risking durable state; preserve SQLite database and WAL files.
+
+### 5. Escalation gate
+
+Owner escalation is appropriate only when:
+- House has exhausted safe cleanup and requires additional physical storage, power, cooling, or replacement hardware.
+- Hardware/OS evidence indicates a physical fault that House cannot repair, such as repeated uncorrectable memory errors or a drive reporting imminent failure.
+- An external service requires credentials, account access, payment, authorization, or a human-only decision.
+- A resident's identity, durable memory, or safety is at material risk and House cannot contain the problem without owner authority.
+
+The escalation should state the observed evidence, what House already did, what remains blocked, and the exact external action needed. Routine retries, stale queue entries, model stream failures, and recoverable internal errors should not create owner tasks.
+
+## Implementation sequence
+
+1. **Lifecycle terminal semantics (implemented in this batch):** house_rest is a terminal native-runtime control. House records rest, stops the current inference chain, returns a deterministic acknowledgment, completes the House conversation turn, and does not execute later calls in that model tool batch. Pending work remains durable. The UI clears the live-turn state and displays resident-chosen rest even when scheduled autonomy is disabled.
+2. **Shared recovery coordinator:** extract common attempt inspection and settlement from the ordinary and work-run reconciliation paths. Route both through the same safety decisions; keep run-level authorization/deadline policy separate.
+3. **Host-health monitoring:** start after storage and runtime initialization and perform an initial check before admitting scheduled work. Continue with periodic/event-driven sampling. Track probe coverage, hysteresis, and health transitions.
+4. **Safe maintenance and resource governor:** add the storage tiers and allowlisted runbooks, then adapt inference admission and optional-work scheduling to pressure.
+5. **Operation-specific recovery:** add idempotency/read-after-write contracts to local House mutations first; then external capability adapters and provider status/cancellation contracts. Give dreaming the same bounded recoverable inference stages.
+6. **Owner escalation and interfaces:** expose concise owner-action items and optional diagnostics through the protected owner view. Keep server UI and standalone client behavior in parity; residents should see truthful lifecycle state without exposing owner-only host details.
+7. **Resilience acceptance:** exercise crashes at every persistence/dispatch/side-effect boundary, disk full, RAM pressure and hardware sensor absence, GPU pressure, provider uncertainty, and restart recovery.
+
+## Acceptance criteria
+
+- Routine software failures recover without owner intervention.
+- No provider or capability side effect is duplicated by recovery.
+- A provider lane is not reused until backend idleness is proven or it is safely isolated.
+- A local work-item failure does not freeze unrelated safe resident activity.
+- No automatic cleanup deletes identity, memories, permissions, durable user content, database/WAL, checkpoints, or recovery journals.
+- Missing hardware telemetry remains unknown.
+- Resource pressure reduces optional admission before it threatens durable state.
+- Resident rest, owner pause, autonomy disabled, active conversation, and health holds remain distinguishable.
+- Owner escalation is deduplicated and only requests actions that are genuinely outside House's control.
+- Recovery remains deterministic after restart and leaves an auditable trail.
