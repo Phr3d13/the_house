@@ -541,7 +541,7 @@ test('HouseServer runs an initial read-only health assessment before autonomy an
   const server = new HouseServer({
     dataDir,
     port: 0,
-    ownerApiKey: 'host-health-test-owner-key',
+    ownerApiKey: 'host-health-test-owner-key-0123456789',
     runtimeAdapter: makeLifecycleAdapter(),
     hostHealthIntervalMs: 60_000,
   });
@@ -572,7 +572,7 @@ test('HouseServer runs an initial read-only health assessment before autonomy an
   assert.equal(unauthorized.status, 401, 'health report must remain behind the owner authentication boundary');
 
   const response = await fetch(baseUrl, {
-    headers: { 'x-api-key': 'host-health-test-owner-key' },
+    headers: { 'x-api-key': 'host-health-test-owner-key-0123456789' },
   });
   assert.equal(response.status, 200);
   const payload = await response.json();
