@@ -62,6 +62,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -1308,6 +1309,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the shared host resource status formatter used by both browser clients.
+    if (method === 'GET' && pathname === '/src/ui/host-resource-status.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to serve host resource status helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load host resource status helper' } };
+      }
+    }
+
     // Serve the browser client module. Without this route the HTML loads,
     // but its module request receives a JSON 404, so none of the UI controls
     // are initialized and the resident list is never fetched.
@@ -1315,7 +1331,8 @@ export class HouseServer {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
-          .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`);
+          .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
