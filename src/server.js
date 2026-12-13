@@ -243,6 +243,13 @@ export class HouseServer {
       getTurnCoordinator: () => this.turnCoordinator,
       getAutonomyScheduler: () => this.autonomyScheduler,
       getActionScheduler: () => this.actionScheduler,
+      onAssessment: () => {
+        const decision = this.resourceGovernor?.getDecision?.();
+        const reconciliation = this.runtime?.broker?.applyResourceDecision?.(decision);
+        Promise.resolve(reconciliation).catch(error => {
+          console.warn('[House residency] Resource reconciliation failed:', error?.message || error);
+        });
+      },
       intervalMs: options.hostHealthIntervalMs ??
         Number(process.env.HOUSE_HOST_HEALTH_INTERVAL_MS ?? 60_000),
       integrityCheckIntervalMs: options.hostHealthIntegrityCheckIntervalMs ??
@@ -360,6 +367,7 @@ export class HouseServer {
         typeof this.runtime.broker.setResidentAwake === 'function' &&
         typeof this.runtime.broker.setResidentAsleep === 'function'
         ? this.runtime.broker : null;
+      residencyBroker?.setResourceGovernor?.(this.resourceGovernor);
       this.autonomyScheduler.setResidencyBroker(residencyBroker, residentId => {
         const resident = this.storage.getResident(residentId);
         // Resident capability execution treats state.configuration.model as
