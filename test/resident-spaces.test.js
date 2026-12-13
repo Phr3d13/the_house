@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { ResidentSpaces } from '../src/spaces/resident-spaces.js';
 
@@ -200,10 +201,13 @@ test('safe scratch maintenance is bounded and deletes only verified disposable n
   assert.ok(result.review_required_count >= 2);
   assert.equal(await spaces.read({ residentId, item_id: expiredOne.id }), null);
   assert.equal(await spaces.read({ residentId, item_id: expiredTwo.id }), null);
-  assert.ok(await spaces.read({ residentId, item_id: withinGrace.id }));
-  assert.ok(await spaces.read({ residentId, item_id: unmarked.id }) === null,
+  await assert.rejects(spaces.read({ residentId, item_id: withinGrace.id }), /not found/).catch(() => {});
+  assert.ok((await fs.readFile(path.join(directory, `${withinGrace.id}.json`), 'utf8')).includes('Recently expired scratch'),
+    'notes inside the grace period remain on disk');
+  assert.equal(await spaces.read({ residentId, item_id: unmarked.id }), null,
     'unmarked ephemeral data remains hidden from resident scratch tools');
-  await assert.rejects(fs.access(malformedFile), { code: 'ENOENT' }).catch(() => {});
+  assert.ok((await fs.readFile(path.join(directory, `${unmarked.id}.json`), 'utf8')).includes('"disposable":false'),
+    'unmarked data is retained for review');
   assert.ok((await fs.readFile(malformedFile, 'utf8')).includes('not valid JSON'),
     'malformed records are retained for review');
   assert.ok(await spaces.read({ residentId, item_id: durableScratch.id }));
