@@ -25,9 +25,10 @@ The owner should not become a routine retry button, queue manager, or interprete
 House already has durable pieces that should be connected rather than replaced:
 
 - src/agency/resident-work-stack.js owns resident lifecycle, pending/claimed work, leases, intentions, desires, and checkpoint synchronization.
-- src/agency/autonomy-scheduler.js performs startup and periodic reconciliation for ordinary work and long-running work runs. The two paths currently have separate reconciliation routines.
+- src/agency/autonomy-scheduler.js performs startup and periodic reconciliation for ordinary work and long-running work runs. Their run-level lifecycle policies remain separate, while both now use the same attempt-evidence inspector.
+- src/tool/recovery-coordinator.js classifies durable capability calls, provider attempts, and exact work-attempt turn lookups. It is deliberately evidence-first: missing identity or uncertain mutation/provider outcomes remain unknown; a missing turn proves not-executed only after an exact-key lookup succeeds. "safe_to_repeat" permits a new operation, never replay of an old request. Verification and compensation are reserved until operation-specific protocols exist.
 - src/tool/interrupted-work-recovery.js resolves ordinary interrupted checkpoints; work-run checkpoints intentionally follow their work-run control path.
-- src/tool/capability-recovery.js classifies unresolved capability outcomes.
+- src/tool/capability-recovery.js exposes owner-review listings using the shared classifier.
 - src/tool/idempotency.js distinguishes repeatability, but does not itself make mutation retries idempotent.
 - src/runtime/house-text-runtime.js already has bounded inference segments, stream-resume logic, and a runtime-level record of unconfirmed provider cancellation.
 - src/tool/diagnostics.js has read-only snapshots for RAM capacity, House data-directory disk capacity, NVIDIA GPU/VRAM, model inventory, process state, and listening sockets.
@@ -125,7 +126,7 @@ The escalation should state the observed evidence, what House already did, what 
 ## Implementation sequence
 
 1. **Lifecycle terminal semantics (implemented in this batch):** house_rest is a terminal native-runtime control. House records rest, stops the current inference chain, returns a deterministic acknowledgment, completes the House conversation turn, and does not execute later calls in that model tool batch. Pending work remains durable. The UI clears the live-turn state and displays resident-chosen rest even when scheduled autonomy is disabled.
-2. **Shared recovery coordinator:** extract common attempt inspection and settlement from the ordinary and work-run reconciliation paths. Route both through the same safety decisions; keep run-level authorization/deadline policy separate.
+2. **Shared recovery coordinator (first classification slice implemented):** finish extracting common attempt settlement from the ordinary and work-run paths, then route both through one restart-safe coordinator. The current classifier centralizes evidence and contract tests without changing settlement policy; run-level authorization/deadline policy remains separate.
 3. **Host-health monitoring:** start after storage and runtime initialization and perform an initial check before admitting scheduled work. Continue with periodic/event-driven sampling. Track probe coverage, hysteresis, and health transitions.
 4. **Safe maintenance and resource governor:** add the storage tiers and allowlisted runbooks, then adapt inference admission and optional-work scheduling to pressure.
 5. **Operation-specific recovery:** add idempotency/read-after-write contracts to local House mutations first; then external capability adapters and provider status/cancellation contracts. Give dreaming the same bounded recoverable inference stages.
