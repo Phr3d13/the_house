@@ -678,6 +678,19 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   assert.equal(listed.data.items[0].safe_to_continue, true);
   assert.equal(listed.data.items[0].turn.id, interrupted.turn.id);
 
+  const siblingCheckpoint = harness.storage.createWorkCheckpoint({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    intent: 'Resident-authored checkpoint for the same interrupted attempt',
+    next_action: 'Continue from the resident-authored checkpoint.',
+    status: 'interrupted',
+    work_item_id: interrupted.item.id,
+    associated_attempt_key: interrupted.item.active_attempt_key,
+    source_turn_id: interrupted.turn.id,
+    origin: 'resident_tool',
+    created_by: 'resident',
+  });
+
   const continued = await harness.api.continueResidentWorkFromCheckpoint(
     harness.resident.id,
     interrupted.checkpoint.id,
@@ -696,6 +709,11 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   const recoveredCheckpoint = harness.storage.getWorkCheckpoint(interrupted.checkpoint.id);
   assert.equal(recoveredCheckpoint.recovery_continuation_id, continued.data.work_item.id);
   assert.ok(recoveredCheckpoint.recovered_at);
+  assert.equal(
+    harness.storage.getWorkCheckpoint(siblingCheckpoint.id).recovery_continuation_id,
+    continued.data.work_item.id,
+    'the owner recovery must retire every snapshot from the same work-item attempt',
+  );
   assert.deepEqual(
     harness.api.listResidentWorkRecovery(harness.resident.id).data.items,
     [],
