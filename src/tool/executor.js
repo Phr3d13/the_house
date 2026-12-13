@@ -743,12 +743,12 @@ export class ToolExecutor {
           for (const item of items) {
             if (!item.turn?.id) continue;
             for (const call of item.tool_calls || []) {
-              if (call.call_id) checkpointCallKeys.add(`${item.turn.id}\\u0000${call.call_id}`);
+              if (call.call_id) checkpointCallKeys.add(`${item.turn.id}\u0000${call.call_id}`);
             }
           }
           const standaloneCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId)
             .filter(outcome => !checkpointCallKeys.has(
-              `${outcome.turn_id}\\u0000${outcome.call.call_id}`,
+              `${outcome.turn_id}\u0000${outcome.call.call_id}`,
             ));
           data = {
             items,
