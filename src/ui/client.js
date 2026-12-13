@@ -1,4 +1,5 @@
 import { mergeModelCatalogs } from "./model-catalog.js";
+import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
 
 /**
  * The House Client
@@ -1181,7 +1182,9 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     const records = recovery?.items || [];
     const capabilityOutcomes = recovery?.capability_outcomes || [];
     const providerOutcomes = recovery?.provider_outcomes || [];
-    const itemCount = records.length + providerOutcomes.length + capabilityOutcomes.length;
+    const standaloneProviderOutcomes = getStandaloneProviderOutcomes(records, providerOutcomes);
+    const standaloneCapabilityOutcomes = getStandaloneCapabilityOutcomes(records, capabilityOutcomes);
+    const itemCount = records.length + standaloneProviderOutcomes.length + standaloneCapabilityOutcomes.length;
     if (!itemCount) {
         residentWorkRecoveryOpen.delete(resident.id);
         return;
@@ -1189,7 +1192,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
 
     const attentionCount = records.filter(record =>
         classifyResidentRecoveryRecord(record).key !== "preserved"
-    ).length + providerOutcomes.length + capabilityOutcomes.length;
+    ).length + standaloneProviderOutcomes.length + standaloneCapabilityOutcomes.length;
     const panelId = `resident-work-recovery-${resident.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const wrapper = document.createElement("div");
     wrapper.className = "resident-work-recovery";
@@ -1354,15 +1357,10 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         panel.appendChild(card);
     }
 
-    for (const providerRecovery of providerOutcomes) {
-        if (records.some(record => record.turn?.id === providerRecovery.turn_id)) continue;
+    for (const providerRecovery of standaloneProviderOutcomes) {
         appendProviderRecoveryCard(panel, resident.id, providerRecovery);
     }
-    for (const outcome of capabilityOutcomes) {
-        const alreadyInCheckpoint = records.some(record =>
-            record.turn?.id === outcome.turn_id &&
-            (record.tool_calls || []).some(call => call.call_id === outcome.call?.call_id));
-        if (alreadyInCheckpoint) continue;
+    for (const outcome of standaloneCapabilityOutcomes) {
         appendCapabilityRecoveryCard(panel, resident.id, outcome);
     }
     wrapper.appendChild(panel);
@@ -1375,6 +1373,10 @@ function appendProviderRecoveryCard(container, residentId, recovery) {
     const title = document.createElement("strong");
     title.textContent = "Provider operation · owner review required";
     card.appendChild(title);
+    const turnId = document.createElement("div");
+    turnId.className = "resident-work-recovery-meta";
+    turnId.textContent = `House turn ${String(recovery.turn_id || "unknown").slice(0, 8)}`;
+    card.appendChild(turnId);
     const explanation = document.createElement("div");
     explanation.className = "resident-work-recovery-meta";
     explanation.textContent = "House stopped consuming the stream, but cannot ask Ollama to prove that backend generation ended.";

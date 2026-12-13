@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from '../src/ui/work-recovery-counts.js';
 
 const client = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
 const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
@@ -83,4 +84,34 @@ test('recovery UI exposes capability-only interrupted outcomes without a checkpo
   assert.match(client, /appendCapabilityRecoveryCard/);
   assert.match(client, /capability_outcomes/);
   assert.match(client, /confirmed_not_applied/);
+});
+
+
+test('recovery badge counts only provider and capability outcomes rendered outside checkpoint cards', () => {
+  const records = [{
+    turn: { id: 'turn-a' },
+    tool_calls: [{ call_id: 'call-a' }],
+  }];
+  const providerOutcomes = [
+    { turn_id: 'turn-a' },
+    { turn_id: 'turn-b' },
+  ];
+  const capabilityOutcomes = [
+    { turn_id: 'turn-a', call: { call_id: 'call-a' } },
+    { turn_id: 'turn-a', call: { call_id: 'call-b' } },
+    { turn_id: 'turn-b', call: { call_id: 'call-c' } },
+  ];
+
+  assert.deepEqual(
+    getStandaloneProviderOutcomes(records, providerOutcomes).map(outcome => outcome.turn_id),
+    ['turn-b'],
+  );
+  assert.deepEqual(
+    getStandaloneCapabilityOutcomes(records, capabilityOutcomes).map(outcome => outcome.call.call_id),
+    ['call-b', 'call-c'],
+  );
+  assert.match(client, /records\.length \+ standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
+  assert.match(client, /records\.filter\(record =>[\s\S]*standaloneProviderOutcomes\.length \+ standaloneCapabilityOutcomes\.length/);
+  assert.match(client, /for \(const providerRecovery of standaloneProviderOutcomes\)/);
+  assert.match(client, /for \(const outcome of standaloneCapabilityOutcomes\)/);
 });
