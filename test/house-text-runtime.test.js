@@ -2062,3 +2062,148 @@ test('native runtime returns an unsupported model tool call as a recoverable too
   await runtime.stop();
 });
 
+
+
+test('native runtime chains bounded output segments when the provider reports a length stop', async () => {
+  const calls = [];
+  const reported = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      options.onDispatch?.();
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The first committed segment.' },
+        });
+        return {
+          status: 'completed',
+          terminal: { data: { finish_reason: 'length' } },
+        };
+      }
+
+      assert.equal(request.request_id, 'turn-segment-chain:continuation:1');
+      assert.ok(request.messages.some(message =>
+        message.role === 'assistant' && message.content === 'The first committed segment.'
+      ));
+      assert.ok(request.messages.some(message =>
+        message.role === 'system' && message.content.includes('HOUSE INFERENCE SEGMENT CONTINUATION')
+      ));
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: ' The second segment completes the answer.' },
+      });
+      return {
+        status: 'completed',
+        terminal: { data: { finish_reason: 'stop' } },
+      };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-segment-chain' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-segment-chain',
+    resident_id: 'resident-segment-chain',
+    conversation_id: 'conversation-segment-chain',
+    house_context: houseContext('resident-segment-chain', 'conversation-segment-chain'),
+    input: { role: 'user', content: 'Produce a complete, substantial answer.' },
+    event_reporter: (type, data) => reported.push({ type, data }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(call => call.options.max_output_tokens), [2048, 2048]);
+  assert.equal(result.content, 'The first committed segment. The second segment completes the answer.');
+  assert.equal(reported.filter(item => item.type === 'assistant.content.delta').length, 2);
+  assert.ok(reported.some(item => item.data?.status === 'inference_segment_completed'));
+  await runtime.stop();
+});
+
+test('native runtime resumes a retryable interrupted stream from its partial tail without replaying failed tool calls', async () => {
+  const calls = [];
+  const executions = [];
+  const reported = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      options.onDispatch?.();
+
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-clock-before-resume', name: 'house_datetime', arguments: {} },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+
+      if (calls.length === 2) {
+        assert.equal(request.request_id, 'turn-stream-resume:continuation:1');
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The time I checked was ' },
+        });
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 2,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'call-write-from-incomplete-stream',
+            name: 'house_workspace_write',
+            arguments: { path: 'must-not-run.txt', content: 'must not run' },
+          },
+        });
+        const error = new Error('simulated retryable stream interruption');
+        error.code = 'ollama_transport_error';
+        error.retryable = true;
+        throw error;
+      }
+
+      assert.equal(request.request_id, 'turn-stream-resume:resume:2:1');
+      assert.ok(request.messages.some(message =>
+        message.role === 'assistant' && message.content === 'The time I checked was '
+      ));
+      assert.ok(request.messages.some(message =>
+        message.role === 'system' &&
+        message.content.includes('HOUSE INFERENCE STREAM RESUMPTION') &&
+        message.content.includes('No tool call from the interrupted inference attempt was executed')
+      ));
+      assert.ok(request.messages.some(message =>
+        message.role === 'tool' && message.tool_call_id === 'call-clock-before-resume'
+      ));
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: '12:00 UTC.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-stream-resume' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-stream-resume',
+    resident_id: 'resident-stream-resume',
+    conversation_id: 'conversation-stream-resume',
+    house_context: houseContext('resident-stream-resume', 'conversation-stream-resume'),
+    input: { role: 'user', content: 'Check the time and report it.' },
+    available_capabilities: ['house_datetime', 'house_workspace_write'],
+    capability_executor: async (name, args) => {
+      executions.push({ name, args });
+      return { success: true, data: name === 'house_datetime' ? '12:00 UTC' : 'write unexpectedly executed' };
+    },
+    event_reporter: (type, data) => reported.push({ type, data }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(calls.length, 3);
+  assert.deepEqual(executions, [{ name: 'house_datetime', args: {} }]);
+  assert.equal(result.content, 'The time I checked was 12:00 UTC.');
+  assert.ok(reported.some(item => item.data?.status === 'inference_resuming'));
+  assert.equal(reported.filter(item => item.type === 'assistant.content.delta').length, 2);
+  await runtime.stop();
+});
