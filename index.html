@@ -52,6 +52,59 @@
             padding: 8px;
         }
 
+
+        .host-resource-status {
+            flex: 0 0 auto;
+            margin: 4px 8px 8px;
+            padding: 8px;
+            border: 1px solid var(--house-border, #3b3b3b);
+            border-radius: 7px;
+            background: var(--house-surface, #202020);
+        }
+        .host-resource-status-toggle {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 2px;
+            border: 0;
+            background: transparent;
+            color: var(--house-text, #ddd);
+            font: inherit;
+            font-size: .76rem;
+            text-align: left;
+            cursor: pointer;
+        }
+        .host-resource-status-toggle:focus-visible {
+            outline: 2px solid var(--house-primary, #4a90d9);
+            outline-offset: 3px;
+        }
+        .host-resource-status-dot {
+            width: 8px;
+            height: 8px;
+            flex: 0 0 8px;
+            border-radius: 50%;
+            background: #888;
+        }
+        .host-resource-status-toggle[data-mode="normal"] .host-resource-status-dot { background: #75bd85; }
+        .host-resource-status-toggle[data-mode="constrained"] .host-resource-status-dot { background: #d6ae5d; }
+        .host-resource-status-toggle[data-mode="critical"] .host-resource-status-dot { background: #d36b6b; }
+        .host-resource-status-toggle[data-mode="unknown"] .host-resource-status-dot { background: #888; }
+        .host-resource-status-label { flex: 1; min-width: 0; }
+        .host-resource-status-chevron { color: var(--house-muted, #999); font-size: .68rem; }
+        .host-resource-status-details {
+            margin-top: 8px;
+            padding: 8px 2px 1px;
+            border-top: 1px solid var(--house-border, #333);
+            color: var(--house-muted, #aaa);
+            font-size: .7rem;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+        }
+        .host-resource-status-details p { margin: 3px 0; }
+        .host-resource-status-reason { color: #d6ae5d; }
+        .host-resource-status-updated { color: #777; }
+
         .resident-item {
             padding: 12px;
             margin-bottom: 4px;
@@ -811,6 +864,21 @@
             <div class="resident-list" id="residentList">
                 <!-- Residents will be rendered here -->
             </div>
+            <section class="host-resource-status" id="hostResourceStatus" aria-label="Host resource policy">
+                <button class="host-resource-status-toggle" id="hostResourceStatusToggle" type="button"
+                    data-mode="unknown" aria-expanded="false" aria-controls="hostResourceStatusDetails">
+                    <span class="host-resource-status-dot" aria-hidden="true"></span>
+                    <span class="host-resource-status-label" id="hostResourceStatusLabel">Resource policy: Checking…</span>
+                    <span class="host-resource-status-chevron" id="hostResourceStatusChevron" aria-hidden="true">Details ▾</span>
+                </button>
+                <div class="host-resource-status-details" id="hostResourceStatusDetails" hidden>
+                    <p id="hostResourceStatusSummary">Waiting for host capacity telemetry.</p>
+                    <p id="hostResourceStatusMemory">RAM: Unavailable</p>
+                    <p id="hostResourceStatusStorage">House storage: Unavailable</p>
+                    <p class="host-resource-status-reason" id="hostResourceStatusReason" hidden></p>
+                    <p class="host-resource-status-updated" id="hostResourceStatusUpdated">Last check: unavailable</p>
+                </div>
+            </section>
             <button class="add-resident-btn" id="addResidentBtn">
                 + Add Resident
             </button>
