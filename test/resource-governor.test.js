@@ -154,7 +154,10 @@ test('resource pressure uses hysteresis before returning to normal', () => {
 
 test('critical mode remains latched until both resources clear the recovery margin', () => {
   let report = makeReport({ memoryAvailable: 300 * MIB });
-  const governor = makeGovernor(report);
+  const governor = new ResourceGovernor({
+    healthMonitor: { getLatest: () => report },
+    now: () => NOW,
+  });
   assert.equal(governor.getDecision().mode, 'critical');
 
   report = makeReport({ memoryAvailable: 1100 * MIB });
