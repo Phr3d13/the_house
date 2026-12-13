@@ -1248,7 +1248,10 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     appendLegacyProviderBatchReview(panel, resident.id, providerOutcomes);
 
     const waitingCheckpoints = records.filter(record =>
-        record.resident_capability_outcome_hold === true
+        record.resident_capability_outcome_hold === true &&
+        !(record.tool_calls || []).some(call =>
+            call.owner_review_required && !call.owner_review_resolved
+        )
     );
     if (waitingCheckpoints.length) {
         const remaining = Math.max(...waitingCheckpoints.map(record =>
