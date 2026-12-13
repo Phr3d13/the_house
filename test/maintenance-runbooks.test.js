@@ -8,7 +8,7 @@ function cleanOutcome(overrides = {}) {
   return {
     status: 'ready',
     captured_at: '2026-12-13T18:00:00.000Z',
-    policy: { grace_ms: 86400000, max_items: 50, max_bytes: 5242880, max_scan_entries: 2000 },
+    policy: { grace_ms: 86400000, max_items: 50, max_bytes: 5242880, max_scan_bytes: 10485760, max_scan_entries: 2000 },
     entries_scanned: 3,
     eligible_count: 0,
     selected_count: 0,
