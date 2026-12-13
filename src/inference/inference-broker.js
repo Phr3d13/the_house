@@ -11,9 +11,18 @@ import { ModelResidencyManager } from './model-residency-manager.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
 function providerKeepAlive(value) {
-  if (value === '0') return 0;
-  if (value === '-1') return -1;
+  if (value === '0' || value === 0) return 0;
+  if (value === '-1' || value === -1) return -1;
   return value;
+}
+
+function resolveProviderKeepAlive(manager, modelKey, requested) {
+  const keepAlive = requested ?? manager.getKeepAlive(modelKey);
+  const effective = requested === undefined && keepAlive === '0'
+    ? (manager.getResourceMode?.() === 'critical'
+      ? 0 : manager.defaultKeepAlive ?? '30s')
+    : keepAlive;
+  return providerKeepAlive(effective ?? manager.defaultKeepAlive ?? '30s');
 }
 
 function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
@@ -100,6 +109,15 @@ export class HouseInferenceBroker {
       mode: 'unknown',
       reasons: ['resource_decision_unavailable'],
     };
+  }
+
+  async #awaitResidencyUpdate(modelKey) {
+    while (true) {
+      const pending = this.residencyUpdateQueues.get(modelKey);
+      if (!pending) return;
+      try { await pending; } catch { /* the failed retention attempt is recorded by its caller */ }
+      if (this.residencyUpdateQueues.get(modelKey) === pending) continue;
+    }
   }
 
   async #retainModel(adapter, modelId, keepAlive) {
@@ -527,21 +545,9 @@ export class HouseInferenceBroker {
       ...initial,
       options: {
         ...initial.options,
-        keep_alive: (() => {
-          const explicitlyRequested = initial.options.keep_alive;
-          const keepAlive = explicitlyRequested ?? this.residencyManager.getKeepAlive(modelKey);
-          // A manager result of "0" means there is no lifecycle hold or
-          // temporary lease. For an ordinary inference, retain the model for
-          // the conservative default window rather than unloading immediately.
-          const effective = explicitlyRequested === undefined && keepAlive === '0'
-            ? (this.residencyManager.defaultKeepAlive ?? '30s')
-            : keepAlive;
-          // Ollama expects indefinite/unload sentinels as JSON numbers, not
-          // duration strings ("-1" is rejected by Go's duration parser).
-          if (effective === '-1') return -1;
-          if (effective === '0') return 0;
-          return effective ?? this.residencyManager.defaultKeepAlive ?? '30s';
-        })(),
+        keep_alive: resolveProviderKeepAlive(
+          this.residencyManager, modelKey, initial.options.keep_alive,
+        ),
       },
     });
     const adapter = this.adapters.get(normalized.model.provider_id);
@@ -607,10 +613,22 @@ export class HouseInferenceBroker {
         reportLifecycle('admission.lease_claimed');
       }
 
+      // Wait for any in-flight keep-alive operation for this model. Then
+      // refresh the policy and mark the model active synchronously before
+      // yielding to dispatch observers, so pressure reconciliation cannot
+      // unload the model between admission and provider start.
+      await this.#awaitResidencyUpdate(modelKey);
+      if (controller.signal.aborted) throw this.#abortError(controller.signal, false);
+      this.#syncResourceMode();
+      const dispatchKeepAlive = resolveProviderKeepAlive(
+        this.residencyManager, modelKey, initial.options.keep_alive,
+      );
       const adapterRequest = normalizeInferenceRequest({
         ...normalized,
+        options: { ...normalized.options, keep_alive: dispatchKeepAlive },
         signal: controller.signal,
       });
+      this.residencyManager.beginInference(modelKey, normalized.request_id);
       // House marks the turn dispatched only after broker validation/admission,
       // immediately before the provider adapter begins its request.
       dispatchedAt = new Date().toISOString();
@@ -627,7 +645,6 @@ export class HouseInferenceBroker {
       reportLifecycle('provider.dispatch_started');
       houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
       this.knownUnloadedModels.delete(modelKey);
-      this.residencyManager.beginInference(modelKey, normalized.request_id);
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest, {
         onLifecycle: (phase, details = {}) => reportLifecycle(`transport.${phase}`, details),
       }));
