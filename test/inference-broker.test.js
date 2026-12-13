@@ -556,3 +556,62 @@ test('waking a resident invalidates a cached cold-model observation', async () =
   await broker.setResidentAsleep('resident-a', 'fake/fake-model');
   assert.deepEqual(retentionCalls, [-1, 0]);
 });
+
+test('broker reconciles only idle unleased resident holds and refuses new leases under pressure', async () => {
+  const retentionCalls = [];
+  const adapter = {
+    ...fakeAdapter(),
+    providerId: 'ollama',
+    async retainModel(modelId, keepAlive) {
+      retentionCalls.push({ modelId, keepAlive });
+      return { retained: true, model: modelId, keep_alive: keepAlive };
+    },
+  };
+  const residencyManager = new ModelResidencyManager();
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    residencyManager,
+  });
+
+  residencyManager.setResidentAwake('resident-a', 'ollama/model-a');
+  residencyManager.setResidentAwake('resident-b', 'ollama/model-b');
+  residencyManager.setResidentAwake('resident-c', 'ollama/model-c');
+  const existingLease = residencyManager.requestLease({
+    modelKey: 'ollama/model-b',
+    residentId: 'handoff-owner',
+    reason: 'Preserve this model until handoff returns',
+    expectedReturnMs: 60_000,
+  });
+  assert.equal(existingLease.granted, true);
+  residencyManager.beginInference('ollama/model-c', 'active-model-c');
+
+  const constrained = await broker.applyResourceDecision({ mode: 'constrained' });
+  assert.equal(constrained.mode, 'constrained');
+  assert.equal(constrained.reconciled_models, 1);
+  assert.equal(constrained.protected_lease_models, 1);
+  assert.equal(constrained.deferred_active_models, 1);
+  assert.deepEqual(retentionCalls, [{ modelId: 'model-a', keepAlive: '30s' }]);
+
+  const denied = await broker.requestResidencyLease({
+    modelKey: 'ollama/model-d',
+    residentId: 'resident-d',
+    reason: 'Additional temporary model',
+    expectedReturnMs: 30_000,
+  });
+  assert.equal(denied.granted, false);
+  assert.equal(denied.reason, 'resource_pressure_constrained');
+  assert.equal(retentionCalls.length, 1, 'denied leases do not call provider retention');
+
+  residencyManager.endInference('active-model-c');
+  const critical = await broker.applyResourceDecision({ mode: 'critical' });
+  assert.equal(critical.reconciled_models, 2);
+  assert.equal(critical.protected_lease_models, 1);
+  assert.deepEqual(retentionCalls.slice(1), [
+    { modelId: 'model-a', keepAlive: 0 },
+    { modelId: 'model-c', keepAlive: 0 },
+  ]);
+  assert.ok(!retentionCalls.some(call => call.modelId === 'model-b' && call.keepAlive === 0),
+    'an unexpired temporary lease is never unloaded by pressure reconciliation');
+});
+
