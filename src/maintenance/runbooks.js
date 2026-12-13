@@ -1,0 +1,199 @@
+/**
+ * House-owned, fixed allowlist of low-risk maintenance procedures.
+ *
+ * Runbooks are code-defined. Callers cannot supply paths, shell commands,
+ * deletion patterns, or arbitrary cleanup policies.
+ */
+import { randomUUID } from 'node:crypto';
+import { houseDebug } from '../diagnostics/debug-logger.js';
+
+const HOUR_MS = 60 * 60 * 1000;
+const RUNBOOK_ID = 'prune_expired_disposable_space_scratch';
+
+export const HOUSE_MAINTENANCE_RUNBOOKS = Object.freeze([
+  Object.freeze({
+    id: RUNBOOK_ID,
+    name: 'Prune expired disposable Personal Space scratch',
+    description: 'Remove only valid, explicitly disposable private scratch notes after a 24-hour expiry grace period.',
+    target: 'spaces/ephemeral/<resident-id>/<item-uuid>.json',
+    destructive_scope: 'individual validated disposable scratch files only',
+    owner_approval_required: false,
+  }),
+]);
+
+const DEFAULT_POLICY = Object.freeze({
+  graceMs: 24 * HOUR_MS,
+  maxItems: 50,
+  maxBytes: 5 * 1024 * 1024,
+  maxScanEntries: 2000,
+});
+
+export class MaintenanceRunbooks {
+  constructor(options = {}) {
+    if (!options.spaces ||
+        typeof options.spaces.inspectDisposableScratch !== 'function' ||
+        typeof options.spaces.cleanupDisposableScratch !== 'function') {
+      throw new TypeError('MaintenanceRunbooks requires ResidentSpaces maintenance methods');
+    }
+    this.spaces = options.spaces;
+    this.now = options.now || (() => new Date());
+    this.intervalMs = options.intervalMs ?? 30 * 60 * 1000;
+    if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 1000 || this.intervalMs > 24 * 60 * 60 * 1000) {
+      throw new TypeError('Maintenance interval must be between 1000ms and 24 hours');
+    }
+    this.policy = Object.freeze({ ...DEFAULT_POLICY, ...(options.policy || {}) });
+    this.setIntervalFn = options.setIntervalFn || setInterval;
+    this.clearIntervalFn = options.clearIntervalFn || clearInterval;
+    this.timer = null;
+    this.isStarted = false;
+    this.runPromise = null;
+    this.runCount = 0;
+    this.latestRun = null;
+  }
+
+  #timestamp() {
+    const value = this.now();
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) throw new TypeError('Maintenance clock returned an invalid time');
+    return date.toISOString();
+  }
+
+  #requireRunbook(runbookId) {
+    if (typeof runbookId !== 'string' ||
+        !HOUSE_MAINTENANCE_RUNBOOKS.some(runbook => runbook.id === runbookId)) {
+      throw new Error('Maintenance runbook is not in the House allowlist');
+    }
+  }
+
+  listRunbooks() {
+    return HOUSE_MAINTENANCE_RUNBOOKS.map(runbook => ({ ...runbook }));
+  }
+
+  async inspect(runbookId) {
+    this.#requireRunbook(runbookId);
+    return this.spaces.inspectDisposableScratch(this.policy);
+  }
+
+  async run(runbookId = RUNBOOK_ID, { source = 'requested' } = {}) {
+    this.#requireRunbook(runbookId);
+    if (typeof source !== 'string' || !source.trim() || source.length > 40) {
+      throw new TypeError('Maintenance source must be a non-empty label of at most 40 characters');
+    }
+    if (this.runPromise) {
+      return {
+        success: false,
+        code: 'MAINTENANCE_RUN_IN_PROGRESS',
+        runbook_id: runbookId,
+        status: 'running',
+        started_at: this.latestRun?.started_at || null,
+      };
+    }
+
+    const runId = randomUUID();
+    const startedAt = this.#timestamp();
+    this.latestRun = {
+      schema_version: 1,
+      run_id: runId,
+      runbook_id: runbookId,
+      source,
+      status: 'running',
+      started_at: startedAt,
+      completed_at: null,
+    };
+
+    const operation = (async () => {
+      try {
+        const outcome = await this.spaces.cleanupDisposableScratch(this.policy);
+        const completedAt = this.#timestamp();
+        const status = outcome.failed_count > 0 ? 'partial' : 'completed';
+        const report = {
+          schema_version: 1,
+          run_id: runId,
+          runbook_id: runbookId,
+          source,
+          status,
+          started_at: startedAt,
+          completed_at: completedAt,
+          ...outcome,
+        };
+        this.latestRun = report;
+        this.runCount += 1;
+        houseDebug.log('maintenance', 'runbook_completed', {
+          runbook_id: runbookId,
+          run_id: runId,
+          source,
+          status,
+          deleted_count: outcome.deleted_count || 0,
+          bytes_reclaimed: outcome.bytes_reclaimed || 0,
+          review_required_count: outcome.review_required_count || 0,
+          bounded: outcome.bounded === true,
+          skipped_count: outcome.skipped_count || 0,
+          failed_count: outcome.failed_count || 0,
+        });
+        return { success: true, ...report };
+      } catch (error) {
+        const report = {
+          schema_version: 1,
+          run_id: runId,
+          runbook_id: runbookId,
+          source,
+          status: 'failed',
+          started_at: startedAt,
+          completed_at: this.#timestamp(),
+          error: String(error?.message || error).slice(0, 500),
+        };
+        this.latestRun = report;
+        this.runCount += 1;
+        houseDebug.log('maintenance', 'runbook_failed', {
+          runbook_id: runbookId,
+          run_id: runId,
+          source,
+          error: report.error,
+        }, 'warn');
+        return { success: false, ...report };
+      }
+    })();
+
+    this.runPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.runPromise === operation) this.runPromise = null;
+    }
+  }
+
+  async start() {
+    if (this.isStarted) return this.getSnapshot();
+    this.isStarted = true;
+    await this.run(RUNBOOK_ID, { source: 'startup' });
+    if (this.isStarted && !this.timer) {
+      this.timer = this.setIntervalFn(() => {
+        void this.run(RUNBOOK_ID, { source: 'scheduled' });
+      }, this.intervalMs);
+      this.timer?.unref?.();
+    }
+    return this.getSnapshot();
+  }
+
+  async stop() {
+    this.isStarted = false;
+    if (this.timer) {
+      this.clearIntervalFn(this.timer);
+      this.timer = null;
+    }
+    if (this.runPromise) await this.runPromise;
+    return true;
+  }
+
+  getSnapshot() {
+    return {
+      schema_version: 1,
+      status: this.runPromise ? 'running' : this.latestRun?.status || 'idle',
+      is_started: this.isStarted,
+      interval_ms: this.intervalMs,
+      run_count: this.runCount,
+      runbooks: this.listRunbooks(),
+      latest_run: this.latestRun ? structuredClone(this.latestRun) : null,
+    };
+  }
+}
