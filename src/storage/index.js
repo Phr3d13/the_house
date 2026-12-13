@@ -2835,11 +2835,9 @@ export class DatabaseStorage {
     }
     const existing = this.getWorkCheckpoint(checkpointId);
     if (!existing || existing.resident_id !== residentId) return null;
-    if (existing.recovery_continuation_id) {
-      if (existing.recovery_continuation_id !== continuationWorkItemId) {
-        throw new Error('This checkpoint is already linked to a different recovery continuation');
-      }
-      return existing;
+    if (existing.recovery_continuation_id &&
+        existing.recovery_continuation_id !== continuationWorkItemId) {
+      throw new Error('This checkpoint is already linked to a different recovery continuation');
     }
     if (existing.status !== 'interrupted') return null;
 
