@@ -1421,6 +1421,7 @@ export class HouseAPI {
       const reviews = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id) || [];
       const latestReview = reviews.at(-1) || null;
       const awaitingApproval = Boolean(call.awaiting_approval);
+      const policy = getCapabilityExecutionPolicy(call.capability);
       const requiresReview = requiresCapabilityOutcomeReview(call, turn?.status);
       const resolved = !requiresReview ||
         ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
