@@ -1384,11 +1384,11 @@ export class HouseAPI {
     } else if (residentProviderOutcomeHold) {
       const remaining = availableProviderOutcomes.length;
       blockers.push(remaining > 0
-        ? `${remaining} other unresolved provider outcome${remaining === 1 ? '' : 's'} remain. Review those outcomes before continuing any checkpoint.`
+        ? `${remaining} other unresolved provider outcome${remaining === 1 ? ' remains' : 's remain'}. Review those outcomes before continuing any checkpoint.`
         : 'A resident-wide provider safety hold remains active. Review the resident recovery state before continuing this checkpoint.');
     }
     if (providerOutcomeUncertain && otherProviderOutcomesRemaining > 0) {
-      blockers.push(`${otherProviderOutcomesRemaining} additional provider outcome${otherProviderOutcomesRemaining === 1 ? '' : 's'} also remain unresolved.`);
+      blockers.push(`${otherProviderOutcomesRemaining} additional provider outcome${otherProviderOutcomesRemaining === 1 ? ' remains' : 's remain'} unresolved.`);
     }
     if (lifecycle.reason === 'capability_outcome_uncertain') {
       blockers.push('An interrupted capability operation still needs owner evidence before new work can run.');
