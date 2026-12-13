@@ -2771,7 +2771,7 @@ function noteHouseEventReceived(type, event = null) {
     const cursor = event?.lastEventId || (() => {
         try { return JSON.parse(event?.data || "{}")?.stream_cursor; } catch { return null; }
     })();
-    if (cursor && /^\\d+$/.test(String(cursor))) {
+    if (cursor && /^\d+$/.test(String(cursor))) {
         try { sessionStorage.setItem("houseEventCursor", String(cursor)); } catch {}
     }
     if (houseEventSource?.readyState === EventSource.OPEN) {
@@ -2788,7 +2788,7 @@ function connectHouseEventStream() {
     setHouseEventStreamStatus("connecting");
     let savedCursor = null;
     try { savedCursor = sessionStorage.getItem("houseEventCursor"); } catch {}
-    const eventUrl = savedCursor && /^\\d+$/.test(savedCursor)
+    const eventUrl = savedCursor && /^\d+$/.test(savedCursor)
         ? `/api/v1/events?after=${encodeURIComponent(savedCursor)}`
         : "/api/v1/events";
     const source = new EventSource(eventUrl, { withCredentials: true });
