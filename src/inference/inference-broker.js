@@ -342,9 +342,12 @@ export class HouseInferenceBroker {
     }
     if (previous && previous.model !== modelKey &&
         !this.residencyManager.getResidentHolds?.().some(item => item.model === previous.model)) {
+      const previousLeases = this.residencyManager.getLeases?.().filter(item => item.model === previous.model) || [];
       const previousSeparator = previous.model.indexOf('/');
       const previousAdapter = this.adapters.get(previous.model.slice(0, previousSeparator));
-      if (previousAdapter?.retainModel && !this.residencyManager.isModelActive(previous.model)) {
+      if (previousLeases.length) {
+        // A different model assignment does not revoke a still-live handoff lease.
+      } else if (previousAdapter?.retainModel && !this.residencyManager.isModelActive(previous.model)) {
         try { await previousAdapter.retainModel(previous.model.slice(previousSeparator + 1), 0); }
         catch { /* the previous model may already have unloaded */ }
       } else if (this.residencyManager.isModelActive(previous.model)) {
@@ -375,7 +378,9 @@ export class HouseInferenceBroker {
       }
       return Object.freeze({
         retained: true,
-        deferred: result?.reason === 'model_not_loaded',
+        deferred: result?.reason === 'model_not_loaded' || keepAlive === 0,
+        resource_limited: this.residencyManager.getResourceMode() !== 'normal',
+        keep_alive: keepAlive,
         hold,
       });
     } catch (error) {
