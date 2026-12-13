@@ -2843,19 +2843,38 @@ export class DatabaseStorage {
     }
     if (existing.status !== 'interrupted') return null;
 
+    // One interrupted attempt can have a House-generated checkpoint plus
+    // resident-authored snapshots. A single continuation supersedes all of
+    // those snapshots for this exact work-item/attempt, not just the selected
+    // row. Preserve any older marker rather than rewriting its audit history.
+    const attemptKey = existing.associated_attempt_key || existing.active_attempt_key || null;
+    const relatedAttempt = existing.work_item_id && attemptKey;
     this.db.prepare(`
       UPDATE house_work_checkpoints
       SET recovery_continuation_id = :continuation_id,
           recovered_at = COALESCE(recovered_at, CURRENT_TIMESTAMP),
           updated_at = CURRENT_TIMESTAMP
-      WHERE id = :checkpoint_id
-        AND resident_id = :resident_id
+      WHERE resident_id = :resident_id
         AND status = 'interrupted'
         AND recovery_continuation_id IS NULL
+        AND (
+          id = :checkpoint_id
+          OR (
+            :related_attempt = 1
+            AND work_item_id = :work_item_id
+            AND (
+              active_attempt_key = :attempt_key
+              OR associated_attempt_key = :attempt_key
+            )
+          )
+        )
     `).run({
       ':checkpoint_id': checkpointId,
       ':resident_id': residentId,
       ':continuation_id': continuationWorkItemId,
+      ':related_attempt': relatedAttempt ? 1 : 0,
+      ':work_item_id': existing.work_item_id || null,
+      ':attempt_key': attemptKey,
     });
     const updated = this.getWorkCheckpoint(checkpointId);
     if (updated?.recovery_continuation_id !== continuationWorkItemId) {
