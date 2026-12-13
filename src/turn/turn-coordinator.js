@@ -7,6 +7,7 @@
  */
 import { HouseTurnExecutionLease } from './execution-lease.js';
 import { HouseInferenceAdmissionLease } from '../inference/admission-lease.js';
+import { normalizeInferenceLane } from '../inference/inference-scheduler.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
 export class HouseTurnCoordinator {
@@ -23,7 +24,7 @@ export class HouseTurnCoordinator {
     this.closeReason = null;
   }
 
-  async runTurn({ turnId, residentId, onPhase, deadline_at = null }, operation) {
+  async runTurn({ turnId, residentId, onPhase, deadline_at = null, inferenceLane = 'interactive' }, operation) {
     if (this.closed) {
       const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
       const error = new Error('House turn coordinator is closed');
@@ -39,6 +40,7 @@ export class HouseTurnCoordinator {
     }
     if (this.requests.has(turnId)) throw new Error(`Duplicate House turn request ID: ${turnId}`);
 
+    const lane = normalizeInferenceLane(inferenceLane);
     if (deadline_at !== null &&
         (typeof deadline_at !== 'string' || !Number.isFinite(Date.parse(deadline_at)))) {
       throw new TypeError('House turn coordinator deadline_at must be a valid date/time string');
@@ -47,7 +49,7 @@ export class HouseTurnCoordinator {
     const traceId = turnId;
     const traceContext = { trace_id: traceId, turn_id: turnId, resident_id: residentId };
     const withTrace = operation => houseDebug.runWithContext(traceContext, operation);
-    const lease = new HouseTurnExecutionLease({ turnId, residentId, traceId });
+    const lease = new HouseTurnExecutionLease({ turnId, residentId, traceId, inferenceLane: lane });
     let deadlineTimer = null;
     if (deadline_at !== null) {
       const expireBeforeDispatch = () => {
@@ -67,6 +69,7 @@ export class HouseTurnCoordinator {
       signal: lease.signal,
       phase: 'resident_queue',
       admitted: false,
+      inferenceLane: lane,
     };
     this.requests.set(turnId, request);
 
@@ -86,7 +89,7 @@ export class HouseTurnCoordinator {
       await this.#waitForPrevious(previous, lease.signal);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
       await reportPhase('inference_queue');
-      const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal });
+      const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal, lane });
       inferenceAdmission = new HouseInferenceAdmissionLease(releaseInference);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
