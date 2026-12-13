@@ -1076,6 +1076,27 @@ test('read-only failures, terminal mutation failures, and unexecuted approvals d
   });
   storage.failConversationTurn(approvalTurn.id, 'Owner approval was never granted');
 
+  const activeTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'active-capability-turn',
+    user_message: { id: 'active-capability-user', content: 'A mutating capability is still running.' },
+  }).turn;
+  storage.startConversationTurn(activeTurn.id);
+  storage.recordConversationTurnToolCall({
+    turn_id: activeTurn.id,
+    call_id: 'active-mutation',
+    capability: 'house_create_goal',
+    arguments: { title: 'Still executing' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: activeTurn.id,
+    call_id: 'active-mutation',
+    capability: 'house_create_goal',
+    status: 'executing',
+  });
+
   await workStack.setMode(resident.id, 'asleep', 'capability_outcome_uncertain', { allowPending: true });
   await workStack.setOwnerPaused(resident.id, true, 'owner_review');
 
