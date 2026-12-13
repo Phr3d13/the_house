@@ -10,6 +10,11 @@ import { normalizeInferenceLane } from './inference-scheduler.js';
 import { ModelResidencyManager } from './model-residency-manager.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
+function providerKeepAlive(value) {
+  if (value === '0') return 0;
+  if (value === '-1') return -1;
+  return value;
+}
 
 function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
   if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Inference cancelled'));
@@ -150,7 +155,7 @@ export class HouseInferenceBroker {
         continue;
       }
       result.reconciled_models += 1;
-      const keepAlive = this.residencyManager.getKeepAlive(modelKey);
+      const keepAlive = providerKeepAlive(this.residencyManager.getKeepAlive(modelKey));
       try {
         const retained = await adapter.retainModel(modelKey.slice(separator + 1), keepAlive);
         if (retained?.reason === 'model_not_loaded') {
@@ -360,7 +365,7 @@ export class HouseInferenceBroker {
       return Object.freeze({ retained: true, deferred: true, hold });
     }
     try {
-      const keepAlive = this.residencyManager.getKeepAlive(modelKey);
+      const keepAlive = providerKeepAlive(this.residencyManager.getKeepAlive(modelKey));
       const result = await adapter.retainModel(modelId, keepAlive);
       // A cold model is not a failed hold: the next inference will load it
       // with keep_alive=-1, then the post-inference refresh will pin it.
@@ -798,7 +803,7 @@ export class HouseInferenceBroker {
         // a resident keeps its assigned model preference, but not an indefinite
         // warm allocation.
         try {
-          const keepAlive = this.residencyManager.getKeepAlive(modelKey);
+          const keepAlive = providerKeepAlive(this.residencyManager.getKeepAlive(modelKey));
           const retained = await adapter.retainModel?.(normalized.model.model_id, keepAlive);
           if (!retained?.retained && retained?.reason !== 'model_not_loaded') {
             for (const hold of awakeHolds) this.residencyManager.setResidentAsleep(hold.resident_id);
