@@ -31,17 +31,22 @@ export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
   systemInfo: 'house_system_info',
 });
 
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
+
 function optionalText(args, field, maxLength = 10000) {
   const value = args[field];
   if (value !== undefined && (typeof value !== 'string' || value.length > maxLength)) {
-    throw new Error(`${field} must be a string no longer than ${maxLength} characters`);
+    throw markNotExecuted(new Error(`${field} must be a string no longer than ${maxLength} characters`));
   }
 }
 
 function validatePriority(args) {
   if (args.priority !== undefined &&
       (!Number.isInteger(args.priority) || args.priority < 1 || args.priority > 5)) {
-    throw new Error('Priority must be an integer from 1 to 5');
+    throw markNotExecuted(new Error('Priority must be an integer from 1 to 5'));
   }
 }
 
@@ -50,7 +55,7 @@ function validateStringArray(args, field) {
   if (value !== undefined &&
       (!Array.isArray(value) || value.length > 100 ||
        value.some(item => typeof item !== 'string' || item.length > 2000))) {
-    throw new Error(`${field} must be an array of at most 100 strings (2000 characters each)`);
+    throw markNotExecuted(new Error(`${field} must be an array of at most 100 strings (2000 characters each)`));
   }
 }
 
@@ -648,7 +653,7 @@ export class ToolExecutor {
           throw new Error('House interrupted-work recovery is unavailable');
         }
         if (!['list', 'resume'].includes(args.action)) {
-          throw new Error('Interrupted-work action must be list or resume');
+          throw markNotExecuted(new Error('Interrupted-work action must be list or resume'));
         }
         const lifecycle = this.workStack.list(residentId);
         const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
@@ -780,15 +785,15 @@ export class ToolExecutor {
           };
         } else {
           if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id.trim()) {
-            throw new Error('A checkpoint_id is required to resume interrupted work');
+            throw markNotExecuted(new Error('A checkpoint_id is required to resume interrupted work'));
           }
           if (typeof args.note !== 'string' && args.note !== undefined) {
-            throw new Error('The recovery note must be text');
+            throw markNotExecuted(new Error('The recovery note must be text'));
           }
-          if ((args.note || '').length > 2000) throw new Error('The recovery note must not exceed 2000 characters');
+          if ((args.note || '').length > 2000) throw markNotExecuted(new Error('The recovery note must not exceed 2000 characters'));
           const checkpoint = this.storage.getWorkCheckpoint?.(args.checkpoint_id);
           if (!checkpoint || checkpoint.resident_id !== residentId) {
-            throw new Error('Interrupted checkpoint not found for this resident');
+            throw markNotExecuted(new Error('Interrupted checkpoint not found for this resident'));
           }
           const existingContinuation = lifecycle.items.find(entry =>
             entry.id === checkpoint.recovery_continuation_id ||
@@ -810,7 +815,7 @@ export class ToolExecutor {
           } else {
             const assessment = inspectCheckpoint(checkpoint);
             if (!assessment.safe_to_resume) {
-              throw new Error(`This interrupted work cannot be resumed yet: ${assessment.blockers.join(' ')}`);
+              throw markNotExecuted(new Error(`This interrupted work cannot be resumed yet: ${assessment.blockers.join(' ')}`));
             }
             const sourceId = `resident-recovery:${checkpoint.id}`;
             const toolOutcomes = assessment.tool_calls.map(call => ({
@@ -842,9 +847,9 @@ export class ToolExecutor {
               },
             });
             if (!enqueued.success) {
-              throw new Error(enqueued.code === 'OWNER_PAUSED'
+              throw markNotExecuted(new Error(enqueued.code === 'OWNER_PAUSED'
                 ? 'The owner paused this resident before the recovery could be queued.'
-                : 'House could not queue this interrupted-work continuation safely.');
+                : 'House could not queue this interrupted-work continuation safely.'));
             }
             data = {
               checkpoint_id: checkpoint.id,
@@ -991,7 +996,7 @@ export class ToolExecutor {
           throw new Error('House resident intention management is unavailable');
         }
         if (!['create', 'update', 'complete', 'abandon', 'list'].includes(args.action)) {
-          throw new Error('Intention action must be create, update, complete, abandon, or list');
+          throw markNotExecuted(new Error('Intention action must be create, update, complete, abandon, or list'));
         }
         const sourceWorkPayload = provenance.lifecycle_work_item?.payload &&
           typeof provenance.lifecycle_work_item.payload === 'object'
@@ -1437,16 +1442,16 @@ export class ToolExecutor {
           ...lifecycleProvenance,
         });
       } else if (capability === 'house_update_checkpoint') {
-        if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id) throw new Error('Checkpoint ID is required');
+        if (typeof args.checkpoint_id !== 'string' || !args.checkpoint_id) throw markNotExecuted(new Error('Checkpoint ID is required'));
         const existing = this.storage.getWorkCheckpoint(args.checkpoint_id);
-        if (!existing || existing.resident_id !== residentId) throw new Error('Checkpoint not found for this resident');
+        if (!existing || existing.resident_id !== residentId) throw markNotExecuted(new Error('Checkpoint not found for this resident'));
         const updates = {};
         if (args.intent !== undefined && (typeof args.intent !== 'string' || !args.intent.trim() || args.intent.length > 2000)) {
-          throw new Error('Checkpoint intent must be a non-empty string no longer than 2000 characters');
+          throw markNotExecuted(new Error('Checkpoint intent must be a non-empty string no longer than 2000 characters'));
         }
         optionalText(args, 'next_action', 2000);
         for (const field of ['completed_steps', 'findings', 'unresolved_questions']) validateStringArray(args, field);
-        if (args.status !== undefined && !CHECKPOINT_STATUSES.has(args.status)) throw new Error('Checkpoint status is invalid');
+        if (args.status !== undefined && !CHECKPOINT_STATUSES.has(args.status)) throw markNotExecuted(new Error('Checkpoint status is invalid'));
         for (const key of ['intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status']) {
           if (args[key] !== undefined) updates[key] = args[key];
         }
@@ -1471,7 +1476,7 @@ export class ToolExecutor {
       return {
         success: false,
         error: error.message,
-        ...(!executionStarted ? { not_executed: true } : {}),
+        ...(!executionStarted || error?.not_executed === true ? { not_executed: true } : {}),
       };
     }
   }
