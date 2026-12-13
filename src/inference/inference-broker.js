@@ -6,6 +6,7 @@ import {
   normalizeInferenceRequest,
 } from './contract.js';
 import { assertHouseInferenceAdmissionLease } from './admission-lease.js';
+import { normalizeInferenceLane } from './inference-scheduler.js';
 import { ModelResidencyManager } from './model-residency-manager.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
@@ -335,7 +336,7 @@ export class HouseInferenceBroker {
     return status;
   }
 
-  async execute(request, { onEvent, onDispatch, onAdmissionState, onLifecycle, admissionLease = null } = {}) {
+  async execute(request, { onEvent, onDispatch, onAdmissionState, onLifecycle, admissionLease = null, lane = 'standard' } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
       throw new TypeError('Inference onEvent must be a function');
@@ -350,6 +351,7 @@ export class HouseInferenceBroker {
       throw new TypeError('Inference onLifecycle must be a function');
     }
 
+    const inferenceLane = normalizeInferenceLane(lane);
     const debugStartedAt = Date.now();
     const invocationStartedAt = new Date(debugStartedAt).toISOString();
     const initial = normalizeInferenceRequest(request);
@@ -444,7 +446,7 @@ export class HouseInferenceBroker {
         admissionStartedAt = Date.now();
         reportLifecycle('admission.waiting');
         await onAdmissionState?.('waiting');
-        release = await this.scheduler.acquire({ signal: controller.signal });
+        release = await this.scheduler.acquire({ signal: controller.signal, lane: inferenceLane });
         acquiredFromScheduler = true;
       }
       if (controller.signal.aborted) {
