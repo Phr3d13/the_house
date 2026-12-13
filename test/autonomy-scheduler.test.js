@@ -38,24 +38,33 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   const listedDefaults = api.listResidents();
   assert.equal(listedDefaults.data.data[0].autonomy.enabled, false);
   assert.equal(defaults.data.interval_minutes, 360);
+  assert.equal(defaults.data.timeout_ms, 600000);
+  assert.equal(defaults.data.timeout_policy_version, 3);
   assert.equal(defaults.data.next_wake_at, null);
 
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 30 }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
-  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 600001 }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 1800001 }).success, false);
 
   const enabled = api.updateResidentAutonomy('resident-autonomy', {
-    enabled: true, interval_minutes: 120, timeout_ms: 600000,
+    enabled: true, interval_minutes: 120, timeout_ms: 1800000,
   });
   assert.equal(enabled.success, true);
   assert.equal(enabled.data.enabled, true);
   assert.equal(enabled.data.interval_minutes, 120);
-  assert.equal(enabled.data.timeout_ms, 600000);
+  assert.equal(enabled.data.timeout_ms, 1800000);
   assert.ok(Math.abs(Date.parse(enabled.data.next_wake_at) - Date.now()) < 1000, 'enabling autonomy wakes the resident immediately');
   const listedEnabled = api.listResidents();
   assert.equal(listedEnabled.data.data[0].autonomy.enabled, true);
   assert.equal(listedEnabled.data.data[0].autonomy.next_wake_at, enabled.data.next_wake_at);
+
+  const tooLongCycle = await new HouseAPI(storage, {
+    runtime: { isInitialized: true },
+  }).runAgencyCycle('resident-autonomy', { timeout: 1800001 });
+  assert.equal(tooLongCycle.success, false);
+  assert.match(tooLongCycle.error, /1800000 milliseconds/,
+    'the cycle API accepts no deadline beyond thirty minutes');
 
   const reopened = new DatabaseStorage(join(directory, 'house.db'));
   await storage.close();
@@ -3042,4 +3051,46 @@ test('restart reconciliation ignores read-only failures and approvals that never
     'the exact terminal turn can settle without a false resident-wide capability hold',
   );
   assert.notEqual(settings.last_status, 'blocked_uncertain');
+});
+
+
+test('autonomy timeout policy migrates old defaults but preserves custom values', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-timeout-migration-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const legacySettings = [
+    ['legacy-sixty-seconds', { timeout_ms: 60000, timeout_policy_version: 1 }],
+    ['previous-default', { timeout_ms: 180000, timeout_policy_version: 2 }],
+    ['custom-timeout', { timeout_ms: 300000, timeout_policy_version: 2 }],
+  ];
+  for (const [residentId, value] of legacySettings) {
+    storage.db.prepare(`
+      INSERT INTO house_settings (key, value, updated_at)
+      VALUES (:key, :value, CURRENT_TIMESTAMP)
+    `).run({
+      ':key': 'resident_autonomy:' + residentId,
+      ':value': JSON.stringify(value),
+    });
+  }
+
+  const legacy = storage.getResidentAutonomySettings('legacy-sixty-seconds');
+  const previousDefault = storage.getResidentAutonomySettings('previous-default');
+  const custom = storage.getResidentAutonomySettings('custom-timeout');
+  assert.equal(legacy.timeout_ms, 600000);
+  assert.equal(previousDefault.timeout_ms, 600000);
+  assert.equal(custom.timeout_ms, 300000);
+  assert.equal(legacy.timeout_policy_version, 3);
+  assert.equal(previousDefault.timeout_policy_version, 3);
+  assert.equal(custom.timeout_policy_version, 3);
+
+  const persisted = JSON.parse(storage.db.prepare(
+    'SELECT value FROM house_settings WHERE key = :key',
+  ).get({ ':key': 'resident_autonomy:previous-default' }).value);
+  assert.equal(persisted.timeout_ms, 600000,
+    'the upgraded policy is persisted instead of being recomputed on every read');
 });
