@@ -64,20 +64,23 @@ export function listResidentInterruptedWorkCheckpoints(
           continuationCheckpointIds.has(checkpoint.id)) continue;
 
       const sourceItem = workItemsById.get(checkpoint.work_item_id);
-      // Keep the generic queue limited to checkpoints whose originating item
-      // can actually be continued. Completed/superseded items, active claims,
-      // and pruned items have separate lifecycle semantics and cannot pass the
-      // continuation assessment below.
-      if (!sourceItem || !['failed', 'cancelled', 'pending'].includes(sourceItem.status)) continue;
+      if (!sourceItem) continue;
+      const sourceTurn = resolveCheckpointSourceTurn(
+        storage, residentId, checkpoint, sourceItem,
+      );
+      const sourceTurnTerminal = Boolean(sourceTurn &&
+        ['completed', 'failed', 'cancelled', 'interrupted'].includes(sourceTurn.status));
+      // A restart may terminalize the exact linked turn before the claimed
+      // work-stack lease is settled. Keep its interrupted checkpoint visible
+      // for owner review; the assessment still marks the active claim unsafe.
+      // Completed/superseded items and pruned items remain excluded.
+      if (!['failed', 'cancelled', 'pending'].includes(sourceItem.status) &&
+          !(sourceItem.status === 'claimed' && sourceTurnTerminal)) continue;
 
       const workRunId = checkpoint.work_run_id ||
         sourceItem.payload?.work_run_id ||
         (sourceItem.type === 'work_run' ? sourceItem.source_id : null);
       if (workRunId) continue;
-
-      const sourceTurn = resolveCheckpointSourceTurn(
-        storage, residentId, checkpoint, sourceItem,
-      );
       // A single work item may have several attempts after known-safe retries.
       // Only its currently retained attempt can be continued; older interrupted
       // snapshots are historical and must not re-enter the recovery queue.
