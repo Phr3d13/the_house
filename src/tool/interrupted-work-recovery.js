@@ -145,19 +145,25 @@ export function resolveCheckpointSourceTurn(storage, residentId, checkpoint, ite
     turn.resident_id === residentId &&
     (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id),
   );
+  const attemptKey = checkpoint.associated_attempt_key ||
+    checkpoint.active_attempt_key || item?.active_attempt_key || item?.last_attempt_key || null;
   const explicitTurnIds = [
     checkpoint.source_turn_id,
     item?.result?.turn_id,
     item?.payload?.turn_id,
   ].filter((value, index, values) =>
     typeof value === 'string' && value.trim() && values.indexOf(value) === index);
+
+  // A turn ID copied from a previous work-item result is not authoritative
+  // when this checkpoint belongs to a different exact attempt. Resolve by the
+  // attempt key first, and accept explicit/legacy turn IDs only when they
+  // agree with that key (or no attempt key exists).
   for (const turnId of explicitTurnIds) {
     const turn = storage.getConversationTurn?.(turnId) || null;
-    if (belongsToCheckpoint(turn)) return turn;
+    if (belongsToCheckpoint(turn) &&
+        (!attemptKey || turn.idempotency_key === attemptKey)) return turn;
   }
 
-  const attemptKey = checkpoint.associated_attempt_key ||
-    checkpoint.active_attempt_key || item?.active_attempt_key || item?.last_attempt_key || null;
   if (typeof attemptKey === 'string' && attemptKey.trim() &&
       typeof storage.getConversationTurnByIdempotencyKey === 'function') {
     const turn = storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
@@ -168,7 +174,8 @@ export function resolveCheckpointSourceTurn(storage, residentId, checkpoint, ite
     (Array.isArray(checkpoint.source_event_ids) ? checkpoint.source_event_ids : [])
       .filter(value => typeof value === 'string' && value.trim()),
   )].map(turnId => storage.getConversationTurn?.(turnId) || null)
-    .filter(belongsToCheckpoint);
+    .filter(turn => belongsToCheckpoint(turn) &&
+      (!attemptKey || turn.idempotency_key === attemptKey));
   return sourceTurnCandidates.length === 1 ? sourceTurnCandidates[0] : null;
 }
 
