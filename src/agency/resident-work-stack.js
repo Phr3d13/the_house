@@ -273,8 +273,12 @@ export class ResidentWorkStack {
     if (status === 'completed' && !completedSteps.includes(completionNote)) {
       completedSteps.push(completionNote);
     }
-    const sourceTurnId = item.result?.turn_id || item.payload?.turn_id ||
-      existing?.source_turn_id || null;
+    // At claim time, item.result still describes the previous attempt.
+    // Do not copy its turn ID onto a newly claimed attempt. The current turn
+    // is attached when settlement records the current result.
+    const sourceTurnId = item.status === 'claimed'
+      ? existing?.source_turn_id || null
+      : item.result?.turn_id || item.payload?.turn_id || existing?.source_turn_id || null;
     const provenance = {
       intent,
       session_id: state.session_id || state.last_session_id || null,
