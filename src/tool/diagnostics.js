@@ -106,9 +106,9 @@ async function mapWithConcurrency(items, concurrency, mapper) {
   return results;
 }
 
-async function ollamaGet(base, endpoint) {
+async function ollamaGet(base, endpoint, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(new URL(endpoint, base), { signal: controller.signal });
     if (!response.ok) return { available: false, reason: `http_${response.status}` };
@@ -241,8 +241,8 @@ export function createDiagnosticTools(options = {}) {
       if (!ollamaBase) return { available: false, reason: 'ollama_endpoint_not_allowed' };
       // A cheap read-only health probe: do not issue /api/show calls or load models.
       const [tags, running] = await Promise.all([
-        ollamaGet(ollamaBase, '/api/tags'),
-        ollamaGet(ollamaBase, '/api/ps'),
+        ollamaGet(ollamaBase, '/api/tags', 1200),
+        ollamaGet(ollamaBase, '/api/ps', 1200),
       ]);
       if (!tags.available) {
         return {
