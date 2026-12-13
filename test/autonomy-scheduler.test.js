@@ -194,7 +194,8 @@ test('resource governor claims the selected eligible item rather than a deferred
   const lifecycle = stack.list('resident-resource-admission');
   assert.equal(lifecycle.items.find(item => item.id === 'deferred-high-priority').status, 'pending');
   assert.equal(lifecycle.items.find(item => item.id === 'eligible-request').status, 'completed');
-  assert.equal(settings.last_status, 'completed');
+  assert.equal(settings.last_status, 'deferred_resource_pressure',
+    'the remaining high-priority intention is still deferred by the governor');
 });
 
 test('autonomy scheduler dispatches only enabled, active residents whose durable wake is due', async () => {
