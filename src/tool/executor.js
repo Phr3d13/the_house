@@ -666,7 +666,11 @@ export class ToolExecutor {
           if (checkpoint.work_run_id || item?.payload?.work_run_id) {
             blockers.push('This checkpoint belongs to a long-running work run; use house_list_work_runs and the owner work-run controls.');
           }
-          if (lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id)) {
+          if (checkpoint.recovery_continuation_id ||
+              lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) ||
+              lifecycle.items.some(entry =>
+                entry.id === checkpoint.recovery_continuation_id ||
+                entry.payload?.recovery_checkpoint_id === checkpoint.id)) {
             blockers.push('This checkpoint already has a continuation recorded.');
           }
           if (checkpoint.status !== 'interrupted') blockers.push('Only interrupted checkpoints can be continued.');
@@ -1609,7 +1613,7 @@ export class ToolExecutor {
           source_desire_id: { type: 'string', maxLength: 200 },
         }, required: ['action'],
       }],
-      ['house_manage_interrupted_work', 'List your interrupted work checkpoints and any additional resident-wide capability outcomes that are not attached to a checkpoint. Those additional outcomes may represent a House change and require owner review; do not retry or replay them. When a checkpoint is safe, continue from it with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
+      ['house_manage_interrupted_work', 'List actionable interrupted checkpoints (excluding completed recoveries and work-run checkpoints, which use the dedicated work-run controls) and any additional resident-wide capability outcomes that are not attached to a checkpoint. Those additional outcomes may represent a House change and require owner review; do not retry or replay them. When a checkpoint is safe, continue from it with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['list', 'resume'] },
           checkpoint_id: { type: 'string', minLength: 1, maxLength: 200 },
