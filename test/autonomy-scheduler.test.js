@@ -97,6 +97,48 @@ function fakeClock(iso) {
   };
 }
 
+test('resource pressure defers a scheduled wake before creating a durable work item', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-resource-deferred-wake', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    workStack: stack,
+    resourceGovernor: {
+      getDecision: () => ({ mode: 'critical', reasons: ['memory_capacity_critical'] }),
+      shouldDeferWorkItem: () => true,
+      shouldDeferDreaming: () => true,
+    },
+    now: clock.now,
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls, 0);
+  assert.equal(stack.list('resident-resource-deferred-wake').items.length, 0);
+  assert.equal(settings.last_status, 'deferred_resource_pressure');
+  assert.equal(settings.next_wake_at, '2026-12-09T11:59:00.000Z');
+});
+
 test('resource governor claims the selected eligible item rather than a deferred higher-priority item', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
