@@ -2381,6 +2381,113 @@ test('slice settlement never overwrites a concurrent owner work run cancellation
 });
 
 
+
+test('restart places a resident-wide safety hold when a completed work-run turn has unresolved outcomes', async t => {
+  for (const scenario of ['capability', 'provider']) {
+    await t.test(scenario, async () => {
+      const residentId = `work-run-${scenario}-uncertain-resident`;
+      const clock = fakeClock('2026-12-09T12:00:00.000Z');
+      let settings = {
+        enabled: true, interval_minutes: 30, timeout_ms: 60000,
+        next_wake_at: '2026-12-09T11:59:00.000Z',
+      };
+      const run = {
+        id: `work-run-${scenario}-uncertain`,
+        resident_id: residentId,
+        status: 'running',
+        deadline_at: '2026-12-09T14:00:00.000Z',
+        conversation_id: 'work-run-uncertain-conversation',
+        last_turn_id: null,
+        completed_slices: 0,
+        slice_timeout_ms: 60000,
+        title: 'Recover an interrupted slice',
+        objective: 'Do not start another slice while a previous side effect is unresolved.',
+        next_action: 'Reconcile the prior slice.',
+      };
+      let turn = null;
+      const storage = {
+        listResidents: () => [{ id: residentId, status: 'active' }],
+        getResidentAutonomySettings: () => structuredClone(settings),
+        updateResidentAutonomySettings: (_id, value) => {
+          settings = structuredClone(value);
+          return structuredClone(settings);
+        },
+        listWorkRuns: () => [structuredClone(run)],
+        getWorkRun: id => id === run.id ? structuredClone(run) : null,
+        updateWorkRun: (id, updates) => {
+          if (id !== run.id) return null;
+          Object.assign(run, structuredClone(updates));
+          return structuredClone(run);
+        },
+        getConversationTurn: id => id === turn?.id ? structuredClone(turn) : null,
+        getConversationTurnByIdempotencyKey: (id, key) =>
+          id === residentId && turn?.idempotency_key === key ? structuredClone(turn) : null,
+        listConversationTurnToolCalls: id => scenario === 'capability' && id === turn?.id
+          ? [{ call_id: 'uncertain-write', capability: 'house_workspace_write', status: 'uncertain', awaiting_approval: false }]
+          : [],
+        listConversationTurnToolCallReviews: () => [],
+        listProviderAttempts: ({ turn_id } = {}) => scenario === 'provider' && turn_id === turn?.id
+          ? [{ request_id: 'provider-request-1', status: 'uncertain' }]
+          : [],
+        listProviderRecoveryReviews: () => [],
+      };
+      const stack = new ResidentWorkStack({ storage, now: clock.now, leaseMs: 1000 });
+      await stack.enqueue(residentId, {
+        id: `${run.id}:slice:1`,
+        type: 'work_run',
+        source_id: run.id,
+        payload: { work_run_id: run.id, title: run.title, objective: run.objective },
+      });
+      const claimed = await stack.claimNext(residentId);
+      turn = {
+        id: `turn-${scenario}-uncertain`,
+        resident_id: residentId,
+        conversation_id: run.conversation_id,
+        idempotency_key: claimed.active_attempt_key,
+        status: 'completed',
+        dispatch_state: 'settled',
+        error: null,
+      };
+      run.last_turn_id = turn.id;
+      await stack.enqueue(residentId, {
+        id: 'unrelated-background-work',
+        type: 'continuation',
+        payload: { title: 'This work must remain queued during safety review.' },
+      });
+      clock.advance(1001);
+
+      let dispatches = 0;
+      const scheduler = new AutonomyScheduler({
+        storage,
+        workStack: stack,
+        now: clock.now,
+        api: {
+          async runAgencyCycle() {
+            dispatches += 1;
+            return { success: true, data: { status: 'completed' } };
+          },
+        },
+        setIntervalFn: () => 1,
+        clearIntervalFn: () => {},
+      });
+      scheduler.start();
+      await scheduler.tick();
+      await scheduler.stop();
+
+      const lifecycle = stack.list(residentId);
+      assert.equal(dispatches, 0, 'no resident inference may start while the prior side effect is unresolved');
+      assert.equal(run.status, 'blocked_uncertain');
+      assert.equal(lifecycle.reason, scenario === 'provider'
+        ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain');
+      assert.equal(lifecycle.mode, 'asleep');
+      assert.equal(lifecycle.items.find(item => item.id === claimed.id).status, 'failed');
+      assert.equal(lifecycle.items.find(item => item.id === 'unrelated-background-work').status, 'pending');
+      assert.equal(settings.last_status, 'blocked_uncertain');
+      assert.equal(settings.next_wake_at, null);
+    });
+  }
+});
+
 test('restart requeues a claimed work-run slice when its own turn was never created', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-run-pre-dispatch-restart-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));

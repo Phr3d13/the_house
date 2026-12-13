@@ -111,6 +111,20 @@ export class AutonomyScheduler {
   }
 
 
+  async #blockResidentRecovery(residentId, reason, message) {
+    await this.workStack.setMode(residentId, 'asleep', reason, { allowPending: true });
+    const current = this.storage.getResidentAutonomySettings(residentId) || {};
+    this.storage.updateResidentAutonomySettings(residentId, {
+      ...current,
+      next_wake_at: null,
+      last_status: 'blocked_uncertain',
+      last_error: message,
+    });
+    houseDebug.log('autonomy', 'stale_work_recovery_blocked', {
+      resident_id: residentId, reason, message,
+    });
+  }
+
   async #reconcileStaleResidentWork(residentId) {
     const nowMs = this.now().getTime();
     const staleClaims = this.workStack.list(residentId).items.filter(item => {
@@ -281,10 +295,9 @@ export class AutonomyScheduler {
         return !Number.isFinite(expiresAt) || expiresAt <= now.getTime();
       });
       if (staleClaims.length > 1) {
-        this.storage.updateWorkRun(run.id, {
-          status: 'blocked_uncertain',
-          error: 'Multiple expired slice leases exist for one work run; owner review is required before any slice can resume.',
-        });
+        const message = 'Multiple expired slice leases exist for one work run; owner review is required before any slice can resume.';
+        this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
         lifecycle = this.workStack.list(residentId);
         continue;
       }
@@ -292,18 +305,16 @@ export class AutonomyScheduler {
       for (const stale of staleClaims) {
         const attemptKey = stale.active_attempt_key;
         if (typeof attemptKey !== 'string' || !attemptKey.trim()) {
-          this.storage.updateWorkRun(run.id, {
-            status: 'blocked_uncertain',
-            error: 'An expired work lease has no durable attempt identity; House cannot prove which slice it belongs to.',
-          });
+          const message = 'An expired work lease has no durable attempt identity; House cannot prove which slice it belongs to.';
+          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+          await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
           requeuedBeforeTurnCreation = false;
           break;
         }
         if (typeof this.storage.getConversationTurnByIdempotencyKey !== 'function') {
-          this.storage.updateWorkRun(run.id, {
-            status: 'blocked_uncertain',
-            error: 'The storage adapter cannot verify the expired work attempt identity.',
-          });
+          const message = 'The storage adapter cannot verify the expired work attempt identity.';
+          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+          await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
           break;
         }
         const attemptTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
@@ -319,10 +330,9 @@ export class AutonomyScheduler {
             },
           );
           if (!returned?.success) {
-            this.storage.updateWorkRun(run.id, {
-              status: 'blocked_uncertain',
-              error: 'An expired work lease could not be safely returned to the queue.',
-            });
+            const message = 'An expired work lease could not be safely returned to the queue.';
+            this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+            await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
             break;
           }
           requeuedBeforeTurnCreation = true;
@@ -331,10 +341,9 @@ export class AutonomyScheduler {
         if (attemptTurn.resident_id !== residentId ||
             (run.conversation_id && attemptTurn.conversation_id !== run.conversation_id) ||
             attemptTurn.idempotency_key !== attemptKey) {
-          this.storage.updateWorkRun(run.id, {
-            status: 'blocked_uncertain',
-            error: 'The expired work lease resolved to a turn outside its resident, conversation, or attempt identity.',
-          });
+          const message = 'The expired work lease resolved to a turn outside its resident, conversation, or attempt identity.';
+          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+          await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
           break;
         }
         // The exact attempt turn outranks a possibly stale run.last_turn_id.
@@ -351,6 +360,33 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(residentId);
         continue;
       }
+      // A terminal turn can still contain an unresolved provider or capability
+      // outcome. Inspect it before marking its slice/checkpoint complete.
+      if (previousTurn && ['completed', 'interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
+        const outcomes = inspectInterruptedTurnOutcomes(this.storage, previousTurn);
+        if (outcomes.unresolvedToolCalls.length || outcomes.providerUncertain) {
+          const reason = outcomes.providerUncertain
+            ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
+          const message = outcomes.providerUncertain
+            ? 'The previous work-run slice has an unresolved provider outcome; owner confirmation is required before any resident inference.'
+            : `The previous work-run slice has ${outcomes.unresolvedToolCalls.length} capability side effect(s) requiring owner evidence before any resident inference.`;
+          for (const stale of this.workStack.list(residentId).items.filter(item =>
+            workRunIdFor(item) === run.id && item.status === 'claimed')) {
+            await this.workStack.settlePending(residentId, stale.id, 'failed', {
+              turn_id: previousTurn.id,
+              status: previousTurn.status,
+              error: message,
+              recovered_after_restart: true,
+              work_run_id: run.id,
+            });
+          }
+          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+          await this.#blockResidentRecovery(residentId, reason, message);
+          lifecycle = this.workStack.list(residentId);
+          continue;
+        }
+      }
+
       // A crash may happen after the exact House turn is completed but before
       // the scheduler settles its claimed work item. Only its matching durable
       // attempt key can prove that this is the same slice.
@@ -397,15 +433,15 @@ export class AutonomyScheduler {
           work_run_id: run.id,
         });
       }
-      if (previousTurn?.status === 'running') {
+      if (previousTurn && ['running', 'queued'].includes(previousTurn.status)) {
         // A running record without an admitted House turn is not enough proof
         // that the old provider operation stopped. Never overlap it.
         const stats = this.turnCoordinator?.getResidentStats?.(residentId);
         if (stats?.active || stats?.queued) continue;
-        this.storage.updateWorkRun(run.id, {
-          status: 'blocked_uncertain',
-          error: 'The last work slice is still recorded as running, so House cannot prove it is safe to continue.',
-        });
+        const message = 'The last work slice is still recorded as active, so House cannot prove it is safe to continue.';
+        this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+        lifecycle = this.workStack.list(residentId);
         continue;
       }
       if (previousTurn && ['interrupted', 'failed', 'cancelled'].includes(previousTurn.status)) {
@@ -426,14 +462,34 @@ export class AutonomyScheduler {
           this.storage.listProviderRecoveryReviews?.({turn_id:previousTurn.id,request_id:null})?.at(-1)?.decision!=='confirmed_provider_idle';
         const backendOutcomeUncertain=unresolvedProviderAttempt||legacyProviderUncertain;
         if (unsafeCalls.length || backendOutcomeUncertain) {
-          this.storage.updateWorkRun(run.id, {
-            status: 'blocked_uncertain',
-            error: unsafeCalls.length
-              ? `The previous slice has ${unsafeCalls.length} tool operation(s) requiring owner reconciliation.`
-              : 'The previous provider operation may still be running; House cannot safely dispatch another slice.',
-          });
+          const reason = backendOutcomeUncertain
+            ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
+          const message = unsafeCalls.length
+            ? `The previous slice has ${unsafeCalls.length} tool operation(s) requiring owner reconciliation.`
+            : 'The previous provider operation may still be running; House cannot safely dispatch another slice.';
+          this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+          await this.#blockResidentRecovery(residentId, reason, message);
+          lifecycle = this.workStack.list(residentId);
           continue;
         }
+      }
+
+      if (previousTurn && !['completed', 'interrupted', 'failed', 'cancelled', 'running', 'queued'].includes(previousTurn.status)) {
+        const message = `The last work slice has an unknown lifecycle state (${previousTurn.status}); owner review is required before further inference.`;
+        for (const stale of this.workStack.list(residentId).items.filter(item =>
+          workRunIdFor(item) === run.id && item.status === 'claimed')) {
+          await this.workStack.settlePending(residentId, stale.id, 'failed', {
+            turn_id: previousTurn.id,
+            status: previousTurn.status,
+            error: message,
+            recovered_after_restart: true,
+            work_run_id: run.id,
+          });
+        }
+        this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
+        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+        lifecycle = this.workStack.list(residentId);
+        continue;
       }
 
       // Resolve stale claims and all provider/capability safety checks before
@@ -837,6 +893,12 @@ export class AutonomyScheduler {
         continue;
       }
       await this.#reconcileWorkRuns(resident.id);
+      const postWorkRunLifecycle = this.workStack.list(resident.id);
+      if (['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(postWorkRunLifecycle.reason)) {
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       let settings = this.storage.getResidentAutonomySettings(resident.id);
       const admissionLifecycle = this.workStack.list(resident.id);
       const hasRunnableWorkRun = admissionLifecycle.items.some(item => {
