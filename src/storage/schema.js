@@ -930,7 +930,7 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_runtime_events_turn_cursor;
       DROP TABLE IF EXISTS house_runtime_events;
     `,
-  }
+  },
   {
     version: '1.25.0',
     up: `
