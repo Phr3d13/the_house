@@ -1091,7 +1091,7 @@ export class HouseTextResidentRuntime {
             if (!Array.isArray(message.images)) return total;
             for (const dataUrl of message.images) {
               const match = typeof dataUrl === 'string'
-                ? dataUrl.match(/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
+                ? dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/)
                 : null;
               if (match) {
                 const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
