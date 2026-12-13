@@ -799,6 +799,9 @@ function residentLifecycleLabel(state) {
     if (state.owner_paused) return "Owner paused";
     if (state.scheduler?.inference_queued > 0) return "Queued for inference";
     if (state.scheduler?.deferred_busy) return "Waiting for active turn";
+    // Resident-chosen rest is an explicit lifecycle decision, not stale
+    // scheduled-autonomy state, and remains visible when autonomy is disabled.
+    if (state.rest_kind === "resident_choice") return "Resident resting";
     // Lifecycle phases and queued autonomy work can remain durable after the
     // owner disables autonomy. Do not present those stale scheduler states as
     // current activity; live House turns above remain visible independently.
@@ -811,7 +814,7 @@ function residentLifecycleLabel(state) {
     }
     if (state.phase === "dreaming") return "Dreaming";
     if (state.phase === "considering" && state.mode === "awake") return "Considering";
-    if (state.rest_kind === "resident_choice") return "Resident resting";
+
     if (state.pending_work_count > 0 && state.mode === "awake") return "Work queued";
     if (state.mode === "awake") return "Awake";
     if (state.mode === "asleep") return "Resting";
