@@ -838,10 +838,15 @@ export class HouseTextResidentRuntime {
         });
       } catch (error) {
         active.capabilityInFlight = false;
-        active.capabilityOutcomeUncertain = true;
-        active.capabilityOutcomeReason = `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
-        error.houseRuntimeOutcomeUncertain = true;
-        error.message = active.capabilityOutcomeReason;
+        const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
+          !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
+        if (capabilityMayHaveChangedHouse) {
+          active.capabilityOutcomeUncertain = true;
+          active.capabilityOutcomeReason =
+            `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
+        }
+        if (active.capabilityOutcomeUncertain) error.houseRuntimeOutcomeUncertain = true;
+        error.message = active.capabilityOutcomeReason || error.message;
         throw error;
       }
       active.capabilityInFlight = false;
