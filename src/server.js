@@ -1329,7 +1329,7 @@ export class HouseServer {
 
       // Owner-controlled runtime recovery is backed by House's durable provider-attempt journal.
       {
-        const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel|reconcile))?$/);
+        const match = path.match(/^residents\/([^/]+)\/runtime-recovery(?:\/(cancel|reconcile|reconcile-legacy))?$/);
         if (match) {
           const [, residentId, action] = match;
           if (!action && method === 'GET') {
