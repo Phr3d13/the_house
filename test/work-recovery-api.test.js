@@ -278,6 +278,22 @@ test('structural work-run recovery requires paused owner attestation and keeps t
   });
   assert.equal(missingConfirmation.code, 'PROVIDER_IDLE_CONFIRMATION_REQUIRED');
 
+  const settlePending = workStack.settlePending.bind(workStack);
+  workStack.settlePending = async (...args) => {
+    const result = await settlePending(...args);
+    await workStack.setOwnerPaused(resident.id, false, 'simulated_concurrent_unpause');
+    return result;
+  };
+  const unpausedDuringReview = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Verified the relevant provider process has stopped and no request remains active.',
+  });
+  assert.equal(unpausedDuringReview.code, 'RESIDENT_NOT_PAUSED');
+  assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
+  workStack.settlePending = settlePending;
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
   const reviewed = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
     decision: 'confirmed_provider_idle',
     confirmation: 'I_VERIFIED_PROVIDER_IDLE',

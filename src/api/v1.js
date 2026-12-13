@@ -1676,6 +1676,37 @@ export class HouseAPI {
         }
       }
 
+      if (body.decision === 'confirmed_provider_idle') {
+        // Re-check after awaited lease settlements. The owner pause and the
+        // absence of active House/provider work must still hold at the point
+        // where the structural safety hold is actually released.
+        const finalLifecycle = this.workStack.list(residentId);
+        if (finalLifecycle.owner_paused !== true) {
+          return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'The resident was unpaused during recovery review. Pause the resident again before clearing this structural hold.', timestamp: new Date().toISOString() };
+        }
+        const finalHouseTurns = [...this.#iterateResidentConversationTurns(residentId, ['pending', 'running'])];
+        const finalStats = this.turnCoordinator?.getResidentStats?.(residentId) || {};
+        const finalRuntimeActive = Boolean(this.runtime?.activeTurns?.get?.(residentId)?.turnId);
+        const finalSchedulerActive = this.autonomyScheduler?.activeResidents?.has?.(residentId) === true;
+        if (finalHouseTurns.length || (finalStats.active || 0) > 0 || (finalStats.queued || 0) > 0 ||
+            finalRuntimeActive || finalSchedulerActive || this.agencyCyclesInFlight.has(residentId)) {
+          return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House execution became active during structural recovery review. The work run remains blocked.', timestamp: new Date().toISOString() };
+        }
+        const finalProviders = this.#listResidentProviderRecovery(residentId);
+        const finalCapabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
+        if (finalProviders.length || finalCapabilities.length) {
+          return { success: false, code: 'WORK_RUN_OUTCOMES_STILL_UNRESOLVED', error: 'Provider or capability outcomes became unresolved during structural recovery review. Resolve them through Interrupted work first.', data: { provider_outcomes: finalProviders, capability_outcomes: finalCapabilities }, timestamp: new Date().toISOString() };
+        }
+        const finalLiveClaims = this.workStack.list(residentId).items.filter(item => {
+          if (item.status !== 'claimed') return false;
+          const leaseExpiry = Date.parse(item.lease_expires_at || '');
+          return Number.isFinite(leaseExpiry) && leaseExpiry > Date.now();
+        });
+        if (finalLiveClaims.length) {
+          return { success: false, code: 'WORK_LEASE_STILL_ACTIVE', error: 'A work item acquired an active lease during structural recovery review. The work run remains blocked.', timestamp: new Date().toISOString() };
+        }
+      }
+
       const review = this.storage.recordWorkRunRecoveryReview({
         resident_id: residentId,
         run_id: run.id,
