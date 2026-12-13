@@ -1481,6 +1481,12 @@ export class HouseAPI {
         conversation_id: turn.conversation_id,
         status: turn.status,
         error: turn.error || null,
+        owner_confirmed_provider_idle: Boolean(turn && (
+          this.storage.listProviderAttempts?.({ turn_id: turn.id, limit: 500 }) || []
+        ).length
+          ? (this.storage.listProviderAttempts({ turn_id: turn.id, limit: 500 }) || []).every(attempt =>
+              (this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: attempt.request_id }) || []).at(-1)?.decision === 'confirmed_provider_idle')
+          : turn ? (this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null }) || []).at(-1)?.decision === 'confirmed_provider_idle' : false),
         outcome_uncertain: providerOutcomeUncertain,
       } : null,
       tool_calls: reviewedCalls,

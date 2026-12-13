@@ -946,6 +946,7 @@ function appendResidentWorkRunControls(residentItem, resident) {
     panel.hidden = !open;
     panel.setAttribute("aria-label", "Long-running work runs");
     panel.addEventListener("click", event => event.stopPropagation());
+    appendLegacyProviderBatchReview(panel, resident.id, providerOutcomes);
 
     for (const run of visibleRuns) {
         const card = document.createElement("article");
@@ -1170,6 +1171,9 @@ function classifyResidentRecoveryRecord(record) {
         calls.some(call => ["uncertain", "executing", "awaiting_approval"].includes(call.status))) {
         return { key: "uncertain", label: "Outcome uncertain" };
     }
+    if (record.resident_provider_outcome_hold === true && record.provider_outcome_uncertain !== true) {
+        return { key: "review", label: "Waiting on other provider reviews" };
+    }
     if (record.blockers?.length ||
         calls.some(call => call.owner_review_required && !call.owner_review_resolved)) {
         return { key: "review", label: "Review needed" };
@@ -1251,6 +1255,15 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         state.className = "resident-work-recovery-state";
         state.textContent = classification.label;
         card.appendChild(state);
+        if (record.resident_provider_outcome_hold === true && record.provider_outcome_uncertain !== true) {
+            const waiting = document.createElement("div");
+            waiting.className = "resident-work-recovery-meta";
+            const remaining = Number(record.resident_provider_outcomes_remaining) || 0;
+            waiting.textContent = record.turn?.owner_confirmed_provider_idle === true
+                ? `This checkpoint's provider outcome is confirmed idle. ${remaining} other provider outcome${remaining === 1 ? ' remains' : 's remain'} before any checkpoint can continue.`
+                : `This checkpoint is waiting on ${remaining} other unresolved provider outcome${remaining === 1 ? '' : 's'} before any checkpoint can continue.`;
+            card.appendChild(waiting);
+        }
 
         if (record.checkpoint?.next_action) {
             const next = document.createElement("div");
@@ -1278,7 +1291,9 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         if (record.turn) {
             const turn = document.createElement("div");
             turn.className = "resident-work-recovery-meta";
-            turn.textContent = `Original turn: ${record.turn.status}${record.turn.error ? ` · ${record.turn.error}` : ""}`;
+            turn.textContent = record.turn.owner_confirmed_provider_idle === true
+                ? `Original turn: ${record.turn.status} · Provider idle confirmed by owner`
+                : `Original turn: ${record.turn.status}${record.turn.error ? ` · ${record.turn.error}` : ""}`;
             card.appendChild(turn);
         }
         if (record.provider_recovery) {
@@ -1365,6 +1380,75 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
     }
     wrapper.appendChild(panel);
     residentItem.appendChild(wrapper);
+}
+
+function appendLegacyProviderBatchReview(container, residentId, providerOutcomes) {
+    const eligible = (providerOutcomes || []).filter(record =>
+        record.legacy_untracked_dispatch === true &&
+        (record.attempts || []).length === 0 &&
+        record.can_reconcile === true
+    );
+    if (!eligible.length) return;
+    const card = document.createElement("section");
+    card.className = "resident-work-recovery-record review";
+    const heading = document.createElement("strong");
+    heading.textContent = `Legacy provider reviews · ${eligible.length} remaining`;
+    const explanation = document.createElement("div");
+    explanation.className = "resident-work-recovery-meta";
+    explanation.textContent = "These interrupted turns predate House’s per-request provider journal. You can record one owner confirmation for this group. This does not include newer journaled requests.";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `Confirm provider idle for all ${eligible.length} legacy turn${eligible.length === 1 ? "" : "s"}`;
+    button.disabled = recoveryActionInFlight.has(residentId);
+    button.addEventListener("click", event => {
+        event.stopPropagation();
+        void reconcileResidentLegacyProviderOutcomes(residentId, eligible);
+    });
+    card.append(heading, explanation, button);
+    container.appendChild(card);
+}
+
+async function reconcileResidentLegacyProviderOutcomes(residentId, eligible) {
+    if (recoveryActionInFlight.has(residentId) || !Array.isArray(eligible) || !eligible.length) return;
+    const count = eligible.length;
+    if (!window.confirm(
+        `This will record your provider-idle confirmation for all ${count} remaining legacy interrupted turns. These turns have no per-request provider journal; newer journaled requests are excluded. Have you verified that the provider is idle now?`
+    )) return;
+    const note = window.prompt(
+        "Record how you verified that the provider is idle:",
+        "Verified that Ollama has no active inference requests.",
+    );
+    if (typeof note !== "string" || !note.trim()) return;
+    recoveryActionInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery/reconcile-legacy`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    turn_ids: eligible.map(record => record.turn_id),
+                    confirmation: "I_VERIFIED_PROVIDER_IDLE",
+                    evidence_note: note.trim(),
+                }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Legacy provider recovery failed");
+        await refreshResidentWorkRecovery(residentId);
+        if (typeof refreshResidentWorkRuns === "function") await refreshResidentWorkRuns(residentId).catch(() => {});
+        const remaining = Number(result.data?.provider_outcomes_remaining || 0) +
+            Number(result.data?.capability_outcomes_remaining || 0);
+        window.alert(
+            `Recorded provider-idle confirmation for ${Number(result.data?.resolved_count) || count} legacy turns. ${remaining ? `${remaining} other unresolved outcome(s) still block continuation.` : "The provider safety hold is clear. The resident remains owner-paused."}`
+        );
+    } catch (error) {
+        window.alert(`Could not reconcile legacy provider outcomes: ${error.message}`);
+    } finally {
+        recoveryActionInFlight.delete(residentId);
+        renderResidentList();
+    }
 }
 
 function appendProviderRecoveryCard(container, residentId, recovery) {
