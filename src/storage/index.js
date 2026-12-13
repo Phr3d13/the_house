@@ -2070,7 +2070,7 @@ export class DatabaseStorage {
       }
       const unresolvedCapabilityCalls=this.db.prepare(`
         SELECT t.resident_id, t.status AS turn_status,
-               c.capability, c.arguments, c.status, c.awaiting_approval
+               c.capability, c.arguments, c.result, c.status, c.awaiting_approval
         FROM conversation_turns t
         JOIN conversation_turn_tool_calls c ON c.turn_id=t.id
         WHERE t.status='interrupted'
@@ -2090,6 +2090,7 @@ export class DatabaseStorage {
         .filter(row => requiresCapabilityOutcomeReview({
           capability: row.capability,
           arguments: row.arguments,
+          result: row.result,
           status: row.status,
           awaiting_approval: Number(row.awaiting_approval) === 1,
         }, row.turn_status))
