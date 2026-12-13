@@ -2148,3 +2148,42 @@ test('recovery selector keeps only the latest work-item attempt and ignores sche
   );
   assert.deepEqual(scheduledRetry, [], 'a scheduled safe retry is not an interrupted-work recovery candidate');
 });
+
+
+test('owner cannot directly continue an obsolete checkpoint from an earlier retry attempt', async t => {
+  const harness = await createHarness(t);
+  const latest = await createInterruptedWork(harness);
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const oldTurn = harness.storage.createConversationTurn({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    idempotency_key: 'older-work-attempt-key',
+    user_message: { id: 'older-attempt-user', content: 'An older attempt of the same work item.' },
+  }).turn;
+  harness.storage.startConversationTurn(oldTurn.id);
+  harness.storage.failConversationTurn(oldTurn.id, 'An earlier attempt failed safely');
+
+  const oldCheckpoint = harness.storage.createWorkCheckpoint({
+    resident_id: harness.resident.id,
+    conversation_id: harness.conversation.id,
+    intent: 'Obsolete checkpoint from the first attempt',
+    next_action: 'This must not be continued.',
+    status: 'interrupted',
+    work_item_id: latest.item.id,
+    active_attempt_key: 'older-work-attempt-key',
+    associated_attempt_key: 'older-work-attempt-key',
+    source_turn_id: oldTurn.id,
+  });
+  const before = harness.workStack.list(harness.resident.id).items.length;
+  const result = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    oldCheckpoint.id,
+    { owner_note: 'Do not continue an older attempt.' },
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'WORK_RECOVERY_BLOCKED');
+  assert.ok(result.data.blockers.some(message => /newer work-item attempt/i.test(message)));
+  assert.equal(harness.workStack.list(harness.resident.id).items.length, before);
+});
