@@ -2073,7 +2073,7 @@ export class DatabaseStorage {
         FROM conversation_turns t
         JOIN conversation_turn_tool_calls c ON c.turn_id=t.id
         WHERE t.status='interrupted'
-          AND c.status IN ('executing','uncertain','failed')
+          AND c.status IN ('executing','uncertain')
           AND NOT EXISTS(
             SELECT 1 FROM conversation_turn_tool_call_reviews r
             WHERE r.turn_id=c.turn_id AND r.call_id=c.call_id
