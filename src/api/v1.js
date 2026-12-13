@@ -1348,7 +1348,9 @@ export class HouseAPI {
       ? this.#listResidentProviderRecovery(residentId).find(record => record.turn_id === turn.id) || null
       : null;
     const providerOutcomeUncertain = Boolean(providerRecovery) || lifecycle.reason === 'provider_outcome_uncertain';
-    const canReviewToolCalls = turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed && !this.agencyCyclesInFlight.has(residentId);
+    const canReviewToolCalls = turnTerminal && !providerOutcomeUncertain &&
+      !schedulerActive && !inferenceActive && !itemClaimed &&
+      !this.agencyCyclesInFlight.has(residentId);
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
