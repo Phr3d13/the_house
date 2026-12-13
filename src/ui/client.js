@@ -1096,8 +1096,9 @@ function classifyResidentRecoveryRecord(record) {
 function appendResidentWorkRecoveryControls(residentItem, resident) {
     const recovery = residentWorkRecoveryStates.get(resident.id);
     const records = recovery?.items || [];
+    const capabilityOutcomes = recovery?.capability_outcomes || [];
     const providerOutcomes = recovery?.provider_outcomes || [];
-    const itemCount = records.length + providerOutcomes.length;
+    const itemCount = records.length + providerOutcomes.length + capabilityOutcomes.length;
     if (!itemCount) {
         residentWorkRecoveryOpen.delete(resident.id);
         return;
@@ -1105,7 +1106,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
 
     const attentionCount = records.filter(record =>
         classifyResidentRecoveryRecord(record).key !== "preserved"
-    ).length + providerOutcomes.length;
+    ).length + providerOutcomes.length + capabilityOutcomes.length;
     const panelId = `resident-work-recovery-${resident.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const wrapper = document.createElement("div");
     wrapper.className = "resident-work-recovery";
@@ -1274,6 +1275,13 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         if (records.some(record => record.turn?.id === providerRecovery.turn_id)) continue;
         appendProviderRecoveryCard(panel, resident.id, providerRecovery);
     }
+    for (const outcome of capabilityOutcomes) {
+        const alreadyInCheckpoint = records.some(record =>
+            record.turn?.id === outcome.turn_id &&
+            (record.tool_calls || []).some(call => call.call_id === outcome.call?.call_id));
+        if (alreadyInCheckpoint) continue;
+        appendCapabilityRecoveryCard(panel, resident.id, outcome);
+    }
     wrapper.appendChild(panel);
     residentItem.appendChild(wrapper);
 }
@@ -1361,6 +1369,7 @@ async function reconcileResidentProviderOutcome(residentId, recovery, decision) 
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Provider recovery review failed");
         await refreshResidentWorkRecovery(residentId);
+        if (typeof refreshResidentWorkRuns === "function") await refreshResidentWorkRuns(residentId).catch(() => {});
         const remaining = Number(result.data?.provider_outcomes_remaining || 0) +
             Number(result.data?.capability_outcomes_remaining || 0);
         window.alert(decision === "confirmed_provider_idle"
@@ -1372,6 +1381,55 @@ async function reconcileResidentProviderOutcome(residentId, recovery, decision) 
         recoveryActionInFlight.delete(residentId);
         renderResidentList();
     }
+}
+
+function appendCapabilityRecoveryCard(container, residentId, outcome) {
+    const card = document.createElement("section");
+    card.className = "resident-work-recovery-record review";
+    const heading = document.createElement("strong");
+    heading.textContent = "Interrupted capability · owner review required";
+    card.appendChild(heading);
+    const detail = document.createElement("div");
+    detail.className = "resident-work-recovery-meta";
+    detail.textContent = `${outcome.call?.capability || "Unknown capability"} · ${outcome.call?.status || "unknown"} · turn ${outcome.turn_id}`;
+    card.appendChild(detail);
+    const evidence = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Arguments and recorded result";
+    const pre = document.createElement("pre");
+    pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto";
+    pre.textContent = JSON.stringify({
+        arguments: outcome.call?.arguments ?? {},
+        result: outcome.call?.result ?? null,
+        error: outcome.call?.error ?? null,
+        latest_owner_review: outcome.call?.latest_owner_review ?? null,
+    }, null, 2);
+    evidence.append(summary, pre);
+    card.appendChild(evidence);
+    const actions = document.createElement("div");
+    actions.className = "resident-work-recovery-actions";
+    for (const [decision, label] of [
+        ["confirmed_applied", "Confirmed applied"],
+        ["confirmed_not_applied", "Confirmed not applied"],
+        ["unable_to_determine", "Can't determine"],
+        ["deferred", "Defer review"],
+    ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.disabled = !outcome.can_review_tool_calls || recoveryActionInFlight.has(residentId);
+        button.addEventListener("click", event => {
+            event.stopPropagation();
+            const record = {
+                turn: { id: outcome.turn_id, conversation_id: outcome.conversation_id },
+                can_review_tool_calls: outcome.can_review_tool_calls,
+            };
+            void reviewResidentRecoveryToolCall(residentId, record, outcome.call, decision);
+        });
+        actions.appendChild(button);
+    }
+    card.appendChild(actions);
+    container.appendChild(card);
 }
 
 async function reviewResidentRecoveryToolCall(residentId, record, call, decision) {

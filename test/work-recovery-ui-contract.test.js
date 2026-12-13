@@ -74,3 +74,9 @@ test('server UI allows interjecting paused work runs and explains deferred deliv
   assert.match(client, /run\.status === "paused"\s*\?\s*"Queue guidance for the next slice after this work run is resumed\."/);
   assert.match(client, /\["queued", "running"\]\.includes\(run\.status\)/);
 });
+
+test('recovery UI exposes capability-only interrupted outcomes without a checkpoint card', () => {
+  assert.match(client, /appendCapabilityRecoveryCard/);
+  assert.match(client, /capability_outcomes/);
+  assert.match(client, /confirmed_not_applied/);
+});
