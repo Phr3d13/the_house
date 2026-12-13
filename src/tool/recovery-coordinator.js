@@ -424,7 +424,7 @@ export async function recoverClaimedWorkItemAttempt({
     action: 'settled',
     classification: turn.status === 'completed'
       ? RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED
-      : RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+      : RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT,
     outcome,
     turn,
     settlement,
