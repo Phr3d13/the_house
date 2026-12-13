@@ -201,7 +201,8 @@ test('safe scratch maintenance is bounded and deletes only verified disposable n
   assert.ok(result.review_required_count >= 2);
   assert.equal(await spaces.read({ residentId, item_id: expiredOne.id }), null);
   assert.equal(await spaces.read({ residentId, item_id: expiredTwo.id }), null);
-  await assert.rejects(spaces.read({ residentId, item_id: withinGrace.id }), /not found/).catch(() => {});
+  assert.equal(await spaces.read({ residentId, item_id: withinGrace.id }), null,
+    'expired notes remain hidden from resident scratch tools during cleanup grace');
   assert.ok((await fs.readFile(path.join(directory, `${withinGrace.id}.json`), 'utf8')).includes('Recently expired scratch'),
     'notes inside the grace period remain on disk');
   assert.equal(await spaces.read({ residentId, item_id: unmarked.id }), null,
