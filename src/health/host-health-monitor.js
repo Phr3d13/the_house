@@ -542,7 +542,8 @@ export class HostHealthMonitor {
     const checks = { memory, storage, gpu, inference, house };
     const cpuSnapshot = resources?.cpu || {};
     const cpuLoadAverage = Array.isArray(cpuSnapshot.load_average) ? cpuSnapshot.load_average : null;
-    const cpuAvailable = Number.isSafeInteger(cpuSnapshot.logical_cores) &&
+    const cpuAvailable = process.platform !== 'win32' &&
+      Number.isSafeInteger(cpuSnapshot.logical_cores) &&
       cpuSnapshot.logical_cores > 0 && cpuLoadAverage?.length >= 3 &&
       cpuLoadAverage.slice(0, 3).every(value => Number.isFinite(Number(value)));
     const report = {
