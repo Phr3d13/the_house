@@ -62,3 +62,45 @@ export function listResidentInterruptedWorkCheckpoints(
 
   return results.slice(boundedOffset, end);
 }
+
+/**
+ * Resolve the turn that actually produced a lifecycle checkpoint.
+ *
+ * Prefer explicit turn provenance, then the exact work-attempt idempotency key.
+ * Older checkpoints sometimes have only source_event_ids; use that fallback
+ * only when it identifies one unambiguous turn for this resident/conversation.
+ */
+export function resolveCheckpointSourceTurn(storage, residentId, checkpoint, item = null) {
+  if (!storage || typeof residentId !== 'string' || !checkpoint) return null;
+  const belongsToCheckpoint = turn => Boolean(
+    turn &&
+    turn.resident_id === residentId &&
+    (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id),
+  );
+  const explicitTurnIds = [
+    checkpoint.source_turn_id,
+    item?.result?.turn_id,
+    item?.payload?.turn_id,
+  ].filter((value, index, values) =>
+    typeof value === 'string' && value.trim() && values.indexOf(value) === index);
+  for (const turnId of explicitTurnIds) {
+    const turn = storage.getConversationTurn?.(turnId) || null;
+    if (belongsToCheckpoint(turn)) return turn;
+  }
+
+  const attemptKey = checkpoint.associated_attempt_key ||
+    checkpoint.active_attempt_key || item?.active_attempt_key || item?.last_attempt_key || null;
+  if (typeof attemptKey === 'string' && attemptKey.trim() &&
+      typeof storage.getConversationTurnByIdempotencyKey === 'function') {
+    const turn = storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
+    if (belongsToCheckpoint(turn) && turn.idempotency_key === attemptKey) return turn;
+  }
+
+  const sourceTurnCandidates = [...new Set(
+    (Array.isArray(checkpoint.source_event_ids) ? checkpoint.source_event_ids : [])
+      .filter(value => typeof value === 'string' && value.trim()),
+  )].map(turnId => storage.getConversationTurn?.(turnId) || null)
+    .filter(belongsToCheckpoint);
+  return sourceTurnCandidates.length === 1 ? sourceTurnCandidates[0] : null;
+}
+
