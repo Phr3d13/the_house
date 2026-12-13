@@ -807,14 +807,21 @@ export class HouseTextResidentRuntime {
         capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal, lifecycle);
       } catch (error) {
         active.capabilityInFlight = false;
-        active.capabilityOutcomeUncertain = true;
-        active.capabilityOutcomeReason = error?.message || 'Capability executor threw before reporting an outcome';
+        const capabilityMayHaveChangedHouse =
+          !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
+        active.capabilityOutcomeUncertain = capabilityMayHaveChangedHouse;
+        active.capabilityOutcomeReason = capabilityMayHaveChangedHouse
+          ? error?.message || 'Capability executor threw before reporting an outcome'
+          : null;
         try {
-          await reportToolStep({ status: 'uncertain', error: error?.message || 'Capability executor threw before reporting an outcome' });
+          await reportToolStep({
+            status: capabilityMayHaveChangedHouse ? 'uncertain' : 'failed',
+            error: error?.message || 'Capability executor threw before reporting an outcome',
+          });
         } catch (journalError) {
           error.message = `Capability executor failed and its journal could not be updated: ${journalError.message}`;
         }
-        error.houseRuntimeOutcomeUncertain = true;
+        if (capabilityMayHaveChangedHouse) error.houseRuntimeOutcomeUncertain = true;
         throw error;
       }
       const { ephemeral_images: ephemeralImages = [], ...durableCapabilityResult } = capabilityResult || {};
