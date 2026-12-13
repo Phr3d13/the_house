@@ -3067,6 +3067,7 @@ test('autonomy timeout policy migrates old defaults but preserves custom values'
     ['legacy-sixty-seconds', { timeout_ms: 60000, timeout_policy_version: 1 }],
     ['previous-default', { timeout_ms: 180000, timeout_policy_version: 2 }],
     ['custom-timeout', { timeout_ms: 300000, timeout_policy_version: 2 }],
+    ['explicit-three-minute-timeout', { timeout_ms: 180000, timeout_policy_version: 3 }],
   ];
   for (const [residentId, value] of legacySettings) {
     storage.db.prepare(`
@@ -3081,12 +3082,16 @@ test('autonomy timeout policy migrates old defaults but preserves custom values'
   const legacy = storage.getResidentAutonomySettings('legacy-sixty-seconds');
   const previousDefault = storage.getResidentAutonomySettings('previous-default');
   const custom = storage.getResidentAutonomySettings('custom-timeout');
+  const explicitThreeMinute = storage.getResidentAutonomySettings('explicit-three-minute-timeout');
   assert.equal(legacy.timeout_ms, 600000);
   assert.equal(previousDefault.timeout_ms, 600000);
   assert.equal(custom.timeout_ms, 300000);
+  assert.equal(explicitThreeMinute.timeout_ms, 180000,
+    'an explicitly selected value under the current policy is not mistaken for the old default');
   assert.equal(legacy.timeout_policy_version, 3);
   assert.equal(previousDefault.timeout_policy_version, 3);
   assert.equal(custom.timeout_policy_version, 3);
+  assert.equal(explicitThreeMinute.timeout_policy_version, 3);
 
   const persisted = JSON.parse(storage.db.prepare(
     'SELECT value FROM house_settings WHERE key = :key',
