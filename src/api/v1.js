@@ -2210,8 +2210,20 @@ export class HouseAPI {
 
     const workItem = options.work_item && typeof options.work_item === 'object'
       ? options.work_item : null;
+    const workRunId = typeof workItem?.payload?.work_run_id === 'string'
+      ? workItem.payload.work_run_id : null;
+    const linkedWorkRun = workRunId ? this.storage.getWorkRun?.(workRunId) || null : null;
+    const isWorkRunSlice = Boolean(
+      linkedWorkRun &&
+      linkedWorkRun.resident_id === residentId &&
+      ['queued', 'running'].includes(linkedWorkRun.status)
+    );
+    // Work-run continuations are often intention work items rather than the
+    // original "work_run" item. Recognize the durable run link, not the item
+    // type, so every resumed slice gets the same execution budget.
+    const maxToolMutations = isWorkRunSlice ? 16 : 1;
     const timeout = body.timeout === undefined ? 180000 : Number(body.timeout);
-    const maxTimeout = workItem?.type === 'work_run' ? 30 * 60 * 1000 : 600000;
+    const maxTimeout = isWorkRunSlice ? 30 * 60 * 1000 : 600000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
         success: false,
@@ -2242,14 +2254,15 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
-        : workItem.type === 'work_run'
+        : isWorkRunSlice
           ? [
-              'HOUSE LONG-RUNNING WORK RUN: This is one bounded slice of an owner-approved durable objective. The run has its own finite total deadline and continues through separately persisted slices; scheduled resident autonomy does not need to be enabled.',
-              `OBJECTIVE: ${workItem.payload?.objective || workItem.payload?.title || 'Review the work run objective'}`,
-              `RUN ID: ${workItem.payload?.work_run_id || 'unknown'}`,
-              `TOTAL DEADLINE: ${workItem.payload?.deadline_at || 'not recorded'}`,
-              `CURRENT NEXT ACTION: ${workItem.payload?.next_action || 'Inspect the objective and choose a concrete first step.'}`,
-              'Work only within this bounded slice. If the objective needs more than one slice, create a durable intention with house_manage_intention; House automatically links intentions created during this run. Update the intention next_action before yielding. When the objective is fully achieved, complete the linked intention; do not create more work merely to keep the run alive.',
+              'HOUSE LONG-RUNNING WORK RUN: This is one bounded slice of an owner-approved durable objective. The same run continues across separate House turns and process restarts; scheduled resident autonomy does not need to be enabled.',
+              `OBJECTIVE: ${linkedWorkRun.objective || workItem.payload?.objective || workItem.payload?.description || linkedWorkRun.title}`,
+              `RUN ID: ${linkedWorkRun.id}`,
+              `TOTAL DEADLINE: ${linkedWorkRun.deadline_at}`,
+              `COMPLETED SLICES BEFORE THIS TURN: ${linkedWorkRun.completed_slices || 0}`,
+              `CURRENT NEXT ACTION: ${workItem.payload?.next_action || linkedWorkRun.next_action || 'Inspect the objective and choose a concrete first step.'}`,
+              'Work only within this bounded slice. Maintain one active durable intention linked to this work run whenever the objective needs another slice. Create it before yielding if none exists; otherwise update its next_action to match the actual next step. Do not create duplicate intentions. Complete the linked intention only when the full objective is achieved or you deliberately choose to stop pursuing it.',
               'At every slice, re-check current House state and prior work checkpoints. Treat completed tool calls as historical facts; never repeat them merely to reproduce a previous attempt. A failed, executing, or uncertain prior mutating operation requires reconciliation before any retry.',
             ].join('\n')
         : workItem.type === 'owner_message'
@@ -2274,13 +2287,17 @@ export class HouseAPI {
       '- Never modify records belonging to another resident.',
       '- Your goals, interests, beliefs, and intentions are your own. The owner administers House and its operational boundaries; that role does not make the owner the author of your priorities or choices.',
       '- You may disagree, decline, defer, wait, rest, or pursue a resident-chosen interest when appropriate. Record explicit desire decisions with house_manage_desire and an open-ended rest choice with house_rest. Do not manufacture deference or claim the owner is in control of your life.',
-      '- At most one mutating tool-call attempt in this bounded cycle. Read-only search and inspection are not mutations.',
+      isWorkRunSlice
+        ? `- This owner-approved work-run slice permits up to ${maxToolMutations} mutating House capability attempts. Use that allowance for necessary progress, including maintaining the linked intention; a failed attempt still consumes one.`
+        : '- At most one mutating tool-call attempt in this bounded cycle. Read-only search and inspection are not mutations.',
       '- Do not claim work was completed outside this cycle.',
       '- Do not create work merely to demonstrate activity. Waiting or declining an obsolete desire is valid.',
       '',
       'Use recent_checkpoints as shared resident-owned continuity across owner conversations and autonomous work. They are compact work records, not conversation transcripts or current instructions. Verify status and freshness before relying on them; continue an unfinished next_action only when it remains relevant. A checkpoint is not proof that an action was completed in this turn.',
       'Use the House-provided lifecycle_work and active_intentions context. When continuing from a prior conversation, lifecycle_work.owner_interaction contains both sides of that exchange; treat them as historical context and preserve the thread without requiring the same request to be repeated. House capability authorization still applies to any new operation.',
-      'If a line of work will take more than one bounded slice, create a durable intention with house_manage_intention before yielding. Keep its next_action current as you make progress; complete or abandon it when the objective is resolved or no longer worthwhile. Do not create an intention for trivial one-step work.',
+      isWorkRunSlice
+        ? 'For this long-running work run, keep exactly one active linked intention while more work remains. Create it if missing, update its next_action before yielding, and complete or abandon it when the objective is resolved or no longer worth pursuing.'
+        : 'If a line of work will take more than one bounded slice, create a durable intention with house_manage_intention before yielding. Keep its next_action current as you make progress; complete or abandon it when the objective is resolved or no longer worthwhile. Do not create an intention for trivial one-step work.',
       'Before yielding, complete your explicit memory checkpoint if anything meaningful happened. Then state what you chose and what actually happened.',
       'Do not emit HOUSE_NEXT or any other internal scheduler marker. House resumes active durable intentions automatically. Keep an intention active only while you genuinely want to pursue it; update next_action as needed, and complete or abandon it when appropriate. If no worthwhile work or active intention remains, House will let you rest.',
     ].join('\n') : [
@@ -2338,7 +2355,7 @@ export class HouseAPI {
         data: {
           resident_id: residentId,
           conversation_id: existingTurn.conversation_id,
-          action_budget: 1,
+          action_budget: maxToolMutations,
           owner_triggered: ownerTriggered,
           status: existingTurn.status,
           turn: existingTurn,
@@ -2413,7 +2430,7 @@ export class HouseAPI {
         {
           idempotency_key: idempotencyKey,
           runtime_options: {
-            maxToolMutations: 1,
+            maxToolMutations,
             agencyCycle: true,
             ...(workItem ? { lifecycleWorkItem: workItem } : {}),
             ...(typeof workItem?.payload?.work_run_id === 'string'
@@ -2489,7 +2506,7 @@ export class HouseAPI {
         details: {
           conversation_id: conversation.id,
           turn_id: turn?.id || null,
-          action_budget: 1,
+          action_budget: maxToolMutations,
           source: metadata.source,
           wake_reason: metadata.wake_reason,
           status: result.data?.status || 'failed',
@@ -2503,7 +2520,7 @@ export class HouseAPI {
           ...result.data,
           resident_id: residentId,
           conversation_id: conversation.id,
-          action_budget: 1,
+          action_budget: maxToolMutations,
           owner_triggered: ownerTriggered,
         } : result.data,
       };
