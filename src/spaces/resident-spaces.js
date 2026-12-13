@@ -60,17 +60,22 @@ function validateItem(input) {
   return { title: input.title.trim(), content: input.content, tags: [...new Set(tags.map(tag => tag.trim()))] };
 }
 
+const DEFAULT_SCRATCH_GRACE_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_SCRATCH_MAX_ITEMS = 50;
+const DEFAULT_SCRATCH_MAX_BYTES = 5 * 1024 * 1024;
+const DEFAULT_SCRATCH_MAX_SCAN_ENTRIES = 2000;
+const MAX_SCRATCH_RECORD_BYTES = 384 * 1024;
+const SCRATCH_FILE_NAME = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.json$/i;
+
 export class ResidentSpaces {
-  constructor({ dataDir }) {
+  constructor({ dataDir, now = () => Date.now() }) {
     if (typeof dataDir !== 'string' || !dataDir.trim()) throw new TypeError('ResidentSpaces requires a House data directory');
     this.root = path.resolve(dataDir, 'spaces');
     this.gitRoot = path.join(this.root, 'git');
     this.ephemeralRoot = path.join(this.root, 'ephemeral');
     this.repoQueues = new Map();
-    this.cleanupTimer = setInterval(() => {
-      this.cleanupExpired().catch(error => console.warn('[House spaces] Disposable-note cleanup failed:', error.message));
-    }, 30 * 60 * 1000);
-    this.cleanupTimer.unref?.();
+    this.ephemeralQueues = new Map();
+    this.now = now;
   }
 
   #repoPath(scope, residentId) {
@@ -91,6 +96,41 @@ export class ResidentSpaces {
     finally {
       release();
       if (this.repoQueues.get(key) === queued) this.repoQueues.delete(key);
+    }
+  }
+
+  async #withEphemeralLock(residentId, work) {
+    const key = validateId(residentId, 'resident ID');
+    const previous = this.ephemeralQueues.get(key) || Promise.resolve();
+    let release;
+    const current = new Promise(resolve => { release = resolve; });
+    const queued = previous.then(() => current);
+    this.ephemeralQueues.set(key, queued);
+    await previous;
+    try { return await work(); }
+    finally {
+      release();
+      if (this.ephemeralQueues.get(key) === queued) this.ephemeralQueues.delete(key);
+    }
+  }
+
+  #nowMs() {
+    const value = this.now();
+    const timestamp = value instanceof Date ? value.getTime() : Number(value);
+    if (!Number.isFinite(timestamp)) throw new TypeError('ResidentSpaces clock returned an invalid time');
+    return timestamp;
+  }
+
+  #readEphemeralItem(raw, residentId, itemId) {
+    try {
+      const item = JSON.parse(raw);
+      const expiresAtMs = Date.parse(item?.expires_at || '');
+      if (!item || item.id !== itemId || item.scope !== 'personal' ||
+          item.resident_id !== residentId || item.kind !== 'scratch' ||
+          item.disposable !== true || !Number.isFinite(expiresAtMs)) return null;
+      return { item, expiresAtMs };
+    } catch {
+      return null;
     }
   }
 
@@ -170,12 +210,15 @@ export class ResidentSpaces {
         ? Math.max(1, Math.min(MAX_TTL_HOURS, Math.floor(input.ttl_hours))) : 24;
       item.disposable = true;
       item.expires_at = new Date(Date.now() + ttlHours * 3600000).toISOString();
-      const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
-      await fs.mkdir(this.ephemeralRoot, { recursive: true, mode: 0o700 });
-      await fs.chmod(this.ephemeralRoot, 0o700);
-      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-      await fs.chmod(directory, 0o700);
-      await fs.writeFile(path.join(directory, `${id}.json`), JSON.stringify(item, null, 2), { flag: 'wx', mode: 0o600 });
+      const safeResidentId = validateId(residentId, 'resident ID');
+      const directory = path.join(this.ephemeralRoot, safeResidentId);
+      await this.#withEphemeralLock(safeResidentId, async () => {
+        await fs.mkdir(this.ephemeralRoot, { recursive: true, mode: 0o700 });
+        await fs.chmod(this.ephemeralRoot, 0o700);
+        await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+        await fs.chmod(directory, 0o700);
+        await fs.writeFile(path.join(directory, `${id}.json`), JSON.stringify(item, null, 2), { flag: 'wx', mode: 0o600 });
+      });
       return { ...item, git_versioned: false };
     }
 
@@ -191,48 +234,226 @@ export class ResidentSpaces {
     });
   }
 
-  async cleanupExpired() {
-    let residents = [];
+  async #scanDisposableScratch(options = {}) {
+    const nowMs = options.nowMs === undefined ? this.#nowMs() : Number(options.nowMs);
+    const graceMs = options.graceMs ?? DEFAULT_SCRATCH_GRACE_MS;
+    const maxItems = options.maxItems ?? DEFAULT_SCRATCH_MAX_ITEMS;
+    const maxBytes = options.maxBytes ?? DEFAULT_SCRATCH_MAX_BYTES;
+    const maxScanEntries = options.maxScanEntries ?? DEFAULT_SCRATCH_MAX_SCAN_ENTRIES;
+    if (!Number.isFinite(nowMs) || !Number.isSafeInteger(graceMs) || graceMs < 0 ||
+        !Number.isSafeInteger(maxItems) || maxItems < 1 || maxItems > 100 ||
+        !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 10 * 1024 * 1024 ||
+        !Number.isSafeInteger(maxScanEntries) || maxScanEntries < 1 || maxScanEntries > 5000) {
+      throw new TypeError('Disposable scratch maintenance limits are invalid or exceed House safety bounds');
+    }
+
+    const policy = {
+      now_ms: nowMs,
+      grace_ms: graceMs,
+      max_items: maxItems,
+      max_bytes: maxBytes,
+      max_scan_entries: maxScanEntries,
+    };
+    const capturedAt = new Date(nowMs).toISOString();
+    let rootStat;
     try {
-      residents = await fs.readdir(this.ephemeralRoot, { withFileTypes: true });
+      rootStat = await fs.lstat(this.ephemeralRoot);
     } catch (error) {
-      if (error.code === 'ENOENT') return 0;
+      if (error.code === 'ENOENT') {
+        return {
+          status: 'ready', captured_at: capturedAt, policy,
+          entries_scanned: 0, eligible_count: 0, review_required_count: 0,
+          bounded: false, candidates: [],
+        };
+      }
       throw error;
     }
-    let removed = 0;
-    for (const entry of residents) {
-      if (!entry.isDirectory() || !/^[a-zA-Z0-9_-]{1,100}$/.test(entry.name)) continue;
-      const before = await fs.readdir(path.join(this.ephemeralRoot, entry.name)).catch(() => []);
-      await this.#purgeExpired(entry.name);
-      const after = await fs.readdir(path.join(this.ephemeralRoot, entry.name)).catch(() => []);
-      removed += Math.max(0, before.length - after.length);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      return {
+        status: 'unknown', reason: 'ephemeral_scratch_root_is_not_a_real_directory',
+        captured_at: capturedAt, policy, entries_scanned: 0,
+        eligible_count: 0, review_required_count: 0, bounded: false, candidates: [],
+      };
     }
-    return removed;
+
+    const residents = await fs.readdir(this.ephemeralRoot, { withFileTypes: true });
+    let entriesScanned = 0;
+    let eligibleCount = 0;
+    let reviewRequiredCount = 0;
+    let selectedBytes = 0;
+    let bounded = false;
+    const candidates = [];
+    const cutoff = nowMs - graceMs;
+
+    for (const residentEntry of residents) {
+      if (!residentEntry.isDirectory() || !/^[a-zA-Z0-9_-]{1,100}$/.test(residentEntry.name)) continue;
+      const residentId = residentEntry.name;
+      await this.#withEphemeralLock(residentId, async () => {
+        const directory = path.join(this.ephemeralRoot, residentId);
+        const entries = await fs.readdir(directory, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.name.endsWith('.json')) continue;
+          if (entriesScanned >= maxScanEntries) {
+            bounded = true;
+            return;
+          }
+          entriesScanned += 1;
+          if (!entry.isFile() || !SCRATCH_FILE_NAME.test(entry.name)) continue;
+
+          const itemId = entry.name.slice(0, -5);
+          const target = path.join(directory, entry.name);
+          let info;
+          let raw;
+          try {
+            info = await fs.lstat(target);
+            if (info.isSymbolicLink() || !info.isFile() || info.size > MAX_SCRATCH_RECORD_BYTES) {
+              reviewRequiredCount += 1;
+              continue;
+            }
+            raw = await fs.readFile(target, 'utf8');
+          } catch {
+            reviewRequiredCount += 1;
+            continue;
+          }
+          const parsed = this.#readEphemeralItem(raw, residentId, itemId);
+          if (!parsed) {
+            // Malformed or unmarked files are evidence for review, never cleanup candidates.
+            reviewRequiredCount += 1;
+            continue;
+          }
+          if (parsed.expiresAtMs > cutoff) continue;
+
+          eligibleCount += 1;
+          if (candidates.length >= maxItems || selectedBytes + info.size > maxBytes) {
+            bounded = true;
+            continue;
+          }
+          selectedBytes += info.size;
+          candidates.push({
+            resident_id: residentId,
+            item_id: itemId,
+            expires_at: parsed.item.expires_at,
+            size_bytes: info.size,
+            mtime_ms: info.mtimeMs,
+            device: info.dev,
+            inode: info.ino,
+            raw,
+          });
+        }
+      });
+      if (bounded && entriesScanned >= maxScanEntries) break;
+    }
+
+    if (entriesScanned >= maxScanEntries) bounded = true;
+    return {
+      status: bounded ? 'bounded' : reviewRequiredCount > 0 ? 'review_required' : 'ready',
+      captured_at: capturedAt,
+      policy,
+      entries_scanned: entriesScanned,
+      eligible_count: eligibleCount,
+      review_required_count: reviewRequiredCount,
+      bounded,
+      candidates,
+    };
   }
 
-  stop() {
-    clearInterval(this.cleanupTimer);
+  async inspectDisposableScratch(options = {}) {
+    const scan = await this.#scanDisposableScratch(options);
+    return {
+      status: scan.status,
+      reason: scan.reason || null,
+      captured_at: scan.captured_at,
+      policy: scan.policy,
+      entries_scanned: scan.entries_scanned,
+      eligible_count: scan.eligible_count,
+      selected_count: scan.candidates.length,
+      review_required_count: scan.review_required_count,
+      bounded: scan.bounded,
+      candidates: scan.candidates.map(({ resident_id, item_id, expires_at, size_bytes }) => ({
+        resident_id, item_id, expires_at, size_bytes,
+      })),
+    };
   }
 
-  async #purgeExpired(residentId) {
-    const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
-    let entries;
-    try { entries = await fs.readdir(directory, { withFileTypes: true }); }
-    catch (error) { if (error.code === 'ENOENT') return; throw error; }
-    const now = Date.now();
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-      const file = path.join(directory, entry.name);
+  async cleanupDisposableScratch(options = {}) {
+    const scan = await this.#scanDisposableScratch(options);
+    let deletedCount = 0;
+    let bytesReclaimed = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const deletedItems = [];
+
+    for (const candidate of scan.candidates) {
+      const file = path.join(this.ephemeralRoot, candidate.resident_id, `${candidate.item_id}.json`);
       try {
-        const item = JSON.parse(await fs.readFile(file, 'utf8'));
-        if (!item.expires_at || Date.parse(item.expires_at) <= now) await fs.rm(file, { force: true });
-      } catch { await fs.rm(file, { force: true }); }
+        const outcome = await this.#withEphemeralLock(candidate.resident_id, async () => {
+          let info;
+          let raw;
+          try {
+            info = await fs.lstat(file);
+            if (info.isSymbolicLink() || !info.isFile() ||
+                info.size !== candidate.size_bytes ||
+                info.mtimeMs !== candidate.mtime_ms ||
+                info.dev !== candidate.device || info.ino !== candidate.inode) return 'changed';
+            raw = await fs.readFile(file, 'utf8');
+          } catch (error) {
+            if (error.code === 'ENOENT') return 'changed';
+            throw error;
+          }
+          if (raw !== candidate.raw) return 'changed';
+          const parsed = this.#readEphemeralItem(raw, candidate.resident_id, candidate.item_id);
+          if (!parsed || parsed.item.expires_at !== candidate.expires_at ||
+              parsed.expiresAtMs > scan.policy.now_ms - scan.policy.grace_ms) return 'changed';
+          const finalInfo = await fs.lstat(file);
+          if (finalInfo.isSymbolicLink() || !finalInfo.isFile() ||
+              finalInfo.size !== candidate.size_bytes ||
+              finalInfo.mtimeMs !== candidate.mtime_ms ||
+              finalInfo.dev !== candidate.device || finalInfo.ino !== candidate.inode) return 'changed';
+          await fs.unlink(file);
+          return 'deleted';
+        });
+        if (outcome === 'deleted') {
+          deletedCount += 1;
+          bytesReclaimed += candidate.size_bytes;
+          deletedItems.push({
+            resident_id: candidate.resident_id,
+            item_id: candidate.item_id,
+            expires_at: candidate.expires_at,
+            size_bytes: candidate.size_bytes,
+          });
+        } else {
+          skippedCount += 1;
+        }
+      } catch {
+        failedCount += 1;
+      }
     }
+
+    return {
+      status: failedCount > 0 ? 'partial' : scan.status,
+      reason: scan.reason || null,
+      captured_at: scan.captured_at,
+      policy: scan.policy,
+      entries_scanned: scan.entries_scanned,
+      eligible_count: scan.eligible_count,
+      selected_count: scan.candidates.length,
+      deleted_count: deletedCount,
+      bytes_reclaimed: bytesReclaimed,
+      skipped_count: skippedCount,
+      failed_count: failedCount,
+      review_required_count: scan.review_required_count,
+      bounded: scan.bounded,
+      deleted_items: deletedItems,
+    };
+  }
+
+  async cleanupExpired(options = {}) {
+    const result = await this.cleanupDisposableScratch(options);
+    return result.deleted_count;
   }
 
   async list({ scope = 'personal', residentId, kind, limit = 30 } = {}) {
     const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 30;
-    if (scope === 'personal') await this.#purgeExpired(residentId);
     const repo = this.#repoPath(scope, residentId);
     const durable = [];
     try {
@@ -247,29 +468,43 @@ export class ResidentSpaces {
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const ephemeral = [];
     if (scope === 'personal' && (!kind || kind === 'scratch')) {
-      const directory = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'));
-      try {
-        for (const name of await fs.readdir(directory)) {
-          if (!name.endsWith('.json')) continue;
-          try {
-            const item = JSON.parse(await fs.readFile(path.join(directory, name), 'utf8'));
-            if (!kind || item.kind === kind) ephemeral.push({ ...item, git_versioned: false });
-          } catch {}
-        }
-      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const safeResidentId = validateId(residentId, 'resident ID');
+      const directory = path.join(this.ephemeralRoot, safeResidentId);
+      await this.#withEphemeralLock(safeResidentId, async () => {
+        try {
+          const entries = await fs.readdir(directory, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.isFile() || !SCRATCH_FILE_NAME.test(entry.name)) continue;
+            const itemId = entry.name.slice(0, -5);
+            try {
+              const raw = await fs.readFile(path.join(directory, entry.name), 'utf8');
+              const parsed = this.#readEphemeralItem(raw, safeResidentId, itemId);
+              if (parsed && parsed.expiresAtMs > this.#nowMs() && (!kind || parsed.item.kind === kind)) {
+                ephemeral.push({ ...parsed.item, git_versioned: false });
+              }
+            } catch {}
+          }
+        } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      });
     }
     return [...durable, ...ephemeral].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, safeLimit);
   }
 
   async read({ scope = 'personal', residentId, item_id }) {
     const id = validateId(item_id, 'item ID');
-    if (scope === 'personal') await this.#purgeExpired(residentId);
     const durable = await this.#readDurable(scope, residentId, id);
     if (durable) return { ...durable.item, git_versioned: true };
     if (scope === 'personal') {
-      const file = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`);
-      try { return { ...JSON.parse(await fs.readFile(file, 'utf8')), git_versioned: false }; }
-      catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+      const safeResidentId = validateId(residentId, 'resident ID');
+      const file = path.join(this.ephemeralRoot, safeResidentId, `${id}.json`);
+      return this.#withEphemeralLock(safeResidentId, async () => {
+        try {
+          const raw = await fs.readFile(file, 'utf8');
+          const parsed = this.#readEphemeralItem(raw, safeResidentId, id);
+          if (!parsed || parsed.expiresAtMs <= this.#nowMs()) return null;
+          return { ...parsed.item, git_versioned: false };
+        } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+      });
     }
     return null;
   }
@@ -281,6 +516,27 @@ export class ResidentSpaces {
     if (scope === 'house' && existing.created_by_resident_id !== residentId) {
       throw new Error('Only the House Space item creator may modify this item');
     }
+    if (!existing.git_versioned) {
+      const safeResidentId = validateId(residentId, 'resident ID');
+      return this.#withEphemeralLock(safeResidentId, async () => {
+        const file = path.join(this.ephemeralRoot, safeResidentId, `${id}.json`);
+        const raw = await fs.readFile(file, 'utf8');
+        const parsed = this.#readEphemeralItem(raw, safeResidentId, id);
+        if (!parsed || parsed.expiresAtMs <= this.#nowMs()) throw new Error('Space item not found');
+        const normalized = validateItem({
+          title: updates.title ?? parsed.item.title,
+          content: updates.content ?? parsed.item.content,
+          tags: updates.tags ?? parsed.item.tags,
+        });
+        const item = {
+          ...parsed.item, title: normalized.title, content: normalized.content, tags: normalized.tags,
+          description: updates.description === undefined ? parsed.item.description : String(updates.description).slice(0, 2000),
+          updated_at: new Date().toISOString(), revision: parsed.item.revision + 1,
+        };
+        await fs.writeFile(file, JSON.stringify(item, null, 2), { mode: 0o600 });
+        return { ...item, git_versioned: false };
+      });
+    }
     const normalized = validateItem({
       title: updates.title ?? existing.title,
       content: updates.content ?? existing.content,
@@ -291,11 +547,6 @@ export class ResidentSpaces {
       description: updates.description === undefined ? existing.description : String(updates.description).slice(0, 2000),
       updated_at: new Date().toISOString(), revision: existing.revision + 1,
     };
-    if (!existing.git_versioned) {
-      const file = path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`);
-      await fs.writeFile(file, JSON.stringify(item, null, 2), { mode: 0o600 });
-      return { ...item, git_versioned: false };
-    }
     const repo = this.#repoPath(scope, residentId);
     const relativePath = this.#itemPath(id);
     return this.#withRepoLock(repo, async () => {
@@ -315,8 +566,18 @@ export class ResidentSpaces {
       throw new Error('Only the House Space item creator may delete this item');
     }
     if (!existing.git_versioned) {
-      await fs.rm(path.join(this.ephemeralRoot, validateId(residentId, 'resident ID'), `${id}.json`), { force: true });
-      return { deleted: true, git_versioned: false };
+      const safeResidentId = validateId(residentId, 'resident ID');
+      return this.#withEphemeralLock(safeResidentId, async () => {
+        const file = path.join(this.ephemeralRoot, safeResidentId, `${id}.json`);
+        let info;
+        try { info = await fs.lstat(file); }
+        catch (error) { if (error.code === 'ENOENT') return { deleted: false }; throw error; }
+        if (info.isSymbolicLink() || !info.isFile()) throw new Error('Disposable scratch path is not a regular file');
+        const raw = await fs.readFile(file, 'utf8');
+        if (!this.#readEphemeralItem(raw, safeResidentId, id)) return { deleted: false };
+        await fs.unlink(file);
+        return { deleted: true, git_versioned: false };
+      });
     }
     const repo = this.#repoPath(scope, residentId);
     const relativePath = this.#itemPath(id);
