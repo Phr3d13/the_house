@@ -20,6 +20,7 @@ import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
+import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
 import { parseOwnerChatDebugCommand, OWNER_CHAT_DEBUG_HELP } from '../diagnostics/chat-commands.js';
 import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
 import {
@@ -1194,9 +1195,7 @@ export class HouseAPI {
         started_at: attempt.started_at, dispatched_at: attempt.dispatched_at, finished_at: attempt.finished_at || null,
         latest_owner_review: this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: attempt.request_id })?.at(-1) || null,
       }));
-      const legacy = attempts.length === 0 &&
-        (['unknown','dispatching','in_flight'].includes(turn.dispatch_state) ||
-          /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain/i.test(String(turn.error || '')));
+      const legacy = attempts.length === 0 && isLegacyProviderOutcomeUncertain(turn);
       const legacyReview = legacy ? (this.storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null })?.at(-1) || null) : null;
       const unresolvedLegacy = legacy && legacyReview?.decision !== 'confirmed_provider_idle';
       if (!unresolved.length && !unresolvedLegacy) continue;

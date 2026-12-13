@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
+import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
 
 function workRunIdFor(item) {
   return typeof item?.payload?.work_run_id === 'string' && item.payload.work_run_id
@@ -49,12 +50,11 @@ function inspectInterruptedTurnOutcomes(storage, turn) {
     })?.at(-1) || null;
     return latestReview?.decision !== 'confirmed_provider_idle';
   });
-  const legacyProviderUncertain = providerAttempts.length === 0 && (
-    ['unknown', 'dispatching', 'in_flight'].includes(turn.dispatch_state) ||
-    /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain|provider outcome could not be confirmed|cancellation could not be confirmed/i.test(String(turn.error || ''))
-  ) && storage.listProviderRecoveryReviews?.({
-    turn_id: turn.id, request_id: null,
-  })?.at(-1)?.decision !== 'confirmed_provider_idle';
+  const legacyProviderUncertain = providerAttempts.length === 0 &&
+    isLegacyProviderOutcomeUncertain(turn) &&
+    storage.listProviderRecoveryReviews?.({
+      turn_id: turn.id, request_id: null,
+    })?.at(-1)?.decision !== 'confirmed_provider_idle';
 
   return {
     unresolvedToolCalls,
@@ -458,9 +458,11 @@ export class AutonomyScheduler {
           const latest=this.storage.listProviderRecoveryReviews?.({turn_id:previousTurn.id,request_id:attempt.request_id})?.at(-1)||null;
           return latest?.decision!=='confirmed_provider_idle';
         });
-        const legacyProviderUncertain=attempts.length===0&&
-          /cancellation could not be confirmed|outcome is uncertain|inference_cancellation_unconfirmed/i.test(String(previousTurn.error||''))&&
-          this.storage.listProviderRecoveryReviews?.({turn_id:previousTurn.id,request_id:null})?.at(-1)?.decision!=='confirmed_provider_idle';
+        const legacyProviderUncertain = attempts.length === 0 &&
+          isLegacyProviderOutcomeUncertain(previousTurn) &&
+          this.storage.listProviderRecoveryReviews?.({
+            turn_id: previousTurn.id, request_id: null,
+          })?.at(-1)?.decision !== 'confirmed_provider_idle';
         const backendOutcomeUncertain=unresolvedProviderAttempt||legacyProviderUncertain;
         if (unsafeCalls.length || backendOutcomeUncertain) {
           const reason = backendOutcomeUncertain

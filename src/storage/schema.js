@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.26.0';
+export const SCHEMA_VERSION = '1.27.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1001,13 +1001,35 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_work_runs DROP COLUMN recovery_requires_owner_attestation;
     `,
   },
+  {
+    version: '1.27.0',
+    up: `
+      -- The 1.25 migration added dispatch_state with a default of "unknown".
+      -- Historical completed turns were already terminal before that field
+      -- existed, so the default is not evidence of an uncertain provider call.
+      -- Preserve any genuinely unresolved provider attempt; normalize only
+      -- completed legacy turns whose provider journal has no live/uncertain row.
+      UPDATE conversation_turns
+      SET dispatch_state = 'settled', updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'completed'
+        AND dispatch_state = 'unknown'
+        AND NOT EXISTS (
+          SELECT 1 FROM house_provider_attempts p
+          WHERE p.turn_id = conversation_turns.id
+            AND p.status IN ('dispatching','running','uncertain')
+        );
+    `,
+    down: `
+      -- A normalized completed turn remains semantically settled; no rollback.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.26.0',
+      version: '1.27.0',
     },
   },
 ];

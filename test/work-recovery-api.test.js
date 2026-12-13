@@ -1378,3 +1378,46 @@ test('owner interjections are durable and delivered to the next work-run slice',
   );
   assert.equal(rejected.success, false);
 });
+
+
+test('completed legacy turns with migration-default unknown dispatch are not listed as uncertain providers', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, api } = harness;
+
+  const completed = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'legacy-completed-turn',
+    user_message: { id: 'legacy-completed-turn', content: 'A completed historical turn.' },
+  });
+  storage.startConversationTurn(completed.turn.id);
+  storage.completeConversationTurn(completed.turn.id, {
+    id: 'legacy-completed-assistant',
+    content: 'Completed successfully.',
+  });
+
+  const failedUncertain = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'legacy-failed-uncertain-turn',
+    user_message: { id: 'legacy-failed-uncertain-turn', content: 'An interrupted historical turn.' },
+  });
+  storage.startConversationTurn(failedUncertain.turn.id);
+  storage.failConversationTurn(
+    failedUncertain.turn.id,
+    'Inference was interrupted, but backend cancellation could not be confirmed',
+  );
+
+  const result = api.listResidentWorkRecovery(resident.id);
+  assert.equal(result.success, true);
+  assert.equal(
+    result.data.provider_outcomes.some(record => record.turn_id === completed.turn.id),
+    false,
+    'a completed House turn is not a live provider uncertainty just because its old dispatch field defaults to unknown',
+  );
+  assert.equal(
+    result.data.provider_outcomes.some(record => record.turn_id === failedUncertain.turn.id),
+    true,
+    'an explicit legacy backend-cancellation uncertainty remains visible for owner review',
+  );
+});
