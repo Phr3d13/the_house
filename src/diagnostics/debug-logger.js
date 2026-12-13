@@ -9,8 +9,22 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 const SECRET_KEY = /(prompt|content|memory($|_(text|content|body|value))|image($|_(bytes|payload|data|url))|observation|token|secret|password|credential|authorization|cookie|api.?key|data.?url|payload|body|error_message|^message$|message_(text|body|content))/i;
 
+// These exact fields contain numeric provider measurements, never prompt text.
+// Keep the allowlist narrow and require finite numbers so a string accidentally
+// supplied under one of these names is still redacted.
+const SAFE_NUMERIC_METRIC_KEYS = new Set([
+  'prompt_eval_count',
+  'eval_count',
+  'total_duration_ns',
+  'load_duration_ns',
+  'prompt_eval_duration_ns',
+  'eval_duration_ns',
+  'generation_tps',
+]);
+
 function clean(value, key = '', depth = 0) {
-  if (SECRET_KEY.test(key)) return '[redacted]';
+  const safeNumericMetric = typeof value === 'number' && Number.isFinite(value) && SAFE_NUMERIC_METRIC_KEYS.has(key);
+  if (SECRET_KEY.test(key) && !safeNumericMetric) return '[redacted]';
   if (depth > 5) return '[depth-limited]';
   if (value === null || value === undefined || typeof value === 'boolean' ||
       typeof value === 'number') return value;

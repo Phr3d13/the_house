@@ -25,6 +25,14 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
         image_data_url: 'data:image/png;base64,private',
         raw_observations: 'private visual description',
         delivered_observations: 'private visual description',
+        prompt_eval_count: 120,
+        prompt_eval_duration_ns: 3_000_000_000,
+        eval_count: 30,
+        eval_duration_ns: 4_000_000_000,
+        total_duration_ns: 9_000_000_000,
+        load_duration_ns: 2_000_000_000,
+        generation_tps: 7.5,
+        prompt_eval_count_text: 'must remain redacted',
         safe_count: 3,
         memory_count: 4,
         image_count: 2,
@@ -40,6 +48,14 @@ test('House debug logger is opt-in and redacts sensitive fields', () => {
     assert.equal(record.image_data_url, '[redacted]');
     assert.equal(record.raw_observations, '[redacted]');
     assert.equal(record.delivered_observations, '[redacted]');
+    assert.equal(record.prompt_eval_count, 120);
+    assert.equal(record.prompt_eval_duration_ns, 3_000_000_000);
+    assert.equal(record.eval_count, 30);
+    assert.equal(record.eval_duration_ns, 4_000_000_000);
+    assert.equal(record.total_duration_ns, 9_000_000_000);
+    assert.equal(record.load_duration_ns, 2_000_000_000);
+    assert.equal(record.generation_tps, 7.5);
+    assert.equal(record.prompt_eval_count_text, '[redacted]');
     assert.equal(record.safe_count, 3);
     assert.equal(record.memory_count, 4);
     assert.equal(record.image_count, 2);
