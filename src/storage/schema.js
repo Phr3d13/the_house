@@ -909,16 +909,7 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_inference_invocations_resident_started;
       DROP TABLE IF EXISTS inference_invocations;
     `,
-  }
-]; 
-
-export const INITIAL_DATA = [
-  {
-    table: 'schema_version',
-    data: {
-      version: '1.23.0',
-    },
-  },,
+  },
   {
     version: '1.24.0',
     up: `
@@ -940,4 +931,14 @@ export const INITIAL_DATA = [
       DROP TABLE IF EXISTS house_runtime_events;
     `,
   }
+]; 
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.24.0',
+    },
+  },,
+
 ];
