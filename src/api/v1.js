@@ -1637,16 +1637,29 @@ export class HouseAPI {
       return { success: false, code: 'PROVIDER_IDLE_CONFIRMATION_REQUIRED', error: 'Explicitly confirm that you verified the provider is no longer running work from this run.', timestamp: new Date().toISOString() };
     }
 
+    const inspectHouseExecution = () => {
+      const turns = [...this.#iterateResidentConversationTurns(residentId, ['pending', 'running'])];
+      const stats = this.turnCoordinator?.getResidentStats?.(residentId) || {};
+      const runtimeTurnId = this.runtime?.activeTurns?.get?.(residentId)?.turnId || null;
+      const schedulerActive = this.autonomyScheduler?.activeResidents?.has?.(residentId) === true;
+      const unrelatedOrQueuedTurns = turns.some(turn =>
+        turn.status === 'pending' || turn.id !== run.last_turn_id);
+      const activeExecutionPhase = turns.some(turn =>
+        Boolean(this.turnCoordinator?.getTurnExecutionPhase?.(turn.id)));
+      const blocked = unrelatedOrQueuedTurns || activeExecutionPhase ||
+        (stats.active || 0) > 0 || (stats.queued || 0) > 0 ||
+        Boolean(runtimeTurnId) || schedulerActive || this.agencyCyclesInFlight.has(residentId);
+      const staleRunTurn = turns.find(turn =>
+        turn.id === run.last_turn_id && turn.status === 'running') || null;
+      return { blocked, staleRunTurn };
+    };
+
     try {
       let settledClaims = [];
       if (body.decision === 'confirmed_provider_idle') {
-        const activeHouseTurns = [...this.#iterateResidentConversationTurns(residentId, ['pending', 'running'])];
-        const stats = this.turnCoordinator?.getResidentStats?.(residentId) || {};
-        const runtimeActive = Boolean(this.runtime?.activeTurns?.get?.(residentId)?.turnId);
-        const schedulerActive = this.autonomyScheduler?.activeResidents?.has?.(residentId) === true;
-        if (activeHouseTurns.length || (stats.active || 0) > 0 || (stats.queued || 0) > 0 ||
-            runtimeActive || schedulerActive || this.agencyCyclesInFlight.has(residentId)) {
-          return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House still reports an active or queued turn/worker for this resident. Wait until all House execution has settled before confirming this work-run recovery.', timestamp: new Date().toISOString() };
+        const execution = inspectHouseExecution();
+        if (execution.blocked) {
+          return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House still reports an active/queued turn or worker that is not a stale running turn for this work run. Wait for it to settle before confirming this recovery.', timestamp: new Date().toISOString() };
         }
         const providers = this.#listResidentProviderRecovery(residentId);
         const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
@@ -1684,12 +1697,8 @@ export class HouseAPI {
         if (finalLifecycle.owner_paused !== true) {
           return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'The resident was unpaused during recovery review. Pause the resident again before clearing this structural hold.', timestamp: new Date().toISOString() };
         }
-        const finalHouseTurns = [...this.#iterateResidentConversationTurns(residentId, ['pending', 'running'])];
-        const finalStats = this.turnCoordinator?.getResidentStats?.(residentId) || {};
-        const finalRuntimeActive = Boolean(this.runtime?.activeTurns?.get?.(residentId)?.turnId);
-        const finalSchedulerActive = this.autonomyScheduler?.activeResidents?.has?.(residentId) === true;
-        if (finalHouseTurns.length || (finalStats.active || 0) > 0 || (finalStats.queued || 0) > 0 ||
-            finalRuntimeActive || finalSchedulerActive || this.agencyCyclesInFlight.has(residentId)) {
+        const finalExecution = inspectHouseExecution();
+        if (finalExecution.blocked) {
           return { success: false, code: 'HOUSE_EXECUTION_STILL_ACTIVE', error: 'House execution became active during structural recovery review. The work run remains blocked.', timestamp: new Date().toISOString() };
         }
         const finalProviders = this.#listResidentProviderRecovery(residentId);
@@ -1722,6 +1731,10 @@ export class HouseAPI {
         };
       }
 
+      const staleRunTurn = inspectHouseExecution().staleRunTurn;
+      if (staleRunTurn) {
+        this.storage.resolveConversationTurnProviderIdle(staleRunTurn.id, body.evidence_note);
+      }
       const updated = this.storage.updateWorkRun(run.id, {
         status: 'paused',
         error: 'Owner confirmed the provider is idle after structural recovery review. Resume this work run deliberately when ready.',

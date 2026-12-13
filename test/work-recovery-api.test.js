@@ -313,6 +313,48 @@ test('structural work-run recovery requires paused owner attestation and keeps t
 });
 
 
+test('structural owner attestation settles its stale running House turn when no worker or provider dispatch remains', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, api, workStack } = harness;
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'stale-running-no-dispatch-turn',
+    user_message: { id: 'stale-running-no-dispatch-turn-user', content: 'A turn record survived its worker.' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+  storage.db.prepare("UPDATE conversation_turns SET dispatch_state = 'not_dispatched' WHERE id = :id")
+    .run({ ':id': turn.turn.id });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Recover stale turn metadata',
+    objective: 'Resolve only the durable stale running record, never replay the original turn.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  storage.updateWorkRun(run.id, {
+    status: 'blocked_uncertain',
+    last_turn_id: turn.turn.id,
+    recovery_requires_owner_attestation: true,
+    error: 'House could not prove that the previous work slice settled.',
+  });
+  await workStack.setMode(resident.id, 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  const reviewed = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Verified no provider request was dispatched and no worker remains active.',
+  });
+  assert.equal(reviewed.success, true);
+  assert.equal(reviewed.data.run.status, 'paused');
+  const settledTurn = storage.getConversationTurn(turn.turn.id);
+  assert.equal(settledTurn.status, 'interrupted');
+  assert.equal(settledTurn.dispatch_state, 'settled');
+  assert.match(settledTurn.error, /Verified no provider request was dispatched/);
+});
+
+
 test('structural work-run attestation cannot bypass unresolved turn-linked outcomes', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, api, workStack } = harness;
