@@ -40,6 +40,21 @@ function readCallArguments(call) {
   return {};
 }
 
+function readCallResult(call) {
+  if (call?.result && typeof call.result === 'object' && !Array.isArray(call.result)) {
+    return call.result;
+  }
+  if (typeof call?.result === 'string') {
+    try {
+      const parsed = JSON.parse(call.result);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 export function isCapabilityReadOnlyInvocation(call) {
   if (!call) return false;
   if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'read_only') return true;
@@ -50,7 +65,7 @@ export function isCapabilityReadOnlyInvocation(call) {
 export function requiresCapabilityOutcomeReview(call, turnStatus) {
   if (!call || !CAPABILITY_RECOVERY_TERMINAL_TURN_STATUSES.includes(turnStatus)) return false;
   if (Boolean(call.awaiting_approval)) return false;
-  if (call.result?.not_executed === true) return false;
+  if (readCallResult(call).not_executed === true) return false;
   if (!['executing', 'uncertain', 'failed'].includes(call.status)) return false;
   return !isCapabilityReadOnlyInvocation(call);
 }
