@@ -70,6 +70,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_create_checkpoint: HOUSE_MUTATION,
   house_update_checkpoint: HOUSE_MUTATION,
   house_manage_intention: HOUSE_MUTATION,
+  house_manage_interrupted_work: HOUSE_MUTATION,
   house_manage_desire: HOUSE_MUTATION,
   house_rest: HOUSE_MUTATION,
   house_start_work_run: HOUSE_MUTATION,

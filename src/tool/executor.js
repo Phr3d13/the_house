@@ -660,8 +660,10 @@ export class ToolExecutor {
 
           const blockers = [];
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
-          if (['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
-            blockers.push('The resident has an unresolved provider or capability outcome that requires owner reconciliation.');
+          if (lifecycle.reason === 'provider_outcome_uncertain') {
+            blockers.push('The provider outcome is uncertain and requires owner confirmation before continuation.');
+          } else if (lifecycle.reason === 'capability_outcome_uncertain') {
+            blockers.push('An interrupted capability side effect requires owner evidence before continuation.');
           }
           if (checkpoint.work_run_id || item?.payload?.work_run_id) {
             blockers.push('This checkpoint belongs to a long-running work run; use house_list_work_runs and the owner work-run controls.');

@@ -114,12 +114,12 @@ test('resident decision and rest capabilities are registered and exposed through
     'house_manage_desire', 'house_rest', 'house_manage_interrupted_work',
   ]);
   assert.deepEqual(definitions.map(item => item.function.name), [
-    'house_manage_desire', 'house_rest', 'house_manage_interrupted_work',
+    'house_manage_interrupted_work', 'house_manage_desire', 'house_rest',
   ]);
-  assert.deepEqual(definitions[0].function.parameters.properties.action.enum, [
+  assert.deepEqual(definitions[0].function.parameters.properties.action.enum, ['list', 'resume']);
+  assert.deepEqual(definitions[1].function.parameters.properties.action.enum, [
     'list', 'consider', 'decline', 'defer',
   ]);
-  assert.deepEqual(definitions[2].function.parameters.properties.action.enum, ['list', 'resume']);
 });
 
 test('resident rest is recorded against its turn and blocks further same-turn capabilities', async () => {
