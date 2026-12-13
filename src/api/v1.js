@@ -1202,7 +1202,7 @@ export class HouseAPI {
   }
 
   #listUnresolvedCapabilityOutcomes(residentId) {
-    const turns = this.storage.listResidentConversationTurns?.(residentId, { statuses: ['running','interrupted'], limit: 1000 }) || [];
+    const turns = this.storage.listResidentConversationTurns?.(residentId, { statuses: ['running','interrupted','completed','failed','cancelled'], limit: 1000 }) || [];
     const unresolved = [];
     for (const turn of turns) {
       for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
@@ -1228,12 +1228,14 @@ export class HouseAPI {
       await this.workStack.setMode(residentId, 'asleep', 'owner_reconciled_interrupted_work', { allowPending: true });
     }
     const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
-    this.storage.updateResidentAutonomySettings?.(residentId, {
-      ...settings, next_wake_at: null,
-      last_status: targetReason ? 'blocked_uncertain' : 'owner_reconciled_interrupted_work',
-      last_error: targetReason === 'provider_outcome_uncertain' ? 'Provider idle confirmation is still required.'
-        : targetReason === 'capability_outcome_uncertain' ? 'Interrupted capability outcomes still require owner evidence.' : null,
-    });
+    if (targetReason || ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
+      this.storage.updateResidentAutonomySettings?.(residentId, {
+        ...settings, next_wake_at: null,
+        last_status: targetReason ? 'blocked_uncertain' : 'owner_reconciled_interrupted_work',
+        last_error: targetReason === 'provider_outcome_uncertain' ? 'Provider idle confirmation is still required.'
+          : targetReason === 'capability_outcome_uncertain' ? 'Interrupted capability outcomes still require owner evidence.' : null,
+      });
+    }
     const providerTurns = new Set(providers.map(item => item.turn_id));
     const capabilityTurns = new Set(capabilities.map(item => item.turn_id));
     for (const run of this.storage.listWorkRuns?.(residentId, { limit: 500 }) || []) {
@@ -1310,16 +1312,17 @@ export class HouseAPI {
     const reviewedCalls = calls.map(call => {
       const reviews = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id) || [];
       const latestReview = reviews.at(-1) || null;
+      const awaitingApproval = Boolean(call.awaiting_approval);
       const requiresReview = ['executing', 'uncertain', 'failed'].includes(call.status) ||
-        call.awaiting_approval === true ||
+        awaitingApproval ||
         !['requested', 'not_executed', 'succeeded'].includes(call.status);
       const resolved = !requiresReview ||
-        (!call.awaiting_approval && ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision));
+        (!awaitingApproval && ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision));
       const policy = getCapabilityExecutionPolicy(call.capability);
       return {
         call_id: call.call_id,
         capability: call.capability,
-        status: call.awaiting_approval ? 'awaiting_approval' : call.status,
+        status: awaitingApproval ? 'awaiting_approval' : call.status,
         effect_class: policy?.effect_class || 'unknown',
         owner_review_required: requiresReview,
         owner_review_resolved: resolved,
@@ -1341,7 +1344,7 @@ export class HouseAPI {
       ? this.#listResidentProviderRecovery(residentId).find(record => record.turn_id === turn.id) || null
       : null;
     const providerOutcomeUncertain = Boolean(providerRecovery) || lifecycle.reason === 'provider_outcome_uncertain';
-    const canReviewToolCalls = turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed;
+    const canReviewToolCalls = turnTerminal && !schedulerActive && !inferenceActive && !itemClaimed && !this.agencyCyclesInFlight.has(residentId);
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
     if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
