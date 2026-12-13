@@ -245,7 +245,6 @@ export class HouseServer {
       integrityCheckIntervalMs: options.hostHealthIntegrityCheckIntervalMs ??
         Number(process.env.HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS ?? 15 * 60_000),
     });
-    this.api.hostHealthMonitor = this.hostHealthMonitor;
     
   }
 
