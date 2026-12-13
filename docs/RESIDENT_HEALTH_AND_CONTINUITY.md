@@ -166,7 +166,7 @@ It operates only inside `spaces/ephemeral/<resident-id>/<item-uuid>.json` and re
 - Its expiry timestamp is at least 24 hours in the past. That is an additional grace period after the item's own TTL expires.
 - The file is a regular non-symlink file and remains byte-for-byte and inode/stat-identical between inspection and the final pre-delete check.
 
-Malformed, unmarked, symlinked, oversized, or otherwise ambiguous records are retained and counted for review. The scan is capped at 2,000 directory entries; one run can delete at most 50 files and 5 MiB. Each file deletion is revalidated under a per-resident House lock. A stale/changed candidate is skipped rather than deleted.
+Malformed, unmarked, symlinked, oversized, or otherwise ambiguous records are retained and counted for review. The scan is capped at 2,000 directory entries and 10 MiB read; one run can delete at most 50 files and 5 MiB. Each file deletion is revalidated under a per-resident House lock. A stale/changed candidate is skipped rather than deleted.
 
 The runbook performs one pass after the initial host-health assessment at startup, then repeats every 30 minutes by default. Shutdown stops its timer and drains a running pass before runtime or storage teardown. The owner-authenticated `GET /api/v1/health` response exposes the latest runbook status, counts, bounds, and timestamps. Start and completion events are appended to the existing House runtime-event journal before/after mutation; no separate maintenance ledger is created.
 
