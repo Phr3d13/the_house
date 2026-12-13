@@ -25,6 +25,44 @@ function isUnsafeInterruptedToolCall(call) {
     ['awaiting_approval', 'executing', 'uncertain', 'failed'].includes(call?.status);
 }
 
+function inspectInterruptedTurnOutcomes(storage, turn) {
+  const toolCalls = storage.listConversationTurnToolCalls?.(turn.id) || [];
+  const unresolvedToolCalls = toolCalls.filter(call => {
+    const latestReview = storage.listConversationTurnToolCallReviews?.(
+      turn.id, call.call_id,
+    )?.at(-1) || null;
+    const requiresReview = call.awaiting_approval === true ||
+      !['requested', 'not_executed', 'succeeded'].includes(call.status);
+    return requiresReview && (
+      call.awaiting_approval === true ||
+      !['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision)
+    );
+  });
+
+  const providerAttempts = storage.listProviderAttempts?.({
+    turn_id: turn.id, limit: 500,
+  }) || [];
+  const unresolvedProviderAttempts = providerAttempts.filter(attempt => {
+    if (!['dispatching', 'running', 'uncertain'].includes(attempt.status)) return false;
+    const latestReview = storage.listProviderRecoveryReviews?.({
+      turn_id: turn.id, request_id: attempt.request_id,
+    })?.at(-1) || null;
+    return latestReview?.decision !== 'confirmed_provider_idle';
+  });
+  const legacyProviderUncertain = providerAttempts.length === 0 && (
+    ['unknown', 'dispatching', 'in_flight'].includes(turn.dispatch_state) ||
+    /backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain|cancellation could not be confirmed/i.test(String(turn.error || ''))
+  ) && storage.listProviderRecoveryReviews?.({
+    turn_id: turn.id, request_id: null,
+  })?.at(-1)?.decision !== 'confirmed_provider_idle';
+
+  return {
+    unresolvedToolCalls,
+    unresolvedProviderAttempts,
+    providerUncertain: unresolvedProviderAttempts.length > 0 || legacyProviderUncertain,
+  };
+}
+
 export class AutonomyScheduler {
   constructor(options = {}) {
     if (!options.storage || !options.api) {
@@ -69,6 +107,125 @@ export class AutonomyScheduler {
     }
     if (!Number.isSafeInteger(this.sessionRestMs) || this.sessionRestMs < 1000 || this.sessionRestMs > 24 * 60 * 60_000) {
       throw new TypeError('sessionRestMs must be between 1000ms and 24 hours');
+    }
+  }
+
+
+  async #reconcileStaleResidentWork(residentId) {
+    const nowMs = this.now().getTime();
+    const staleClaims = this.workStack.list(residentId).items.filter(item => {
+      if (item.status !== 'claimed' || isWorkRunWorkItem(item)) return false;
+      const expiresAt = Date.parse(item.lease_expires_at || '');
+      return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
+    });
+    if (!staleClaims.length) return;
+
+    const blockRecovery = async (reason, message) => {
+      await this.workStack.setMode(residentId, 'asleep', reason, { allowPending: true });
+      const current = this.storage.getResidentAutonomySettings(residentId) || {};
+      this.storage.updateResidentAutonomySettings(residentId, {
+        ...current,
+        next_wake_at: null,
+        last_status: 'blocked_uncertain',
+        last_error: message,
+      });
+      houseDebug.log('autonomy', 'stale_work_recovery_blocked', {
+        resident_id: residentId, reason, message,
+      });
+    };
+
+    for (const item of staleClaims) {
+      const attemptKey = item.active_attempt_key || item.last_attempt_key;
+      if (typeof attemptKey !== 'string' || !attemptKey.trim() ||
+          typeof this.storage.getConversationTurnByIdempotencyKey !== 'function') {
+        await blockRecovery(
+          'provider_outcome_uncertain',
+          'A stale resident-work claim has no verifiable attempt identity; owner review is required before further inference.',
+        );
+        return;
+      }
+
+      const turn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
+      if (!turn) {
+        // House persists the turn before provider dispatch. No exact turn for
+        // this attempt key therefore proves the worker stopped before dispatch.
+        const requeued = await this.workStack.settle(
+          residentId, item.id, item.lease_id, 'pending', {
+            reason: 'worker_lease_expired_before_turn_creation',
+            recovered_after_restart: true,
+          },
+        );
+        if (!requeued?.success) {
+          await blockRecovery(
+            'provider_outcome_uncertain',
+            'An expired resident-work claim could not be safely returned to the queue.',
+          );
+          return;
+        }
+        continue;
+      }
+
+      if (turn.resident_id !== residentId ||
+          turn.idempotency_key !== attemptKey ||
+          (item.payload?.conversation_id &&
+            turn.conversation_id !== item.payload.conversation_id)) {
+        await blockRecovery(
+          'provider_outcome_uncertain',
+          'A stale resident-work claim resolved to a turn outside its exact resident, conversation, or attempt identity.',
+        );
+        return;
+      }
+
+      if (turn.status === 'running' || turn.status === 'queued') {
+        const stats = this.turnCoordinator?.getResidentStats?.(residentId);
+        if ((stats?.active || 0) > 0 || (stats?.queued || 0) > 0) continue;
+        await blockRecovery(
+          'provider_outcome_uncertain',
+          'The last resident-work turn is still recorded as active, but House cannot find its worker after restart.',
+        );
+        return;
+      }
+
+      if (!['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+        await blockRecovery(
+          'provider_outcome_uncertain',
+          'The last resident-work turn has an unknown lifecycle state; owner review is required before further inference.',
+        );
+        return;
+      }
+
+      const outcomes = inspectInterruptedTurnOutcomes(this.storage, turn);
+      if (outcomes.unresolvedToolCalls.length || outcomes.providerUncertain) {
+        const reason = outcomes.providerUncertain
+          ? 'provider_outcome_uncertain' : 'capability_outcome_uncertain';
+        const message = outcomes.providerUncertain
+          ? 'The interrupted resident-work turn has an unresolved provider outcome; owner confirmation is required before further inference.'
+          : `The interrupted resident-work turn has ${outcomes.unresolvedToolCalls.length} capability side effect(s) requiring owner evidence before further inference.`;
+        await this.workStack.settlePending(residentId, item.id, 'failed', {
+          turn_id: turn.id,
+          status: turn.status,
+          error: message,
+          recovered_after_restart: true,
+        });
+        await blockRecovery(reason, message);
+        return;
+      }
+
+      const outcome = turn.status === 'completed' ? 'completed'
+        : turn.status === 'cancelled' ? 'cancelled' : 'failed';
+      const settled = await this.workStack.settlePending(residentId, item.id, outcome, {
+        turn_id: turn.id,
+        status: turn.status,
+        error: turn.error || null,
+        recovered_after_restart: true,
+      });
+      if (!settled?.success) {
+        await blockRecovery(
+          'provider_outcome_uncertain',
+          'A terminal resident-work turn could not be reconciled with its stale lifecycle claim.',
+        );
+        return;
+      }
     }
   }
 
@@ -672,6 +829,7 @@ export class AutonomyScheduler {
         continue;
       }
 
+      await this.#reconcileStaleResidentWork(resident.id);
       await this.#reconcileWorkRuns(resident.id);
       let settings = this.storage.getResidentAutonomySettings(resident.id);
       const admissionLifecycle = this.workStack.list(resident.id);

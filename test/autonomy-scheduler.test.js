@@ -459,6 +459,181 @@ test('autonomy scheduler does not replay work after a transient failure with pos
   assert.equal(settings.last_status, 'failed');
 });
 
+
+test('restart reconciliation holds ordinary resident work with unresolved capability side effects', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const turns = new Map();
+  const storage = {
+    listResidents: () => [{ id: 'resident-stale-capability', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return structuredClone(settings); },
+    getConversationTurnByIdempotencyKey: (residentId, key) => structuredClone(
+      [...turns.values()].find(turn => turn.resident_id === residentId && turn.idempotency_key === key) || null,
+    ),
+    listConversationTurnToolCalls: turnId => turnId === 'stale-capability-turn'
+      ? [{ call_id: 'uncertain-write', capability: 'house_workspace_write', status: 'uncertain' }]
+      : [],
+    listConversationTurnToolCallReviews: () => [],
+    listProviderAttempts: () => [],
+    listProviderRecoveryReviews: () => [],
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now, leaseMs: 1000 });
+  await stack.enqueue('resident-stale-capability', { id: 'stale-capability-work', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-stale-capability');
+  turns.set('stale-capability-turn', {
+    id: 'stale-capability-turn',
+    resident_id: 'resident-stale-capability',
+    idempotency_key: claimed.active_attempt_key,
+    status: 'interrupted',
+    dispatch_state: 'settled',
+    error: 'The provider stopped before interruption was recorded.',
+  });
+  await stack.enqueue('resident-stale-capability', {
+    id: 'queued-behind-stale-capability',
+    type: 'intention',
+    payload: { title: 'Do not dispatch while the prior effect is unresolved.' },
+  });
+  clock.advance(1001);
+
+  let dispatches = 0;
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: { async runAgencyCycle() { dispatches += 1; return { success: true, data: { status: 'completed' } }; } },
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list('resident-stale-capability');
+  assert.equal(dispatches, 0, 'unresolved side effects must block every subsequent inference');
+  assert.equal(lifecycle.reason, 'capability_outcome_uncertain');
+  assert.equal(lifecycle.items.find(item => item.id === 'stale-capability-work').status, 'failed');
+  assert.equal(lifecycle.items.find(item => item.id === 'queued-behind-stale-capability').status, 'pending');
+  assert.equal(settings.last_status, 'blocked_uncertain');
+  assert.equal(settings.next_wake_at, null);
+});
+
+test('restart reconciliation holds ordinary resident work with an unresolved provider attempt', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const turns = new Map();
+  const storage = {
+    listResidents: () => [{ id: 'resident-stale-provider', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return structuredClone(settings); },
+    getConversationTurnByIdempotencyKey: (residentId, key) => structuredClone(
+      [...turns.values()].find(turn => turn.resident_id === residentId && turn.idempotency_key === key) || null,
+    ),
+    listConversationTurnToolCalls: () => [],
+    listConversationTurnToolCallReviews: () => [],
+    listProviderAttempts: () => [{ request_id: 'provider-request-1', status: 'uncertain' }],
+    listProviderRecoveryReviews: () => [],
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now, leaseMs: 1000 });
+  await stack.enqueue('resident-stale-provider', { id: 'stale-provider-work', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-stale-provider');
+  turns.set('stale-provider-turn', {
+    id: 'stale-provider-turn',
+    resident_id: 'resident-stale-provider',
+    idempotency_key: claimed.active_attempt_key,
+    status: 'interrupted',
+    dispatch_state: 'settled',
+    error: 'Transport ended before provider outcome was confirmed.',
+  });
+  await stack.enqueue('resident-stale-provider', {
+    id: 'queued-behind-stale-provider',
+    type: 'intention',
+    payload: { title: 'Preserve queued work during provider reconciliation.' },
+  });
+  clock.advance(1001);
+
+  let dispatches = 0;
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: { async runAgencyCycle() { dispatches += 1; return { success: true, data: { status: 'completed' } }; } },
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list('resident-stale-provider');
+  assert.equal(dispatches, 0, 'an unresolved provider attempt must block every subsequent inference');
+  assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(lifecycle.items.find(item => item.id === 'stale-provider-work').status, 'failed');
+  assert.equal(lifecycle.items.find(item => item.id === 'queued-behind-stale-provider').status, 'pending');
+  assert.equal(settings.last_status, 'blocked_uncertain');
+});
+
+test('restart reconciliation completes an ordinary claim from its exact completed House turn without replay', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true, interval_minutes: 30, timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const turns = new Map();
+  const dispatched = [];
+  const storage = {
+    listResidents: () => [{ id: 'resident-stale-completed', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return structuredClone(settings); },
+    getConversationTurnByIdempotencyKey: (residentId, key) => structuredClone(
+      [...turns.values()].find(turn => turn.resident_id === residentId && turn.idempotency_key === key) || null,
+    ),
+    listConversationTurnToolCalls: () => [],
+    listConversationTurnToolCallReviews: () => [],
+    listProviderAttempts: () => [],
+    listProviderRecoveryReviews: () => [],
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now, leaseMs: 1000 });
+  await stack.enqueue('resident-stale-completed', { id: 'already-completed-work', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-stale-completed');
+  turns.set('completed-stale-turn', {
+    id: 'completed-stale-turn',
+    resident_id: 'resident-stale-completed',
+    idempotency_key: claimed.active_attempt_key,
+    status: 'completed',
+    dispatch_state: 'settled',
+    error: null,
+  });
+  await stack.enqueue('resident-stale-completed', {
+    id: 'next-resident-work',
+    type: 'intention',
+    payload: { title: 'Continue with the next durable work item.' },
+  });
+  clock.advance(1001);
+
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options);
+        return { success: true, data: { status: 'completed', turn: { id: 'new-resident-turn' } } };
+      },
+    },
+    setIntervalFn: () => 1, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(stack.list('resident-stale-completed').items.find(
+    item => item.id === 'already-completed-work',
+  ).status, 'completed');
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].work_item.id, 'next-resident-work');
+  assert.notEqual(dispatched[0].idempotency_key, claimed.active_attempt_key,
+    'the completed attempt must not be replayed as a fresh cycle');
+});
+
 test('autonomy scheduler rests after uncertain provider outcome and preserves queued work', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
