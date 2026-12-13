@@ -2263,7 +2263,7 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
         });
         return {
           success: true,
-          data: { status: 'completed', turn: completed },
+          data: { status: 'completed', turn: completed.turn },
         };
       },
     },
@@ -2279,9 +2279,10 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
   assert.equal(dispatched[0].idempotency_key, originalAttemptKey,
     'pre-dispatch recovery must preserve the attempt key rather than mint a duplicate attempt');
   assert.equal(storage.getWorkRun(run.id).completed_slices, 2);
-  assert.equal(storage.getWorkRun(run.id).last_turn_id, dispatched[0].work_item.active_attempt_key
-    ? storage.getConversationTurnByIdempotencyKey(resident.id, originalAttemptKey).id
-    : null);
+  assert.equal(
+    storage.getWorkRun(run.id).last_turn_id,
+    storage.getConversationTurnByIdempotencyKey(resident.id, originalAttemptKey).id,
+  );
   assert.equal(storage.getWorkRun(run.id).status, 'running',
     'another pending slice keeps the run open after the recovered attempt completes');
   assert.equal(stack.list(resident.id).items.find(item => item.id === secondClaim.id).status, 'completed');
