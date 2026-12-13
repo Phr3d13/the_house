@@ -16,7 +16,10 @@ import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createResidentPrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
-import { listResidentInterruptedWorkCheckpoints } from '../tool/interrupted-work-recovery.js';
+import {
+  listResidentInterruptedWorkCheckpoints,
+  resolveCheckpointSourceTurn,
+} from '../tool/interrupted-work-recovery.js';
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -1403,20 +1406,9 @@ export class HouseAPI {
       ? capabilityOutcomes : this.#listUnresolvedCapabilityOutcomes(residentId);
     const item = (lifecycle.items || []).find(entry =>
       entry.id === checkpoint.work_item_id) || null;
-    const attemptKey = checkpoint.associated_attempt_key ||
-      checkpoint.active_attempt_key || item?.active_attempt_key || null;
-    const explicitTurnId = checkpoint.source_turn_id || item?.result?.turn_id || null;
-    let turn = explicitTurnId
-      ? this.storage.getConversationTurn?.(explicitTurnId) || null
-      : (attemptKey ? this.storage.getConversationTurnByIdempotencyKey?.(residentId, attemptKey) || null : null);
-    const validTurn = Boolean(turn && turn.resident_id === residentId &&
-      (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id) &&
-      // An explicit source_turn_id is the strongest provenance link. The
-      // checkpoint's attempt key identifies the work-stack attempt, not
-      // necessarily the inference turn's idempotency key. Only use the key
-      // as an identity check when it was used to locate the turn.
-      (explicitTurnId || !attemptKey || turn.idempotency_key === attemptKey));
-    if (!validTurn) turn = null;
+    const turn = resolveCheckpointSourceTurn(
+      this.storage, residentId, checkpoint, item,
+    );
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const calls = turn && typeof this.storage.listConversationTurnToolCalls === 'function'
       ? this.storage.listConversationTurnToolCalls(turn.id) : [];
