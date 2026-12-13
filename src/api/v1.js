@@ -17,6 +17,7 @@ import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapabi
 import { createResidentPrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
+  isCheckpointCurrentWorkAttempt,
   listResidentInterruptedWorkCheckpoints,
   resolveCheckpointSourceTurn,
 } from '../tool/interrupted-work-recovery.js';
@@ -1479,6 +1480,9 @@ export class HouseAPI {
       } else if (unresolvedCalls.length === 0) {
         blockers.push('A resident-wide capability safety hold remains active, but no unresolved operation details are available. Refresh recovery status before continuing.');
       }
+    }
+    if (!isCheckpointCurrentWorkAttempt(checkpoint, item, turn)) {
+      blockers.push('A newer work-item attempt exists, or a safe retry is already scheduled; this older checkpoint cannot be continued.');
     }
     if (checkpoint.recovery_continuation_id ||
         (lifecycle.recovered_checkpoint_ids || []).includes(checkpoint.id) ||
