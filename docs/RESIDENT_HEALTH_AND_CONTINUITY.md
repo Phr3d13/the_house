@@ -145,3 +145,26 @@ The escalation should state the observed evidence, what House already did, what 
 - Resident rest, owner pause, autonomy disabled, active conversation, and health holds remain distinguishable.
 - Owner escalation is deduplicated and only requests actions that are genuinely outside House's control.
 - Recovery remains deterministic after restart and leaves an auditable trail.
+
+
+## Read-only HostHealthMonitor (first implementation)
+
+The first monitor implementation is deliberately observational. It is owned by `HouseServer`, starts after storage/runtime initialization and completes its initial assessment before the autonomy scheduler starts, then refreshes on a configurable interval (default 60 seconds). Shutdown stops the timer and drains an in-flight assessment before runtime or storage teardown.
+
+The latest report is held in memory; it is not a second incident database. The owner-authenticated `GET /api/v1/health` endpoint returns that latest snapshot without starting new probes. Each report has a schema version, capture time, trigger reason, aggregate state, and per-subsystem evidence.
+
+Current read-only observations:
+
+- **Memory:** available/total capacity, swap totals, Linux memory/CPU/I/O pressure-stall information where exposed, and EDAC correctable/uncorrectable counters where exposed. Capacity thresholds only produce a warning; they do not assert physical RAM health.
+- **Storage:** House data-directory capacity, database file size, WAL/SHM/journal sidecar sizes, SQLite `quick_check`, and foreign-key violations. Full integrity scans run at startup and then no more often than the configured integrity interval (default 15 minutes).
+- **GPU:** NVIDIA device name, VRAM totals/free space, utilization, and temperature from the existing bounded `nvidia-smi` probe. A reported temperature at or above 90°C is marked degraded; no fan, clock, or power controls are invoked.
+- **Inference:** a bounded local Ollama `/api/tags` and `/api/ps` read. The report includes installed and loaded model names/sizes without calling `/api/show`, loading a model, or dispatching inference.
+- **House:** database lease ownership, runtime initialization, inference scheduler admission state, turn coordinator state, and autonomy/action scheduler state.
+
+A missing probe is represented as `unknown`; an unavailable local Ollama endpoint is not conflated with a supported-but-unreachable provider. The aggregate report stays `unknown` when required hardware health is not observable. In particular, this first phase does **not** yet probe SMART/NVMe disk health, and an OS that does not expose EDAC counters cannot provide a physical-RAM health verdict.
+
+Configuration:
+- `HOUSE_HOST_HEALTH_INTERVAL_MS` — periodic assessment interval (default 60000).
+- `HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS` — minimum time between full database integrity checks (default 900000).
+
+This phase does not change inference concurrency, pause residents, retry operations, kill processes, clean files, compact storage, or modify system settings. Those controls remain out of scope until the observations have been validated on real hosts and a separate allowlisted resource-governance policy is designed.
