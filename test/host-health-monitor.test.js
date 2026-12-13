@@ -90,7 +90,7 @@ function makeMonitor(overrides = {}) {
     collectHostTelemetry: overrides.collectHostTelemetry || (async () => ({
       available: true,
       platform: 'linux',
-      memory: { status: 'healthy', swap_total_bytes: GIB, swap_free_bytes: GIB / 2, swap_used_bytes: GIB / 2 },
+      memory: { status: 'available', swap_total_bytes: GIB, swap_free_bytes: GIB / 2, swap_used_bytes: GIB / 2 },
       pressure: {
         memory: { status: 'available', some: { avg10: 0, avg60: 0, avg300: 0 } },
         cpu: { status: 'available', some: { avg10: 0, avg60: 0, avg300: 0 } },
