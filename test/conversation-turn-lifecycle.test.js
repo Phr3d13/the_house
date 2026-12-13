@@ -151,6 +151,11 @@ test('pending and running turns can be explicitly recovered as interrupted', asy
   assert.equal(storage.getConversationTurn(pending.turn.id).status, 'interrupted');
   assert.equal(storage.getConversationTurn(running.turn.id).status, 'interrupted');
   assert.match(storage.getConversationTurn(running.turn.id).error, /Server restarted/);
+  const safetyHold = storage.getResidentAutonomySettings('resident-turn-test');
+  assert.equal(safetyHold.lifecycle.mode, 'asleep');
+  assert.equal(safetyHold.lifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(safetyHold.last_status, 'blocked_uncertain');
+  assert.equal(safetyHold.next_wake_at, null);
   assert.equal(storage.recoverInterruptedConversationTurns(), 0);
 });
 
@@ -200,7 +205,7 @@ test('a failed turn remains durable and cannot be restarted by a retry', async (
   assert.equal(storage.startConversationTurn(created.turn.id).started, false);
 });
 
-test('uncertain running turns retain their evidence and record restart reconciliation', async (t) => {
+test('uncertain runtime outcomes terminalize the House turn and retain provider uncertainty', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
     resident_id: 'resident-turn-test',
@@ -213,18 +218,20 @@ test('uncertain running turns retain their evidence and record restart reconcili
     created.turn.id,
     'Stream disconnected; cancellation was not confirmed. Observed runtime run IDs: run-123.',
   );
-  assert.equal(uncertain.status, 'running');
+  assert.equal(uncertain.status, 'interrupted');
   assert.match(uncertain.error, /run-123/);
-  assert.match(storage.listActiveConversationTurns('conversation-turn-test')[0].error, /run-123/);
-  assert.equal(storage.recoverInterruptedConversationTurns(), 1);
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
+  assert.equal(storage.recoverInterruptedConversationTurns(), 0);
   const recovered = storage.getConversationTurn(created.turn.id);
   assert.equal(recovered.status, 'interrupted');
   assert.match(recovered.error, /run-123/);
-  assert.match(recovered.error, /server restarted before runtime outcome was reconciled/i);
+  const safetyHold = storage.getResidentAutonomySettings('resident-turn-test');
+  assert.equal(safetyHold.lifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(safetyHold.last_status, 'blocked_uncertain');
 });
 
 
-test('resident-scoped active turn lookup includes uncertain running turns', async (t) => {
+test('resident-scoped active turn lookup excludes interrupted turns with uncertain provider outcomes', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
     resident_id: 'resident-turn-test',
@@ -235,10 +242,9 @@ test('resident-scoped active turn lookup includes uncertain running turns', asyn
   storage.startConversationTurn(created.turn.id);
   storage.markConversationTurnUncertain(created.turn.id, 'Backend cancellation was not confirmed');
   const active = storage.listActiveConversationTurnsForResident('resident-turn-test');
-  assert.equal(active.length, 1);
-  assert.equal(active[0].id, created.turn.id);
-  assert.equal(active[0].status, 'running');
-  assert.match(active[0].error, /not confirmed/);
+  assert.equal(active.length, 0);
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'interrupted');
+  assert.match(storage.getConversationTurn(created.turn.id).error, /not confirmed/);
 });
 
 test('owner cancellation is scoped to the conversation and persists a cancelled terminal state', async (t) => {

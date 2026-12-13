@@ -1600,6 +1600,49 @@ export class DatabaseStorage {
     }
   }
 
+  #markResidentProviderOutcomeUncertain(residentId, reason) {
+    if (typeof residentId !== 'string' || !residentId) return;
+    const key = `resident_autonomy:${residentId}`;
+    const row = this.db.prepare(
+      'SELECT value FROM house_settings WHERE key = :key'
+    ).get({ ':key': key });
+    let settings = {};
+    try { settings = row ? JSON.parse(row.value) : {}; } catch { settings = {}; }
+
+    const previous = settings.lifecycle && typeof settings.lifecycle === 'object'
+      ? settings.lifecycle : {};
+    const now = new Date().toISOString();
+    settings.lifecycle = {
+      ...previous,
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'provider_outcome_uncertain',
+      last_session_slices: previous.session_slices || 0,
+      last_session_started_at: previous.session_started_at || null,
+      last_session_ended_at: now,
+      last_session_id: previous.session_id || null,
+      session_id: null,
+      session_slices: 0,
+      session_started_at: null,
+      rest_until: null,
+      rest_kind: null,
+      rest_source_turn_id: null,
+      current_action: null,
+      current_intention_id: null,
+    };
+    settings.next_wake_at = null;
+    settings.last_status = 'blocked_uncertain';
+    settings.last_error = String(reason || 'Provider outcome is uncertain');
+
+    this.db.prepare(`
+      INSERT INTO house_settings (key, value, updated_at)
+      VALUES (:key, :value, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = CURRENT_TIMESTAMP
+    `).run({ ':key': key, ':value': JSON.stringify(settings) });
+  }
+
   markConversationTurnUncertain(id, error) {
     const reason = String(error || 'Runtime outcome is uncertain; backend cancellation was not confirmed');
     this.db.exec('BEGIN IMMEDIATE');
@@ -1645,6 +1688,7 @@ export class DatabaseStorage {
           SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
           WHERE conversation_id = :conversation_id AND status = 'active'
         `).run({ ':conversation_id': turn.conversation_id });
+        this.#markResidentProviderOutcomeUncertain(turn.resident_id, reason);
       }
 
       this.db.exec('COMMIT');
@@ -1681,11 +1725,20 @@ export class DatabaseStorage {
     // so use the same explicit transaction pattern as the other atomic writes.
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const interruptedConversations = this.db.prepare(`
-        SELECT DISTINCT conversation_id
+      const interruptedRows = this.db.prepare(`
+        SELECT DISTINCT conversation_id, resident_id
         FROM conversation_turns
         WHERE status IN ('pending', 'running')
-      `).all().map(row => row.conversation_id).filter(Boolean);
+      `).all();
+      const interruptedConversations = interruptedRows
+        .map(row => row.conversation_id).filter(Boolean);
+      // Pending turns never crossed the runtime dispatch boundary. Only turns
+      // that were running at the crash imply an unknown provider outcome.
+      const uncertainResidents = this.db.prepare(`
+        SELECT DISTINCT resident_id
+        FROM conversation_turns
+        WHERE status = 'running'
+      `).all().map(row => row.resident_id).filter(Boolean);
 
       // Requests that never crossed the durable execution boundary are known
       // not to have run. An executing call may have produced an external effect;
@@ -1722,6 +1775,12 @@ export class DatabaseStorage {
           SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
           WHERE conversation_id = :conversation_id AND status = 'active'
         `).run({ ':conversation_id': conversationId });
+      }
+      for (const residentId of uncertainResidents) {
+        this.#markResidentProviderOutcomeUncertain(
+          residentId,
+          'House restarted while a resident turn was unresolved; provider outcome remains uncertain',
+        );
       }
       this.db.exec('COMMIT');
       return Number(result.changes);

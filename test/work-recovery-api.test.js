@@ -146,6 +146,11 @@ test('uncertain runtime outcomes terminalize the House turn and reconcile its jo
   assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'executing-call').status, 'uncertain');
   assert.equal(storage.getConversationTurnToolCall(created.turn.id, 'succeeded-call').status, 'succeeded');
   assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
+  const safetyHold = storage.getResidentAutonomySettings(resident.id);
+  assert.equal(safetyHold.lifecycle.mode, 'asleep');
+  assert.equal(safetyHold.lifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(safetyHold.last_status, 'blocked_uncertain');
+  assert.equal(safetyHold.next_wake_at, null);
 
   const repeated = storage.markConversationTurnUncertain(created.turn.id, 'A later duplicate must not replace the original outcome.');
   assert.equal(repeated.status, 'interrupted');
