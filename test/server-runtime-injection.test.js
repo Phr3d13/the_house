@@ -534,3 +534,45 @@ test('House native runtime accepts an existing House database without rewriting 
     ],
     'the native runtime continues the original canonical House conversation');
 });
+
+
+test('HouseServer runs an initial read-only health assessment before autonomy and exposes it to the owner', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-host-health-startup-'));
+  const server = new HouseServer({
+    dataDir,
+    port: 0,
+    ownerApiKey: 'host-health-test-owner-key',
+    runtimeAdapter: makeLifecycleAdapter(),
+    hostHealthIntervalMs: 60_000,
+  });
+  t.after(async () => {
+    if (server.isRunning || server.storage.db) await server.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  assert.equal(server.hostHealthMonitor.getLatest(), null);
+  await server.start();
+
+  const startupReport = server.hostHealthMonitor.getLatest();
+  assert.ok(startupReport);
+  assert.equal(startupReport.reason, 'startup');
+  assert.equal(server.hostHealthMonitor.isRunning, true);
+  assert.equal(server.autonomyScheduler.isRunning, true);
+
+  const address = server.server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}/api/v1/health`;
+  const unauthorized = await fetch(baseUrl);
+  assert.equal(unauthorized.status, 401, 'health report must remain behind the owner authentication boundary');
+
+  const response = await fetch(baseUrl, {
+    headers: { 'x-api-key': 'host-health-test-owner-key' },
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.success, true);
+  assert.equal(payload.data.reason, 'startup');
+  assert.equal(payload.data.schema_version, 1);
+
+  await server.stop();
+  assert.equal(server.hostHealthMonitor.isRunning, false);
+});
