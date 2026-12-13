@@ -40,6 +40,14 @@ function parsePressure(content) {
   return lines;
 }
 
+function correctableAvailableForAllControllers(results) {
+  return results.length > 0 && results.every(item => item.correctable_available === true);
+}
+
+function uncorrectableAvailableForAllControllers(results) {
+  return results.length > 0 && results.every(item => item.uncorrectable_available === true);
+}
+
 async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
   try {
     const controllers = (await readdir(root)).filter(name => /^mc\d+$/.test(name));
@@ -60,6 +68,8 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
       let localUncorrectable = 0;
       let controllerCeAvailable = false;
       let controllerUeAvailable = false;
+      let dimmCeAvailable = false;
+      let dimmUeAvailable = false;
 
       // Controller counters usually aggregate DIMM values. Prefer those
       // totals and use per-DIMM counters only for metrics not exposed by the
@@ -94,19 +104,28 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
             if (!/^\d+$/.test(raw)) continue;
             const count = Number(raw);
             counterFiles += 1;
-            if (kind === 'correctable') localCorrectable += count;
-            else localUncorrectable += count;
+            if (kind === 'correctable') {
+              dimmCeAvailable = true;
+              localCorrectable += count;
+            } else {
+              dimmUeAvailable = true;
+              localUncorrectable += count;
+            }
           } catch {
             // Per-DIMM counters are optional across EDAC drivers.
           }
         }
       }
+      const correctableAvailable = controllerCeAvailable || dimmCeAvailable;
+      const uncorrectableAvailable = controllerUeAvailable || dimmUeAvailable;
       correctable += localCorrectable;
       uncorrectable += localUncorrectable;
       controllerResults.push({
         controller,
         correctable: localCorrectable,
         uncorrectable: localUncorrectable,
+        correctable_available: correctableAvailable,
+        uncorrectable_available: uncorrectableAvailable,
       });
     }
 
@@ -118,9 +137,16 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
         controllers: controllers.length,
       };
     }
+    const countersComplete = controllerResults.every(item =>
+      item.correctable_available === true && item.uncorrectable_available === true);
     return {
-      status: uncorrectable > 0 || correctable > 0 ? 'degraded' : 'healthy',
-      available: true,
+      status: uncorrectable > 0 || correctable > 0 ? 'degraded' : countersComplete ? 'healthy' : 'unknown',
+      available: countersComplete,
+      reason: countersComplete ? null : 'edac_counters_incomplete',
+      telemetry_coverage: {
+        correctable_available: correctableAvailableForAllControllers(controllerResults),
+        uncorrectable_available: uncorrectableAvailableForAllControllers(controllerResults),
+      },
       scope: 'kernel_edac_counters_since_boot',
       correctable,
       uncorrectable,
