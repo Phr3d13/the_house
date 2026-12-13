@@ -424,6 +424,8 @@ export class ResidentSpaces {
     let skippedCount = 0;
     let failedCount = 0;
     const deletedItems = [];
+    const skippedItems = [];
+    const failedItems = [];
 
     for (const candidate of scan.candidates) {
       const file = path.join(this.ephemeralRoot, candidate.resident_id, `${candidate.item_id}.json`);
@@ -465,14 +467,24 @@ export class ResidentSpaces {
           });
         } else {
           skippedCount += 1;
+          skippedItems.push({
+            resident_id: candidate.resident_id,
+            item_id: candidate.item_id,
+            reason: 'changed_since_inspection',
+          });
         }
-      } catch {
+      } catch (error) {
         failedCount += 1;
+        failedItems.push({
+          resident_id: candidate.resident_id,
+          item_id: candidate.item_id,
+          error: String(error?.message || error).slice(0, 200),
+        });
       }
     }
 
     return {
-      status: failedCount > 0 ? 'partial' : scan.status,
+      status: failedCount > 0 || skippedCount > 0 ? 'partial' : scan.status,
       reason: scan.reason || null,
       captured_at: scan.captured_at,
       policy: scan.policy,
@@ -487,7 +499,14 @@ export class ResidentSpaces {
       review_required_count: scan.review_required_count,
       bounded: scan.bounded,
       deleted_items: deletedItems,
+      skipped_items: skippedItems,
+      failed_items: failedItems,
     };
+  }
+
+  // Kept as a compatibility no-op: disposable cleanup is owned by MaintenanceRunbooks.
+  stop() {
+    return true;
   }
 
   async cleanupExpired(options = {}) {
