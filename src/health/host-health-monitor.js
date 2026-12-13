@@ -405,9 +405,21 @@ export class HostHealthMonitor {
 
   async #collect(reason, forceIntegrityCheck) {
     const capturedAt = this.now().toISOString();
+    const runtimeModel = this.getRuntime()?.model;
+    const providerId = typeof runtimeModel?.provider_id === 'string'
+      ? runtimeModel.provider_id
+      : typeof runtimeModel === 'string' && runtimeModel.includes('/')
+        ? runtimeModel.slice(0, runtimeModel.indexOf('/')) : null;
+    const providerProbe = providerId === 'ollama'
+      ? safeCall(this.diagnostics.providerStatus?.bind(this.diagnostics), { available: false, reason: 'provider_probe_unavailable' })
+      : Promise.resolve({
+          available: false,
+          reason: providerId ? 'provider_not_ollama' : 'provider_identity_unavailable',
+          provider: providerId,
+        });
     const [resources, provider, telemetry] = await Promise.all([
       safeCall(this.diagnostics.systemResources?.bind(this.diagnostics), { available: false, reason: 'resource_probe_unavailable' }),
-      safeCall(this.diagnostics.providerStatus?.bind(this.diagnostics), { available: false, reason: 'provider_probe_unavailable' }),
+      providerProbe,
       safeCall(this.collectHostTelemetry, { available: false, reason: 'host_telemetry_unavailable' }),
     ]);
 
@@ -426,11 +438,7 @@ export class HostHealthMonitor {
       status: memoryStatus,
       capacity: memoryCapacity,
       swap: telemetry?.memory || { status: 'unknown', reason: 'swap_telemetry_unavailable' },
-      pressure: telemetry?.pressure || {
-        memory: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
-        cpu: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
-        io: { status: 'unknown', reason: 'pressure_telemetry_unavailable' },
-      },
+      pressure: telemetry?.pressure?.memory || { status: 'unknown', reason: 'memory_pressure_telemetry_unavailable' },
       hardware_errors: hardwareMemory,
       note: 'Available RAM is a capacity measurement, not a test of physical RAM health.',
     };
@@ -532,12 +540,28 @@ export class HostHealthMonitor {
     };
 
     const checks = { memory, storage, gpu, inference, house };
+    const cpuSnapshot = resources?.cpu || {};
+    const cpuLoadAverage = Array.isArray(cpuSnapshot.load_average) ? cpuSnapshot.load_average : null;
+    const cpuAvailable = Number.isSafeInteger(cpuSnapshot.logical_cores) &&
+      cpuSnapshot.logical_cores > 0 && cpuLoadAverage?.length >= 3 &&
+      cpuLoadAverage.slice(0, 3).every(value => Number.isFinite(Number(value)));
     const report = {
       schema_version: 1,
       captured_at: capturedAt,
       reason,
       status: aggregateStatus(checks),
       checks,
+      observations: {
+        cpu: {
+          available: cpuAvailable,
+          logical_cores: cpuAvailable ? cpuSnapshot.logical_cores : null,
+          model: typeof cpuSnapshot.model === 'string' ? cpuSnapshot.model : null,
+          load_average: cpuAvailable ? cpuLoadAverage.slice(0, 3) : null,
+          pressure: telemetry?.pressure?.cpu || { status: 'unknown', reason: 'cpu_pressure_telemetry_unavailable' },
+          note: 'Linux load average is a runnable/uninterruptible task average, not a direct CPU utilization percentage.',
+        },
+        io_pressure: telemetry?.pressure?.io || { status: 'unknown', reason: 'io_pressure_telemetry_unavailable' },
+      },
     };
     this.latest = report;
     return this.getLatest();
