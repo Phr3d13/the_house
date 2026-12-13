@@ -116,7 +116,7 @@ export class HouseInferenceBroker {
       const pending = this.residencyUpdateQueues.get(modelKey);
       if (!pending) return;
       try { await pending; } catch { /* the failed retention attempt is recorded by its caller */ }
-      if (this.residencyUpdateQueues.get(modelKey) === pending) continue;
+      if (this.residencyUpdateQueues.get(modelKey) === pending) return;
     }
   }
 
