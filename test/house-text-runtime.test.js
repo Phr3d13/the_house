@@ -965,10 +965,13 @@ test('native runtime journals failed mutating capability execution as uncertain'
         },
       },
     }],
-    capability_executor: async () => ({
-      success: false,
-      error: 'The goal may have been partially created before the operation failed.',
-    }),
+    capability_executor: async (_name, _args, _signal, lifecycle) => {
+      await lifecycle.onExecutionStarting();
+      return {
+        success: false,
+        error: 'The goal may have been partially created before the operation failed.',
+      };
+    },
     tool_step_reporter: async step => journal.push(step),
     execution_context: executionContext().context,
   });
@@ -976,6 +979,74 @@ test('native runtime journals failed mutating capability execution as uncertain'
   assert.equal(result.content, 'The goal operation failed; its outcome needs review.');
   assert.deepEqual(journal.map(step => step.status), ['requested', 'executing', 'uncertain']);
   assert.match(journal.at(-1).error, /partially created/);
+  await runtime.stop();
+});
+
+test('native runtime keeps failed action=list calls out of side-effect uncertainty', async () => {
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: {
+            id: 'call-failed-recovery-list',
+            name: 'house_manage_interrupted_work',
+            arguments: { action: 'list' },
+          },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'The list operation failed, but it did not change House state.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-failed-list' });
+  const journal = [];
+  await runtime.executeTurn({
+    turn_id: 'turn-failed-list',
+    resident_id: 'resident-failed-list',
+    conversation_id: 'conversation-failed-list',
+    house_context: houseContext('resident-failed-list', 'conversation-failed-list'),
+    input: { role: 'user', content: 'List interrupted work.' },
+    available_capabilities: ['house_manage_interrupted_work'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_manage_interrupted_work',
+        description: 'List interrupted work.',
+        parameters: {
+          type: 'object',
+          properties: { action: { type: 'string', enum: ['list', 'resume'] } },
+          required: ['action'],
+          additionalProperties: false,
+        },
+      },
+    }],
+    capability_executor: async (_name, _args, _signal, lifecycle) => {
+      await lifecycle.onExecutionStarting();
+      return { success: false, error: 'Temporary list read failure.' };
+    },
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: executionContext().context,
+  });
+
+  assert.deepEqual(journal.map(step => step.status), ['requested', 'executing', 'failed']);
   await runtime.stop();
 });
 
