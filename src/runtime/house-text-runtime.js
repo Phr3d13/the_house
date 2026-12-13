@@ -18,6 +18,7 @@ import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
 
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
+const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
   'length', 'max_tokens', 'max_output_tokens', 'token_limit', 'limit',
 ]);
@@ -914,6 +915,7 @@ export class HouseTextResidentRuntime {
 
       let inferenceInvocations = 0;
       let consecutiveStreamResumeAttempts = 0;
+      let consecutiveReasoningOnlySegments = 0;
       let finalInvocationContentLength = 0;
       let lastThinkingProgressAt = 0;
       let workspaceImageCount = 0;
@@ -1356,13 +1358,24 @@ export class HouseTextResidentRuntime {
             if (inferenceInvocations >= maxInferenceInvocations) {
               throw new Error('House native runtime reached its bounded inference invocation limit while continuing an output segment');
             }
-            appendInferenceResumeTail(messages, invocationContent.join(''), 'length');
+            const segmentText = invocationContent.join('');
+            const reasoningOnlySegment = segmentText.length === 0 && invocationCalls.length === 0;
+            consecutiveReasoningOnlySegments = reasoningOnlySegment
+              ? consecutiveReasoningOnlySegments + 1 : 0;
+            if (consecutiveReasoningOnlySegments >= MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS) {
+              throw new Error(
+                `House native runtime stopped after ${MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS} consecutive output-limited segments without visible text or a tool call; review the model's thinking settings or output budget.`,
+              );
+            }
+            appendInferenceResumeTail(messages, segmentText, 'length');
             nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
             await reportEvent('turn.progress', {
               status: 'inference_segment_completed',
               phase: 'inference',
               invocation: inferenceInvocations,
               continuation: true,
+              reasoning_only: reasoningOnlySegment,
+              consecutive_reasoning_only_segments: consecutiveReasoningOnlySegments,
             });
             continue;
           }
