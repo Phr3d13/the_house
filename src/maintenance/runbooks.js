@@ -105,8 +105,12 @@ export class MaintenanceRunbooks {
       try {
         const outcome = await this.spaces.cleanupDisposableScratch(this.policy);
         const completedAt = this.#timestamp();
-        const status = outcome.failed_count > 0 ? 'partial' : 'completed';
+        const status = outcome.failed_count > 0 ? 'partial'
+          : outcome.status === 'unknown' ? 'unknown'
+            : outcome.review_required_count > 0 ? 'review_required'
+              : outcome.bounded === true ? 'bounded' : 'completed';
         const report = {
+          ...outcome,
           schema_version: 1,
           run_id: runId,
           runbook_id: runbookId,
@@ -114,7 +118,6 @@ export class MaintenanceRunbooks {
           status,
           started_at: startedAt,
           completed_at: completedAt,
-          ...outcome,
         };
         this.latestRun = report;
         this.runCount += 1;
@@ -130,7 +133,7 @@ export class MaintenanceRunbooks {
           skipped_count: outcome.skipped_count || 0,
           failed_count: outcome.failed_count || 0,
         });
-        return { success: true, ...report };
+        return { success: status !== 'unknown' && status !== 'partial', ...report };
       } catch (error) {
         const report = {
           schema_version: 1,
