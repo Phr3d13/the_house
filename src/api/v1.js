@@ -1194,7 +1194,7 @@ export class HouseAPI {
     for (const turn of this.#iterateResidentConversationTurns(
       residentId, ['running','interrupted','completed','failed','cancelled'],
     )) {
-      const recovery = inspectTurnRecoveryAttempts(this.storage, turn);
+      const recovery = inspectTurnRecoveryAttempts(this.storage, turn, { includeCapabilities: false });
       const unresolved = recovery.unresolvedProviderAttempts.map((entry) => {
         const attempt = entry.attempt;
         return {
