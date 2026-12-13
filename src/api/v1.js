@@ -1565,6 +1565,150 @@ export class HouseAPI {
     };
   }
 
+  async startResidentWorkRun(residentId, body = {}) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident) {
+      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (resident.status && resident.status !== 'active') {
+      return { success: false, code: 'RESIDENT_NOT_ACTIVE', error: 'Resident is not active', timestamp: new Date().toISOString() };
+    }
+    if (!this.workStack || typeof this.storage.createWorkRun !== 'function') {
+      return { success: false, code: 'WORK_RUN_UNAVAILABLE', error: 'Durable long-running work is unavailable', timestamp: new Date().toISOString() };
+    }
+
+    const objective = typeof body.objective === 'string' ? body.objective.trim() : '';
+    if (!objective || objective.length > 6000) {
+      return { success: false, code: 'INVALID_WORK_RUN_OBJECTIVE', error: 'The work objective must contain 1 to 6000 characters', timestamp: new Date().toISOString() };
+    }
+    const derivedTitle = objective.split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').trim().slice(0, 240);
+    const title = typeof body.title === 'string' && body.title.trim()
+      ? body.title.trim()
+      : derivedTitle;
+    if (!title || title.length > 240) {
+      return { success: false, code: 'INVALID_WORK_RUN_TITLE', error: 'The work title must contain 1 to 240 characters', timestamp: new Date().toISOString() };
+    }
+
+    const maxDurationMs = body.max_duration_ms === undefined
+      ? 6 * 60 * 60 * 1000 : Number(body.max_duration_ms);
+    const sliceTimeoutMs = body.slice_timeout_ms === undefined
+      ? 30 * 60 * 1000 : Number(body.slice_timeout_ms);
+    if (!Number.isSafeInteger(maxDurationMs) || maxDurationMs < 60 * 60 * 1000 || maxDurationMs > 24 * 60 * 60 * 1000) {
+      return { success: false, code: 'INVALID_WORK_RUN_DURATION', error: 'The work-run duration must be between 1 and 24 hours', timestamp: new Date().toISOString() };
+    }
+    if (!Number.isSafeInteger(sliceTimeoutMs) || sliceTimeoutMs < 1000 || sliceTimeoutMs > 30 * 60 * 1000 ||
+        sliceTimeoutMs > maxDurationMs) {
+      return { success: false, code: 'INVALID_WORK_RUN_SLICE_TIMEOUT', error: 'The slice timeout must be between 1 second and 30 minutes, and cannot exceed the total run duration', timestamp: new Date().toISOString() };
+    }
+    const nextAction = typeof body.next_action === 'string' && body.next_action.trim()
+      ? body.next_action.trim().slice(0, 1000)
+      : 'Inspect the objective, establish a concrete plan, and begin the first bounded slice.';
+
+    const lifecycle = this.workStack.list(residentId);
+    if (lifecycle.owner_paused === true) {
+      return { success: false, code: 'RESIDENT_OWNER_PAUSED', error: 'Resume the resident before starting a long-running work run', timestamp: new Date().toISOString() };
+    }
+    if (['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
+      return { success: false, code: 'WORK_RUN_BLOCKED_BY_RECOVERY', error: 'Resolve the resident’s interrupted provider or capability outcome before starting another long-running run', timestamp: new Date().toISOString() };
+    }
+    const activeRun = this.storage.getActiveWorkRunForResident?.(residentId);
+    if (activeRun) {
+      return {
+        success: false,
+        code: 'WORK_RUN_ALREADY_ACTIVE',
+        error: 'This resident already has an active long-running work run.',
+        data: { run: activeRun },
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    let run;
+    try {
+      run = this.storage.createWorkRun({
+        resident_id: residentId,
+        title,
+        objective,
+        max_duration_ms: maxDurationMs,
+        slice_timeout_ms: sliceTimeoutMs,
+        ...(typeof body.conversation_id === 'string' ? { conversation_id: body.conversation_id } : {}),
+        ...(typeof body.source_turn_id === 'string' ? { source_turn_id: body.source_turn_id } : {}),
+        next_action: nextAction,
+      });
+    } catch (error) {
+      const concurrentRun = this.storage.getActiveWorkRunForResident?.(residentId);
+      if (concurrentRun) {
+        return {
+          success: false,
+          code: 'WORK_RUN_ALREADY_ACTIVE',
+          error: 'This resident already has an active long-running work run.',
+          data: { run: concurrentRun },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      return { success: false, code: 'WORK_RUN_CREATE_FAILED', error: error.message, timestamp: new Date().toISOString() };
+    }
+
+    const workItem = {
+      id: `${run.id}:slice:1`,
+      type: 'work_run',
+      source_id: run.id,
+      priority: 85,
+      payload: {
+        work_run_id: run.id,
+        title: run.title,
+        objective: run.objective,
+        deadline_at: run.deadline_at,
+        max_duration_ms: run.max_duration_ms,
+        slice_timeout_ms: run.slice_timeout_ms,
+        next_action: run.next_action || nextAction,
+      },
+    };
+    try {
+      const queued = await this.workStack.enqueue(residentId, workItem);
+      if (!queued?.item || queued.item.id !== workItem.id) {
+        throw new Error('House did not confirm that the first work slice was queued');
+      }
+    } catch (error) {
+      this.storage.updateWorkRun(run.id, {
+        status: 'failed',
+        error: `The work run was created but its first slice could not be queued: ${error.message}`,
+      });
+      return {
+        success: false,
+        code: 'WORK_RUN_QUEUE_FAILED',
+        error: 'The work run could not be queued. No inference was dispatched.',
+        data: { run: this.storage.getWorkRun(run.id) },
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    this.storage.addAgencyActivity?.({
+      resident_id: residentId,
+      activity_type: 'decision',
+      status: 'queued',
+      summary: 'Owner started a durable long-running work run',
+      details: {
+        work_run_id: run.id,
+        title: run.title,
+        max_duration_ms: run.max_duration_ms,
+        slice_timeout_ms: run.slice_timeout_ms,
+      },
+    });
+    this.autonomyScheduler?.wakeResident?.(residentId, {
+      externalEvent: true,
+      workRunId: run.id,
+    });
+    return {
+      success: true,
+      data: {
+        run: this.storage.getWorkRun(run.id) || run,
+        work_item_id: workItem.id,
+        execution: 'durable_background_slices',
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   listResidentWorkRuns(residentId, query = {}) {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
