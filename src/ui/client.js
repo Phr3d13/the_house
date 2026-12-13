@@ -1256,7 +1256,7 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         ));
         const notice = document.createElement("div");
         notice.className = "resident-work-recovery-meta";
-        notice.textContent = `${waitingCheckpoints.length} checkpoint${waitingCheckpoints.length === 1 ? " is" : "s are"} also waiting on ${remaining} other capability outcome${remaining === 1 ? "" : "s"}. This is one shared hold, not ${waitingCheckpoints.length} separate operation reviews. Review the operation cards above before continuing checkpoints.`;
+        notice.textContent = `${waitingCheckpoints.length} checkpoint${waitingCheckpoints.length === 1 ? " is" : "s are"} also blocked by ${remaining} other capability outcome${remaining === 1 ? "" : "s"}. Review the operation cards above; any unresolved call shown inside a checkpoint still needs its own review.`;
         panel.appendChild(notice);
     }
     appendCapabilityRecoveryGroups(panel, resident.id, standaloneCapabilityOutcomes);
