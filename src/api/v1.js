@@ -1444,6 +1444,7 @@ export class HouseAPI {
       // as an identity check when it was used to locate the turn.
       (explicitTurnId || !attemptKey || turn.idempotency_key === attemptKey));
     if (!validTurn) turn = null;
+    const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const calls = turn && typeof this.storage.listConversationTurnToolCalls === 'function'
       ? this.storage.listConversationTurnToolCalls(turn.id) : [];
     const reviewedCalls = calls.map(call => {
@@ -1453,7 +1454,8 @@ export class HouseAPI {
       const policy = getCapabilityExecutionPolicy(call.capability);
       // Only an execution whose outcome is still open or explicitly uncertain
       // requires owner reconciliation. A recorded failed result is terminal.
-      const requiresReview = !awaitingApproval && policy?.effect_class !== 'read_only' &&
+      const requiresReview = turnTerminal && !awaitingApproval &&
+        policy?.effect_class !== 'read_only' &&
         ['executing', 'uncertain'].includes(call.status);
       const resolved = !requiresReview ||
         ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
@@ -1476,7 +1478,6 @@ export class HouseAPI {
     const ownerPaused = lifecycle.owner_paused === true;
     const schedulerActive = stats?.active_residents?.includes(residentId) === true;
     const inferenceActive = (turnStats?.active || 0) > 0;
-    const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const itemClaimed = item?.status === 'claimed';
     const providerRecovery = turn
       ? availableProviderOutcomes.find(record => record.turn_id === turn.id) || null
