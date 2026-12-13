@@ -871,7 +871,7 @@ export class HouseTextResidentRuntime {
         if (active.capabilityOutcomeUncertain) error.houseRuntimeOutcomeUncertain = true;
         throw error;
       }
-      const { ephemeral_images: ephemeralImages = [], ...durableCapabilityResult } = capabilityResult || {};
+      const { ephemeral_images: ephemeralImages = [], runtime_control: ignoredRuntimeControl, ...durableCapabilityResult } = capabilityResult || {};
       const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
         !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
       try {
@@ -917,6 +917,7 @@ export class HouseTextResidentRuntime {
       let consecutiveStreamResumeAttempts = 0;
       let consecutiveReasoningOnlySegments = 0;
       let finalInvocationContentLength = 0;
+      let terminalControl = null;
       let lastThinkingProgressAt = 0;
       let workspaceImageCount = 0;
       let workspaceImageBytes = 0;
@@ -1403,7 +1404,8 @@ export class HouseTextResidentRuntime {
         });
         const invocationEphemeralImages = [];
         const invocationVisionMessages = [];
-        for (const call of invocationCalls) {
+        for (let callIndex = 0; callIndex < invocationCalls.length; callIndex += 1) {
+          const call = invocationCalls[callIndex];
           if (turnSignal.aborted) {
             throw turnSignal.reason || new Error('House turn cancelled before capability execution');
           }
@@ -1558,6 +1560,28 @@ export class HouseTextResidentRuntime {
           if (durableCapabilityResult?.success === true && ephemeralImages.length) {
             invocationEphemeralImages.push(...ephemeralImages);
           }
+          if (runtimeControl?.action === 'terminal') {
+            if (call.name !== 'house_rest' ||
+                durableCapabilityResult?.success !== true ||
+                typeof runtimeControl.response !== 'string' ||
+                !runtimeControl.response.trim() ||
+                runtimeControl.response.length > 2000) {
+              throw new Error('House native runtime refused an invalid terminal lifecycle control');
+            }
+            terminalControl = Object.freeze({
+              action: 'resident_rest',
+              response: runtimeControl.response.trim(),
+            });
+            break;
+          }
+        }
+        if (terminalControl) {
+          // The lifecycle decision is durable and the capability journal has
+          // settled. Do not dispatch another provider request just to obtain
+          // an acknowledgement, and do not execute later calls in this batch.
+          content = terminalControl.response;
+          finalInvocationContentLength = content.length;
+          break;
         }
         if (invocationEphemeralImages.length) {
           let imageBytes = 0;
@@ -1637,6 +1661,7 @@ export class HouseTextResidentRuntime {
           } : {}),
           ...(sensoryEvidence.length ? { sensory_evidence: sensoryEvidence.map(item => ({ ...item })) } : {}),
           ...(executedCapabilities.length ? { executed_capabilities: executedCapabilities.map(item => ({ ...item })) } : {}),
+          ...(terminalControl ? { terminal_control: terminalControl.action } : {}),
           ...(toolCalls.length ? {
             tool_calls: [...toolCalls],
             inference_invocations: inferenceInvocations,
