@@ -9,6 +9,7 @@ import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
+import { listResidentInterruptedWorkCheckpoints } from './interrupted-work-recovery.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
@@ -749,9 +750,9 @@ export class ToolExecutor {
         if (args.action === 'list') {
           const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 50)) : 20;
           const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
-          const checkpoints = this.storage.listWorkCheckpoints(residentId, {
-            status: 'interrupted', limit, offset,
-          });
+          const checkpoints = listResidentInterruptedWorkCheckpoints(
+            this.storage, residentId, lifecycle, { limit, offset },
+          );
           const items = checkpoints.map(inspectCheckpoint);
           const checkpointCallKeys = new Set();
           for (const item of items) {
@@ -786,8 +787,10 @@ export class ToolExecutor {
             throw new Error('Interrupted checkpoint not found for this resident');
           }
           const existingContinuation = lifecycle.items.find(entry =>
+            entry.id === checkpoint.recovery_continuation_id ||
             entry.payload?.recovery_checkpoint_id === checkpoint.id) || null;
-          if (lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || existingContinuation) {
+          if (checkpoint.recovery_continuation_id ||
+              lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || existingContinuation) {
             data = {
               checkpoint_id: checkpoint.id,
               work_item: existingContinuation,
