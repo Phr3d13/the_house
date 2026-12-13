@@ -192,6 +192,18 @@ test('resident can safely continue an interrupted checkpoint without replaying i
   const residentId = 'resident-interrupted-work';
   const principal = createResidentPrincipal(residentId);
   const interrupted = await createInterruptedCheckpoint(harness, residentId);
+  const siblingCheckpoint = harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    conversation_id: interrupted.checkpoint.conversation_id,
+    intent: 'Resident-authored checkpoint for the same interrupted attempt',
+    next_action: 'Continue from the resident-authored findings.',
+    status: 'interrupted',
+    work_item_id: interrupted.item.id,
+    associated_attempt_key: interrupted.item.active_attempt_key,
+    source_turn_id: interrupted.turn.id,
+    origin: 'resident_tool',
+    created_by: 'resident',
+  });
 
   const listed = await harness.executor.executeResidentCapability(
     residentId, 'house_manage_interrupted_work', { action: 'list' },
@@ -222,6 +234,11 @@ test('resident can safely continue an interrupted checkpoint without replaying i
     harness.storage.getWorkCheckpoint(interrupted.checkpoint.id).recovery_continuation_id,
     resumed.data.work_item.id,
     'Jarvis recovery must durably retire the source checkpoint from the actionable queue',
+  );
+  assert.equal(
+    harness.storage.getWorkCheckpoint(siblingCheckpoint.id).recovery_continuation_id,
+    resumed.data.work_item.id,
+    'one continuation must retire every checkpoint snapshot for the same work attempt',
   );
 
   const claimedContinuation = await harness.workStack.claimNext(residentId, { workItemId: resumed.data.work_item.id });
