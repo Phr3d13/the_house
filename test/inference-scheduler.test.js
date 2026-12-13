@@ -116,3 +116,86 @@ test('pre-aborted requests never enter the queue', async () => {
     maxConcurrent: 1, active: 0, queued: 0, closed: false,
   });
 });
+
+
+test('inference scheduler prioritizes urgent lanes and preserves FIFO ties', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const blocker = await scheduler.acquire();
+  const order = [];
+  const enqueue = (name, lane) => scheduler.acquire({ lane }).then(release => {
+    order.push(name);
+    return release;
+  });
+
+  const dreaming = enqueue('dreaming', 'dreaming');
+  const autonomy = enqueue('autonomy', 'autonomy');
+  const workRun = enqueue('work-run', 'work_run');
+  const recovery = enqueue('recovery', 'recovery');
+  const interactiveA = enqueue('interactive-a', 'interactive');
+  const interactiveB = enqueue('interactive-b', 'interactive');
+  const safety = enqueue('safety', 'safety');
+
+  blocker();
+  const releases = [
+    await safety,
+    await interactiveA,
+    await interactiveB,
+    await recovery,
+    await workRun,
+    await autonomy,
+    await dreaming,
+  ];
+  assert.deepEqual(order, [
+    'safety', 'interactive-a', 'interactive-b', 'recovery',
+    'work-run', 'autonomy', 'dreaming',
+  ]);
+  for (const release of releases) release();
+  assert.equal(scheduler.getStats().active, 0);
+});
+
+test('inference lane aging eventually admits long-waiting background work', async () => {
+  let clock = 0;
+  const scheduler = new InferenceScheduler({
+    maxConcurrent: 1,
+    now: () => clock,
+    agingIntervalMs: 5000,
+  });
+  const blocker = await scheduler.acquire();
+  const order = [];
+  const dreaming = scheduler.acquire({ lane: 'dreaming' }).then(release => {
+    order.push('dreaming');
+    return release;
+  });
+
+  clock = 45_000;
+  const interactive = scheduler.acquire({ lane: 'interactive' }).then(release => {
+    order.push('interactive');
+    return release;
+  });
+
+  blocker();
+  const releaseDreaming = await dreaming;
+  assert.deepEqual(order, ['dreaming'],
+    'aging raises old dreaming work to the capped priority before newer interactive work');
+  releaseDreaming();
+  const releaseInteractive = await interactive;
+  assert.deepEqual(order, ['dreaming', 'interactive']);
+  releaseInteractive();
+});
+
+test('invalid and cancelled inference lanes cannot occupy scheduler capacity', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  assert.throws(() => scheduler.acquire({ lane: 'unrecognized' }), /Inference lane must be one of/);
+  const blocker = await scheduler.acquire();
+  const controller = new AbortController();
+  const urgent = scheduler.acquire({ lane: 'safety', signal: controller.signal });
+  const routine = scheduler.acquire({ lane: 'autonomy' });
+  controller.abort(new Error('safety request withdrawn'));
+  await assert.rejects(urgent, /safety request withdrawn/);
+
+  blocker();
+  const releaseRoutine = await routine;
+  assert.equal(scheduler.getStats().active, 1);
+  releaseRoutine();
+  assert.equal(scheduler.getStats().active, 0);
+});
