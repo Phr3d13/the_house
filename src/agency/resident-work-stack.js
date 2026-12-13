@@ -1311,8 +1311,10 @@ export class ResidentWorkStack {
         const checkpointId = item?.payload?.recovery_checkpoint_id;
         if (typeof checkpointId !== 'string' || !checkpointId) continue;
         const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
-        if (checkpoint?.resident_id !== residentId || checkpoint.status !== 'interrupted' ||
-            checkpoint.recovery_continuation_id) continue;
+        if (checkpoint?.resident_id !== residentId ||
+            (checkpoint.status !== 'interrupted' && !checkpoint.recovery_continuation_id) ||
+            (checkpoint.recovery_continuation_id &&
+              checkpoint.recovery_continuation_id !== item.id)) continue;
         try {
           this.#markRecoveryCheckpoint(residentId, checkpointId, item.id);
           reconciled += 1;
