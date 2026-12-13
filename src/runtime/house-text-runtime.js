@@ -16,6 +16,41 @@ import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
 
+const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
+const MAX_STREAM_RESUME_ATTEMPTS = 3;
+const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
+  'length', 'max_tokens', 'max_output_tokens', 'token_limit', 'limit',
+]);
+
+function isSegmentLengthFinish(result) {
+  const reason = result?.terminal?.data?.finish_reason;
+  return typeof reason === 'string' &&
+    RETRYABLE_SEGMENT_FINISH_REASONS.has(reason.trim().toLowerCase());
+}
+
+function appendInferenceResumeTail(messages, partialText, reason) {
+  if (typeof partialText === 'string' && partialText.length) {
+    messages.push({ role: 'assistant', content: partialText });
+  }
+  messages.push({
+    role: 'system',
+    content: reason === 'length'
+      ? [
+          'HOUSE INFERENCE SEGMENT CONTINUATION:',
+          'The previous assistant message is a completed segment of your response, not the end of the owner’s request. House bounded that inference segment to keep the overall turn recoverable.',
+          'Continue from the exact point where the previous assistant segment ended. Do not restart, summarize, repeat, or rewrite material already present in that segment.',
+          'Continue the same task and use House tools when needed. Finish the overall request normally when it is actually complete.',
+        ].join(' ')
+      : [
+          'HOUSE INFERENCE STREAM RESUMPTION:',
+          'The preceding provider inference stream ended unexpectedly before it completed. The preceding assistant text, if any, is the exact partial output House received.',
+          'Continue from the exact point reached. Do not restart, summarize, repeat, or rewrite material already present.',
+          'No tool call from the interrupted inference attempt was executed. Re-issue any House capability call that is still needed, using the current available tools and the existing completed tool results as context.',
+          'The owner’s original request remains active; continue it and finish normally.',
+        ].join(' '),
+  });
+}
+
 // Vision diagnostics use the central category-filtered logger. Keep these
 // records metadata-only: image-derived observations and user image text belong
 // in the resident turn, not in diagnostic traces or console output.
@@ -659,9 +694,19 @@ export class HouseTextResidentRuntime {
       });
     }
     const inferenceOptions = {};
-    for (const key of ['temperature', 'top_p', 'max_output_tokens', 'stop']) {
+    for (const key of ['temperature', 'top_p', 'stop']) {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
     }
+    // A logical House turn is a chain of bounded model segments, not one
+    // potentially half-hour provider generation. A smaller owner-supplied
+    // output limit is honored; larger limits are split into chained segments.
+    const requestedSegmentTokens = Number.isSafeInteger(options.max_output_tokens) &&
+      options.max_output_tokens > 0
+      ? options.max_output_tokens : INFERENCE_SEGMENT_TOKEN_LIMIT;
+    inferenceOptions.max_output_tokens = Math.min(
+      requestedSegmentTokens,
+      INFERENCE_SEGMENT_TOKEN_LIMIT,
+    );
     // HouseInferenceBroker supplies the current resource-aware residency hint.
     // Runtime turns must not impose unconditional long keep-alive windows.
 
@@ -868,6 +913,7 @@ export class HouseTextResidentRuntime {
       }
 
       let inferenceInvocations = 0;
+      let consecutiveStreamResumeAttempts = 0;
       let finalInvocationContentLength = 0;
       let lastThinkingProgressAt = 0;
       let workspaceImageCount = 0;
@@ -1149,6 +1195,7 @@ export class HouseTextResidentRuntime {
         });
         active.inferenceInFlight = true;
         let result;
+        let invocationError = null;
         try {
           result = await this.broker.execute({
           request_id: nextRequestId,
@@ -1222,6 +1269,8 @@ export class HouseTextResidentRuntime {
             }
           },
         });
+        } catch (error) {
+          invocationError = error;
         } finally {
           active.inferenceInFlight = false;
           if (!turnSignal.aborted ||
@@ -1230,7 +1279,35 @@ export class HouseTextResidentRuntime {
           }
         }
         admissionLease = null;
+        // Failed provider attempts consume the same bounded turn budget as
+        // successful segments and receive a new durable inference request ID.
         inferenceInvocations += 1;
+        if (invocationError) {
+          const mayResume = invocationError.retryable === true &&
+            !turnSignal.aborted &&
+            invocationError.cancellationConfirmed !== false &&
+            invocationError.code !== 'inference_cancellation_unconfirmed' &&
+            invocationError.houseRuntimeOutcomeUncertain !== true &&
+            consecutiveStreamResumeAttempts < MAX_STREAM_RESUME_ATTEMPTS &&
+            inferenceInvocations < maxInferenceInvocations;
+          if (!mayResume) throw invocationError;
+
+          consecutiveStreamResumeAttempts += 1;
+          const partialText = invocationContent.join('');
+          appendInferenceResumeTail(messages, partialText, 'resume');
+          nextRequestId = `${turnId}:resume:${inferenceInvocations}:${consecutiveStreamResumeAttempts}`;
+          await reportEvent('turn.progress', {
+            status: 'inference_resuming',
+            phase: 'inference',
+            attempt: consecutiveStreamResumeAttempts,
+            partial_output: partialText.length > 0,
+          });
+          // Brief bounded backoff avoids hammering a provider that is already
+          // reporting a transient transport failure.
+          await new Promise(resolve => setTimeout(resolve, 200 * consecutiveStreamResumeAttempts));
+          continue;
+        }
+        consecutiveStreamResumeAttempts = 0;
         if (result.status !== 'completed') {
           throw new Error('House text inference did not complete');
         }
@@ -1269,6 +1346,20 @@ export class HouseTextResidentRuntime {
             activeModelHandoff = null;
             await reportEvent('turn.progress', { status: 'resident_model_returned', phase: 'model_handoff', model: assignedModel.model_id });
             nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
+            continue;
+          }
+          if (isSegmentLengthFinish(result)) {
+            if (inferenceInvocations >= maxInferenceInvocations) {
+              throw new Error('House native runtime reached its bounded inference invocation limit while continuing an output segment');
+            }
+            appendInferenceResumeTail(messages, invocationContent.join(''), 'length');
+            nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
+            await reportEvent('turn.progress', {
+              status: 'inference_segment_completed',
+              phase: 'inference',
+              invocation: inferenceInvocations,
+              continuation: true,
+            });
             continue;
           }
           break;
