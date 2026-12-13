@@ -499,6 +499,7 @@ export class HouseTextResidentRuntime {
     if (!this.isInitialized || this.stopped) throw new Error('House text runtime is not available');
     if (!request || typeof request !== 'object') throw new TypeError('House text runtime requires a turn request');
     const { turn_id: turnId, resident_id: residentId, input, execution_context: executionContext } = request;
+    const inferenceLane = executionContext?.inferenceLane || 'interactive';
     const debugTurnStartedAt = Date.now();
     houseDebug.log('runtime', 'turn_started', { turn_id: turnId, resident_id: residentId, has_images: Array.isArray(input?.images) && input.images.length > 0, image_count: input?.images?.length || 0 });
     if (typeof turnId !== 'string' || !turnId.trim() ||
@@ -1025,6 +1026,7 @@ export class HouseTextResidentRuntime {
                   deadline_at: deadlineAt,
                   signal: turnSignal,
                 }, {
+                  lane: inferenceLane,
                   ...(admissionLease && taskIndex === 0 ? { admissionLease } : {}),
                   onDispatch: async () => {
                     if (inferenceInvocations === 0 && taskIndex === 0) {
@@ -1211,6 +1213,7 @@ export class HouseTextResidentRuntime {
           deadline_at: deadlineAt,
           signal: turnSignal,
         }, {
+          lane: inferenceLane,
           ...(admissionLease ? { admissionLease } : {}),
           onAdmissionState: async state => {
             if (typeof request.event_reporter === 'function') {
