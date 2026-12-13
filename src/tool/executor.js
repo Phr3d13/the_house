@@ -1596,7 +1596,7 @@ export class ToolExecutor {
           source_desire_id: { type: 'string', maxLength: 200 },
         }, required: ['action'],
       }],
-      ['house_manage_interrupted_work', 'List your interrupted work checkpoints and, when safe, continue from one with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
+      ['house_manage_interrupted_work', 'List your interrupted work checkpoints and any additional resident-wide capability outcomes that are not attached to a checkpoint. Those additional outcomes may represent a House change and require owner review; do not retry or replay them. When a checkpoint is safe, continue from it with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['list', 'resume'] },
           checkpoint_id: { type: 'string', minLength: 1, maxLength: 200 },
