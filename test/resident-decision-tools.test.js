@@ -688,3 +688,82 @@ test('Jarvis cannot directly resume an obsolete checkpoint from an earlier retry
     false,
   );
 });
+
+
+test('checkpoint argument validation is recorded as not executed before the write boundary', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-checkpoint-preflight';
+  const checkpoint = harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    intent: 'Keep the original checkpoint unchanged.',
+    completed_steps: ['Verified first step'],
+  });
+
+  const rejected = await harness.executor.executeResidentCapability(
+    residentId,
+    'house_update_checkpoint',
+    {
+      checkpoint_id: checkpoint.id,
+      completed_steps: 'This should have been an array',
+    },
+    createResidentPrincipal(residentId),
+    null,
+    { turn_id: 'checkpoint-preflight-turn' },
+  );
+
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.not_executed, true);
+  assert.match(rejected.error, /completed_steps must be an array/i);
+  assert.deepEqual(
+    harness.storage.getWorkCheckpoint(checkpoint.id).completed_steps,
+    ['Verified first step'],
+    'validation must reject the operation before changing persisted checkpoint state',
+  );
+});
+
+test('missing active intentions are recorded as not executed', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-intention-preflight';
+
+  const rejected = await harness.executor.executeResidentCapability(
+    residentId,
+    'house_manage_intention',
+    { action: 'complete', intention_id: 'intention:does-not-exist' },
+    createResidentPrincipal(residentId),
+    null,
+    { turn_id: 'intention-preflight-turn', agency_cycle: true },
+  );
+
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.not_executed, true);
+  assert.match(rejected.error, /Active intention not found/i);
+  assert.deepEqual(harness.workStack.list(residentId).intentions, [],
+    'a rejected operation must not create or complete an intention');
+});
+
+test('checkpoint failures after the write boundary remain reviewable', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-checkpoint-uncertain';
+  const checkpoint = harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    intent: 'A checkpoint whose write outcome is unknown.',
+    completed_steps: [],
+  });
+  harness.storage.updateWorkCheckpoint = () => {
+    throw new Error('Storage failed during checkpoint update');
+  };
+
+  const failed = await harness.executor.executeResidentCapability(
+    residentId,
+    'house_update_checkpoint',
+    { checkpoint_id: checkpoint.id, completed_steps: ['Validated input'] },
+    createResidentPrincipal(residentId),
+    null,
+    { turn_id: 'checkpoint-uncertain-turn' },
+  );
+
+  assert.equal(failed.success, false);
+  assert.equal(failed.not_executed, undefined,
+    'a failure after entering the storage write path must remain conservatively uncertain');
+  assert.match(failed.error, /Storage failed during checkpoint update/);
+});
