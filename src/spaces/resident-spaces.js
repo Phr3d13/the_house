@@ -342,16 +342,17 @@ export class ResidentSpaces {
               bounded = true;
               continue;
             }
-            raw = await fs.readFile(target, 'utf8');
-            if (raw.length !== info.size || raw.length > MAX_SCRATCH_RECORD_BYTES) {
+            const rawBuffer = await fs.readFile(target);
+            if (rawBuffer.length !== info.size || rawBuffer.length > MAX_SCRATCH_RECORD_BYTES) {
               reviewRequiredCount += 1;
               continue;
             }
-            if (bytesScanned + raw.length > maxScanBytes) {
+            if (bytesScanned + rawBuffer.length > maxScanBytes) {
               bounded = true;
               continue;
             }
-            bytesScanned += raw.length;
+            bytesScanned += rawBuffer.length;
+            raw = new TextDecoder('utf-8', { fatal: true }).decode(rawBuffer);
           } catch {
             reviewRequiredCount += 1;
             continue;
