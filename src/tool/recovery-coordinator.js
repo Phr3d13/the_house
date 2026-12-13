@@ -140,7 +140,7 @@ export function classifyLegacyProviderRecoveryAttempt(turn, latestOwnerReview = 
  * Both ordinary stale-work recovery and work-run recovery consume this same
  * evidence so their uncertainty decisions cannot drift.
  */
-export function inspectTurnRecoveryAttempts(storage, turn) {
+export function inspectTurnRecoveryAttempts(storage, turn, options = {}) {
   if (!storage || !turn || typeof turn.id !== 'string') {
     return {
       capabilityAttempts: [],
@@ -153,7 +153,11 @@ export function inspectTurnRecoveryAttempts(storage, turn) {
     };
   }
 
-  const capabilityAttempts = (storage.listConversationTurnToolCalls?.(turn.id) || [])
+  const includeCapabilities = options.includeCapabilities !== false;
+  const includeProviders = options.includeProviders !== false;
+  const capabilityAttempts = (includeCapabilities
+    ? storage.listConversationTurnToolCalls?.(turn.id) || []
+    : [])
     .map(call => {
       const latestOwnerReview = storage.listConversationTurnToolCallReviews?.(
         turn.id, call.call_id,
@@ -170,9 +174,9 @@ export function inspectTurnRecoveryAttempts(storage, turn) {
       entry.call, turn.status, entry.latest_owner_review,
     ));
 
-  const providerAttempts = (storage.listProviderAttempts?.({
+  const providerAttempts = (includeProviders ? storage.listProviderAttempts?.({
     turn_id: turn.id, limit: 500,
-  }) || []).map(attempt => {
+  }) || [] : []).map(attempt => {
     const latestOwnerReview = storage.listProviderRecoveryReviews?.({
       turn_id: turn.id, request_id: attempt.request_id,
     })?.at(-1) || null;
@@ -188,12 +192,12 @@ export function inspectTurnRecoveryAttempts(storage, turn) {
     entry.classification === RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
   );
 
-  const legacyProviderReview = providerAttempts.length === 0
+  const legacyProviderReview = includeProviders && providerAttempts.length === 0
     ? storage.listProviderRecoveryReviews?.({
         turn_id: turn.id, request_id: null,
       })?.at(-1) || null
     : null;
-  const legacyClassification = providerAttempts.length === 0
+  const legacyClassification = includeProviders && providerAttempts.length === 0
     ? classifyLegacyProviderRecoveryAttempt(turn, legacyProviderReview)
     : null;
   const legacyProviderUncertain = legacyClassification ===
