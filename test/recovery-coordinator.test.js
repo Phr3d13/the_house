@@ -77,6 +77,9 @@ test('capability review is restricted to terminal turns and unresolved mutating 
     capability: 'house_list_goals', status: 'failed',
   }, 'interrupted'), false);
   assert.equal(requiresCapabilityRecoveryReview(call, 'interrupted'), true);
+  assert.equal(requiresCapabilityRecoveryReview({
+    capability: 'house_create_goal', status: 'future_unknown_state',
+  }, 'interrupted'), true);
   assert.equal(requiresCapabilityRecoveryReview(call, 'interrupted', {
     decision: 'confirmed_not_applied',
   }), false);
@@ -90,6 +93,7 @@ test('provider attempt classification distinguishes terminal, idle, and uncertai
   assert.equal(classifyProviderRecoveryAttempt({ status: 'dispatching' }), CLASS.UNKNOWN);
   assert.equal(classifyProviderRecoveryAttempt({ status: 'running' }), CLASS.UNKNOWN);
   assert.equal(classifyProviderRecoveryAttempt({ status: 'uncertain' }), CLASS.UNKNOWN);
+  assert.equal(classifyProviderRecoveryAttempt({ status: 'future_unknown_state' }), CLASS.UNKNOWN);
   assert.equal(classifyProviderRecoveryAttempt({ status: 'uncertain' }, {
     decision: 'confirmed_provider_idle',
   }), CLASS.SAFE_TO_REPEAT);
