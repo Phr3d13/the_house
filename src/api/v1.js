@@ -15,6 +15,7 @@ import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { createResidentPrincipal } from '../security/authorization.js';
+import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -1216,7 +1217,7 @@ export class HouseAPI {
   }
 
   #listUnresolvedCapabilityOutcomes(residentId) {
-    const unresolved = [];
+    const outcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
     const providerOutcomes = this.#listResidentProviderRecovery(residentId);
     const schedulerStats = this.autonomyScheduler?.getStats?.() || null;
     const turnStats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
@@ -1226,41 +1227,10 @@ export class HouseAPI {
       !schedulerActive && !inferenceActive &&
       !this.agencyCyclesInFlight.has(residentId);
 
-    for (const turn of this.#iterateResidentConversationTurns(
-      residentId, ['interrupted','completed','failed','cancelled'],
-    )) {
-      const turnTerminal = ['completed','failed','cancelled','interrupted'].includes(turn.status);
-      for (const call of this.storage.listConversationTurnToolCalls?.(turn.id) || []) {
-        const awaitingApproval = Boolean(call.awaiting_approval);
-        const policy = getCapabilityExecutionPolicy(call.capability);
-        // Active turns are handled by the runtime, not recovery. An approval
-        // has not executed, a read-only call cannot produce a side effect, and
-        // a recorded failure is terminal; none is an unresolved execution.
-        if (awaitingApproval || policy?.effect_class === 'read_only' ||
-            !['executing','uncertain'].includes(call.status)) continue;
-        const latest = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
-        if (['confirmed_applied','confirmed_not_applied'].includes(latest?.decision)) continue;
-        unresolved.push({
-          turn_id: turn.id,
-          conversation_id: turn.conversation_id,
-          turn_status: turn.status,
-          call: {
-            call_id: call.call_id,
-            capability: call.capability,
-            status: call.status,
-            effect_class: policy?.effect_class || 'unknown',
-            owner_review_required: true,
-            owner_review_resolved: false,
-            latest_owner_review: latest,
-            arguments: call.arguments ?? {},
-            result: call.result ?? null,
-            error: call.error || null,
-          },
-          can_review_tool_calls: turnTerminal && canReviewResidentCalls,
-        });
-      }
-    }
-    return unresolved;
+    return outcomes.map(outcome => ({
+      ...outcome,
+      can_review_tool_calls: canReviewResidentCalls,
+    }));
   }
 
   async refreshResidentOutcomeHolds() {
@@ -1451,12 +1421,7 @@ export class HouseAPI {
       const reviews = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id) || [];
       const latestReview = reviews.at(-1) || null;
       const awaitingApproval = Boolean(call.awaiting_approval);
-      const policy = getCapabilityExecutionPolicy(call.capability);
-      // Only an execution whose outcome is still open or explicitly uncertain
-      // requires owner reconciliation. A recorded failed result is terminal.
-      const requiresReview = turnTerminal && !awaitingApproval &&
-        policy?.effect_class !== 'read_only' &&
-        ['executing', 'uncertain'].includes(call.status);
+      const requiresReview = requiresCapabilityOutcomeReview(call, turn?.status);
       const resolved = !requiresReview ||
         ['confirmed_applied', 'confirmed_not_applied'].includes(latestReview?.decision);
       return {
