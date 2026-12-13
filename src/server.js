@@ -1381,6 +1381,25 @@ export class HouseServer {
         if (match && method === 'PATCH') return { statusCode: 200, body: this.api.setResidentCapability(match[1], match[2], body || {}) };
       }
 
+      // Owner-only inference usage telemetry. This returns numeric measurements
+      // and model identifiers only; prompts and completions are never stored here.
+      {
+        const match = path.match(/^residents\/([^/]+)\/inference-usage$/);
+        if (match && method === 'GET') {
+          const residentId = match[1];
+          if (!this.storage.getResident(residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found', timestamp: new Date().toISOString() } };
+          }
+          const summary = this.storage.getInferenceUsageSummary({ resident_id: residentId });
+          const invocations = this.storage.listInferenceInvocations({
+            resident_id: residentId,
+            limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 20, 1), 100),
+            offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+          });
+          return { statusCode: 200, body: { success: true, data: { summary, invocations }, timestamp: new Date().toISOString() } };
+        }
+      }
+
       // House-owned resident agency records
       {
         let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);

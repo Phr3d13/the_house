@@ -92,6 +92,7 @@ const residentWorkRunsOpen = new Set();
 const workRunControlInFlight = new Set();
 
 let selectedResidentId = null;
+let inferenceUsageRevision = 0;
 let conversations = [];
 let activeConversationId = null;
 let residentSelectionRevision = 0;
@@ -1249,6 +1250,86 @@ async function controlResidentLifecycle(residentId, action) {
     }
 }
 
+
+const inferenceUsagePanel = document.getElementById("inferenceUsagePanel");
+const inferenceUsageSummary = document.getElementById("inferenceUsageSummary");
+const inferenceUsageToggle = document.getElementById("inferenceUsageToggle");
+const inferenceUsageDetails = document.getElementById("inferenceUsageDetails");
+const inferenceUsageMetrics = document.getElementById("inferenceUsageMetrics");
+const inferenceUsageHistory = document.getElementById("inferenceUsageHistory");
+
+inferenceUsageToggle?.addEventListener("click", () => {
+    const expanded = inferenceUsageToggle.getAttribute("aria-expanded") !== "true";
+    inferenceUsageToggle.setAttribute("aria-expanded", String(expanded));
+    inferenceUsageToggle.textContent = expanded ? "Hide details" : "Details";
+    inferenceUsageDetails.hidden = !expanded;
+});
+function formatUsageNumber(value) {
+    return Number.isFinite(Number(value)) ? Number(value).toLocaleString() : "—";
+}
+function formatUsageDuration(value) {
+    if (!Number.isFinite(Number(value)) || Number(value) <= 0) return "—";
+    const ms = Number(value);
+    return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+}
+function appendUsageMetric(label, value) {
+    const item = document.createElement("span");
+    item.className = "inference-usage-metric";
+    const strong = document.createElement("strong");
+    strong.textContent = value;
+    item.append(document.createTextNode(`${label}: `), strong);
+    inferenceUsageMetrics.appendChild(item);
+}
+async function loadInferenceUsage(residentId = selectedResidentId) {
+    const revision = ++inferenceUsageRevision;
+    if (!residentId || !inferenceUsagePanel) {
+        if (inferenceUsagePanel) inferenceUsagePanel.hidden = true;
+        return;
+    }
+    inferenceUsagePanel.hidden = false;
+    inferenceUsageSummary.textContent = "Loading inference usage…";
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/inference-usage?limit=20`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || `Usage request failed: ${response.status}`);
+        if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
+        const summary = result.data?.summary || {};
+        const invocations = Array.isArray(result.data?.invocations) ? result.data.invocations : [];
+        inferenceUsageSummary.textContent = `${formatUsageNumber(summary.invocation_count)} inferences · ${formatUsageNumber(summary.total_tokens)} tokens · avg first content ${formatUsageDuration(summary.average_time_to_first_content_ms)}`;
+        inferenceUsageMetrics.replaceChildren();
+        appendUsageMetric("Completed", formatUsageNumber(summary.completed_count));
+        appendUsageMetric("Failed", formatUsageNumber(summary.failed_count));
+        appendUsageMetric("Input tokens", formatUsageNumber(summary.input_tokens));
+        appendUsageMetric("Output tokens", formatUsageNumber(summary.output_tokens));
+        appendUsageMetric("Cached input", formatUsageNumber(summary.cached_input_tokens));
+        appendUsageMetric("Avg provider time", formatUsageDuration(summary.average_provider_duration_ms));
+        appendUsageMetric("Avg wall time", formatUsageDuration(summary.average_wall_duration_ms));
+        appendUsageMetric("Avg first content", formatUsageDuration(summary.average_time_to_first_content_ms));
+        inferenceUsageHistory.replaceChildren();
+        if (!invocations.length) {
+            const empty = document.createElement("div");
+            empty.textContent = "No recorded inference invocations yet.";
+            inferenceUsageHistory.appendChild(empty);
+        } else {
+            for (const invocation of invocations) {
+                const row = document.createElement("div");
+                row.className = "inference-usage-row";
+                const left = document.createElement("span");
+                const right = document.createElement("span");
+                left.textContent = `${invocation.started_at ? new Date(invocation.started_at).toLocaleString() : "Unknown time"} · ${invocation.model_id || invocation.provider_id || "Unknown model"} · ${invocation.status}`;
+                right.textContent = `${formatUsageNumber(invocation.total_tokens)} tokens · ${formatUsageDuration(invocation.wall_duration_ms)}`;
+                row.append(left, right);
+                inferenceUsageHistory.appendChild(row);
+            }
+        }
+    } catch (error) {
+        if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
+        inferenceUsageSummary.textContent = `Usage unavailable: ${error.message}`;
+        inferenceUsageMetrics.replaceChildren();
+        inferenceUsageHistory.replaceChildren();
+    }
+}
+
 /**
  * Select a resident and load their conversations
  */
@@ -1271,6 +1352,7 @@ async function selectResident(residentId) {
     renderResidentList();
     try {
         await loadConversations(residentId, revision);
+        if (revision === residentSelectionRevision) await loadInferenceUsage(residentId);
         if (revision === residentSelectionRevision) await loadResidentPaletteProposals(residentId, revision);
         if (revision === residentSelectionRevision) {
             renderActiveStreamsForResident(residentId);
@@ -2112,6 +2194,7 @@ async function sendMessage() {
         if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
         updateSendButton();
         await syncRuntimeRecovery(targetResidentId);
+        if (selectionRevision === residentSelectionRevision) await loadInferenceUsage(targetResidentId);
         updateTurnControls();
         messageInput.focus();
     }
