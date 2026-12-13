@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.22.0';
+export const SCHEMA_VERSION = '1.23.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -868,7 +868,7 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
   {
-    version: '1.22.0',
+    version: '1.23.0',
     up: `
       -- Persist content-free inference measurements and lifecycle.
       CREATE TABLE inference_invocations (
@@ -916,7 +916,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.22.0',
+      version: '1.23.0',
     },
   },
 ];
