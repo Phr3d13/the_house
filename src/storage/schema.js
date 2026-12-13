@@ -1023,13 +1023,30 @@ export const DATABASE_MIGRATIONS = [
       -- A normalized completed turn remains semantically settled; no rollback.
     `,
   },
+  {
+    version: '1.28.0',
+    up: `
+      -- Preserve interrupted checkpoints for history after a continuation is
+      -- enqueued, while recording that they are no longer recovery candidates.
+      ALTER TABLE house_work_checkpoints ADD COLUMN recovery_continuation_id TEXT;
+      ALTER TABLE house_work_checkpoints ADD COLUMN recovered_at TEXT;
+      CREATE INDEX idx_house_checkpoints_recovery_queue
+        ON house_work_checkpoints(
+          resident_id, status, recovery_continuation_id, work_run_id, updated_at
+        );
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_checkpoints_recovery_queue;
+      -- Column removal is intentionally unsupported across deployed builds.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.27.0',
+      version: '1.28.0',
     },
   },
 ];
