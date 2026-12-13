@@ -992,6 +992,64 @@ test('older unresolved provider and capability outcomes remain visible past the 
   assert.equal(workStack.list(resident.id).reason, 'owner_reconciled_interrupted_work');
 });
 
+test('checkpoint cards wait on unrelated capability reviews without duplicating owner attention', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  await createInterruptedWork(harness, { suffix: 'checkpoint-waits' });
+
+  const otherTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'unlinked-uncertain-mutation',
+    user_message: {
+      id: 'unlinked-uncertain-mutation-user',
+      content: 'A separate mutating operation may have changed House state.',
+    },
+  }).turn;
+  storage.startConversationTurn(otherTurn.id);
+  storage.db.prepare(
+    "UPDATE conversation_turns SET dispatch_state = 'settled' WHERE id = :id",
+  ).run({ ':id': otherTurn.id });
+  storage.recordConversationTurnToolCall({
+    turn_id: otherTurn.id,
+    call_id: 'unlinked-uncertain-call',
+    capability: 'house_create_goal',
+    arguments: { title: 'A possibly created goal' },
+    status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: otherTurn.id,
+    call_id: 'unlinked-uncertain-call',
+    capability: 'house_create_goal',
+    status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: otherTurn.id,
+    call_id: 'unlinked-uncertain-call',
+    capability: 'house_create_goal',
+    status: 'uncertain',
+    error: 'The operation may have applied.',
+  });
+  storage.failConversationTurn(otherTurn.id, 'The mutating operation outcome is uncertain');
+
+  await workStack.setMode(
+    resident.id, 'asleep', 'capability_outcome_uncertain', { allowPending: true },
+  );
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+
+  const recovery = api.listResidentWorkRecovery(resident.id);
+  assert.equal(recovery.success, true);
+  assert.equal(recovery.data.items.length, 1);
+  const checkpoint = recovery.data.items[0];
+  assert.equal(checkpoint.tool_calls.length, 0);
+  assert.equal(checkpoint.resident_capability_outcome_hold, true);
+  assert.equal(checkpoint.resident_capability_outcomes_remaining, 1);
+  assert.match(checkpoint.blockers.join(' '), /1 other capability outcome needs owner review/i);
+  assert.equal(checkpoint.safe_to_continue, false);
+  assert.equal(recovery.data.capability_outcomes.length, 1);
+  assert.equal(recovery.data.capability_outcomes[0].turn_id, otherTurn.id);
+});
+
 test('read-only failures and unexecuted approvals do not create capability recovery holds', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, api, workStack } = harness;
