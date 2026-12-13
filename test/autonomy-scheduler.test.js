@@ -1822,22 +1822,6 @@ test('owner-approved work runs execute bounded slices while scheduled autonomy i
   });
 
   const dispatched = [];
-  const workRunStatusWrites = [];
-  const updateWorkRun = storage.updateWorkRun.bind(storage);
-  storage.updateWorkRun = (runId, updates = {}) => {
-    if (runId === run.id && updates.status) {
-      const queue = stack.list(resident.id).items
-        .filter(item => item.payload?.work_run_id === run.id || item.source_id === run.id)
-        .map(item => ({ id: item.id, type: item.type, status: item.status, payload_run_id: item.payload?.work_run_id }));
-      workRunStatusWrites.push({
-        requested_status: updates.status,
-        persisted_status_before: storage.getWorkRun(runId)?.status,
-        queue,
-        caller: new Error().stack.split('\n').slice(1, 4).map(line => line.trim()),
-      });
-    }
-    return updateWorkRun(runId, updates);
-  };
   const scheduler = new AutonomyScheduler({
     storage,
     workStack: stack,
@@ -2255,6 +2239,22 @@ test('restart requeues a claimed work-run slice when its own turn was never crea
   storage.updateResidentAutonomySettings(resident.id, { ...settings, lifecycle });
 
   const dispatched = [];
+  const workRunStatusWrites = [];
+  const updateWorkRun = storage.updateWorkRun.bind(storage);
+  storage.updateWorkRun = (runId, updates = {}) => {
+    if (runId === run.id && updates.status) {
+      const queue = stack.list(resident.id).items
+        .filter(item => item.payload?.work_run_id === run.id || item.source_id === run.id)
+        .map(item => ({ id: item.id, type: item.type, status: item.status, payload_run_id: item.payload?.work_run_id }));
+      workRunStatusWrites.push({
+        requested_status: updates.status,
+        persisted_status_before: storage.getWorkRun(runId)?.status,
+        queue,
+        caller: new Error().stack.split('\n').slice(1, 4).map(line => line.trim()),
+      });
+    }
+    return updateWorkRun(runId, updates);
+  };
   const scheduler = new AutonomyScheduler({
     storage,
     workStack: stack,
