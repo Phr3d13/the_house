@@ -408,7 +408,7 @@ test('broker treats private thinking tokens as provider activity before visible 
   assert.equal(closed, 1);
 });
 
-test('broker resets meaningful-progress timeout when content arrives', async () => {
+test('broker resets provider inactivity timeout when content arrives', async () => {
   const requestId = 'content-resets-progress-timeout';
   const adapter = {
     providerId: 'fake',
