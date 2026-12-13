@@ -23,6 +23,7 @@ import { ToolRegistry } from './tool/registry.js';
 import { ToolExecutor } from './tool/executor.js';
 import { ToolApprovalManager } from './tool/tool-approval-manager.js';
 import { createDiagnosticTools } from './tool/diagnostics.js';
+import { HostHealthMonitor } from './health/host-health-monitor.js';
 import { createWorkspaceTools } from './tool/workspace.js';
 import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
@@ -195,15 +196,16 @@ export class HouseServer {
     // state and even overwrite each other's storage references.
     this.toolRegistry = new ToolRegistry();
     this.toolApprovalManager = new ToolApprovalManager({ storage: this.storage });
+    this.diagnostics = createDiagnosticTools({
+      dataDir: this.dataDir,
+      getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
+      getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
+    });
     this.toolExecutor = new ToolExecutor({
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,
-      diagnostics: createDiagnosticTools({
-        dataDir: this.dataDir,
-        getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
-        getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
-      }),
+      diagnostics: this.diagnostics,
       workspace: createWorkspaceTools({
         rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || resolve(SERVER_SOURCE_DIR, '..'),
       }),
@@ -226,6 +228,23 @@ export class HouseServer {
     this.api.autonomyScheduler = this.autonomyScheduler;
     this.api.workStack = this.autonomyScheduler.workStack;
     this.toolExecutor.workStack = this.autonomyScheduler.workStack;
+
+    // Host health observation is read-only. It runs once before autonomous
+    // work admission, then periodically while House is active.
+    this.hostHealthMonitor = options.hostHealthMonitor || new HostHealthMonitor({
+      diagnostics: this.diagnostics,
+      storage: this.storage,
+      getRuntime: () => this.runtime,
+      getInferenceScheduler: () => this.inferenceScheduler,
+      getTurnCoordinator: () => this.turnCoordinator,
+      getAutonomyScheduler: () => this.autonomyScheduler,
+      getActionScheduler: () => this.actionScheduler,
+      intervalMs: options.hostHealthIntervalMs ??
+        Number(process.env.HOUSE_HOST_HEALTH_INTERVAL_MS ?? 60_000),
+      integrityCheckIntervalMs: options.hostHealthIntegrityCheckIntervalMs ??
+        Number(process.env.HOUSE_HOST_HEALTH_INTEGRITY_INTERVAL_MS ?? 15 * 60_000),
+    });
+    this.api.hostHealthMonitor = this.hostHealthMonitor;
     
   }
 
@@ -472,6 +491,11 @@ export class HouseServer {
     try {
       return await operation;
     } catch (error) {
+      try {
+        await this.hostHealthMonitor?.stop?.();
+      } catch (monitorError) {
+        console.error('[House server] Health monitor cleanup after startup failure failed:', monitorError);
+      }
       if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
         if (this.signalHandlers) {
           process.off('SIGTERM', this.signalHandlers.SIGTERM);
@@ -490,6 +514,11 @@ export class HouseServer {
     // If Ctrl+C arrived during initialization, the signal handler will run
     // stop() after this promise settles. Do not briefly open the HTTP listener.
     if (this.shutdownRequested) return;
+
+    // Initial assessment must finish before the autonomy scheduler can admit
+    // resident work. Probe failures are reported as unknown/degraded and do
+    // not block startup.
+    await this.hostHealthMonitor.start();
 
     this.server = createServer(async (req, res) => {
       // Increment active request counter
@@ -651,6 +680,19 @@ export class HouseServer {
         // Parse request
         const { pathname, query } = parseRequestTarget(req.url);
         const method = req.method;
+
+        // The health report is owner-authenticated by the /api boundary above.
+        // It returns the latest read-only snapshot and never runs probes per request.
+        if (pathname === '/api/v1/health' && method === 'GET') {
+          const report = this.hostHealthMonitor?.getLatest?.() || null;
+          res.writeHead(report ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({
+            success: Boolean(report),
+            data: report,
+            timestamp: new Date().toISOString(),
+          }));
+          return;
+        }
 
         // Authenticated owner-only stream of normalized House runtime events.
         // The durable journal lets clients replay the ordered tail after a
@@ -853,6 +895,19 @@ export class HouseServer {
     // close() stops new connections synchronously. Keep the server handle until
     // its callback confirms all active handlers have drained later in shutdown.
     this.isRunning = false;
+
+    // Stop the health timer and drain any read-only snapshot before the
+    // schedulers, runtime, and database are torn down.
+    const healthMonitorStopped = this.hostHealthMonitor
+      ? await attempt('Host health monitor shutdown', () => this.hostHealthMonitor.stop())
+      : true;
+    if (!healthMonitorStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: host health observation did not drain; runtime and storage were intentionally kept available. Retry shutdown after the monitor settles.',
+      );
+    }
 
     // Stop future scheduled triggers and drain already accepted scheduler
     // work before allowing runtime or storage resources to close.
