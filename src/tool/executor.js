@@ -650,7 +650,7 @@ export class ToolExecutor {
       } else if (capability === 'house_manage_interrupted_work') {
         if (!this.workStack || typeof this.workStack.list !== 'function' ||
             typeof this.storage?.listWorkCheckpoints !== 'function') {
-          throw new Error('House interrupted-work recovery is unavailable');
+          throw markNotExecuted(new Error('House interrupted-work recovery is unavailable'));
         }
         if (!['list', 'resume'].includes(args.action)) {
           throw markNotExecuted(new Error('Interrupted-work action must be list or resume'));
@@ -993,7 +993,7 @@ export class ToolExecutor {
         }
       } else if (capability === 'house_manage_intention') {
         if (!this.workStack || typeof this.workStack.manageIntention !== 'function') {
-          throw new Error('House resident intention management is unavailable');
+          throw markNotExecuted(new Error('House resident intention management is unavailable'));
         }
         if (!['create', 'update', 'complete', 'abandon', 'list'].includes(args.action)) {
           throw markNotExecuted(new Error('Intention action must be create, update, complete, abandon, or list'));
