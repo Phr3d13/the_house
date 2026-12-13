@@ -251,6 +251,8 @@ const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
 const editAutonomyCheckbox = document.getElementById("editResidentAutonomy");
 const editAutonomyStatus = document.getElementById("editResidentAutonomyStatus");
+const editResidentBody = document.getElementById("residentEditorBody");
+let residentEditorOriginal = null;
 let availableModels = [];
 let modelOptionDetails = new Map();
 
@@ -523,28 +525,76 @@ async function openToolProposals() {
     }
 }
 
+function residentEditorProfileValues() {
+    return {
+        name: editNameInput.value.trim(),
+        prompt: editPromptInput.value,
+        model: editModelSelect.value,
+    };
+}
+
+function hasUnsavedResidentProfileChanges() {
+    if (!residentEditorOriginal) return false;
+    const current = residentEditorProfileValues();
+    return current.name !== residentEditorOriginal.name ||
+        current.prompt !== residentEditorOriginal.prompt ||
+        current.model !== residentEditorOriginal.model;
+}
+
+function closeResidentEditor() {
+    if (hasUnsavedResidentProfileChanges() &&
+        !window.confirm("Discard unsaved resident profile changes?")) {
+        return false;
+    }
+    editModal.classList.add("hidden");
+    return true;
+}
+
 async function openResidentEditor() {
-    const resident = residents.find(item => item.id === selectedResidentId); if (!resident) return;
-    await loadModels(); editNameInput.value = resident.name || ""; editPromptInput.value = resident.system_prompt || "";
+    const resident = residents.find(item => item.id === selectedResidentId);
+    if (!resident) return;
+
+    await loadModels();
+    editNameInput.value = resident.name || "";
+    editPromptInput.value = resident.system_prompt || "";
     const model = resident.state?.configuration?.model || "ollama/qwen3:0.6b";
-    if (![...editModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; editModelSelect.appendChild(o); }
+    if (![...editModelSelect.options].some(option => option.value === model)) {
+        const option = document.createElement("option");
+        option.value = model;
+        option.textContent = model;
+        editModelSelect.appendChild(option);
+    }
     editModelSelect.value = model;
+    residentEditorOriginal = residentEditorProfileValues();
+
     editAutonomyCheckbox.disabled = true;
     editAutonomyCheckbox.checked = false;
     editAutonomyStatus.textContent = "Loading autonomy settings…";
     editModal.classList.remove("hidden");
+    editResidentBody.scrollTop = 0;
+    const editorContent = editModal.querySelector(".resident-editor-content");
+    if (editorContent) editorContent.scrollTop = 0;
+    requestAnimationFrame(() => { editResidentBody.scrollTop = 0; });
+
     try {
-        const autonomyResponse = await apiFetch(API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy", { cache: "no-store" });
+        const autonomyResponse = await apiFetch(
+            API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy",
+            { cache: "no-store" },
+        );
         const autonomyResult = await autonomyResponse.json();
-        if (!autonomyResponse.ok || !autonomyResult.success) throw new Error(autonomyResult.error || "Could not load autonomy settings");
+        if (!autonomyResponse.ok || !autonomyResult.success) {
+            throw new Error(autonomyResult.error || "Could not load autonomy settings");
+        }
         resident.autonomy = autonomyResult.data;
         editAutonomyCheckbox.checked = autonomyResult.data?.enabled === true;
-        editAutonomyStatus.textContent = "Changes save immediately. Disabling pauses future scheduled autonomy cycles; it does not erase history or memories.";
+        editAutonomyStatus.textContent =
+            "Changes save immediately. Disabling pauses future scheduled autonomy cycles; it does not erase history or memories.";
     } catch (error) {
         editAutonomyStatus.textContent = "Autonomy settings unavailable: " + error.message;
     } finally {
         editAutonomyCheckbox.disabled = false;
     }
+
     try {
         await loadResidentCapabilities(resident.id);
     } catch (error) {
@@ -610,10 +660,27 @@ async function saveSettings() {
     showSystemMessage("House settings saved. Operational settings were applied; existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
-    const resident=residents.find(item=>item.id===selectedResidentId); if(!resident) return;
-    const response=await apiFetch(`${API_BASE_URL}/residents/${resident.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:editNameInput.value.trim(),system_prompt:editPromptInput.value,configuration:{model:editModelSelect.value}})});
-    const result=await response.json(); if(!response.ok || !result.success) throw new Error(result.error || "Could not update resident");
-    Object.assign(resident,result.data); renderResidentList(); editModal.classList.add("hidden");
+    const resident = residents.find(item => item.id === selectedResidentId);
+    if (!resident) return;
+
+    const response = await apiFetch(`${API_BASE_URL}/residents/${resident.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            name: editNameInput.value.trim(),
+            system_prompt: editPromptInput.value,
+            configuration: { model: editModelSelect.value },
+        }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+        throw new Error(result.error || "Could not update resident");
+    }
+
+    Object.assign(resident, result.data);
+    residentEditorOriginal = residentEditorProfileValues();
+    renderResidentList();
+    editModal.classList.add("hidden");
     showSystemMessage("Resident configuration saved and applied to the existing runtime agent.");
 }
 
@@ -3147,9 +3214,12 @@ async function init() {
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('saveSettingsBtn').addEventListener('click', () => saveSettings().catch(e => alert(e.message)));
-    document.getElementById('closeEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
-    document.getElementById('cancelEditResidentBtn').addEventListener('click', () => editModal.classList.add('hidden'));
-    document.getElementById('saveEditResidentBtn').addEventListener('click', () => saveResidentConfiguration().catch(e => alert(e.message)));
+    document.getElementById("closeEditResidentBtn").addEventListener("click", closeResidentEditor);
+    document.getElementById("cancelEditResidentBtn").addEventListener("click", closeResidentEditor);
+    document.getElementById("saveEditResidentBtn").addEventListener("click", () => saveResidentConfiguration().catch(error => alert(error.message)));
+    editModal.addEventListener("click", event => {
+        if (event.target === editModal) closeResidentEditor();
+    });
 
     // Live House events drive activity transitions; slower canonical-state
     // reconciliation remains as a recovery safety net.

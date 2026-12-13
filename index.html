@@ -520,6 +520,107 @@
             border: 1px solid var(--house-border, #333);
         }
 
+        /* The resident editor keeps its controls visible while only the form body scrolls. */
+        .resident-editor-content {
+            display: flex;
+            flex-direction: column;
+            width: min(760px, calc(100vw - 32px));
+            height: min(900px, calc(100vh - 32px));
+            max-width: calc(100vw - 32px);
+            max-height: calc(100vh - 32px);
+            padding: 0;
+            overflow: hidden;
+        }
+        .modal-header.resident-editor-header {
+            flex: 0 0 auto;
+            margin: 0;
+            padding: 18px 24px;
+            border-bottom: 1px solid var(--house-border, #333);
+        }
+        .resident-editor-heading { min-width: 0; }
+        .resident-editor-subtitle {
+            margin-top: 5px;
+            color: var(--house-muted, #999);
+            font-size: .84rem;
+            line-height: 1.45;
+        }
+        .resident-editor-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            scrollbar-gutter: stable;
+            padding: 20px 24px;
+        }
+        .resident-editor-section + .resident-editor-section {
+            margin-top: 22px;
+            padding-top: 20px;
+            border-top: 1px solid var(--house-border, #333);
+        }
+        .resident-editor-section-title {
+            margin: 0 0 6px;
+            color: var(--house-text, #eee);
+            font-size: .98rem;
+            font-weight: 600;
+        }
+        .resident-editor-section-description {
+            margin: 0 0 14px;
+            color: var(--house-muted, #999);
+            font-size: .82rem;
+            line-height: 1.5;
+        }
+        .resident-editor-profile-grid {
+            display: grid;
+            grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+            gap: 0 16px;
+        }
+        .resident-editor-autonomy-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--house-text, #eee);
+            cursor: pointer;
+        }
+        .resident-editor-autonomy-toggle input {
+            accent-color: var(--house-link, #4a90d9);
+        }
+        .resident-editor-footer {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 14px 24px;
+            border-top: 1px solid var(--house-border, #333);
+            background: var(--house-surface, #1a1a1a);
+        }
+        .resident-editor-footer-note {
+            max-width: 340px;
+            margin: 0;
+            color: var(--house-muted, #999);
+            font-size: .76rem;
+            line-height: 1.4;
+        }
+        .resident-editor-footer .form-actions { flex: 0 0 auto; margin: 0; }
+        @media (max-width: 640px) {
+            .resident-editor-content {
+                width: calc(100vw - 20px);
+                height: calc(100vh - 20px);
+                max-width: calc(100vw - 20px);
+                max-height: calc(100vh - 20px);
+            }
+            .resident-editor-header,
+            .resident-editor-body { padding-left: 16px; padding-right: 16px; }
+            .resident-editor-profile-grid { grid-template-columns: minmax(0, 1fr); }
+            .resident-editor-footer {
+                align-items: stretch;
+                flex-direction: column;
+                padding: 12px 16px;
+            }
+            .resident-editor-footer-note { max-width: none; }
+            .resident-editor-footer .form-actions { justify-content: flex-end; }
+        }
+
         .capability-section {
             border-top: 1px solid #333;
             margin-top: 20px;
@@ -855,7 +956,59 @@
         </section>
         <div class="capability-status" id="houseSettingsStatus" role="status" aria-live="polite"></div>
         <div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>
-    <div class="modal hidden" id="editResidentModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">Resident Configuration</h2><button class="close-btn" id="closeEditResidentBtn">&times;</button></div><div class="form-group"><label class="form-label" for="editResidentName">Name</label><input class="form-input" id="editResidentName" maxlength="100"></div><div class="form-group"><label class="form-label" for="editResidentPrompt">Personality / system prompt</label><textarea class="form-input textarea" id="editResidentPrompt"></textarea></div><div class="form-group"><label class="form-label" for="editResidentModel">Assigned model</label><select class="form-input" id="editResidentModel"></select></div><section class="capability-section" style="margin-bottom:18px"><h3 class="form-label" style="margin-bottom:8px">Resident autonomy</h3><label style="display:flex;align-items:center;gap:10px;color:#eee"><input type="checkbox" id="editResidentAutonomy"> Enable scheduled autonomy</label><p style="color:#999;font-size:0.82rem;line-height:1.45;margin-top:8px">This is reversible. Turning it off pauses future scheduled planning cycles; it does not delete past autonomy sessions, memories, goals, or tasks. A cycle already in progress may finish.</p><div class="capability-status" id="editResidentAutonomyStatus" role="status" aria-live="polite"></div></section><section class="capability-section" aria-labelledby="residentToolsHeading"><h3 class="form-label" id="residentToolsHeading">House capabilities &amp; permissions</h3><p style="color:#999;font-size:0.82rem;line-height:1.45">These are the House capabilities exposed to resident sessions. Check a capability to authorize its use; uncheck to revoke access. Authorization is checked again when a tool is executed. Proposals do not install or execute code.</p><div class="capability-list" id="residentCapabilityList"><span style="color:#888">Loading House capabilities…</span></div><div class="capability-status" id="residentCapabilityStatus" role="status" aria-live="polite"></div></section><div class="form-actions"><button class="btn btn-secondary" id="cancelEditResidentBtn">Cancel</button><button class="btn btn-primary" id="saveEditResidentBtn">Save Resident</button></div></div></div>
+    <div class="modal hidden" id="editResidentModal" role="dialog" aria-modal="true" aria-labelledby="editResidentTitle">
+        <div class="modal-content resident-editor-content">
+            <div class="modal-header resident-editor-header">
+                <div class="resident-editor-heading">
+                    <h2 class="modal-title" id="editResidentTitle">Edit Selected Resident</h2>
+                    <p class="resident-editor-subtitle">Update this resident's profile, model, autonomy, and House permissions.</p>
+                </div>
+                <button class="close-btn" id="closeEditResidentBtn" type="button" aria-label="Close resident editor">&times;</button>
+            </div>
+            <div class="resident-editor-body" id="residentEditorBody">
+                <section class="resident-editor-section" aria-labelledby="residentProfileHeading">
+                    <h3 class="resident-editor-section-title" id="residentProfileHeading">Profile</h3>
+                    <p class="resident-editor-section-description">The resident's name, personality, and assigned inference model.</p>
+                    <div class="resident-editor-profile-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="editResidentName">Name</label>
+                            <input class="form-input" id="editResidentName" maxlength="100" autocomplete="off">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="editResidentModel">Assigned model</label>
+                            <select class="form-input" id="editResidentModel"></select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="editResidentPrompt">Personality / system prompt</label>
+                        <textarea class="form-input textarea" id="editResidentPrompt"></textarea>
+                    </div>
+                </section>
+                <section class="resident-editor-section" aria-labelledby="residentAutonomyHeading">
+                    <h3 class="resident-editor-section-title" id="residentAutonomyHeading">Autonomy</h3>
+                    <p class="resident-editor-section-description">Scheduled autonomy can be paused without deleting the resident's history, memories, goals, or tasks. A cycle already in progress may finish.</p>
+                    <label class="resident-editor-autonomy-toggle" for="editResidentAutonomy">
+                        <input type="checkbox" id="editResidentAutonomy">
+                        <span>Enable scheduled autonomy</span>
+                    </label>
+                    <div class="capability-status" id="editResidentAutonomyStatus" role="status" aria-live="polite"></div>
+                </section>
+                <section class="resident-editor-section" aria-labelledby="residentToolsHeading">
+                    <h3 class="resident-editor-section-title" id="residentToolsHeading">House capabilities &amp; permissions</h3>
+                    <p class="resident-editor-section-description">Enable only the House capabilities this resident should be allowed to use. Authorization is checked again when a tool executes; proposals do not install or execute code.</p>
+                    <div class="capability-list" id="residentCapabilityList"><span style="color:#888">Loading House capabilities…</span></div>
+                    <div class="capability-status" id="residentCapabilityStatus" role="status" aria-live="polite"></div>
+                </section>
+            </div>
+            <div class="resident-editor-footer">
+                <p class="resident-editor-footer-note">Profile changes save together. Autonomy and capability permissions save immediately.</p>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" id="cancelEditResidentBtn" type="button">Cancel</button>
+                    <button class="btn btn-primary" id="saveEditResidentBtn" type="button">Save Resident</button>
+                </div>
+            </div>
+        </div>
+    </div>
     <div class="modal hidden" id="memoryPalaceModal" role="dialog" aria-modal="true" aria-labelledby="memoryPalaceTitle">
         <div class="modal-content palace-modal-content">
             <div class="modal-header"><h2 class="modal-title" id="memoryPalaceTitle">Memory Palace</h2><button class="close-btn" id="closeMemoryPalaceBtn" aria-label="Close Memory Palace">&times;</button></div>
