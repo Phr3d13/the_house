@@ -222,9 +222,25 @@ export class AutonomyScheduler {
         }
         if (recovery.action === 'settled' || recovery.action === 'active') continue;
 
-        await blockRunForOwnerAttestation(
-          recovery.message || 'The expired work slice could not be safely reconciled.',
-        );
+        if (recovery.recovery_kind === 'outcome_uncertain') {
+          // Keep provider/tool outcome review in the existing recovery workflow.
+          // Structural owner attestation is reserved for missing or mismatched
+          // attempt evidence and other cases House cannot reconcile itself.
+          this.storage.updateWorkRun(run.id, {
+            status: 'blocked_uncertain',
+            error: recovery.message,
+          });
+          await this.#blockResidentRecovery(
+            residentId,
+            recovery.reason || 'provider_outcome_uncertain',
+            recovery.message || 'The work slice has an unresolved provider or capability outcome.',
+          );
+          lifecycle = this.workStack.list(residentId);
+        } else {
+          await blockRunForOwnerAttestation(
+            recovery.message || 'The expired work slice could not be safely reconciled.',
+          );
+        }
         recoveryBlocked = true;
         break;
       }
