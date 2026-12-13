@@ -1264,6 +1264,72 @@ export class HouseAPI {
     return { provider_outcomes: providers, capability_outcomes: capabilities, reason: targetReason };
   }
 
+  async reconcileResidentLegacyProviderOutcomes(residentId, body = {}) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    const lifecycle = this.workStack?.list?.(residentId);
+    if (lifecycle?.owner_paused !== true) {
+      return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident before reviewing interrupted provider work.', timestamp: new Date().toISOString() };
+    }
+    if (body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') {
+      return { success: false, code: 'PROVIDER_IDLE_CONFIRMATION_REQUIRED', error: 'Explicitly confirm that you verified the provider is no longer processing the interrupted requests.', timestamp: new Date().toISOString() };
+    }
+    if (!Array.isArray(body.turn_ids) || body.turn_ids.length < 1 || body.turn_ids.length > 200 ||
+        body.turn_ids.some(id => typeof id !== 'string' || !id.trim()) ||
+        new Set(body.turn_ids).size !== body.turn_ids.length) {
+      return { success: false, code: 'LEGACY_PROVIDER_TURN_IDS_REQUIRED', error: 'Provide 1 to 200 unique legacy provider turn IDs.', timestamp: new Date().toISOString() };
+    }
+    if (typeof body.evidence_note !== 'string' || !body.evidence_note.trim() || body.evidence_note.length > 4000) {
+      return { success: false, code: 'PROVIDER_RECOVERY_EVIDENCE_REQUIRED', error: 'An evidence note of 1 to 4000 characters is required.', timestamp: new Date().toISOString() };
+    }
+
+    const unresolved = this.#listResidentProviderRecovery(residentId);
+    const selected = body.turn_ids.map(turnId => unresolved.find(record => record.turn_id === turnId) || null);
+    if (selected.some(record => !record)) {
+      return { success: false, code: 'LEGACY_PROVIDER_OUTCOME_NOT_FOUND', error: 'At least one selected turn is no longer an unresolved provider outcome. Refresh the recovery list and try again.', timestamp: new Date().toISOString() };
+    }
+    if (selected.some(record => !record.legacy_untracked_dispatch || record.attempts.length !== 0)) {
+      return { success: false, code: 'LEGACY_PROVIDER_BATCH_MIXED', error: 'Bulk review is restricted to legacy turns that have no provider-attempt journal. Review journaled provider attempts individually.', timestamp: new Date().toISOString() };
+    }
+    if (selected.some(record => !record.can_reconcile)) {
+      return { success: false, code: 'HOUSE_TURN_STILL_ACTIVE', error: 'At least one selected turn or resident worker is still active. No reviews were recorded.', timestamp: new Date().toISOString() };
+    }
+
+    try {
+      const resolved = this.storage.resolveLegacyProviderTurnsIdle({
+        resident_id: residentId,
+        turn_ids: body.turn_ids,
+        evidence_note: body.evidence_note,
+      });
+      const hold = await this.#refreshResidentOutcomeHold(residentId);
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'decision',
+        status: 'recorded',
+        summary: `Owner confirmed provider idle for ${resolved.length} legacy interrupted turns`,
+        details: {
+          turn_ids: resolved.map(item => item.turn.id),
+          evidence_note: body.evidence_note.trim(),
+          legacy_untracked_dispatch: true,
+        },
+      });
+      return {
+        success: true,
+        data: {
+          resolved_count: resolved.length,
+          turns: resolved.map(item => item.turn),
+          provider_outcomes_remaining: hold.provider_outcomes.length,
+          capability_outcomes_remaining: hold.capability_outcomes.length,
+          lifecycle: this.workStack.list(residentId),
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      return { success: false, code: 'LEGACY_PROVIDER_BATCH_FAILED', error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
   async reconcileResidentRuntimeRecovery(residentId, body = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
     const lifecycle = this.workStack?.list?.(residentId);

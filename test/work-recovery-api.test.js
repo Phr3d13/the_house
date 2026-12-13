@@ -754,6 +754,75 @@ test('a reconciled checkpoint is not mislabeled uncertain while other provider o
   assert.equal(stillUnresolved.turn.outcome_uncertain, true);
 });
 
+test('legacy provider outcomes can be bulk reconciled atomically without including journaled attempts', async t => {
+  const harness = await createHarness(t);
+  const records = [];
+  for (const suffix of ['one', 'two', 'three']) {
+    records.push(await createInterruptedWork(harness, {
+      suffix,
+      legacyUntrackedProviderOutcome: true,
+    }));
+  }
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const accepted = await harness.api.reconcileResidentLegacyProviderOutcomes(harness.resident.id, {
+    turn_ids: records.map(record => record.turn.id),
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Verified that the local provider is idle and has no active inference requests.',
+  });
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.resolved_count, 3);
+  assert.equal(accepted.data.provider_outcomes_remaining, 0);
+  assert.equal(harness.workStack.list(harness.resident.id).reason, 'owner_reconciled_interrupted_work');
+  for (const record of records) {
+    assert.equal(harness.storage.getConversationTurn(record.turn.id).dispatch_state, 'settled');
+    const reviews = harness.storage.listProviderRecoveryReviews({
+      turn_id: record.turn.id,
+      request_id: null,
+    });
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].decision, 'confirmed_provider_idle');
+  }
+});
+
+test('legacy provider bulk reconciliation rejects mixed journaled turns without partial writes', async t => {
+  const harness = await createHarness(t);
+  const legacy = await createInterruptedWork(harness, {
+    suffix: 'legacy',
+    legacyUntrackedProviderOutcome: true,
+  });
+  const journaled = await createInterruptedWork(harness, {
+    suffix: 'journaled',
+    providerOutcomeUncertain: true,
+  });
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const rejected = await harness.api.reconcileResidentLegacyProviderOutcomes(harness.resident.id, {
+    turn_ids: [legacy.turn.id, journaled.turn.id],
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'Verified provider idle.',
+  });
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.code, 'LEGACY_PROVIDER_BATCH_MIXED');
+  assert.equal(harness.storage.getConversationTurn(legacy.turn.id).dispatch_state, 'unknown');
+  assert.equal(harness.storage.listProviderRecoveryReviews({
+    turn_id: legacy.turn.id,
+    request_id: null,
+  }).length, 0);
+});
+
 test('owner capability reconciliation is unavailable until the originating turn is terminal', async t => {
   const harness = await createHarness(t);
   const created = harness.storage.createConversationTurn({

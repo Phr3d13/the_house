@@ -1446,6 +1446,78 @@ export class DatabaseStorage {
     return this.getConversationTurn(id);
   }
 
+  resolveLegacyProviderTurnsIdle({ resident_id, turn_ids, evidence_note } = {}) {
+    if (typeof resident_id !== 'string' || !resident_id.trim()) {
+      throw new TypeError('A resident ID is required for legacy provider recovery');
+    }
+    if (!Array.isArray(turn_ids) || turn_ids.length < 1 || turn_ids.length > 200 ||
+        turn_ids.some(id => typeof id !== 'string' || !id.trim()) ||
+        new Set(turn_ids).size !== turn_ids.length) {
+      throw new TypeError('Legacy provider recovery requires 1 to 200 unique turn IDs');
+    }
+    if (typeof evidence_note !== 'string' || !evidence_note.trim() || evidence_note.length > 4000) {
+      throw new TypeError('Legacy provider recovery requires an evidence note of at most 4000 characters');
+    }
+
+    const resolved = [];
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const turnId of turn_ids) {
+        const turn = this.getConversationTurn(turnId);
+        if (!turn || turn.resident_id !== resident_id ||
+            !['running', 'interrupted'].includes(turn.status) ||
+            (turn.dispatch_state || 'unknown') !== 'unknown' ||
+            !/backend cancellation could not be confirmed|provider outcome remains uncertain|inference_cancellation_unconfirmed|runtime outcome is uncertain|provider outcome could not be confirmed|cancellation could not be confirmed/i.test(String(turn.error || ''))) {
+          throw new Error(`Turn ${turnId} is not an eligible legacy interrupted provider outcome`);
+        }
+        const attempts = this.listProviderAttempts({ turn_id: turnId, limit: 1 });
+        if (attempts.length) {
+          throw new Error(`Turn ${turnId} has a provider attempt journal and cannot be included in legacy bulk recovery`);
+        }
+        const latestReview = this.listProviderRecoveryReviews({ turn_id: turnId, request_id: null }).at(-1) || null;
+        if (latestReview?.decision === 'confirmed_provider_idle') {
+          throw new Error(`Turn ${turnId} has already been reconciled`);
+        }
+      }
+
+      const insertReview = this.db.prepare(`
+        INSERT INTO house_provider_recovery_reviews
+          (id,resident_id,turn_id,request_id,decision,evidence_note,external_reference)
+        VALUES (:id,:resident_id,:turn_id,NULL,'confirmed_provider_idle',:evidence_note,NULL)
+      `);
+      const resolveTurn = this.db.prepare(`
+        UPDATE conversation_turns SET status='interrupted',
+          error=CASE WHEN error IS NULL OR error='' THEN :reason ELSE error || ' (owner confirmed provider idle)' END,
+          dispatch_state='settled',finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP
+        WHERE id=:id AND status IN ('running','interrupted') AND dispatch_state='unknown'
+      `);
+      for (const turnId of turn_ids) {
+        insertReview.run({
+          ':id': createId(),
+          ':resident_id': resident_id,
+          ':turn_id': turnId,
+          ':evidence_note': evidence_note.trim(),
+        });
+        const update = resolveTurn.run({
+          ':reason': evidence_note.trim().slice(0, 1000),
+          ':id': turnId,
+        });
+        if (Number(update.changes) !== 1) {
+          throw new Error(`Turn ${turnId} changed while legacy recovery was being recorded`);
+        }
+        resolved.push(turnId);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+    return resolved.map(turnId => ({
+      turn: this.getConversationTurn(turnId),
+      review: this.listProviderRecoveryReviews({ turn_id: turnId, request_id: null }).at(-1) || null,
+    }));
+  }
+
   resolveConversationTurnProviderIdle(id,evidenceNote) {
     this.db.prepare(`
       UPDATE conversation_turns SET status='interrupted',

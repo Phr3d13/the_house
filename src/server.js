@@ -1343,6 +1343,10 @@ export class HouseServer {
             const result = await this.api.reconcileResidentRuntimeRecovery(residentId, body || {});
             return { statusCode: result.success ? 200 : 409, body: result };
           }
+          if (action === 'reconcile-legacy' && method === 'POST') {
+            const result = await this.api.reconcileResidentLegacyProviderOutcomes(residentId, body || {});
+            return { statusCode: result.success ? 200 : 409, body: result };
+          }
         }
       }
 
