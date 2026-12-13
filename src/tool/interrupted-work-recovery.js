@@ -84,8 +84,8 @@ export function listResidentInterruptedWorkCheckpoints(
       if (!isCheckpointCurrentWorkAttempt(checkpoint, sourceItem, sourceTurn)) continue;
       const currentAttemptKey = sourceItem.active_attempt_key ||
         sourceItem.last_attempt_key || null;
-      const attemptKeyForCheckpoint = sourceTurn?.idempotency_key ||
-        checkpoint.associated_attempt_key || checkpoint.active_attempt_key ||
+      const attemptKeyForCheckpoint = checkpoint.associated_attempt_key ||
+        checkpoint.active_attempt_key || sourceTurn?.idempotency_key ||
         currentAttemptKey || null;
       if (checkpoint.work_item_id && attemptKeyForCheckpoint &&
           continuationAttemptKeys.has(JSON.stringify([checkpoint.work_item_id, attemptKeyForCheckpoint]))) continue;
@@ -125,8 +125,8 @@ export function isCheckpointCurrentWorkAttempt(checkpoint, sourceItem, sourceTur
   if (sourceItem.status === 'pending' && sourceItem.available_at) return false;
   const currentAttemptKey = sourceItem.active_attempt_key ||
     sourceItem.last_attempt_key || null;
-  const checkpointAttemptKey = sourceTurn?.idempotency_key ||
-    checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
+  const checkpointAttemptKey = checkpoint.associated_attempt_key ||
+    checkpoint.active_attempt_key || sourceTurn?.idempotency_key || null;
   return !currentAttemptKey || !checkpointAttemptKey ||
     currentAttemptKey === checkpointAttemptKey;
 }
