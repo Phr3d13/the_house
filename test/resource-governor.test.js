@@ -127,12 +127,10 @@ test('stale health reports cannot authorize optional work', () => {
 
 test('resource pressure uses hysteresis before returning to normal', () => {
   let report = makeReport({ memoryAvailable: 1500 * MIB });
-  const governor = makeGovernor(null, {
-    healthMonitor: undefined,
+  const governor = new ResourceGovernor({
+    healthMonitor: { getLatest: () => report },
+    now: () => NOW,
   });
-  // Replace the monitor after construction so each decision sees the next
-  // immutable monitor snapshot, just as the periodic health monitor supplies.
-  governor.healthMonitor = { getLatest: () => report };
 
   assert.equal(governor.getDecision().mode, 'constrained');
   report = makeReport({ memoryAvailable: 2500 * MIB });
