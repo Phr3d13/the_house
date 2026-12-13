@@ -717,3 +717,98 @@ test('only one unfinished work run can exist per resident, including paused and 
   assert.equal(reopened.finished_at, null,
     'reopening a terminal run clears its previous finished_at timestamp');
 });
+
+
+test('startup interrupts only checkpoints linked to the exact interrupted turn', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-exact-recovery-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const resident = storage.createResident({
+    id: 'exact-recovery-resident',
+    name: 'Exact Recovery Resident',
+    system_prompt: 'Test exact checkpoint recovery provenance',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'exact-recovery-conversation',
+    resident_id: resident.id,
+  });
+  const running = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'exact-running-turn-attempt',
+    user_message: { id: 'exact-running-turn-user', content: 'A turn interrupted by restart.' },
+  }).turn;
+  storage.startConversationTurn(running.id);
+  const completed = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'exact-completed-turn-attempt',
+    user_message: { id: 'exact-completed-turn-user', content: 'An unrelated completed turn.' },
+  }).turn;
+  storage.startConversationTurn(completed.id);
+  storage.completeConversationTurn(completed.id, {
+    id: 'exact-completed-turn-assistant',
+    content: 'This turn completed normally.',
+  });
+
+  const checkpoint = input => storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: input.intent,
+    ...input,
+  });
+  const exactSourceTurn = checkpoint({
+    intent: 'Checkpoint linked by source_turn_id',
+    source_turn_id: running.id,
+  });
+  const exactActiveAttempt = checkpoint({
+    intent: 'Checkpoint linked by active attempt key',
+    work_item_id: 'exact-active-attempt-work',
+    active_attempt_key: running.idempotency_key,
+  });
+  const exactAssociatedAttempt = checkpoint({
+    intent: 'Checkpoint linked by associated attempt key',
+    work_item_id: 'exact-associated-attempt-work',
+    associated_attempt_key: running.idempotency_key,
+  });
+  const legacySourceEvent = checkpoint({
+    intent: 'Legacy checkpoint linked by exact source event',
+    source_event_ids: [running.id],
+  });
+  const unrelatedSameConversation = checkpoint({
+    intent: 'Unrelated checkpoint in the same conversation',
+  });
+  const alreadyCompleted = checkpoint({
+    intent: 'Checkpoint linked to a completed turn',
+    source_turn_id: completed.id,
+  });
+
+  const interruptedCount = storage.recoverInterruptedConversationTurns();
+  assert.equal(interruptedCount, 1);
+  assert.equal(storage.getConversationTurn(running.id).status, 'interrupted');
+  assert.equal(storage.getConversationTurn(completed.id).status, 'completed');
+
+  for (const expected of [
+    exactSourceTurn, exactActiveAttempt, exactAssociatedAttempt, legacySourceEvent,
+  ]) {
+    assert.equal(
+      storage.getWorkCheckpoint(expected.id).status,
+      'interrupted',
+      expected.intent,
+    );
+  }
+  for (const expected of [unrelatedSameConversation, alreadyCompleted]) {
+    assert.equal(
+      storage.getWorkCheckpoint(expected.id).status,
+      'active',
+      expected.intent,
+    );
+  }
+});
