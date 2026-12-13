@@ -97,6 +97,64 @@ function fakeClock(iso) {
   };
 }
 
+test('resource governor claims the selected eligible item rather than a deferred higher-priority item', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-resource-admission', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-resource-admission', {
+    id: 'deferred-high-priority',
+    type: 'intention',
+    priority: 99,
+    payload: { title: 'Optional resident initiative' },
+  });
+  await stack.enqueue('resident-resource-admission', {
+    id: 'eligible-continuation',
+    type: 'continuation',
+    priority: 60,
+    payload: { reason: 'Finish an already-started conversation' },
+  });
+
+  const governor = {
+    getDecision: () => ({ mode: 'constrained', reasons: ['memory_capacity_constrained'] }),
+    shouldDeferWorkItem: item => item?.type === 'intention',
+    shouldDeferDreaming: () => true,
+  };
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options.work_item);
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    workStack: stack,
+    resourceGovernor: governor,
+    now: clock.now,
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].id, 'eligible-continuation');
+  const lifecycle = stack.list('resident-resource-admission');
+  assert.equal(lifecycle.items.find(item => item.id === 'deferred-high-priority').status, 'pending');
+  assert.equal(lifecycle.items.find(item => item.id === 'eligible-continuation').status, 'completed');
+  assert.equal(settings.last_status, 'completed');
+});
+
 test('autonomy scheduler dispatches only enabled, active residents whose durable wake is due', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   const residents = [
