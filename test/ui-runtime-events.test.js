@@ -253,14 +253,14 @@ test('tool notices wait for their originating prompt and reconcile with live cal
   assert.doesNotMatch(source, /else chatContainer\.appendChild\(notice\)/);
 });
 
+
 test('Markdown underscore emphasis does not consume underscores inside capability identifiers', () => {
-  const delimiter = String.raw`(?<![\\w])_([^_\\n]+)_(?![\\w])`;
+  const delimiter = "(?<![\\w])_([^_\\n]+)_(?![\\w])";
   assert.ok(source.includes(delimiter), 'expected underscore emphasis to respect word boundaries');
-  const emphasis = /(?<![\\w])_([^_\\n]+)_(?![\\w])/g;
+  const emphasis = new RegExp("(?<![\\w])_([^_\\n]+)_(?![\\w])", "g");
   assert.equal('house_thing_thing'.replace(emphasis, '<em>$1</em>'), 'house_thing_thing');
   assert.equal('_italic text_'.replace(emphasis, '<em>$1</em>'), '<em>italic text</em>');
 });
-
 test('server admin chat loads and reviews resident-authored palette proposals', () => {
   assert.match(source, /loadResidentPaletteProposals\(residentId, revision\)/);
   assert.match(source, /visual-identity\/proposals/);
