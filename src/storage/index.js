@@ -2042,27 +2042,16 @@ export class DatabaseStorage {
         WHERE status = 'executing'
           AND turn_id IN (SELECT id FROM conversation_turns WHERE status IN ('pending','running'))
       `).run();
-      // Prefer exact turn/attempt provenance. Legacy checkpoints may only
-      // carry their explicit conversation_id; in that case the conversation is
-      // the strongest durable boundary available, so recover those checkpoints
-      // when any turn in that conversation was left pending or running.
+      // Interrupt only checkpoints with exact provenance for one of the
+      // turns being recovered. Conversation membership alone is insufficient:
+      // a conversation can contain several unrelated pieces of resident work.
       // source_event_ids remains an exact-ID fallback for older snapshots.
       this.db.prepare(`
         UPDATE house_work_checkpoints
         SET status = 'interrupted', updated_at = CURRENT_TIMESTAMP
         WHERE status = 'active'
           AND (
-            (
-              conversation_id IS NOT NULL
-              AND EXISTS (
-                SELECT 1
-                FROM conversation_turns t
-                WHERE t.resident_id = house_work_checkpoints.resident_id
-                  AND t.conversation_id = house_work_checkpoints.conversation_id
-                  AND t.status IN ('pending','running')
-              )
-            )
-            OR source_turn_id IN (
+            source_turn_id IN (
               SELECT t.id
               FROM conversation_turns t
               WHERE t.resident_id = house_work_checkpoints.resident_id
