@@ -272,12 +272,15 @@ export class ResidentWorkStack {
     if (status === 'completed' && !completedSteps.includes(completionNote)) {
       completedSteps.push(completionNote);
     }
+    const sourceTurnId = item.result?.turn_id || item.payload?.turn_id ||
+      existing?.source_turn_id || null;
     const provenance = {
       intent,
       session_id: state.session_id || state.last_session_id || null,
       attempt_number: item.attempts,
       checkpoint_version: 1,
       source_event_ids: sourceEventIds,
+      source_turn_id: sourceTurnId,
       work_run_id: typeof item.payload?.work_run_id === 'string' ? item.payload.work_run_id : null,
       completed_steps: completedSteps,
       status,
@@ -289,6 +292,7 @@ export class ResidentWorkStack {
         existing.session_id === provenance.session_id &&
         existing.attempt_number === provenance.attempt_number &&
         existing.next_action === provenance.next_action &&
+        existing.source_turn_id === provenance.source_turn_id &&
         JSON.stringify(existing.source_event_ids || []) === JSON.stringify(provenance.source_event_ids) &&
         JSON.stringify(existing.completed_steps || []) === JSON.stringify(provenance.completed_steps);
       return unchanged ? existing : this.storage.updateWorkCheckpoint(existing.id, provenance);
@@ -313,6 +317,27 @@ export class ResidentWorkStack {
       source_turn_id: item.result?.turn_id || item.payload?.turn_id || null,
       ...provenance,
     });
+  }
+
+  #markRecoveryCheckpoint(residentId, checkpointId, continuationWorkItemId) {
+    if (typeof this.storage.markWorkCheckpointRecovered === 'function') {
+      return this.storage.markWorkCheckpointRecovered(
+        residentId, checkpointId, continuationWorkItemId,
+      );
+    }
+    const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
+    if (!checkpoint || checkpoint.resident_id !== residentId) return null;
+    if (checkpoint.recovery_continuation_id) {
+      if (checkpoint.recovery_continuation_id !== continuationWorkItemId) {
+        throw new Error('Checkpoint is already linked to another recovery continuation');
+      }
+      return checkpoint;
+    }
+    if (checkpoint.status !== 'interrupted') return null;
+    return this.storage.updateWorkCheckpoint?.(checkpointId, {
+      recovery_continuation_id: continuationWorkItemId,
+      recovered_at: this.now().toISOString(),
+    }) || null;
   }
 
   enqueue(residentId, input) {
@@ -431,10 +456,23 @@ export class ResidentWorkStack {
       if (state.owner_paused !== true) {
         return { success: false, code: 'OWNER_PAUSE_REQUIRED' };
       }
-      if (state.recovered_checkpoint_ids.includes(checkpointId)) {
-        const existing = state.items.find(entry =>
-          entry.payload?.recovery_checkpoint_id === checkpointId) || null;
-        return { success: true, duplicate: true, item: existing, state };
+      const sourceCheckpoint = this.storage.getWorkCheckpoint?.(checkpointId) || null;
+      const existingContinuation = state.items.find(entry =>
+        entry.payload?.recovery_checkpoint_id === checkpointId) ||
+        (sourceCheckpoint?.recovery_continuation_id
+          ? state.items.find(entry => entry.id === sourceCheckpoint.recovery_continuation_id)
+          : null) || null;
+      if (state.recovered_checkpoint_ids.includes(checkpointId) ||
+          sourceCheckpoint?.recovery_continuation_id || existingContinuation) {
+        if (existingContinuation?.id) {
+          try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingContinuation.id); }
+          catch (error) {
+            houseDebug.log('work_stack', 'recovery_checkpoint_sync_deferred', {
+              resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+            });
+          }
+        }
+        return { success: true, duplicate: true, item: existingContinuation, state };
       }
       const original = state.items.find(entry => entry.id === originalWorkItemId);
       if (!original) return { success: false, code: 'WORK_ITEM_NOT_FOUND' };
@@ -443,8 +481,21 @@ export class ResidentWorkStack {
         return { success: false, code: 'WORK_ITEM_NOT_RECOVERABLE' };
       }
       const next = normalizeItem(input, this.now());
-      if (state.items.some(entry => entry.id === next.id)) {
-        return { success: true, duplicate: true, item: state.items.find(entry => entry.id === next.id), state };
+      const existingById = state.items.find(entry => entry.id === next.id) || null;
+      if (existingById) {
+        if (existingById.payload?.recovery_checkpoint_id !== checkpointId) {
+          return { success: false, code: 'RECOVERY_WORK_ITEM_ID_COLLISION', state };
+        }
+        state.recovered_checkpoint_ids.push(checkpointId);
+        state.recovered_checkpoint_ids = [...new Set(state.recovered_checkpoint_ids)].slice(-1000);
+        this.#write(residentId, settings, state);
+        try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingById.id); }
+        catch (error) {
+          houseDebug.log('work_stack', 'recovery_checkpoint_sync_deferred', {
+            resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+          });
+        }
+        return { success: true, duplicate: true, item: existingById, state };
       }
       if (original.status === 'pending') {
         original.status = 'cancelled';
@@ -464,6 +515,12 @@ export class ResidentWorkStack {
       state.recovered_checkpoint_ids.push(checkpointId);
       state.recovered_checkpoint_ids = [...new Set(state.recovered_checkpoint_ids)].slice(-1000);
       this.#write(residentId, settings, state);
+      try { this.#markRecoveryCheckpoint(residentId, checkpointId, next.id); }
+      catch (error) {
+        houseDebug.log('work_stack', 'recovery_checkpoint_sync_deferred', {
+          resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+        });
+      }
       if (original.status === 'cancelled' && (original.active_attempt_key || original.last_attempt_key)) {
         try { this.#syncWorkCheckpoint(residentId, original, state, 'interrupted'); }
         catch (error) {
@@ -498,12 +555,24 @@ export class ResidentWorkStack {
           ? 'CAPABILITY_OUTCOME_UNCERTAIN' : 'PROVIDER_OUTCOME_UNCERTAIN', state };
       }
       if (state.owner_paused) return { success: false, code: 'OWNER_PAUSED', state };
-      if (state.recovered_checkpoint_ids.includes(checkpointId)) {
-        const existing = state.items.find(entry =>
-          entry.payload?.recovery_checkpoint_id === checkpointId) || null;
-        return { success: true, duplicate: true, item: existing, state };
-      }
       const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
+      const existingContinuation = state.items.find(entry =>
+        entry.payload?.recovery_checkpoint_id === checkpointId) ||
+        (checkpoint?.recovery_continuation_id
+          ? state.items.find(entry => entry.id === checkpoint.recovery_continuation_id)
+          : null) || null;
+      if (state.recovered_checkpoint_ids.includes(checkpointId) ||
+          checkpoint?.recovery_continuation_id || existingContinuation) {
+        if (existingContinuation?.id) {
+          try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingContinuation.id); }
+          catch (error) {
+            houseDebug.log('work_stack', 'resident_recovery_checkpoint_sync_deferred', {
+              resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+            });
+          }
+        }
+        return { success: true, duplicate: true, item: existingContinuation, state };
+      }
       if (!checkpoint || checkpoint.resident_id !== residentId ||
           checkpoint.status !== 'interrupted' || checkpoint.work_item_id !== originalWorkItemId) {
         return { success: false, code: 'CHECKPOINT_NOT_RECOVERABLE' };
@@ -515,8 +584,21 @@ export class ResidentWorkStack {
         return { success: false, code: 'WORK_ITEM_NOT_RECOVERABLE' };
       }
       const next = normalizeItem(input, this.now());
-      if (state.items.some(entry => entry.id === next.id)) {
-        return { success: true, duplicate: true, item: state.items.find(entry => entry.id === next.id), state };
+      const existingById = state.items.find(entry => entry.id === next.id) || null;
+      if (existingById) {
+        if (existingById.payload?.recovery_checkpoint_id !== checkpointId) {
+          return { success: false, code: 'RECOVERY_WORK_ITEM_ID_COLLISION', state };
+        }
+        state.recovered_checkpoint_ids.push(checkpointId);
+        state.recovered_checkpoint_ids = [...new Set(state.recovered_checkpoint_ids)].slice(-1000);
+        this.#write(residentId, settings, state);
+        try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingById.id); }
+        catch (error) {
+          houseDebug.log('work_stack', 'recovery_checkpoint_sync_deferred', {
+            resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+          });
+        }
+        return { success: true, duplicate: true, item: existingById, state };
       }
       if (original.status === 'pending') {
         original.status = 'cancelled';
@@ -533,6 +615,12 @@ export class ResidentWorkStack {
       state.recovered_checkpoint_ids.push(checkpointId);
       state.recovered_checkpoint_ids = [...new Set(state.recovered_checkpoint_ids)].slice(-1000);
       this.#write(residentId, settings, state);
+      try { this.#markRecoveryCheckpoint(residentId, checkpointId, next.id); }
+      catch (error) {
+        houseDebug.log('work_stack', 'resident_recovery_checkpoint_sync_deferred', {
+          resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+        });
+      }
       if (original.status === 'cancelled' && (original.active_attempt_key || original.last_attempt_key)) {
         try { this.#syncWorkCheckpoint(residentId, original, state, 'interrupted'); }
         catch (error) {
@@ -1203,6 +1291,21 @@ export class ResidentWorkStack {
       if (typeof this.storage.getWorkCheckpointByAttempt !== 'function') return 0;
       const { state } = this.#read(residentId);
       let reconciled = 0;
+      for (const item of state.items) {
+        const checkpointId = item?.payload?.recovery_checkpoint_id;
+        if (typeof checkpointId !== 'string' || !checkpointId) continue;
+        const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
+        if (checkpoint?.resident_id !== residentId || checkpoint.status !== 'interrupted' ||
+            checkpoint.recovery_continuation_id) continue;
+        try {
+          this.#markRecoveryCheckpoint(residentId, checkpointId, item.id);
+          reconciled += 1;
+        } catch (error) {
+          houseDebug.log('work_stack', 'recovery_checkpoint_sync_deferred', {
+            resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
+          });
+        }
+      }
       const activeCheckpoints = typeof this.storage.listWorkCheckpoints === 'function'
         ? this.storage.listWorkCheckpoints(residentId, { status: 'active', limit: 1000 })
         : [];
@@ -1274,6 +1377,7 @@ export class ResidentWorkStack {
           session_id: existing.session_id,
           attempt_number: existing.attempt_number,
           next_action: existing.next_action,
+          source_turn_id: existing.source_turn_id || null,
           source_event_ids: existing.source_event_ids || [],
           completed_steps: existing.completed_steps || [],
         } : null;
@@ -1288,6 +1392,7 @@ export class ResidentWorkStack {
             prior.session_id !== checkpoint.session_id ||
             prior.attempt_number !== checkpoint.attempt_number ||
             prior.next_action !== checkpoint.next_action ||
+            prior.source_turn_id !== (checkpoint.source_turn_id || null) ||
             JSON.stringify(prior.source_event_ids) !== JSON.stringify(checkpoint.source_event_ids || []) ||
             JSON.stringify(prior.completed_steps) !== JSON.stringify(checkpoint.completed_steps || []))) {
           reconciled += 1;
