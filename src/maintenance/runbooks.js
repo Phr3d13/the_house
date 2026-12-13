@@ -36,6 +36,7 @@ export class MaintenanceRunbooks {
       throw new TypeError('MaintenanceRunbooks requires ResidentSpaces maintenance methods');
     }
     this.spaces = options.spaces;
+    this.eventBus = options.eventBus || null;
     this.now = options.now || (() => new Date());
     this.intervalMs = options.intervalMs ?? 30 * 60 * 1000;
     if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 1000 || this.intervalMs > 24 * 60 * 60 * 1000) {
@@ -102,8 +103,24 @@ export class MaintenanceRunbooks {
     };
 
     const operation = (async () => {
+      let startedEventPersisted = false;
+      let cleanupCompleted = false;
       try {
+        if (this.eventBus) {
+          await this.eventBus.publish({
+            schema_version: 1,
+            event_id: randomUUID(),
+            type: 'maintenance.runbook.started',
+            turn_id: runId,
+            resident_id: 'house',
+            timestamp: startedAt,
+            data: { runbook_id: runbookId, source, policy: this.policy },
+          });
+          startedEventPersisted = true;
+        }
+
         const outcome = await this.spaces.cleanupDisposableScratch(this.policy);
+        cleanupCompleted = true;
         const completedAt = this.#timestamp();
         const status = outcome.failed_count > 0 ? 'partial'
           : outcome.status === 'unknown' ? 'unknown'
@@ -119,6 +136,29 @@ export class MaintenanceRunbooks {
           started_at: startedAt,
           completed_at: completedAt,
         };
+
+        if (this.eventBus) {
+          await this.eventBus.publish({
+            schema_version: 1,
+            event_id: randomUUID(),
+            type: 'maintenance.runbook.completed',
+            turn_id: runId,
+            resident_id: 'house',
+            timestamp: completedAt,
+            data: {
+              runbook_id: runbookId,
+              source,
+              status,
+              deleted_count: outcome.deleted_count || 0,
+              bytes_reclaimed: outcome.bytes_reclaimed || 0,
+              review_required_count: outcome.review_required_count || 0,
+              bounded: outcome.bounded === true,
+              skipped_count: outcome.skipped_count || 0,
+              failed_count: outcome.failed_count || 0,
+            },
+          });
+        }
+
         this.latestRun = report;
         this.runCount += 1;
         houseDebug.log('maintenance', 'runbook_completed', {
@@ -140,10 +180,12 @@ export class MaintenanceRunbooks {
           run_id: runId,
           runbook_id: runbookId,
           source,
-          status: 'failed',
+          status: cleanupCompleted ? 'outcome_unrecorded' : 'failed',
           started_at: startedAt,
           completed_at: this.#timestamp(),
           error: String(error?.message || error).slice(0, 500),
+          ...(startedEventPersisted ? { started_event_persisted: true } : {}),
+          ...(cleanupCompleted ? { cleanup_completed_before_error: true } : {}),
         };
         this.latestRun = report;
         this.runCount += 1;
@@ -151,7 +193,9 @@ export class MaintenanceRunbooks {
           runbook_id: runbookId,
           run_id: runId,
           source,
+          status: report.status,
           error: report.error,
+          cleanup_completed_before_error: cleanupCompleted,
         }, 'warn');
         return { success: false, ...report };
       }
