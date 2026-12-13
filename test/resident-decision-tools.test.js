@@ -561,3 +561,70 @@ test('resident interrupted-work listing excludes checkpoints managed by work run
   assert.equal(listed.success, true);
   assert.deepEqual(listed.data.items, []);
 });
+
+
+test('resident interrupted-work listing excludes completed, claimed, and orphaned source items', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-stale-interrupted-checkpoints';
+  const principal = createResidentPrincipal(residentId);
+  const recoverable = await createInterruptedCheckpoint(harness, residentId);
+
+  await harness.workStack.enqueue(residentId, {
+    id: 'completed-source-item',
+    type: 'continuation',
+    payload: { title: 'Already completed work' },
+  });
+  const completedClaim = await harness.workStack.claimNext(residentId);
+  const completed = await harness.workStack.settle(
+    residentId,
+    completedClaim.id,
+    completedClaim.lease_id,
+    'completed',
+    { turn_id: 'completed-source-turn' },
+  );
+  assert.equal(completed.success, true);
+  harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    conversation_id: 'resident-autonomy-conversation',
+    intent: 'Stale interrupted copy of completed work',
+    status: 'interrupted',
+    work_item_id: completedClaim.id,
+    active_attempt_key: completedClaim.active_attempt_key,
+    associated_attempt_key: completedClaim.active_attempt_key,
+  });
+
+  await harness.workStack.enqueue(residentId, {
+    id: 'still-claimed-source-item',
+    type: 'continuation',
+    payload: { title: 'Work whose lease is still active' },
+  });
+  const claimed = await harness.workStack.claimNext(residentId);
+  harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    conversation_id: 'resident-autonomy-conversation',
+    intent: 'Stale interrupted copy of claimed work',
+    status: 'interrupted',
+    work_item_id: claimed.id,
+    active_attempt_key: claimed.active_attempt_key,
+    associated_attempt_key: claimed.active_attempt_key,
+  });
+
+  harness.storage.createWorkCheckpoint({
+    resident_id: residentId,
+    conversation_id: 'resident-autonomy-conversation',
+    intent: 'Orphaned checkpoint whose source item was pruned',
+    status: 'interrupted',
+    work_item_id: 'missing-pruned-source-item',
+  });
+
+  const listed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    principal, null, { turn_id: 'resident-stale-checkpoint-review' },
+  );
+  assert.equal(listed.success, true);
+  assert.deepEqual(
+    listed.data.items.map(item => item.checkpoint.id),
+    [recoverable.checkpoint.id],
+    'only a failed/cancelled/pending source item with an actionable checkpoint belongs in this queue',
+  );
+});
