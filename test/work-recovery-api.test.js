@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
+import { listResidentInterruptedWorkCheckpoints } from '../src/tool/interrupted-work-recovery.js';
 
 async function createHarness(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-recovery-'));
@@ -2065,4 +2066,65 @@ test('owner recovery listing excludes completed, claimed, and pruned source item
     [recoverable.checkpoint.id],
     'owner recovery should list only checkpoints whose source work item is recoverable',
   );
+});
+
+
+test('recovery selector keeps only the latest work-item attempt and ignores scheduled retries', () => {
+  const residentId = 'retry-attempt-resident';
+  const conversationId = 'retry-attempt-conversation';
+  const turns = new Map([
+    ['old-turn', {
+      id: 'old-turn', resident_id: residentId, conversation_id: conversationId,
+      idempotency_key: 'attempt-1', status: 'failed',
+    }],
+    ['latest-turn', {
+      id: 'latest-turn', resident_id: residentId, conversation_id: conversationId,
+      idempotency_key: 'attempt-2', status: 'failed',
+    }],
+  ]);
+  const checkpoints = [
+    {
+      id: 'latest-checkpoint', resident_id: residentId,
+      conversation_id: conversationId, work_item_id: 'retry-work-item',
+      associated_attempt_key: 'attempt-2', source_turn_id: 'latest-turn',
+      status: 'interrupted',
+    },
+    {
+      id: 'old-checkpoint', resident_id: residentId,
+      conversation_id: conversationId, work_item_id: 'retry-work-item',
+      associated_attempt_key: 'attempt-1', source_turn_id: 'old-turn',
+      status: 'interrupted',
+    },
+  ];
+  const storage = {
+    listWorkCheckpoints: () => checkpoints,
+    getConversationTurn: id => turns.get(id) || null,
+    getConversationTurnByIdempotencyKey: (_residentId, key) =>
+      [...turns.values()].find(turn => turn.idempotency_key === key) || null,
+  };
+  const failedLifecycle = {
+    recovered_checkpoint_ids: [],
+    items: [{
+      id: 'retry-work-item', status: 'failed',
+      active_attempt_key: 'attempt-2', last_attempt_key: 'attempt-1',
+    }],
+  };
+  const latestOnly = listResidentInterruptedWorkCheckpoints(
+    storage, residentId, failedLifecycle,
+  );
+  assert.deepEqual(latestOnly.map(checkpoint => checkpoint.id), ['latest-checkpoint']);
+
+  const scheduledRetry = listResidentInterruptedWorkCheckpoints(
+    storage,
+    residentId,
+    {
+      recovered_checkpoint_ids: [],
+      items: [{
+        id: 'retry-work-item', status: 'pending',
+        active_attempt_key: null, last_attempt_key: 'attempt-1',
+        available_at: '2026-12-13T10:00:00.000Z',
+      }],
+    },
+  );
+  assert.deepEqual(scheduledRetry, [], 'a scheduled safe retry is not an interrupted-work recovery candidate');
 });
