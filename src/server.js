@@ -543,7 +543,9 @@ export class HouseServer {
     // resident work. Probe failures are reported as unknown/degraded and do
     // not block startup.
     await this.hostHealthMonitor.start();
+    if (this.shutdownRequested) return;
     await this.maintenanceRunbooks.start();
+    if (this.shutdownRequested) return;
 
     this.server = createServer(async (req, res) => {
       // Increment active request counter
