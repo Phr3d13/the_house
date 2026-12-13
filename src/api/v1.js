@@ -3504,6 +3504,9 @@ export class HouseAPI {
       // permit. The adapter receives an already-admitted execution context;
       // it must not enqueue or acquire another permit.
       const runtimeOptions = dispatchRuntimeOptions;
+      // Inference lane is House admission metadata, not part of the
+      // provider-neutral runtime adapter options contract.
+      const { inferenceLane, ...adapterRuntimeOptions } = runtimeOptions;
       const runtimePreparationStarted = Date.now();
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
@@ -3577,7 +3580,7 @@ export class HouseAPI {
             ...(turnImages.length ? { images: turnImages } : {}),
             ...(historicalImageContext ? { image_context: historicalImageContext } : {}),
           },
-          options: runtimeOptions,
+          options: adapterRuntimeOptions,
           ...(houseContext ? { house_context: houseContext } : {}),
           execution_context: executionContext,
           ...(this.toolExecutor && this.runtime?.supportsHouseCapabilities === true ? (() => {
@@ -3659,7 +3662,7 @@ export class HouseAPI {
             turnId: turn.id,
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
-            inferenceLane: runtimeOptions.inferenceLane || 'interactive',
+            inferenceLane: inferenceLane || 'interactive',
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
