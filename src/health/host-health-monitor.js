@@ -55,29 +55,50 @@ async function readEdacCounters(root = '/sys/devices/system/edac/mc') {
     for (const controller of controllers) {
       const directory = path.join(root, controller);
       const names = await readdir(directory).catch(() => []);
-      const paths = [
-        ['ce_count', 'correctable'],
-        ['ue_count', 'uncorrectable'],
-      ];
-      for (const name of names.filter(entry => /^dimm\d+$/.test(entry))) {
-        paths.push(
-          [path.join(name, 'dimm_ce_count'), 'correctable'],
-          [path.join(name, 'dimm_ue_count'), 'uncorrectable'],
-        );
-      }
-
+      const dimmNames = names.filter(entry => /^dimm\d+$/.test(entry));
       let localCorrectable = 0;
       let localUncorrectable = 0;
-      for (const [relative, kind] of paths) {
+      let controllerCeAvailable = false;
+      let controllerUeAvailable = false;
+
+      // Controller counters usually aggregate DIMM values. Prefer those
+      // totals and use per-DIMM counters only for metrics not exposed by the
+      // controller, avoiding double-counting the same hardware events.
+      for (const [relative, kind] of [['ce_count', 'correctable'], ['ue_count', 'uncorrectable']]) {
         try {
           const raw = (await readFile(path.join(directory, relative), 'utf8')).trim();
           if (!/^\d+$/.test(raw)) continue;
           const count = Number(raw);
           counterFiles += 1;
-          if (kind === 'correctable') localCorrectable += count;
-          else localUncorrectable += count;
+          if (kind === 'correctable') {
+            controllerCeAvailable = true;
+            localCorrectable = count;
+          } else {
+            controllerUeAvailable = true;
+            localUncorrectable = count;
+          }
         } catch {
-          // Counter files are optional across EDAC drivers and kernel versions.
+          // The per-DIMM counters below are the fallback for this metric.
+        }
+      }
+
+      for (const name of dimmNames) {
+        for (const [relative, kind] of [
+          [path.join(name, 'dimm_ce_count'), 'correctable'],
+          [path.join(name, 'dimm_ue_count'), 'uncorrectable'],
+        ]) {
+          if ((kind === 'correctable' && controllerCeAvailable) ||
+              (kind === 'uncorrectable' && controllerUeAvailable)) continue;
+          try {
+            const raw = (await readFile(path.join(directory, relative), 'utf8')).trim();
+            if (!/^\d+$/.test(raw)) continue;
+            const count = Number(raw);
+            counterFiles += 1;
+            if (kind === 'correctable') localCorrectable += count;
+            else localUncorrectable += count;
+          } catch {
+            // Per-DIMM counters are optional across EDAC drivers.
+          }
         }
       }
       correctable += localCorrectable;
