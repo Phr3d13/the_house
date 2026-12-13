@@ -2694,8 +2694,10 @@ export class HouseAPI {
             'Work run included: ' + Boolean(context.work_run),
             'Active intentions: ' + context.active_intentions.length,
             'Recent checkpoints: ' + context.recent_checkpoints.length,
+            'Measured House context characters: ' + (context.measurement?.total_characters ?? 0),
+            ...Object.entries(context.measurement?.components || {}).map(([name, count]) => '  ' + name + ': ' + count),
             '', 'Counts and metadata only; no prompt, conversation, or memory contents are displayed.'].join('\n');
-          return response({ assistant_message: debugMessage(report), debug_command: 'context', context: { included, history_characters: historyCharacters, lifecycle_work: Boolean(context.lifecycle_work), work_run: Boolean(context.work_run), intentions: context.active_intentions.length, checkpoints: context.recent_checkpoints.length } });
+          return response({ assistant_message: debugMessage(report), debug_command: 'context', context: { included, history_characters: historyCharacters, lifecycle_work: Boolean(context.lifecycle_work), work_run: Boolean(context.work_run), intentions: context.active_intentions.length, checkpoints: context.recent_checkpoints.length, measurement: context.measurement || null } });
         }
         if (command.type === 'trace') {
           const traced = await houseDebug.runWithContext(
