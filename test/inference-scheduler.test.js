@@ -176,14 +176,21 @@ test('inference lane aging eventually admits long-waiting background work', asyn
     order.push('interactive');
     return release;
   });
+  const safety = scheduler.acquire({ lane: 'safety' }).then(release => {
+    order.push('safety');
+    return release;
+  });
 
   blocker();
+  const releaseSafety = await safety;
+  assert.deepEqual(order, ['safety'], 'the safety lane remains reserved above all aged routine work');
+  releaseSafety();
   const releaseDreaming = await dreaming;
-  assert.deepEqual(order, ['dreaming'],
-    'aging raises old dreaming work to the capped priority before newer interactive work');
+  assert.deepEqual(order, ['safety', 'dreaming'],
+    'aging raises old dreaming work above newer non-safety interactive work');
   releaseDreaming();
   const releaseInteractive = await interactive;
-  assert.deepEqual(order, ['dreaming', 'interactive']);
+  assert.deepEqual(order, ['safety', 'dreaming', 'interactive']);
   releaseInteractive();
 });
 
