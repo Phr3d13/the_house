@@ -8,7 +8,7 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_MUTATING_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
-import { getCapabilityExecutionPolicy } from './idempotency.js';
+import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
@@ -659,6 +659,7 @@ export class ToolExecutor {
             (explicitTurnId || !attemptKey || turn.idempotency_key === attemptKey));
           if (!validTurn) turn = null;
 
+          const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
           const blockers = [];
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
           if (lifecycle.reason === 'provider_outcome_uncertain') {
@@ -698,16 +699,12 @@ export class ToolExecutor {
             blockers.push('The originating provider outcome is uncertain and requires owner confirmation before continuation.');
           }
 
-          const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
           const toolCalls = turn
             ? this.storage.listConversationTurnToolCalls?.(turn.id) || []
             : [];
           const reviewedCalls = toolCalls.map(call => {
             const review = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
-            const policy = getCapabilityExecutionPolicy(call.capability);
-            const requiresReview = turnTerminal && !call.awaiting_approval &&
-              policy?.effect_class !== 'read_only' &&
-              ['executing', 'uncertain'].includes(call.status);
+            const requiresReview = requiresCapabilityOutcomeReview(call, turn?.status);
             const resolved = !requiresReview ||
               ['confirmed_applied', 'confirmed_not_applied'].includes(review?.decision);
             return {
@@ -741,8 +738,22 @@ export class ToolExecutor {
           const checkpoints = this.storage.listWorkCheckpoints(residentId, {
             status: 'interrupted', limit, offset,
           });
+          const items = checkpoints.map(inspectCheckpoint);
+          const checkpointCallKeys = new Set();
+          for (const item of items) {
+            if (!item.turn?.id) continue;
+            for (const call of item.tool_calls || []) {
+              if (call.call_id) checkpointCallKeys.add(`${item.turn.id}\\u0000${call.call_id}`);
+            }
+          }
+          const standaloneCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId)
+            .filter(outcome => !checkpointCallKeys.has(
+              `${outcome.turn_id}\\u0000${outcome.call.call_id}`,
+            ));
           data = {
-            items: checkpoints.map(inspectCheckpoint),
+            items,
+            standalone_capability_outcomes: standaloneCapabilityOutcomes,
+            standalone_capability_outcomes_remaining: standaloneCapabilityOutcomes.length,
             limit, offset,
             owner_paused: lifecycle.owner_paused === true,
             automatic_retry: false,
