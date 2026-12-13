@@ -485,7 +485,7 @@ export class HostHealthMonitor {
 
     const providerStatus = provider?.available === true
       ? 'healthy'
-      : ['ollama_endpoint_not_allowed', 'provider_probe_unavailable', 'provider_not_ollama', 'provider_identity_unavailable']
+      : ['ollama_endpoint_not_allowed', 'provider_probe_unavailable', 'provider_not_ollama', 'provider_identity_unavailable', 'probe_failed']
         .includes(provider?.reason) ? 'unknown' : 'degraded';
     const inference = {
       status: providerStatus,
