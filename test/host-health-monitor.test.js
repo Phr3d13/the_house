@@ -424,17 +424,34 @@ test('a transient SQLite probe failure is retried on the next health cycle', asy
   assert.equal(quickChecks, 2);
 });
 
-test('host health monitor notifies resource controllers after each completed assessment', async () => {
+test('host health monitor notifies resource controllers and shutdown drains their reconciliation', async () => {
   const observed = [];
+  let markObserverEntered;
+  let releaseObserver;
+  const observerEntered = new Promise(resolve => { markObserverEntered = resolve; });
+  const observerGate = new Promise(resolve => { releaseObserver = resolve; });
   const { monitor } = makeMonitor({
-    onAssessment(report) {
+    onAssessment: async report => {
       observed.push({ reason: report.reason, captured_at: report.captured_at });
+      markObserverEntered();
+      await observerGate;
     },
   });
 
-  const report = await monitor.assess({ reason: 'residency-policy-test' });
+  const assessment = monitor.assess({ reason: 'residency-policy-test' });
+  await observerEntered;
   assert.equal(observed.length, 1);
   assert.equal(observed[0].reason, 'residency-policy-test');
-  assert.equal(observed[0].captured_at, report.captured_at);
+  assert.equal(observed[0].captured_at, monitor.getLatest().captured_at);
+
+  let stopSettled = false;
+  const stopping = monitor.stop().then(() => { stopSettled = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopSettled, false, 'shutdown waits for the resource observer to finish');
+  releaseObserver();
+  const report = await assessment;
+  await stopping;
+  assert.equal(stopSettled, true);
+  assert.equal(report.captured_at, observed[0].captured_at);
 });
 
