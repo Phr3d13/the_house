@@ -630,11 +630,15 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     DROP TABLE IF EXISTS house_work_run_interjections;
     DROP INDEX IF EXISTS idx_house_checkpoints_source_turn;
     DROP INDEX IF EXISTS idx_house_checkpoints_associated_attempt;
+    -- Rewind the newest checkpoint recovery marker migration as well.
+    DROP INDEX IF EXISTS idx_house_checkpoints_recovery_queue;
+    ALTER TABLE house_work_checkpoints DROP COLUMN recovered_at;
+    ALTER TABLE house_work_checkpoints DROP COLUMN recovery_continuation_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN associated_attempt_key;
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
