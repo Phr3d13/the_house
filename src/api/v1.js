@@ -2780,6 +2780,7 @@ export class HouseAPI {
           }
         }
       }
+      const yieldedForHuman = result.data?.yielded === true || result.data?.status === 'yielded';
       const completed = result.success && result.data?.status === 'completed';
       const cancelled = result.data?.status === 'cancelled';
       const shutdownCancellation = cancelled &&
@@ -2787,14 +2788,16 @@ export class HouseAPI {
       this.storage.addAgencyActivity({
         resident_id: residentId,
         activity_type: 'decision',
-        status: completed ? 'completed' : cancelled ? 'cancelled' : 'failed',
-        summary: completed
-          ? (ownerTriggered ? 'Owner-triggered agency planning cycle completed' : 'Resident autonomy cycle completed')
-          : cancelled
-            ? (shutdownCancellation
-              ? 'Agency planning cycle was cancelled during House shutdown'
-              : 'Agency planning cycle was cancelled by the House owner')
-            : (ownerTriggered ? 'Owner-triggered agency planning cycle did not complete' : 'Resident autonomy cycle did not complete'),
+        status: yieldedForHuman ? 'yielded' : completed ? 'completed' : cancelled ? 'cancelled' : 'failed',
+        summary: yieldedForHuman
+          ? 'Resident autonomy safely yielded to a human interaction'
+          : completed
+            ? (ownerTriggered ? 'Owner-triggered agency planning cycle completed' : 'Resident autonomy cycle completed')
+            : cancelled
+              ? (shutdownCancellation
+                ? 'Agency planning cycle was cancelled during House shutdown'
+                : 'Agency planning cycle was cancelled by the House owner')
+              : (ownerTriggered ? 'Owner-triggered agency planning cycle did not complete' : 'Resident autonomy cycle did not complete'),
         details: {
           conversation_id: conversation.id,
           turn_id: turn?.id || null,
