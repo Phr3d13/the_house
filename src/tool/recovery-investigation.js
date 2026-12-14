@@ -153,7 +153,7 @@ export function listResidentRecoveryOperations(storage, residentId, { limit = 50
       capability_outcomes: capabilityOutcomes.length > boundedLimit,
       provider_outcomes: providerOutcomes.length > boundedLimit,
     },
-    note: 'This list is read-only. Use the exact ID pairs shown: capability outcomes require (turn_id, call_id); provider outcomes require (turn_id, request_id). Never substitute one identifier type for another. Inspect individual operations before proposing resolution. Missing evidence is not proof that an operation did not happen.',
+    note: 'This list is read-only. Use the exact ID pairs shown: capability outcomes require (turn_id, call_id); provider outcomes require (turn_id, request_id). The two string values can coincidentally be identical; still pass them in their separate named fields. Never substitute one identifier type for another. Inspect individual operations before proposing resolution. Missing evidence is not proof that an operation did not happen.',
   };
 }
 
@@ -319,7 +319,7 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
         resolution_tool: 'house_resolve_provider_outcome',
         instruction: outcome.legacy_untracked_dispatch
           ? 'Omit request_id. This is a legacy provider dispatch with no request-level journal.'
-          : 'Pass this exact request_id. It is not a turn_id or capability call_id.',
+          : 'Pass this exact request_id as a separate property, even when its text happens to equal turn_id. It is never a capability call_id.',
       })),
     legacy_provider_review: providerAttempts.length === 0
       ? storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null })?.at(-1) || null
