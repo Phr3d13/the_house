@@ -67,6 +67,34 @@ test('resident palette validation rejects unsafe contrast and malformed colors',
   assert.equal(getResidentVisualIdentity(storage, resident.id).proposals.length, 0);
 });
 
+test('palette preflight validation rejects invalid input before the mutating capability boundary', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-preflight-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-preflight', name: 'Palette Preflight',
+    system_prompt: 'Test resident', state: {},
+  });
+  const executor = new ToolExecutor({ storage });
+  let executionStarting = false;
+  const result = await executor.executeResidentCapability(
+    resident.id,
+    'house_propose_color_palette',
+    { ...palette, primary: '#101820' },
+    (await import('../src/security/authorization.js')).createResidentPrincipal(resident.id),
+    null,
+    { onExecutionStarting() { executionStarting = true; } },
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /primary against background has contrast/);
+  assert.equal(executionStarting, false,
+    'pure contrast validation must happen before House records the mutation boundary');
+  assert.equal(getResidentVisualIdentity(storage, resident.id).proposals.length, 0);
+});
+
 test('palette decisions reject missing proposals and invalid decisions', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-review-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
