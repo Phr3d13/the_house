@@ -1307,9 +1307,9 @@ export class AutonomyScheduler {
             ...(checkpoint?.id ? { last_checkpoint_id: checkpoint.id } : {}),
             ...(checkpoint?.next_action ? { next_action: checkpoint.next_action } : {}),
             ...(!controlStateMustWin ? {
-              status: cycleStatus === 'completed' || retryScheduled ? 'running' :
+              status: cycleStatus === 'completed' || cycleStatus === 'yielded' || retryScheduled ? 'running' :
                 cycleStatus === 'paused' || cycleStatus === 'cancelled' ? 'paused' : 'failed',
-              error: cycleStatus === 'completed' || retryScheduled ? null : cycleError,
+              error: cycleStatus === 'completed' || cycleStatus === 'yielded' || retryScheduled ? null : cycleError,
             } : {}),
           });
         }
@@ -1491,14 +1491,14 @@ export class AutonomyScheduler {
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
             ...(autonomyEnabled ? { next_wake_at: this.now().toISOString() } : {}),
-            last_status: isWorkRunSlice ? 'work_run_pending' : 'work_pending',
+            last_status: yieldedForHuman ? 'yielded_for_human_interaction' :
+              isWorkRunSlice ? 'work_run_pending' : 'work_pending',
             last_error: null,
           });
-          // A work run advances one bounded slice per scheduler tick. An
-          // immediate self-wake here would recursively drain sibling slices
-          // in follow-up ticks, defeating the bounded admission boundary and
-          // making shutdown/restart unable to interleave between slices.
-          if (!isWorkRunSlice) this.wakeResident(resident.id);
+          // A yielded slice remains pending but must not recursively wake
+          // autonomy while a human lease is active. The final lease release,
+          // or TTL expiry after a disconnected tab, reopens this admission gate.
+          if (!isWorkRunSlice && !yieldedForHuman) this.wakeResident(resident.id);
         } else if (nextDelayedWorkAt !== null && !workRunControlStopsContinuation) {
           // Preserve the earliest future retry even when another work item
           // was processed in the meantime. Otherwise a successful intervening
