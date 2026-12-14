@@ -96,7 +96,8 @@ test('API deferral is attempt-specific and unresolved outcomes remain visible', 
   assert.match(method, /providerOutcomes\.length > 0 \|\| capabilityOutcomes\.length > 0/);
   assert.match(method, /isCheckpointAwaitingOwnerFollowThrough\(this\.storage, lifecycle, checkpoint\)/);
   assert.match(method, /defer_display_until_owner_work_settles/);
-  assert.match(api, /interrupted_work_item_id: interruptedWorkItem\?\.id \|\| null/);
+  assert.match(api, /interruptedWorkItem\?\.payload\?\.interrupted_work_item_id/);
+  assert.match(api, /interrupted_work_item_id: interruptedWorkItemId/);
   assert.match(api, /interrupted_work_attempt_key: ownerWorkItem\.payload\?\.interrupted_work_attempt_key \|\| null/);
 });
 

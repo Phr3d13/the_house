@@ -3450,8 +3450,12 @@ export class HouseAPI {
     // panel while this message and its follow-through continuation are handled.
     const lifecycleAtOwnerMessage = this.workStack?.list?.(residentId) || null;
     const interruptedWorkItem = lifecycleAtOwnerMessage?.items?.find(entry => entry?.status === 'claimed') || null;
-    const interruptedWorkAttemptKey = interruptedWorkItem?.active_attempt_key ||
-      interruptedWorkItem?.last_attempt_key || null;
+    // Preserve an already-tracked checkpoint target when a follow-through
+    // slice itself is interrupted by another owner message.
+    const interruptedWorkItemId = interruptedWorkItem?.payload?.interrupted_work_item_id ||
+      interruptedWorkItem?.id || null;
+    const interruptedWorkAttemptKey = interruptedWorkItem?.payload?.interrupted_work_attempt_key ||
+      interruptedWorkItem?.active_attempt_key || interruptedWorkItem?.last_attempt_key || null;
     // Persist owner input in the resident-owned work stack before dispatch.
     // The normal conversation turn remains the immediate response path; this
     // durable event is also the priority boundary for later autonomous work.
@@ -3469,7 +3473,7 @@ export class HouseAPI {
             message_id: userMessage.id,
             content: String(content || '').slice(0, 8000),
             has_images: Boolean(images?.length),
-            interrupted_work_item_id: interruptedWorkItem?.id || null,
+            interrupted_work_item_id: interruptedWorkItemId,
             interrupted_work_attempt_key: interruptedWorkAttemptKey,
           },
         });
