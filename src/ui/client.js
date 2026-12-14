@@ -1917,6 +1917,10 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         const heading = document.createElement("strong");
         heading.textContent = record.checkpoint?.intent || "Interrupted work checkpoint";
         card.appendChild(heading);
+        const identity = document.createElement("div");
+        identity.className = "resident-work-recovery-meta";
+        identity.textContent = `Checkpoint ${record.checkpoint?.id || "unknown"} · work item ${record.work_item?.id || "unknown"}`;
+        card.appendChild(identity);
 
         const state = document.createElement("div");
         state.className = "resident-work-recovery-state";
@@ -2030,14 +2034,26 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
         actions.className = "resident-work-recovery-actions";
         const resume = document.createElement("button");
         resume.type = "button";
-        resume.textContent = "Continue from checkpoint";
+        resume.textContent = "Continue this checkpoint once";
         resume.disabled = !record.safe_to_continue || recoveryActionInFlight.has(resident.id);
-        resume.title = "Creates a new bounded continuation. It never replays the original turn or capability calls.";
+        resume.title = "Creates one new bounded continuation and runs only that item. The resident stays owner-paused; unrelated work remains queued.";
         resume.addEventListener("click", event => {
             event.stopPropagation();
             void continueResidentWorkFromCheckpoint(resident.id, record);
         });
         actions.appendChild(resume);
+        const archive = document.createElement("button");
+        archive.type = "button";
+        archive.textContent = "Close as reviewed";
+        archive.disabled = record.safe_to_archive !== true || recoveryActionInFlight.has(resident.id);
+        archive.title = record.safe_to_archive === true
+            ? "Close this reviewed checkpoint without another inference cycle. Its audit history is preserved."
+            : (record.archive_blockers || []).join(" ") || "Checkpoint closure is not currently available.";
+        archive.addEventListener("click", event => {
+            event.stopPropagation();
+            void archiveResidentWorkCheckpoint(resident.id, record);
+        });
+        actions.appendChild(archive);
         card.appendChild(actions);
         panel.appendChild(card);
     }
@@ -2367,9 +2383,41 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
             throw new Error(blockers || "Checkpoint continuation failed");
         }
         await refreshResidentWorkRecovery(residentId);
-        window.alert("A new continuation has been queued. The resident remains owner-paused; resume them when ready.");
+        window.alert(result.data?.run_once_authorized
+            ? "One bounded continuation is authorized. The resident remains owner-paused; unrelated autonomy and queued work will not run."
+            : "The checkpoint was already continued. No additional work was queued.");
     } catch (error) {
         window.alert(`Could not continue from checkpoint: ${error.message}`);
+    } finally {
+        recoveryActionInFlight.delete(residentId);
+        renderResidentList();
+    }
+}
+
+async function archiveResidentWorkCheckpoint(residentId, record) {
+    if (recoveryActionInFlight.has(residentId) || !record?.checkpoint?.id) return;
+    const ownerNote = window.prompt(
+        "Explain why this checkpoint can be closed without another attempt. The record and its history will be preserved.",
+    );
+    if (typeof ownerNote !== "string" || !ownerNote.trim()) return;
+    recoveryActionInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const url = `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/checkpoints/${encodeURIComponent(record.checkpoint.id)}/archive`;
+        const response = await apiFetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ owner_note: ownerNote.trim() }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            const blockers = result.data?.blockers?.join(" ") || result.error;
+            throw new Error(blockers || "Checkpoint closure failed");
+        }
+        await refreshResidentWorkRecovery(residentId);
+        window.alert(`Closed ${result.data?.archived_count || 1} checkpoint record(s). The audit history is preserved and no inference was started.`);
+    } catch (error) {
+        window.alert(`Could not close checkpoint: ${error.message}`);
     } finally {
         recoveryActionInFlight.delete(residentId);
         renderResidentList();
