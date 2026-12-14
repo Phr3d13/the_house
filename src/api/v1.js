@@ -1193,7 +1193,7 @@ export class HouseAPI {
     }
   }
 
-  #listResidentProviderRecovery(residentId) {
+  #listResidentProviderRecovery(residentId, { sourceTurnId = null } = {}) {
     const records = [];
     for (const turn of this.#iterateResidentConversationTurns(
       residentId, ['running','interrupted','completed','failed','cancelled'],
@@ -1220,6 +1220,23 @@ export class HouseAPI {
       const runtimeActive = this.runtime?.activeTurns?.get?.(residentId)?.turnId === turn.id;
       const stats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
       const lifecycle = this.workStack?.list?.(residentId) || {};
+      // A resident may submit this review from its own currently running
+      // recovery-tool turn. Exclude exactly that one verified source turn from
+      // the active count; never ignore a different active or queued execution.
+      const activeRuntimeTurnId = this.runtime?.activeTurns?.get?.(residentId)?.turnId || null;
+      const sourceTurn = typeof sourceTurnId === 'string'
+        ? this.storage.getConversationTurn?.(sourceTurnId) || null
+        : null;
+      const sourceTurnIsCurrent = Boolean(
+        sourceTurn &&
+        sourceTurn.resident_id === residentId &&
+        sourceTurn.status === 'running' &&
+        activeRuntimeTurnId === sourceTurn.id
+      );
+      const otherActiveCount = Math.max(
+        0,
+        Number(stats?.active || 0) - (sourceTurnIsCurrent ? 1 : 0),
+      );
       records.push({
         turn_id: turn.id,
         conversation_id: turn.conversation_id,
@@ -1230,7 +1247,7 @@ export class HouseAPI {
         legacy_untracked_dispatch: unresolvedLegacy,
         legacy_owner_review: legacyReview,
         can_reconcile: lifecycle.owner_paused === true && !phase && !runtimeActive &&
-          !stats?.active && !stats?.queued && !this.agencyCyclesInFlight.has(residentId) &&
+          otherActiveCount === 0 && !stats?.queued && !this.agencyCyclesInFlight.has(residentId) &&
           !this.autonomyScheduler?.activeResidents?.has?.(residentId),
       });
     }
@@ -1391,7 +1408,10 @@ export class HouseAPI {
     }
     const turn = this.storage.getConversationTurn(body.turn_id);
     if (!turn || turn.resident_id !== residentId) return failure('TURN_NOT_FOUND', 'Turn not found for this resident.');
-    const record = this.#listResidentProviderRecovery(residentId).find(item => item.turn_id === turn.id);
+    const recoveryContext = typeof body.source_turn_id === 'string'
+      ? { sourceTurnId: body.source_turn_id } : {};
+    const record = this.#listResidentProviderRecovery(residentId, recoveryContext)
+      .find(item => item.turn_id === turn.id);
     if (!record) return failure('PROVIDER_OUTCOME_NOT_FOUND', 'No unresolved provider operation is recorded for this turn.');
     if (!record.can_reconcile) return failure('HOUSE_TURN_STILL_ACTIVE', 'The originating House turn or resident worker is still active. Wait for it to settle before reconciliation.');
 
@@ -1440,7 +1460,7 @@ export class HouseAPI {
 
       // Settling one provider request must not settle a different uncertain
       // request belonging to the same House turn.
-      const turnProviderOutcomesRemaining = this.#listResidentProviderRecovery(residentId)
+      const turnProviderOutcomesRemaining = this.#listResidentProviderRecovery(residentId, recoveryContext)
         .filter(item => item.turn_id === turn.id);
       if (body.decision === 'confirmed_provider_idle' && turnProviderOutcomesRemaining.length === 0) {
         this.storage.resolveConversationTurnProviderIdle(turn.id, body.evidence_note);
@@ -4308,10 +4328,12 @@ export class HouseAPI {
   /**
    * Read the resident's House-owned runtime recovery state.
    */
-  async getResidentRuntimeRecovery(residentId) {
+  async getResidentRuntimeRecovery(residentId, { source_turn_id: sourceTurnId = null } = {}) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     const lifecycle = this.workStack?.list?.(residentId) || {};
-    const outcomes = this.#listResidentProviderRecovery(residentId);
+    const outcomes = this.#listResidentProviderRecovery(residentId, {
+      sourceTurnId: typeof sourceTurnId === 'string' ? sourceTurnId : null,
+    });
     return {
       success: true,
       data: {
