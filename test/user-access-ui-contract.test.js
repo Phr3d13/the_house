@@ -57,7 +57,7 @@ test('server chat UI supports thread switching, group creation, invitations, and
 
 test('user conversation sync does not call owner-only runtime recovery APIs', () => {
   assert.match(client, /if \(currentAccessRole !== "user"\) await syncRuntimeRecovery\(residentId\)/);
-  assert.match(client, /if \(currentAccessRole === "owner"\) \{[\s\S]*?refreshHostResourceStatus/);
+  assert.match(client, /function startToolApprovalWatch\(\) \{\s*if \(currentAccessRole === "user"\) return;\s*startHostResourceStatusWatch\(\);/);
 });
 
 test('human prompts show a live elapsed ticker that freezes when the turn ends', () => {
