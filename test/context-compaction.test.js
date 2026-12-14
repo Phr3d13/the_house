@@ -127,17 +127,6 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
       message_metadata: { source: 'house-resident-work-cycle', work_item_type: 'work_run' },
     },
   }];
-  const experienceRecords = [{
-    id: 'message:old-cycle-prompt',
-    kind: 'conversation_message',
-    source: 'house.conversation_messages',
-    content: 'A prior House work-cycle prompt recorded for historical context.',
-    occurred_at: '2026-12-08T12:00:00.000Z',
-    metadata: {
-      role: 'user',
-      message_metadata: { source: 'house-resident-work-cycle', work_item_type: 'work_run' },
-    },
-  }];
   const exchange = [
     {
       role: 'assistant', content: '',
