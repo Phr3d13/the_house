@@ -30,3 +30,45 @@ test('House Settings loads, validates, and submits managed inference settings', 
   assert.match(client, /inference_model_store_directory/);
   assert.match(client, /managed inference tuning will take effect after you restart House/);
 });
+
+
+test('server WebUI provides a live-preview terminal HUD configurator', () => {
+  for (const id of [
+    'terminalConfiguratorBtn',
+    'terminalHudModal',
+    'terminalHudEnabled',
+    'terminalHudLayout',
+    'terminalHudServerPanePercent',
+    'terminalHudRefreshMs',
+    'terminalHudScrollbackLines',
+    'terminalHudTheme',
+    'terminalHudLogLevel',
+    'terminalHudTimestampFormat',
+    'terminalHudShowCpu',
+    'terminalHudShowMemory',
+    'terminalHudShowDisk',
+    'terminalHudShowGpu',
+    'terminalHudShowVram',
+    'terminalHudShowGpuTemperature',
+    'terminalHudShowHealth',
+    'terminalHudShowInference',
+    'terminalHudShowResident',
+    'terminalHudShowModel',
+    'terminalHudShowRuntime',
+    'terminalHudShowUptime',
+    'terminalHudPreview',
+    'saveTerminalHudBtn',
+    'resetTerminalHudBtn',
+  ]) assert.ok(html.includes(`id="${id}"`), `missing Terminal Configurator control ${id}`);
+
+  assert.match(html, /interactive terminal/);
+  assert.match(html, /Headless launches keep normal logs/);
+  assert.match(html, /Page Up \/ Page Down/);
+  assert.match(html, /Q<\/strong> closes the HUD/);
+  assert.match(client, /async function openTerminalConfigurator/);
+  assert.match(client, /async function saveTerminalHudSettings/);
+  assert.match(client, /function updateTerminalHudPreview/);
+  assert.match(client, /terminal_hud_enabled: false/);
+  assert.match(client, /key === "terminal_hud_refresh_ms"/);
+  assert.match(client, /method: "PATCH"/);
+});

@@ -255,6 +255,10 @@ const addResidentBtn = document.getElementById("addResidentBtn");
 const settingsModal = document.getElementById("houseSettingsModal");
 const editModal = document.getElementById("editResidentModal");
 const houseSettingsBtn = document.getElementById("houseSettingsBtn");
+const terminalConfiguratorBtn = document.getElementById("terminalConfiguratorBtn");
+const terminalHudModal = document.getElementById("terminalHudModal");
+const terminalHudPreview = document.getElementById("terminalHudPreview");
+const terminalHudStatus = document.getElementById("terminalHudStatus");
 const editResidentBtn = document.getElementById("editResidentBtn");
 const toolProposalsBtn = document.getElementById("toolProposalsBtn");
 const toolProposalsModal = document.getElementById("toolProposalsModal");
@@ -272,6 +276,51 @@ const inferenceModelStoreDirectoryInput = document.getElementById("inferenceMode
 const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
+const terminalHudDefaults = {
+    terminal_hud_enabled: false,
+    terminal_hud_layout: "stacked",
+    terminal_hud_server_pane_percent: 60,
+    terminal_hud_refresh_ms: 1000,
+    terminal_hud_scrollback_lines: 300,
+    terminal_hud_theme: "color",
+    terminal_hud_log_level: "info",
+    terminal_hud_timestamp_format: "local",
+    terminal_hud_show_cpu: true,
+    terminal_hud_show_memory: true,
+    terminal_hud_show_disk: true,
+    terminal_hud_show_gpu: true,
+    terminal_hud_show_vram: true,
+    terminal_hud_show_gpu_temperature: true,
+    terminal_hud_show_health: true,
+    terminal_hud_show_inference: true,
+    terminal_hud_show_resident: true,
+    terminal_hud_show_model: true,
+    terminal_hud_show_runtime: true,
+    terminal_hud_show_uptime: true,
+};
+const terminalHudControls = {
+    terminal_hud_enabled: document.getElementById("terminalHudEnabled"),
+    terminal_hud_layout: document.getElementById("terminalHudLayout"),
+    terminal_hud_server_pane_percent: document.getElementById("terminalHudServerPanePercent"),
+    terminal_hud_refresh_ms: document.getElementById("terminalHudRefreshMs"),
+    terminal_hud_scrollback_lines: document.getElementById("terminalHudScrollbackLines"),
+    terminal_hud_theme: document.getElementById("terminalHudTheme"),
+    terminal_hud_log_level: document.getElementById("terminalHudLogLevel"),
+    terminal_hud_timestamp_format: document.getElementById("terminalHudTimestampFormat"),
+    terminal_hud_show_cpu: document.getElementById("terminalHudShowCpu"),
+    terminal_hud_show_memory: document.getElementById("terminalHudShowMemory"),
+    terminal_hud_show_disk: document.getElementById("terminalHudShowDisk"),
+    terminal_hud_show_gpu: document.getElementById("terminalHudShowGpu"),
+    terminal_hud_show_vram: document.getElementById("terminalHudShowVram"),
+    terminal_hud_show_gpu_temperature: document.getElementById("terminalHudShowGpuTemperature"),
+    terminal_hud_show_health: document.getElementById("terminalHudShowHealth"),
+    terminal_hud_show_inference: document.getElementById("terminalHudShowInference"),
+    terminal_hud_show_resident: document.getElementById("terminalHudShowResident"),
+    terminal_hud_show_model: document.getElementById("terminalHudShowModel"),
+    terminal_hud_show_runtime: document.getElementById("terminalHudShowRuntime"),
+    terminal_hud_show_uptime: document.getElementById("terminalHudShowUptime"),
+};
+const terminalHudServerPaneOutput = document.getElementById("terminalHudServerPaneOutput");
 const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
@@ -365,6 +414,144 @@ async function openSettings() {
     houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Managed-daemon tuning below takes effect only after restarting House; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
+
+function setTerminalHudControls(settings = {}) {
+    for (const [key, control] of Object.entries(terminalHudControls)) {
+        if (!control) continue;
+        const value = settings[key] ?? terminalHudDefaults[key];
+        if (control.type === "checkbox") control.checked = value === true;
+        else control.value = String(value);
+    }
+    updateTerminalHudPreview();
+}
+
+function terminalHudPreviewLine(value, width = 66) {
+    const text = String(value ?? "").replace(/[\r\n]/g, " ");
+    return "│ " + text.slice(0, width).padEnd(width) + " │";
+}
+
+function updateTerminalHudPreview() {
+    if (!terminalHudPreview) return;
+    const get = key => terminalHudControls[key]?.type === "checkbox"
+        ? terminalHudControls[key].checked
+        : terminalHudControls[key]?.value;
+    const layout = get("terminal_hud_layout") || "stacked";
+    const split = Number(get("terminal_hud_server_pane_percent") || 60);
+    const stats = [
+        get("terminal_hud_show_cpu") && "CPU 18%",
+        get("terminal_hud_show_memory") && "RAM 42/134 GB",
+        get("terminal_hud_show_disk") && "DISK 120/950 GB",
+        get("terminal_hud_show_gpu") && "GPU 76%",
+        get("terminal_hud_show_vram") && "VRAM 7.2/8 GB",
+        get("terminal_hud_show_gpu_temperature") && "GPU TEMP 58°C",
+    ].filter(Boolean).join("  │  ") || "Resource metrics hidden";
+    const status = [
+        get("terminal_hud_show_health") && "HOUSE HEALTHY",
+        get("terminal_hud_show_inference") && "INFERENCE READY",
+        get("terminal_hud_show_resident") && "RESIDENT Jarvis",
+        get("terminal_hud_show_model") && "MODEL qwen3",
+        get("terminal_hud_show_runtime") && "RUNTIME house-text",
+        get("terminal_hud_show_uptime") && "UP 03:24",
+    ].filter(Boolean).join("  │  ") || "Status fields hidden";
+    const width = 70;
+    const inner = width - 4;
+    const line = value => terminalHudPreviewLine(value, inner);
+    const border = left => left + "─".repeat(width - 2) + (left === "┌" ? "┐" : left === "└" ? "┘" : "┤");
+    const rule = title => "├─ " + title + " " + "─".repeat(Math.max(0, width - title.length - 6)) + "┤";
+    let rows;
+    if (layout === "side_by_side") {
+        const leftWidth = Math.floor((width - 3) * split / 100);
+        const rightWidth = width - 3 - leftWidth;
+        const dualBorder = "┌" + "─".repeat(leftWidth) + "┬" + "─".repeat(rightWidth) + "┐";
+        const dualLine = (left, right) => "│" + String(left).slice(0, leftWidth).padEnd(leftWidth) + "│" +
+            String(right).slice(0, rightWidth).padEnd(rightWidth) + "│";
+        rows = [
+            border("┌"),
+            line("THE HOUSE  •  TERMINAL MONITOR  •  SIDE BY SIDE"),
+            line(stats),
+            border("├"),
+            dualBorder,
+            dualLine(" HOUSE SERVER LOG", " INFERENCE LOG"),
+            dualLine(" 02:14:03 Server initialized", " 02:14:04 Model loaded"),
+            dualLine(" 02:14:05 Resident connected", " 02:14:08 Generating..."),
+            dualLine("", ""),
+            dualBorder.replace("┌", "├").replace("┐", "┤").replace("┬", "┴"),
+            line(status),
+            border("└"),
+        ];
+    } else {
+        rows = [
+            border("┌"),
+            line("THE HOUSE  •  TERMINAL MONITOR  •  STACKED"),
+            line(stats),
+            border("├"),
+            rule("HOUSE SERVER LOG  •  " + split + "% SPACE"),
+            line("02:14:03 Server initialized"),
+            line("02:14:05 Resident connected"),
+            line("02:14:07 Tool approved"),
+            line(""),
+            border("├"),
+            rule("INFERENCE LOG  •  " + (100 - split) + "% SPACE"),
+            line("02:14:04 Model loaded"),
+            line("02:14:08 Generating..."),
+            line(""),
+            border("├"),
+            line(status),
+            border("└"),
+        ];
+    }
+    terminalHudPreview.textContent = rows.join("\n");
+    if (terminalHudServerPaneOutput) terminalHudServerPaneOutput.textContent = split + "%";
+}
+
+async function openTerminalConfigurator() {
+    const response = await apiFetch(`${API_BASE_URL}/settings`, { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not load terminal HUD settings");
+    setTerminalHudControls(result.data || {});
+    terminalHudStatus.textContent = "Settings are stored in the private server settings file. The HUD only activates when House has an interactive terminal; headless launches keep normal logs.";
+    terminalHudModal.classList.remove("hidden");
+}
+
+async function saveTerminalHudSettings() {
+    const payload = {};
+    for (const [key, control] of Object.entries(terminalHudControls)) {
+        if (!control) continue;
+        if (control.type === "checkbox") payload[key] = control.checked;
+        else if (control.type === "number" || control.type === "range" || key === "terminal_hud_refresh_ms") payload[key] = Number(control.value);
+        else payload[key] = control.value;
+    }
+    if (!Number.isInteger(payload.terminal_hud_server_pane_percent) ||
+        payload.terminal_hud_server_pane_percent < 30 || payload.terminal_hud_server_pane_percent > 70) {
+        throw new Error("The server pane share must be between 30% and 70%.");
+    }
+    if (!Number.isInteger(payload.terminal_hud_scrollback_lines) ||
+        payload.terminal_hud_scrollback_lines < 50 || payload.terminal_hud_scrollback_lines > 5000) {
+        throw new Error("Scrollback must be between 50 and 5,000 lines per pane.");
+    }
+    const response = await apiFetch(`${API_BASE_URL}/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Could not save terminal HUD settings");
+    setTerminalHudControls(result.data || payload);
+    terminalHudStatus.textContent = payload.terminal_hud_enabled
+        ? "Configuration saved. The HUD is now active when this server is attached to an interactive terminal; otherwise it will start on the next interactive launch."
+        : "Configuration saved. The HUD is disabled; ordinary server and inference logs are shown.";
+}
+
+function resetTerminalHudControls() {
+    setTerminalHudControls(terminalHudDefaults);
+    terminalHudStatus.textContent = "Defaults loaded in the form. Save configuration to persist them.";
+}
+
+for (const control of Object.values(terminalHudControls)) {
+    control?.addEventListener("input", updateTerminalHudPreview);
+    control?.addEventListener("change", updateTerminalHudPreview);
+}
+
 const capabilityDescriptions = {
     house_datetime: "Read the current House date and time.",
     house_system_info: "Read basic House system information.",
@@ -3717,6 +3904,16 @@ async function init() {
         console.debug("Owner display name unavailable; using Owner:", error.message);
     }
     houseSettingsBtn.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    terminalConfiguratorBtn?.addEventListener("click", () => openTerminalConfigurator().catch(error => alert(error.message)));
+    document.getElementById("closeTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
+    document.getElementById("cancelTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
+    document.getElementById("saveTerminalHudBtn")?.addEventListener("click", () => saveTerminalHudSettings().catch(error => {
+        terminalHudStatus.textContent = error.message;
+    }));
+    document.getElementById("resetTerminalHudBtn")?.addEventListener("click", resetTerminalHudControls);
+    terminalHudModal?.addEventListener("click", event => {
+        if (event.target === terminalHudModal) terminalHudModal.classList.add("hidden");
+    });
     toolProposalsBtn.addEventListener("click", openToolProposals);
     document.getElementById("closeToolProposalsBtn").addEventListener("click", () => toolProposalsModal.classList.add("hidden"));
     toolProposalsModal.addEventListener("click", (event) => {

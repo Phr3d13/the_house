@@ -14,9 +14,54 @@ export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
   HOUSE_INFERENCE_NUM_PARALLEL: 4,
   // Empty means use House's default data/inference/models directory.
   HOUSE_INFERENCE_MODELS: '',
+  // Server-only terminal HUD. Disabled by default to preserve ordinary logs.
+  HOUSE_TERMINAL_HUD_ENABLED: false,
+  HOUSE_TERMINAL_HUD_LAYOUT: 'stacked',
+  HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT: 60,
+  HOUSE_TERMINAL_HUD_REFRESH_MS: 1000,
+  HOUSE_TERMINAL_HUD_SCROLLBACK_LINES: 300,
+  HOUSE_TERMINAL_HUD_THEME: 'color',
+  HOUSE_TERMINAL_HUD_LOG_LEVEL: 'info',
+  HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT: 'local',
+  HOUSE_TERMINAL_HUD_SHOW_CPU: true,
+  HOUSE_TERMINAL_HUD_SHOW_MEMORY: true,
+  HOUSE_TERMINAL_HUD_SHOW_DISK: true,
+  HOUSE_TERMINAL_HUD_SHOW_GPU: true,
+  HOUSE_TERMINAL_HUD_SHOW_VRAM: true,
+  HOUSE_TERMINAL_HUD_SHOW_GPU_TEMPERATURE: true,
+  HOUSE_TERMINAL_HUD_SHOW_HEALTH: true,
+  HOUSE_TERMINAL_HUD_SHOW_INFERENCE: true,
+  HOUSE_TERMINAL_HUD_SHOW_RESIDENT: true,
+  HOUSE_TERMINAL_HUD_SHOW_MODEL: true,
+  HOUSE_TERMINAL_HUD_SHOW_RUNTIME: true,
+  HOUSE_TERMINAL_HUD_SHOW_UPTIME: true,
 });
 
 const SETTINGS_KEYS = Object.keys(HOUSE_OPERATIONAL_DEFAULTS);
+const BOOLEAN_SETTING_KEYS = new Set([
+  'HOUSE_INFERENCE_FLASH_ATTENTION',
+  'HOUSE_TERMINAL_HUD_ENABLED',
+  'HOUSE_TERMINAL_HUD_SHOW_CPU',
+  'HOUSE_TERMINAL_HUD_SHOW_MEMORY',
+  'HOUSE_TERMINAL_HUD_SHOW_DISK',
+  'HOUSE_TERMINAL_HUD_SHOW_GPU',
+  'HOUSE_TERMINAL_HUD_SHOW_VRAM',
+  'HOUSE_TERMINAL_HUD_SHOW_GPU_TEMPERATURE',
+  'HOUSE_TERMINAL_HUD_SHOW_HEALTH',
+  'HOUSE_TERMINAL_HUD_SHOW_INFERENCE',
+  'HOUSE_TERMINAL_HUD_SHOW_RESIDENT',
+  'HOUSE_TERMINAL_HUD_SHOW_MODEL',
+  'HOUSE_TERMINAL_HUD_SHOW_RUNTIME',
+  'HOUSE_TERMINAL_HUD_SHOW_UPTIME',
+]);
+const STRING_SETTING_KEYS = new Set([
+  'HOUSE_INFERENCE_KV_CACHE_TYPE',
+  'HOUSE_INFERENCE_MODELS',
+  'HOUSE_TERMINAL_HUD_LAYOUT',
+  'HOUSE_TERMINAL_HUD_THEME',
+  'HOUSE_TERMINAL_HUD_LOG_LEVEL',
+  'HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT',
+]);
 
 function parseEnvironmentFile(contents, filePath) {
   const values = {};
@@ -145,12 +190,11 @@ function readOperationalSettings(env, settingsPath) {
     const raw = env[key] !== undefined && env[key] !== ''
       ? env[key]
       : fileValues[key] ?? String(HOUSE_OPERATIONAL_DEFAULTS[key]);
-    if (key === 'HOUSE_INFERENCE_FLASH_ATTENTION') {
+    if (BOOLEAN_SETTING_KEYS.has(key)) {
       values[key] = parseBooleanSetting(raw, key);
-    } else if (key === 'HOUSE_INFERENCE_KV_CACHE_TYPE') {
-      values[key] = String(raw).trim().toLowerCase();
-    } else if (key === 'HOUSE_INFERENCE_MODELS') {
-      values[key] = String(raw).trim();
+    } else if (STRING_SETTING_KEYS.has(key)) {
+      const value = String(raw).trim();
+      values[key] = key === 'HOUSE_INFERENCE_MODELS' ? value : value.toLowerCase();
     } else {
       const value = Number(raw);
       if (!Number.isSafeInteger(value)) throw new Error(`Invalid integer for ${key} in House settings`);
@@ -184,6 +228,32 @@ function validateOperationalSettings(values) {
     throw new TypeError('HOUSE_INFERENCE_NUM_PARALLEL must be an integer between 1 and 16');
   if (typeof modelsDirectory !== 'string' || modelsDirectory.length > 4096 || /[\0\r\n]/.test(modelsDirectory))
     throw new TypeError('HOUSE_INFERENCE_MODELS must be a directory path no longer than 4096 characters');
+  if (typeof values.HOUSE_TERMINAL_HUD_ENABLED !== 'boolean')
+    throw new TypeError('HOUSE_TERMINAL_HUD_ENABLED must be true or false');
+  if (!['stacked', 'side_by_side'].includes(values.HOUSE_TERMINAL_HUD_LAYOUT))
+    throw new TypeError('HOUSE_TERMINAL_HUD_LAYOUT must be stacked or side_by_side');
+  if (!Number.isSafeInteger(values.HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT) ||
+      values.HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT < 30 ||
+      values.HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT > 70)
+    throw new TypeError('HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT must be between 30 and 70');
+  if (!Number.isSafeInteger(values.HOUSE_TERMINAL_HUD_REFRESH_MS) ||
+      values.HOUSE_TERMINAL_HUD_REFRESH_MS < 250 ||
+      values.HOUSE_TERMINAL_HUD_REFRESH_MS > 5000)
+    throw new TypeError('HOUSE_TERMINAL_HUD_REFRESH_MS must be between 250 and 5000');
+  if (!Number.isSafeInteger(values.HOUSE_TERMINAL_HUD_SCROLLBACK_LINES) ||
+      values.HOUSE_TERMINAL_HUD_SCROLLBACK_LINES < 50 ||
+      values.HOUSE_TERMINAL_HUD_SCROLLBACK_LINES > 5000)
+    throw new TypeError('HOUSE_TERMINAL_HUD_SCROLLBACK_LINES must be between 50 and 5000');
+  if (!['color', 'mono'].includes(values.HOUSE_TERMINAL_HUD_THEME))
+    throw new TypeError('HOUSE_TERMINAL_HUD_THEME must be color or mono');
+  if (!['debug', 'info', 'warn', 'error'].includes(values.HOUSE_TERMINAL_HUD_LOG_LEVEL))
+    throw new TypeError('HOUSE_TERMINAL_HUD_LOG_LEVEL must be debug, info, warn, or error');
+  if (!['local', 'iso', 'none'].includes(values.HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT))
+    throw new TypeError('HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT must be local, iso, or none');
+  for (const key of BOOLEAN_SETTING_KEYS) {
+    if (key.startsWith('HOUSE_TERMINAL_HUD_') && typeof values[key] !== 'boolean')
+      throw new TypeError(`${key} must be true or false`);
+  }
   return values;
 }
 
@@ -233,6 +303,26 @@ export function createHouseSettingsStore(options = {}) {
       inference_kv_cache_type: settings.HOUSE_INFERENCE_KV_CACHE_TYPE,
       inference_num_parallel_requests: settings.HOUSE_INFERENCE_NUM_PARALLEL,
       inference_model_store_directory: settings.HOUSE_INFERENCE_MODELS,
+      terminal_hud_enabled: settings.HOUSE_TERMINAL_HUD_ENABLED,
+      terminal_hud_layout: settings.HOUSE_TERMINAL_HUD_LAYOUT,
+      terminal_hud_server_pane_percent: settings.HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT,
+      terminal_hud_refresh_ms: settings.HOUSE_TERMINAL_HUD_REFRESH_MS,
+      terminal_hud_scrollback_lines: settings.HOUSE_TERMINAL_HUD_SCROLLBACK_LINES,
+      terminal_hud_theme: settings.HOUSE_TERMINAL_HUD_THEME,
+      terminal_hud_log_level: settings.HOUSE_TERMINAL_HUD_LOG_LEVEL,
+      terminal_hud_timestamp_format: settings.HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT,
+      terminal_hud_show_cpu: settings.HOUSE_TERMINAL_HUD_SHOW_CPU,
+      terminal_hud_show_memory: settings.HOUSE_TERMINAL_HUD_SHOW_MEMORY,
+      terminal_hud_show_disk: settings.HOUSE_TERMINAL_HUD_SHOW_DISK,
+      terminal_hud_show_gpu: settings.HOUSE_TERMINAL_HUD_SHOW_GPU,
+      terminal_hud_show_vram: settings.HOUSE_TERMINAL_HUD_SHOW_VRAM,
+      terminal_hud_show_gpu_temperature: settings.HOUSE_TERMINAL_HUD_SHOW_GPU_TEMPERATURE,
+      terminal_hud_show_health: settings.HOUSE_TERMINAL_HUD_SHOW_HEALTH,
+      terminal_hud_show_inference: settings.HOUSE_TERMINAL_HUD_SHOW_INFERENCE,
+      terminal_hud_show_resident: settings.HOUSE_TERMINAL_HUD_SHOW_RESIDENT,
+      terminal_hud_show_model: settings.HOUSE_TERMINAL_HUD_SHOW_MODEL,
+      terminal_hud_show_runtime: settings.HOUSE_TERMINAL_HUD_SHOW_RUNTIME,
+      terminal_hud_show_uptime: settings.HOUSE_TERMINAL_HUD_SHOW_UPTIME,
     };
   };
   const update = updates => {
@@ -245,6 +335,31 @@ export function createHouseSettingsStore(options = {}) {
     if (updates.inference_kv_cache_type !== undefined) mapped.HOUSE_INFERENCE_KV_CACHE_TYPE = updates.inference_kv_cache_type;
     if (updates.inference_num_parallel_requests !== undefined) mapped.HOUSE_INFERENCE_NUM_PARALLEL = updates.inference_num_parallel_requests;
     if (updates.inference_model_store_directory !== undefined) mapped.HOUSE_INFERENCE_MODELS = String(updates.inference_model_store_directory).trim();
+    const terminalHudMappings = {
+      terminal_hud_enabled: 'HOUSE_TERMINAL_HUD_ENABLED',
+      terminal_hud_layout: 'HOUSE_TERMINAL_HUD_LAYOUT',
+      terminal_hud_server_pane_percent: 'HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT',
+      terminal_hud_refresh_ms: 'HOUSE_TERMINAL_HUD_REFRESH_MS',
+      terminal_hud_scrollback_lines: 'HOUSE_TERMINAL_HUD_SCROLLBACK_LINES',
+      terminal_hud_theme: 'HOUSE_TERMINAL_HUD_THEME',
+      terminal_hud_log_level: 'HOUSE_TERMINAL_HUD_LOG_LEVEL',
+      terminal_hud_timestamp_format: 'HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT',
+      terminal_hud_show_cpu: 'HOUSE_TERMINAL_HUD_SHOW_CPU',
+      terminal_hud_show_memory: 'HOUSE_TERMINAL_HUD_SHOW_MEMORY',
+      terminal_hud_show_disk: 'HOUSE_TERMINAL_HUD_SHOW_DISK',
+      terminal_hud_show_gpu: 'HOUSE_TERMINAL_HUD_SHOW_GPU',
+      terminal_hud_show_vram: 'HOUSE_TERMINAL_HUD_SHOW_VRAM',
+      terminal_hud_show_gpu_temperature: 'HOUSE_TERMINAL_HUD_SHOW_GPU_TEMPERATURE',
+      terminal_hud_show_health: 'HOUSE_TERMINAL_HUD_SHOW_HEALTH',
+      terminal_hud_show_inference: 'HOUSE_TERMINAL_HUD_SHOW_INFERENCE',
+      terminal_hud_show_resident: 'HOUSE_TERMINAL_HUD_SHOW_RESIDENT',
+      terminal_hud_show_model: 'HOUSE_TERMINAL_HUD_SHOW_MODEL',
+      terminal_hud_show_runtime: 'HOUSE_TERMINAL_HUD_SHOW_RUNTIME',
+      terminal_hud_show_uptime: 'HOUSE_TERMINAL_HUD_SHOW_UPTIME',
+    };
+    for (const [setting, environmentKey] of Object.entries(terminalHudMappings)) {
+      if (updates[setting] !== undefined) mapped[environmentKey] = updates[setting];
+    }
     const current = readOperationalSettings(env, paths.settingsPath);
     validateOperationalSettings({ ...current, ...mapped });
     if (Object.keys(mapped).length) writeOperationalSettings(paths.settingsPath, mapped);
@@ -271,6 +386,26 @@ export function loadHouseConfiguration(options = {}) {
     HOUSE_INFERENCE_KV_CACHE_TYPE: settings.inference_kv_cache_type,
     HOUSE_INFERENCE_NUM_PARALLEL: settings.inference_num_parallel_requests,
     HOUSE_INFERENCE_MODELS: settings.inference_model_store_directory,
+    HOUSE_TERMINAL_HUD_ENABLED: settings.terminal_hud_enabled,
+    HOUSE_TERMINAL_HUD_LAYOUT: settings.terminal_hud_layout,
+    HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT: settings.terminal_hud_server_pane_percent,
+    HOUSE_TERMINAL_HUD_REFRESH_MS: settings.terminal_hud_refresh_ms,
+    HOUSE_TERMINAL_HUD_SCROLLBACK_LINES: settings.terminal_hud_scrollback_lines,
+    HOUSE_TERMINAL_HUD_THEME: settings.terminal_hud_theme,
+    HOUSE_TERMINAL_HUD_LOG_LEVEL: settings.terminal_hud_log_level,
+    HOUSE_TERMINAL_HUD_TIMESTAMP_FORMAT: settings.terminal_hud_timestamp_format,
+    HOUSE_TERMINAL_HUD_SHOW_CPU: settings.terminal_hud_show_cpu,
+    HOUSE_TERMINAL_HUD_SHOW_MEMORY: settings.terminal_hud_show_memory,
+    HOUSE_TERMINAL_HUD_SHOW_DISK: settings.terminal_hud_show_disk,
+    HOUSE_TERMINAL_HUD_SHOW_GPU: settings.terminal_hud_show_gpu,
+    HOUSE_TERMINAL_HUD_SHOW_VRAM: settings.terminal_hud_show_vram,
+    HOUSE_TERMINAL_HUD_SHOW_GPU_TEMPERATURE: settings.terminal_hud_show_gpu_temperature,
+    HOUSE_TERMINAL_HUD_SHOW_HEALTH: settings.terminal_hud_show_health,
+    HOUSE_TERMINAL_HUD_SHOW_INFERENCE: settings.terminal_hud_show_inference,
+    HOUSE_TERMINAL_HUD_SHOW_RESIDENT: settings.terminal_hud_show_resident,
+    HOUSE_TERMINAL_HUD_SHOW_MODEL: settings.terminal_hud_show_model,
+    HOUSE_TERMINAL_HUD_SHOW_RUNTIME: settings.terminal_hud_show_runtime,
+    HOUSE_TERMINAL_HUD_SHOW_UPTIME: settings.terminal_hud_show_uptime,
   })) if (env[key] === undefined || env[key] === '') env[key] = String(value);
   return { ...paths, server, settings, settingsStore };
 }

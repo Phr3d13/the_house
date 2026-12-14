@@ -399,6 +399,26 @@ export class HouseAPI {
       'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
       'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
       'inference_num_parallel_requests', 'inference_model_store_directory',
+      'terminal_hud_enabled',
+      'terminal_hud_layout',
+      'terminal_hud_server_pane_percent',
+      'terminal_hud_refresh_ms',
+      'terminal_hud_scrollback_lines',
+      'terminal_hud_theme',
+      'terminal_hud_log_level',
+      'terminal_hud_timestamp_format',
+      'terminal_hud_show_cpu',
+      'terminal_hud_show_memory',
+      'terminal_hud_show_disk',
+      'terminal_hud_show_gpu',
+      'terminal_hud_show_vram',
+      'terminal_hud_show_gpu_temperature',
+      'terminal_hud_show_health',
+      'terminal_hud_show_inference',
+      'terminal_hud_show_resident',
+      'terminal_hud_show_model',
+      'terminal_hud_show_runtime',
+      'terminal_hud_show_uptime',
     ];
     const unknown = Object.keys(body).filter(key => !allowed.includes(key));
     if (unknown.length) return { success: false, error: `Unsupported House setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
@@ -413,6 +433,9 @@ export class HouseAPI {
       max_concurrent_inference: [1, 16],
       inference_context_length: [2048, 1_048_576],
       inference_num_parallel_requests: [1, 16],
+      terminal_hud_server_pane_percent: [30, 70],
+      terminal_hud_refresh_ms: [250, 5000],
+      terminal_hud_scrollback_lines: [50, 5000],
     };
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || body[key] < min || body[key] > max)) {
@@ -432,6 +455,32 @@ export class HouseAPI {
     if (body.inference_model_store_directory !== undefined &&
         (typeof body.inference_model_store_directory !== 'string' || body.inference_model_store_directory.length > 4096 || /[\0\r\n]/.test(body.inference_model_store_directory))) {
       return { success: false, error: 'inference_model_store_directory must be a directory path no longer than 4096 characters', timestamp: new Date().toISOString() };
+    }
+    if (body.terminal_hud_enabled !== undefined && typeof body.terminal_hud_enabled !== 'boolean') {
+      return { success: false, error: 'terminal_hud_enabled must be true or false', timestamp: new Date().toISOString() };
+    }
+    const terminalHudBooleanFields = [
+      'terminal_hud_show_cpu', 'terminal_hud_show_memory', 'terminal_hud_show_disk',
+      'terminal_hud_show_gpu', 'terminal_hud_show_vram', 'terminal_hud_show_gpu_temperature',
+      'terminal_hud_show_health', 'terminal_hud_show_inference', 'terminal_hud_show_resident',
+      'terminal_hud_show_model', 'terminal_hud_show_runtime', 'terminal_hud_show_uptime',
+    ];
+    for (const key of terminalHudBooleanFields) {
+      if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+        return { success: false, error: `${key} must be true or false`, timestamp: new Date().toISOString() };
+      }
+    }
+    if (body.terminal_hud_layout !== undefined && !['stacked', 'side_by_side'].includes(body.terminal_hud_layout)) {
+      return { success: false, error: 'terminal_hud_layout must be stacked or side_by_side', timestamp: new Date().toISOString() };
+    }
+    if (body.terminal_hud_theme !== undefined && !['color', 'mono'].includes(body.terminal_hud_theme)) {
+      return { success: false, error: 'terminal_hud_theme must be color or mono', timestamp: new Date().toISOString() };
+    }
+    if (body.terminal_hud_log_level !== undefined && !['debug', 'info', 'warn', 'error'].includes(body.terminal_hud_log_level)) {
+      return { success: false, error: 'terminal_hud_log_level must be debug, info, warn, or error', timestamp: new Date().toISOString() };
+    }
+    if (body.terminal_hud_timestamp_format !== undefined && !['local', 'iso', 'none'].includes(body.terminal_hud_timestamp_format)) {
+      return { success: false, error: 'terminal_hud_timestamp_format must be local, iso, or none', timestamp: new Date().toISOString() };
     }
     const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
     let operational;

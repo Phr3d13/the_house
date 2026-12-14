@@ -862,6 +862,16 @@
         .inference-usage-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; padding: 4px 0; border-top: 1px solid var(--house-border, #292929); }
         .inference-usage-row span:last-child { color: var(--house-text, #ccc); }
         @media (max-width: 600px) { .inference-usage { padding: 7px 12px; } }
+        .terminal-hud-config-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .9fr); gap: 18px; }
+        .terminal-hud-preview { margin: 0; padding: 14px; min-height: 220px; overflow: auto; border: 1px solid var(--house-border, #3b4652); border-radius: 8px; background: #080d12; color: #b9d9e9; font: .76rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre; }
+        .terminal-hud-option-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+        .terminal-hud-check { display: flex; align-items: center; gap: 8px; color: var(--house-text, #ddd); font-size: .88rem; }
+        .terminal-hud-check input { accent-color: var(--house-link, #4a90d9); }
+        .terminal-hud-config-section { min-width: 0; padding: 14px; border: 1px solid var(--house-border, #333); border-radius: 9px; }
+        .terminal-hud-config-section h3 { margin: 0 0 12px; color: var(--house-text, #eee); font-size: .98rem; }
+        .terminal-hud-range-line { display: flex; justify-content: space-between; gap: 12px; color: var(--house-muted, #aaa); font-size: .82rem; }
+        @media (max-width: 850px) { .terminal-hud-config-layout { grid-template-columns: 1fr; } }
+        @media (max-width: 520px) { .terminal-hud-option-grid { grid-template-columns: 1fr; } }
         [hidden] { display: none !important; }
     </style>
 </head>
@@ -871,6 +881,7 @@
             <div class="sidebar-header">
                 <h1>The House</h1>
                 <button class="btn btn-secondary" id="houseSettingsBtn" style="width:100%;margin-top:12px">House Settings</button>
+                <button class="btn btn-secondary" id="terminalConfiguratorBtn" style="width:100%;margin-top:8px">Terminal Configurator</button>
                 <button class="btn btn-secondary" id="toolProposalsBtn" style="width:100%;margin-top:8px">Tool Proposals</button>
                 <button class="btn btn-secondary" id="toolApprovalsBtn" style="width:100%;margin-top:8px">Tool Approvals</button>
                 <button class="btn btn-secondary" id="editResidentBtn" style="width:100%;margin-top:8px" disabled>Edit Selected Resident</button>
@@ -1049,6 +1060,137 @@
         </section>
         <div class="capability-status" id="houseSettingsStatus" role="status" aria-live="polite"></div>
         <div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>
+    <div class="modal hidden" id="terminalHudModal" role="dialog" aria-modal="true" aria-labelledby="terminalHudTitle">
+        <div class="modal-content" style="max-width:1040px;max-height:92vh;overflow:auto">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title" id="terminalHudTitle">Terminal Configurator</h2>
+                    <p style="color:#999;font-size:.84rem;margin:5px 0 0">Configure the server terminal HUD. These settings do not affect the browser client or residents.</p>
+                </div>
+                <button class="close-btn" id="closeTerminalHudBtn" type="button" aria-label="Close Terminal Configurator">&times;</button>
+            </div>
+            <div class="terminal-hud-config-layout">
+                <div style="display:grid;gap:14px;align-content:start">
+                    <section class="terminal-hud-config-section">
+                        <h3>General &amp; layout</h3>
+                        <label class="terminal-hud-check" for="terminalHudEnabled">
+                            <input id="terminalHudEnabled" type="checkbox">
+                            <strong>Enable terminal HUD</strong>
+                        </label>
+                        <p style="color:#999;font-size:.8rem;line-height:1.45;margin:8px 0 14px">When enabled, House automatically uses the HUD in an interactive terminal. Headless/service launches retain ordinary logs.</p>
+                        <div class="form-group">
+                            <label class="form-label" for="terminalHudLayout">Log pane layout</label>
+                            <select class="form-input" id="terminalHudLayout">
+                                <option value="stacked">Stacked vertically (recommended)</option>
+                                <option value="side_by_side">Side by side</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <div class="terminal-hud-range-line"><label class="form-label" for="terminalHudServerPanePercent">House server pane share</label><output id="terminalHudServerPaneOutput">60%</output></div>
+                            <input class="form-input" id="terminalHudServerPanePercent" type="range" min="30" max="70" step="5" style="padding:0">
+                            <small style="color:#888">The remaining space is assigned to inference output.</small>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="terminalHudRefreshMs">HUD refresh interval</label>
+                            <select class="form-input" id="terminalHudRefreshMs">
+                                <option value="250">250 ms (fast)</option>
+                                <option value="500">500 ms</option>
+                                <option value="1000">1 second</option>
+                                <option value="2000">2 seconds</option>
+                                <option value="5000">5 seconds (lightweight)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="terminalHudScrollbackLines">Scrollback per pane</label>
+                            <input class="form-input" id="terminalHudScrollbackLines" type="number" min="50" max="5000" step="50">
+                            <small style="color:#888">Maximum retained log lines for each pane.</small>
+                        </div>
+                    </section>
+                    <section class="terminal-hud-config-section">
+                        <h3>Appearance &amp; filtering</h3>
+                        <div class="form-group">
+                            <label class="form-label" for="terminalHudTheme">Color theme</label>
+                            <select class="form-input" id="terminalHudTheme"><option value="color">Color</option><option value="mono">Monochrome</option></select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="terminalHudLogLevel">Minimum log level</label>
+                            <select class="form-input" id="terminalHudLogLevel">
+                                <option value="debug">Debug and above</option><option value="info">Info and above</option>
+                                <option value="warn">Warnings and errors only</option><option value="error">Errors only</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="terminalHudTimestampFormat">Log timestamps</label>
+                            <select class="form-input" id="terminalHudTimestampFormat">
+                                <option value="local">Local time</option><option value="iso">ISO time</option><option value="none">Hide timestamps</option>
+                            </select>
+                        </div>
+                    </section>
+                    <section class="terminal-hud-config-section">
+                        <h3>Top resource statistics</h3>
+                        <div class="terminal-hud-option-grid">
+                            <label class="terminal-hud-check"><input id="terminalHudShowCpu" type="checkbox"> CPU usage</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowMemory" type="checkbox"> System RAM</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowDisk" type="checkbox"> House disk usage</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowGpu" type="checkbox"> GPU utilization</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowVram" type="checkbox"> GPU memory (VRAM)</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowGpuTemperature" type="checkbox"> GPU temperature</label>
+                        </div>
+                        <p style="color:#999;font-size:.78rem;line-height:1.4;margin:10px 0 0">GPU fields show unavailable when no supported GPU telemetry utility is present. Metrics are sampled separately from screen redraws.</p>
+                    </section>
+                    <section class="terminal-hud-config-section">
+                        <h3>Bottom status bar</h3>
+                        <div class="terminal-hud-option-grid">
+                            <label class="terminal-hud-check"><input id="terminalHudShowHealth" type="checkbox"> House health</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowInference" type="checkbox"> Inference status</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowResident" type="checkbox"> Active resident</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowModel" type="checkbox"> Active model</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowRuntime" type="checkbox"> Runtime</label>
+                            <label class="terminal-hud-check"><input id="terminalHudShowUptime" type="checkbox"> Server uptime</label>
+                        </div>
+                    </section>
+                </div>
+                <div style="display:grid;gap:12px;align-content:start">
+                    <section class="terminal-hud-config-section">
+                        <h3>Live layout preview</h3>
+                        <pre class="terminal-hud-preview" id="terminalHudPreview" aria-live="polite">┌────────────────────────────────────────────────────────────────────┐
+│ THE HOUSE  •  TERMINAL MONITOR                                      │
+│ CPU 18%  │  RAM 42/134 GB  │  GPU 76%  │  VRAM 7.2/8 GB              │
+├─ HOUSE SERVER LOG ───────────────────────────────────────────────────┤
+│ 02:14:03 Server initialized                                         │
+│ 02:14:05 Resident connected                                         │
+│                                                                      │
+├─ INFERENCE LOG ─────────────────────────────────────────────────────┤
+│ 02:14:04 Model loaded                                                │
+│ 02:14:08 Generating...                                               │
+│                                                                      │
+├─────────────────────────────────────────────────────────────────────┤
+│ HOUSE HEALTHY  │  INFERENCE READY  │  RUNTIME house-text  │  UP 03:24│
+└────────────────────────────────────────────────────────────────────┘</pre>
+                        <p style="color:#999;font-size:.8rem;line-height:1.45;margin:10px 0 0">The preview responds to layout and visibility settings. Live resource values and logs appear in the terminal itself.</p>
+                    </section>
+                    <section class="terminal-hud-config-section">
+                        <h3>Keyboard controls</h3>
+                        <p style="color:#ccc;font-size:.84rem;line-height:1.6;margin:0">
+                            <strong>Tab</strong> switches the active log pane.<br>
+                            <strong>Page Up / Page Down</strong> scroll that pane independently.<br>
+                            <strong>P</strong> pauses / resumes display updates while log capture continues.<br>
+                            <strong>Home / End</strong> moves to oldest / newest output.<br>
+                            <strong>C</strong> clears the active pane's visible history.<br>
+                            <strong>Q</strong> closes the HUD and returns to normal logs.<br>
+                            <strong>Ctrl+C</strong> requests normal House shutdown.
+                        </p>
+                    </section>
+                </div>
+            </div>
+            <div class="capability-status" id="terminalHudStatus" role="status" aria-live="polite" style="margin-top:14px"></div>
+            <div class="form-actions">
+                <button class="btn btn-secondary" id="resetTerminalHudBtn" type="button">Restore defaults</button>
+                <button class="btn btn-secondary" id="cancelTerminalHudBtn" type="button">Close</button>
+                <button class="btn btn-primary" id="saveTerminalHudBtn" type="button">Save configuration</button>
+            </div>
+        </div>
+    </div>
     <div class="modal hidden" id="editResidentModal" role="dialog" aria-modal="true" aria-labelledby="editResidentTitle">
         <div class="modal-content resident-editor-content">
             <div class="modal-header resident-editor-header">

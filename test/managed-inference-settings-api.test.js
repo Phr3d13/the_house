@@ -55,3 +55,74 @@ test('House Settings exposes and persists managed inference tuning with restart-
   assert.equal(api.updateHouseSettings({ inference_model_store_directory: '/models' + String.fromCharCode(10) + 'invalid' }).success, false);
   assert.equal(api.updateHouseSettings({ inference_model_store_directory: '/models' + String.fromCharCode(0) + 'invalid' }).success, false);
 });
+
+
+test('House Settings validates and persists the complete terminal HUD configuration', () => {
+  const values = {
+    terminal_hud_enabled: false,
+    terminal_hud_layout: 'stacked',
+    terminal_hud_server_pane_percent: 60,
+    terminal_hud_refresh_ms: 1000,
+    terminal_hud_scrollback_lines: 300,
+    terminal_hud_theme: 'color',
+    terminal_hud_log_level: 'info',
+    terminal_hud_timestamp_format: 'local',
+    terminal_hud_show_cpu: true,
+    terminal_hud_show_memory: true,
+    terminal_hud_show_disk: true,
+    terminal_hud_show_gpu: true,
+    terminal_hud_show_vram: true,
+    terminal_hud_show_gpu_temperature: true,
+    terminal_hud_show_health: true,
+    terminal_hud_show_inference: true,
+    terminal_hud_show_resident: true,
+    terminal_hud_show_model: true,
+    terminal_hud_show_runtime: true,
+    terminal_hud_show_uptime: true,
+  };
+  const operationalSettings = {
+    get: () => ({ ...values }),
+    update: updates => Object.assign(values, updates),
+  };
+  const storage = {
+    getHouseSettings: () => ({ default_model: 'ollama/qwen3:0.6b', owner_display_name: 'Owner' }),
+    updateHouseSettings: updates => updates,
+  };
+  const api = new HouseAPI(storage, { operationalSettings });
+
+  const initial = api.getHouseSettings();
+  assert.equal(initial.data.terminal_hud_enabled, false);
+  assert.equal(initial.data.terminal_hud_layout, 'stacked');
+  assert.equal(initial.data.terminal_hud_server_pane_percent, 60);
+
+  const settings = {
+    terminal_hud_enabled: true,
+    terminal_hud_layout: 'side_by_side',
+    terminal_hud_server_pane_percent: 45,
+    terminal_hud_refresh_ms: 500,
+    terminal_hud_scrollback_lines: 1500,
+    terminal_hud_theme: 'mono',
+    terminal_hud_log_level: 'debug',
+    terminal_hud_timestamp_format: 'iso',
+    terminal_hud_show_cpu: false,
+    terminal_hud_show_gpu_temperature: false,
+  };
+  const updated = api.updateHouseSettings(settings);
+  assert.equal(updated.success, true);
+  for (const [key, value] of Object.entries(settings)) assert.equal(updated.data[key], value);
+  assert.equal(api.getHouseSettings().data.terminal_hud_layout, 'side_by_side');
+
+  for (const invalid of [
+    { terminal_hud_enabled: 'true' },
+    { terminal_hud_layout: 'diagonal' },
+    { terminal_hud_server_pane_percent: 90 },
+    { terminal_hud_refresh_ms: 100 },
+    { terminal_hud_scrollback_lines: 10 },
+    { terminal_hud_theme: 'neon' },
+    { terminal_hud_log_level: 'trace' },
+    { terminal_hud_timestamp_format: 'relative' },
+    { terminal_hud_show_cpu: 'false' },
+  ]) {
+    assert.equal(api.updateHouseSettings(invalid).success, false, JSON.stringify(invalid));
+  }
+});

@@ -142,3 +142,61 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.equal(unlimited.conversation_turn_timeout_ms, 0);
   assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.conversation_turn_timeout_ms, 0);
 });
+
+
+test('persists terminal HUD configuration as non-secret server settings', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-terminal-hud-settings-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'server.env');
+  const env = {};
+  const configuration = loadHouseConfiguration({ env, configPath });
+
+  assert.equal(configuration.settings.terminal_hud_enabled, false);
+  assert.equal(configuration.settings.terminal_hud_layout, 'stacked');
+  assert.equal(configuration.settings.terminal_hud_server_pane_percent, 60);
+  assert.equal(configuration.settings.terminal_hud_refresh_ms, 1000);
+  assert.equal(configuration.settings.terminal_hud_scrollback_lines, 300);
+
+  const updated = configuration.settingsStore.update({
+    terminal_hud_enabled: true,
+    terminal_hud_layout: 'side_by_side',
+    terminal_hud_server_pane_percent: 45,
+    terminal_hud_refresh_ms: 500,
+    terminal_hud_scrollback_lines: 1200,
+    terminal_hud_theme: 'mono',
+    terminal_hud_log_level: 'warn',
+    terminal_hud_timestamp_format: 'iso',
+    terminal_hud_show_cpu: false,
+    terminal_hud_show_gpu_temperature: false,
+  });
+  assert.equal(updated.terminal_hud_enabled, true);
+  assert.equal(updated.terminal_hud_layout, 'side_by_side');
+  assert.equal(updated.terminal_hud_server_pane_percent, 45);
+  assert.equal(updated.terminal_hud_refresh_ms, 500);
+  assert.equal(updated.terminal_hud_scrollback_lines, 1200);
+  assert.equal(updated.terminal_hud_theme, 'mono');
+  assert.equal(updated.terminal_hud_log_level, 'warn');
+  assert.equal(updated.terminal_hud_timestamp_format, 'iso');
+  assert.equal(updated.terminal_hud_show_cpu, false);
+  assert.equal(updated.terminal_hud_show_gpu_temperature, false);
+  assert.equal(env.HOUSE_TERMINAL_HUD_ENABLED, 'true');
+  assert.equal(env.HOUSE_TERMINAL_HUD_LAYOUT, 'side_by_side');
+
+  const reloaded = loadHouseConfiguration({ env: {}, configPath }).settings;
+  assert.equal(reloaded.terminal_hud_enabled, true);
+  assert.equal(reloaded.terminal_hud_layout, 'side_by_side');
+  assert.equal(reloaded.terminal_hud_server_pane_percent, 45);
+  assert.equal(reloaded.terminal_hud_refresh_ms, 500);
+  assert.equal(reloaded.terminal_hud_scrollback_lines, 1200);
+  assert.equal(reloaded.terminal_hud_theme, 'mono');
+  assert.equal(reloaded.terminal_hud_log_level, 'warn');
+  assert.equal(reloaded.terminal_hud_timestamp_format, 'iso');
+  assert.equal(reloaded.terminal_hud_show_cpu, false);
+  assert.equal(reloaded.terminal_hud_show_gpu_temperature, false);
+
+  assert.throws(() => configuration.settingsStore.update({ terminal_hud_layout: 'diagonal' }), /HOUSE_TERMINAL_HUD_LAYOUT/);
+  assert.throws(() => configuration.settingsStore.update({ terminal_hud_server_pane_percent: 90 }), /HOUSE_TERMINAL_HUD_SERVER_PANE_PERCENT/);
+  assert.throws(() => configuration.settingsStore.update({ terminal_hud_refresh_ms: 50 }), /HOUSE_TERMINAL_HUD_REFRESH_MS/);
+  assert.throws(() => configuration.settingsStore.update({ terminal_hud_scrollback_lines: 10 }), /HOUSE_TERMINAL_HUD_SCROLLBACK_LINES/);
+  assert.throws(() => configuration.settingsStore.update({ terminal_hud_show_cpu: 'yes' }), /HOUSE_TERMINAL_HUD_SHOW_CPU/);
+});

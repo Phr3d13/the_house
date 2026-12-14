@@ -42,6 +42,7 @@ import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
+import { TerminalHud } from './terminal/hud.js';
 
 function isLoopbackBindHost(host) {
   const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
@@ -191,6 +192,14 @@ export class HouseServer {
     this.api.onOperationalSettingsUpdated = settings => {
       this.maxConcurrentInference = settings.max_concurrent_inference;
       this.inferenceIdleTimeoutMs = settings.inference_idle_timeout_ms;
+      try {
+        const wasHudActive = this.terminalHud?.active === true;
+        this.terminalHud?.updateSettings?.(settings);
+        if (!wasHudActive && settings.terminal_hud_enabled === true) this.terminalHud?.start?.();
+      } catch (error) {
+        try { this.terminalHud?.stop?.(); } catch {}
+        console.warn('[House terminal HUD] Could not apply updated settings:', error?.message || error);
+      }
     };
     this.ollamaDiscoveryOptions = options.ollama || {};
     this.ollamaDiscoveryInjected = Boolean(options.ollamaDiscovery);
@@ -286,6 +295,30 @@ export class HouseServer {
       intervalMs: options.maintenanceIntervalMs ??
         Number(process.env.HOUSE_MAINTENANCE_INTERVAL_MS ?? 30 * 60_000),
     });
+    // The HUD is a read-only view over existing diagnostics and runtime state.
+    // It never starts, stops, or otherwise owns either House or inference.
+    this.terminalHud = options.terminalHud || new TerminalHud({
+      getMetrics: () => this.diagnostics?.systemResources?.() || Promise.resolve({}),
+      getStatus: () => {
+        const report = this.hostHealthMonitor?.getLatest?.();
+        const activeIds = this.runtime?.activeTurns instanceof Map
+          ? [...this.runtime.activeTurns.keys()]
+          : [];
+        const residentNames = activeIds
+          .map(id => this.storage.getResident(id)?.name)
+          .filter(name => typeof name === 'string' && name.trim());
+        const daemonState = this.runtime?.inferenceDaemonSupervisor?.getStatus?.()?.state;
+        return {
+          health: report?.checks?.house?.status || report?.status || 'unknown',
+          inference: daemonState || (this.runtime?.isInitialized ? 'ready' : 'offline'),
+          resident: residentNames.join(', ') || 'idle',
+          model: this.runtime?.model || this.runtimeModel || 'unknown',
+          runtime: this.runtimeProfile,
+          uptime_seconds: process.uptime(),
+        };
+      },
+    });
+    this.terminalHud.updateSettings?.(houseConfiguration.settingsStore.get());
   }
 
   /**
@@ -548,6 +581,11 @@ export class HouseServer {
     try {
       return await operation;
     } catch (error) {
+      try {
+        this.terminalHud?.stop?.();
+      } catch (hudError) {
+        console.error('[House server] Terminal HUD cleanup after startup failure failed:', hudError);
+      }
       try {
         await this.maintenanceRunbooks?.stop?.();
       } catch (maintenanceError) {
@@ -854,6 +892,16 @@ export class HouseServer {
         data: { version },
       }).catch(error => console.warn('[House UI updates] Broadcast failed:', error.message));
     });
+    // Start only in an interactive terminal when the owner has enabled it.
+    // Background/service launches retain standard stdout/stderr logging.
+    try {
+      this.terminalHud?.start?.();
+    } catch (error) {
+      // A presentation failure must never turn a successful House startup into
+      // a server failure. Restore plain logging and continue.
+      try { this.terminalHud?.stop?.(); } catch {}
+      console.warn('[House terminal HUD] Could not start; continuing with ordinary logs:', error?.message || error);
+    }
 
     // Start only after storage/runtime initialization and the HTTP listener.
     // The scheduler runs for owner-enabled autonomy and explicit durable work runs.
@@ -887,6 +935,12 @@ export class HouseServer {
   }
 
   async #stopServer() {
+    // Restore the user's terminal before shutdown messages are emitted.
+    try {
+      this.terminalHud?.stop?.();
+    } catch (error) {
+      console.warn('[House terminal HUD] Could not fully restore the terminal during shutdown:', error?.message || error);
+    }
     houseDebug.log('shutdown', 'started', { running: this.isRunning, initialized: this.isInitialized, active_requests: this.activeRequests });
     if (this.shuttingDown) {
       console.log('Shutdown already in progress');
