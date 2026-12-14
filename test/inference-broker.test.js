@@ -296,13 +296,13 @@ test('broker awaits adapter cleanup and retries adapters that fail to close', as
   assert.equal(broker.getStats().registered_providers, 0);
 });
 
-test('broker rejects unknown providers, duplicate adapters and registration after close', () => {
+test('broker rejects unknown providers, duplicate adapters and registration after close', async () => {
   const scheduler = new InferenceScheduler();
   const adapter = fakeAdapter();
   const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   assert.throws(() => broker.registerAdapter(adapter), /already registered/);
-  assert.rejects(broker.execute(request({ model: { provider_id: 'missing', model_id: 'x' } })), /No inference adapter/);
-  broker.close();
+  await assert.rejects(broker.execute(request({ model: { provider_id: 'missing', model_id: 'x' } })), /No inference adapter/);
+  await broker.close();
   assert.throws(() => broker.registerAdapter(fakeAdapter()), /closed/);
   assert.equal(broker.getStats().registered_providers, 0);
 });
