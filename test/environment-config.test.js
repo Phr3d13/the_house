@@ -256,7 +256,8 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
     HOUSE_PORT: '8443',
     HOUSE_TLS_KEY_FILE: '/home/test/My TLS/server key.pem',
     HOUSE_TLS_CERT_FILE: '/home/test/My TLS/server cert.pem',
-    HOUSE_COOKIE_SECURE: 'true',
+    HOUSE_TLS_ENABLED: '1',
+    HOUSE_COOKIE_SECURE: 'yes',
   };
 
   const migrated = loadHouseConfiguration({ env, configPath });
@@ -267,6 +268,7 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
   assert.equal(migrated.settings.server_tls_key_file, env.HOUSE_TLS_KEY_FILE);
   assert.equal(migrated.settings.server_tls_cert_file, env.HOUSE_TLS_CERT_FILE);
   assert.equal(env.HOUSE_TLS_ENABLED, 'true');
+  assert.equal(env.HOUSE_COOKIE_SECURE, 'true');
 
   const fs = await import('node:fs/promises');
   const persisted = await fs.readFile(migrated.settingsPath, 'utf8');
