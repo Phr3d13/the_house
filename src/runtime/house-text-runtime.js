@@ -999,8 +999,15 @@ export class HouseTextResidentRuntime {
         next_action: 'Resume this objective from the House work checkpoint and the durable autonomy conversation. Inspect completed tool results before taking another action.',
         completed_steps: executedCapabilities
           .filter(item => item.status === 'succeeded')
-          .map(item => `House capability completed: ${item.name}`)
+          .map(item => `House capability completed: ${item.name} (call ${item.call_id})`)
           .slice(-20),
+        completed_capabilities: executedCapabilities
+          .filter(item => item.status === 'succeeded')
+          .slice(-20)
+          .map(item => ({ name: item.name, call_id: item.call_id, status: item.status })),
+        // Preserve only visible assistant progress, never private provider
+        // thinking tokens or raw capability arguments.
+        progress_text: typeof content === 'string' ? content.slice(-6000) : '',
         tool_call_count: toolCalls.length,
         inference_invocations: inferenceInvocations,
       });
