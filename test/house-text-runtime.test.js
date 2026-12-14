@@ -117,6 +117,8 @@ test('native text runtime sends system prompt and current user input through bro
     runtime: 'house-text',
     inference_provider: 'ollama',
     model: 'qwen3:4b',
+    assigned_model: 'ollama/qwen3:4b',
+    assigned_model_source: 'house_runtime_default',
   });
   await runtime.stop();
 });
@@ -1815,7 +1817,14 @@ test('resident-directed vision falls back to automatic inspection when handoff i
       turn_id: 'turn-vision-no-handoff',
       resident_id: 'resident-vision-no-handoff',
       conversation_id: 'conversation-vision-no-handoff',
-      house_context: houseContext('resident-vision-no-handoff', 'conversation-vision-no-handoff'),
+      house_context: {
+        ...houseContext('resident-vision-no-handoff', 'conversation-vision-no-handoff'),
+        resident: {
+          ...houseContext('resident-vision-no-handoff', 'conversation-vision-no-handoff').resident,
+          model: 'ollama/qwen3:4b',
+          model_source: 'state.configuration.model',
+        },
+      },
       input: {
         role: 'user', content: 'Inspect this attached image.',
         images: ['data:image/png;base64,aGVsbG8='],
