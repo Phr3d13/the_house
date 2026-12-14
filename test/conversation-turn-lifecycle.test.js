@@ -597,12 +597,56 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
   assert.equal(events[0].data.user_message.id, result.data.user_message.id);
   assert.equal(events[0].data.user_message.content, 'Hello');
   assert.equal(checkpointAtPublish, 'Hello back');
-  assert.equal(storage.getConversationTurn(result.data.turn.id).stream_content, '');
+  const completedTurn = storage.getConversationTurn(result.data.turn.id);
+  assert.equal(completedTurn.stream_content, '');
+  assert.ok(completedTurn.started_at);
+  assert.ok(completedTurn.finished_at);
+  assert.equal(events.at(-1).data.assistant_message_id, completedTurn.assistant_message_id);
+  assert.equal(events.at(-1).data.finished_at, completedTurn.finished_at);
+  assert.ok(Number.isFinite(events.at(-1).data.elapsed_ms));
+  const timing = api.getConversationState('conversation-turn-test').data.turn_timings
+    .find(item => item.user_message_id === result.data.user_message.id);
+  assert.equal(timing.status, 'completed');
+  assert.equal(timing.assistant_message_id, completedTurn.assistant_message_id);
+  assert.equal(timing.finished_at, completedTurn.finished_at);
+  assert.ok(Number.isFinite(timing.elapsed_ms));
   assert.ok(events.every(event =>
     event.turn_id === result.data.turn.id &&
     event.resident_id === 'resident-turn-test' &&
     (event.type === 'assistant.content.delta' ? event.source.kind === 'runtime_adapter' : event.source.kind === 'house')
   ));
+});
+
+
+test('House owns the elapsed turn clock and publishes authoritative timer heartbeats', async (t) => {
+  const storage = await createFixture(t);
+  const events = [];
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() {
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        return { content: 'Delayed response' };
+      },
+    },
+    eventBus: { async publish(event) { events.push(event); } },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Please take a moment',
+  }, { idempotency_key: 'house-turn-timer-heartbeat' });
+
+  assert.equal(result.data.status, 'completed');
+  const pulse = events.find(event => event.type === 'turn.progress' && event.data?.timer_tick === true);
+  assert.ok(pulse, 'House should publish a timer heartbeat while the turn is running');
+  assert.equal(pulse.source.kind, 'house');
+  assert.ok(pulse.data.elapsed_ms >= 900);
+  const terminal = events.find(event => event.type === 'turn.completed');
+  assert.equal(terminal.data.status, 'completed');
+  assert.ok(terminal.data.finished_at);
+  assert.ok(Number.isFinite(terminal.data.elapsed_ms));
 });
 
 
