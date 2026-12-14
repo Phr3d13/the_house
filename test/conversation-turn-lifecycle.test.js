@@ -173,6 +173,85 @@ test('native tool journal records a conclusive pre-execution block after admissi
   }), /Invalid native tool journal transition/);
 });
 
+test('live capability outcomes settle journal calls provisionally closed by provider uncertainty', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'late-capability-outcome',
+    user_message: { id: 'late-capability-outcome-user', content: 'Run a capability' },
+  });
+  storage.startConversationTurn(created.turn.id);
+
+  const executingCall = {
+    turn_id: created.turn.id,
+    call_id: 'late-not-executed-call',
+    capability: 'house_create_goal',
+    arguments: { title: 'Must not be created' },
+  };
+  storage.recordConversationTurnToolCall({ ...executingCall, status: 'requested' });
+  storage.recordConversationTurnToolCall({ ...executingCall, status: 'executing' });
+  storage.markConversationTurnUncertain(created.turn.id, 'Provider cancellation was not confirmed');
+
+  assert.equal(
+    storage.getConversationTurnToolCall(created.turn.id, executingCall.call_id).status,
+    'uncertain',
+  );
+  const notExecutedResult = {
+    success: false,
+    error: 'Turn cancellation was observed before the capability crossed its execution boundary.',
+    not_executed: true,
+  };
+  const settledNotExecuted = storage.recordConversationTurnToolCall({
+    ...executingCall,
+    status: 'not_executed',
+    result: notExecutedResult,
+    error: notExecutedResult.error,
+  });
+  assert.equal(settledNotExecuted.status, 'not_executed');
+  assert.deepEqual(settledNotExecuted.result, notExecutedResult);
+  assert.equal(settledNotExecuted.error, notExecutedResult.error);
+
+  const pendingCall = {
+    ...executingCall,
+    call_id: 'late-pending-not-executed-call',
+    arguments: { title: 'Also must not be created' },
+  };
+  storage.recordConversationTurnToolCall({ ...pendingCall, status: 'requested' });
+  storage.markConversationTurnUncertain(created.turn.id, 'Provider cancellation was not confirmed again');
+  assert.equal(
+    storage.getConversationTurnToolCall(created.turn.id, pendingCall.call_id).status,
+    'not_executed',
+  );
+  const settledPending = storage.recordConversationTurnToolCall({
+    ...pendingCall,
+    status: 'not_executed',
+    result: notExecutedResult,
+    error: notExecutedResult.error,
+  });
+  assert.equal(settledPending.status, 'not_executed');
+  assert.deepEqual(settledPending.result, notExecutedResult);
+  assert.equal(settledPending.error, notExecutedResult.error);
+
+  const completedCall = {
+    ...executingCall,
+    call_id: 'late-succeeded-call',
+    arguments: { title: 'Created before the interruption was recognized' },
+  };
+  storage.recordConversationTurnToolCall({ ...completedCall, status: 'requested' });
+  storage.recordConversationTurnToolCall({ ...completedCall, status: 'executing' });
+  storage.markConversationTurnUncertain(created.turn.id, 'Provider cancellation was not confirmed a third time');
+  const succeededResult = { success: true, data: { id: 'goal-created-before-interruption' } };
+  const settledSucceeded = storage.recordConversationTurnToolCall({
+    ...completedCall,
+    status: 'succeeded',
+    result: succeededResult,
+  });
+  assert.equal(settledSucceeded.status, 'succeeded');
+  assert.deepEqual(settledSucceeded.result, succeededResult);
+  assert.equal(settledSucceeded.error, null);
+});
+
 test('pending and running turns can be explicitly recovered as interrupted', async (t) => {
   const storage = await createFixture(t);
   const pending = storage.createConversationTurn({
