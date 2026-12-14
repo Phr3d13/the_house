@@ -941,12 +941,15 @@ export class AutonomyScheduler {
           continue;
         }
         if (ownerTurn?.status === 'completed') {
-          await this.workStack.enqueue(resident.id, {
-            id: `continuation:owner-turn:${ownerTurn.id}`,
+          if (pendingOwner.payload?.interrupted_work_item_id) {
+            await this.workStack.enqueue(resident.id, {
+              id: `continuation:owner-turn:${ownerTurn.id}`,
             type: 'continuation',
             source_id: `owner-turn:${ownerTurn.id}`,
             payload: {
               reason: 'owner_turn_completed',
+              title: 'Continue interrupted work after owner interaction',
+              next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
               conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
               turn_id: ownerTurn.id,
               message_id: pendingOwner.payload.message_id || null,
@@ -959,7 +962,8 @@ export class AutonomyScheduler {
               interrupted_work_item_id: pendingOwner.payload.interrupted_work_item_id || null,
               interrupted_work_attempt_key: pendingOwner.payload.interrupted_work_attempt_key || null,
             },
-          });
+            });
+          }
           await this.workStack.settlePending(resident.id, pendingOwner.id, 'completed', {
             turn_id: ownerTurn.id,
             recovered_after_restart: true,
