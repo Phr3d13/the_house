@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { createUserApiKey } from '../src/security/user-api-key.js';
+import { createUserPrincipal, authorize } from '../src/security/authorization.js';
+import { UserSessionStore } from '../src/security/user-session-store.js';
+
+async function createStorage(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-human-user-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    if (storage.db) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return storage;
+}
+
+function createResident(storage, id, name) {
+  return storage.createResident({
+    id, name, system_prompt: 'You are a test resident.',
+    state: { status: 'active' },
+  });
+}
+
+function createUser(storage, loginName, displayName) {
+  const user = storage.createHouseUser({ login_name: loginName, display_name: displayName });
+  const credential = createUserApiKey();
+  const key = storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Test key',
+  });
+  return { user, credential, key };
+}
+
+test('human users receive independent hashed keys and revocable sessions', async t => {
+  const storage = await createStorage(t);
+  const { user, credential, key } = createUser(storage, 'alex', 'Alex');
+
+  assert.equal(storage.authenticateHouseUserApiKey(credential.key).id, user.id);
+  assert.equal(storage.listHouseUserApiKeys(user.id)[0].key_hash, undefined,
+    'the account UI must never receive credential verifiers');
+  assert.equal(storage.revokeHouseUserApiKey(user.id, key.id), true);
+  assert.equal(storage.authenticateHouseUserApiKey(credential.key), null);
+
+  const sessions = new UserSessionStore({ now: () => 1000, createToken: () => 'user-session-token' });
+  sessions.create(user.id);
+  assert.equal(sessions.get('user-session-token').userId, user.id);
+  assert.equal(sessions.revokeUser(user.id), 1);
+  assert.equal(sessions.get('user-session-token'), null);
+});
+
+test('human user resident grants are opt-in and revoked grants close existing conversation access', async t => {
+  const storage = await createStorage(t);
+  const residentA = createResident(storage, 'resident-a', 'Resident A');
+  const residentB = createResident(storage, 'resident-b', 'Resident B');
+  const { user } = createUser(storage, 'alex', 'Alex');
+
+  assert.deepEqual(storage.listResidentsForHouseUser(user.id), []);
+  assert.equal(storage.isHouseUserGrantedResident(user.id, residentA.id), false);
+
+  storage.grantHouseUserResidentAccess(user.id, residentA.id);
+  assert.deepEqual(storage.listResidentsForHouseUser(user.id).map(row => row.id), [residentA.id]);
+
+  const conversation = storage.createConversation({
+    id: 'private-thread',
+    resident_id: residentA.id,
+    summary: 'Private thread',
+    created_by_user_id: user.id,
+  });
+  assert.equal(storage.isHouseUserAuthorizedForConversation(user.id, conversation.id), true);
+  assert.equal(storage.listConversationsForHouseUser(user.id)[0].id, conversation.id);
+
+  storage.revokeHouseUserResidentAccess(user.id, residentA.id);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(user.id, conversation.id), false);
+  assert.deepEqual(storage.listConversationsForHouseUser(user.id), []);
+
+  // A separate resident grant does not silently grant access to other residents.
+  storage.grantHouseUserResidentAccess(user.id, residentB.id);
+  assert.equal(storage.isHouseUserGrantedResident(user.id, residentA.id), false);
+  assert.equal(storage.isHouseUserGrantedResident(user.id, residentB.id), true);
+});
+
+test('group threads persist resident members and require invited humans to accept', async t => {
+  const storage = await createStorage(t);
+  const residentA = createResident(storage, 'resident-a', 'Resident A');
+  const residentB = createResident(storage, 'resident-b', 'Resident B');
+  const { user: creator } = createUser(storage, 'alex', 'Alex');
+  const { user: invitee } = createUser(storage, 'sam', 'Sam');
+  for (const resident of [residentA, residentB]) {
+    storage.grantHouseUserResidentAccess(creator.id, resident.id);
+    storage.grantHouseUserResidentAccess(invitee.id, resident.id);
+  }
+
+  const conversation = storage.createConversation({
+    id: 'group-thread',
+    resident_id: residentA.id,
+    participant_resident_ids: [residentB.id],
+    participant_user_ids: [invitee.id],
+    created_by_user_id: creator.id,
+    summary: 'Household planning',
+  });
+
+  assert.equal(storage.isConversationParticipant(conversation.id, 'resident', residentA.id), true);
+  assert.equal(storage.isConversationParticipant(conversation.id, 'resident', residentB.id), true);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(creator.id, conversation.id), true);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(invitee.id, conversation.id), false);
+  assert.deepEqual(storage.listConversationsForHouseUser(invitee.id), []);
+  assert.equal(storage.listPendingConversationInvitations(invitee.id)[0].conversation_id, conversation.id);
+
+  assert.equal(storage.acceptConversationInvitation(conversation.id, invitee.id).length, 4);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(invitee.id, conversation.id), true);
+  assert.equal(storage.listConversationsForHouseUser(invitee.id)[0].id, conversation.id);
+});
+
+test('user conversation API rejects resident IDs outside the current grant set', async t => {
+  const storage = await createStorage(t);
+  const residentA = createResident(storage, 'resident-a', 'Resident A');
+  const residentB = createResident(storage, 'resident-b', 'Resident B');
+  const { user } = createUser(storage, 'alex', 'Alex');
+  storage.grantHouseUserResidentAccess(user.id, residentA.id);
+
+  const api = new HouseAPI(storage);
+  const rejected = api.createUserConversation(user.id, {
+    resident_id: residentA.id,
+    resident_ids: [residentB.id],
+    summary: 'Should not be created',
+  });
+  assert.equal(rejected.success, false);
+  assert.match(rejected.error, /access/);
+
+  const accepted = api.createUserConversation(user.id, {
+    resident_id: residentA.id,
+    summary: 'Private thread',
+  });
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.created_by_user_id, undefined);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(user.id, accepted.data.id), true);
+});
+
+test('user principals cannot administer House resources', () => {
+  const user = createUserPrincipal('user-a');
+  assert.equal(authorize(user, 'resident:read', { hasResidentGrant: true }).allowed, true);
+  assert.equal(authorize(user, 'conversation:write', { isMember: true }).allowed, true);
+  assert.equal(authorize(user, 'house:admin').allowed, false);
+  assert.equal(authorize(user, 'resident:write', { hasResidentGrant: true }).allowed, false);
+});
