@@ -10,8 +10,8 @@ preference, not an owner-assigned label.
 2. House validates the hex values and contrast before persisting the proposal
    in that resident's House-owned `state.visual_identity` record.
 3. The proposal remains pending. It does not change the active interface.
-4. The authenticated House owner reviews the proposal in the standalone
-   chat/work client and approves or declines it.
+4. The House owner, or a human user explicitly granted access to that resident,
+   reviews the proposal in the chat/work client and approves or declines it.
 5. Approval makes the palette active for that resident. A later proposal can
    replace it; the most recent 20 proposals and their review outcomes remain available.
 
@@ -23,14 +23,15 @@ These checks are guardrails, not a full WCAG audit of every browser state.
 
 ## API
 
-- `GET /api/v1/residents/:residentId/visual-identity` returns the active
-  palette and resident-authored proposals to the owner. A human user account
-  may read the active palette only for residents explicitly granted to that
-  account; user responses omit pending proposals and review metadata. Ungranted
-  resident reads return not found.
+- `GET /api/v1/residents/:residentId/visual-identity` returns full palette
+  and proposal history to the owner. A human user account can read the active
+  palette and pending proposals only for residents explicitly granted to that
+  account; user responses omit previously reviewed proposals and review notes.
+  Ungranted resident reads return not found.
 - `POST /api/v1/residents/:residentId/visual-identity/proposals/:proposalId/decision`
-  accepts `{ "decision": "approved" | "rejected", "review_note": "..." }`
-  and remains owner-only.
+  accepts `{ "decision": "approved" | "rejected", "review_note": "..." }`.
+  Owners may review any resident; granted human users may review only residents
+  granted to their account. Ungranted review attempts return not found.
 
 The client applies only `active_palette`. Pending proposals are displayed as
 contextual review cards; approving one applies it immediately. Palette state
