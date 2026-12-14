@@ -534,14 +534,14 @@ export class HouseAPI {
     if (body.server_bind_address !== undefined &&
         (typeof body.server_bind_address !== 'string' || !body.server_bind_address.trim() ||
          body.server_bind_address.length > 255 || body.server_bind_address.includes('/') ||
-         body.server_bind_address.includes('\\') || /\\s/.test(body.server_bind_address) || /[\\0\\r\\n]/.test(body.server_bind_address))) {
+         body.server_bind_address.includes('\\') || /\s/.test(body.server_bind_address) || /[\0\r\n]/.test(body.server_bind_address))) {
       return { success: false, error: 'server_bind_address must be a hostname or IP address without spaces or path separators', timestamp: new Date().toISOString() };
     }
     if (body.server_https_enabled !== undefined && typeof body.server_https_enabled !== 'boolean') {
       return { success: false, error: 'server_https_enabled must be true or false', timestamp: new Date().toISOString() };
     }
     for (const key of ['server_tls_key_file', 'server_tls_cert_file']) {
-      if (body[key] !== undefined && (typeof body[key] !== 'string' || body[key].length > 4096 || /[\\0\\r\\n]/.test(body[key]))) {
+      if (body[key] !== undefined && (typeof body[key] !== 'string' || body[key].length > 4096 || /[\0\r\n]/.test(body[key]))) {
         return { success: false, error: key + ' must be a file path no longer than 4096 characters', timestamp: new Date().toISOString() };
       }
     }
