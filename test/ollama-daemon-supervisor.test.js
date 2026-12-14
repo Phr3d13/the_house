@@ -184,3 +184,28 @@ test('House daemon supervisor does not treat a child kill error as confirmed pro
   assert.deepEqual(child.signals, ['SIGTERM', 'SIGKILL']);
   assert.equal(supervisor.getStatus().state, 'stopped');
 });
+
+
+test('House daemon supervisor does not report a stale PID after an unexpected daemon exit', async () => {
+  const child = makeChild();
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: {},
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    selectPort: async () => 41242,
+    spawnImpl: () => child,
+    fetchImpl: async () => response({ version: '0.40.22' }),
+  });
+
+  await supervisor.start();
+  child.emit('exit', 1, null);
+  const status = supervisor.getStatus();
+  assert.equal(status.state, 'failed');
+  assert.equal(status.pid, null);
+  assert.deepEqual(status.last_exit, { code: 1, signal: null });
+  await supervisor.stop();
+  assert.equal(supervisor.getStatus().state, 'stopped');
+});

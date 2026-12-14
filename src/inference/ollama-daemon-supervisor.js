@@ -143,7 +143,8 @@ export class OllamaDaemonSupervisor {
     return Object.freeze({
       managed: true,
       state: this.state,
-      pid: Number.isInteger(this.child?.pid) ? this.child.pid : null,
+      pid: this.child && !this.exitResult && !this.spawnError && Number.isInteger(this.child.pid)
+        ? this.child.pid : null,
       base_url: this.baseUrl,
       version: this.version,
       models_directory: this.modelsDirectory,
