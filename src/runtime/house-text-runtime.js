@@ -176,7 +176,7 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   }
   if (canSearchDocuments) {
     guidance.push(
-      'Use house_search_documents to search for documents in Personal Space or House Space. An empty result says nothing about memories, experience history, or interrupted work.'
+      'Use house_search_documents to search for documents in Personal Space or House Space. An empty document result says nothing about saved memories, experience history, or interrupted work.'
     );
   }
   guidance.push(
