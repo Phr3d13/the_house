@@ -33,6 +33,10 @@ The project owner reported both repositories' full test suites passing after own
 
 The default `npm test` command recursively collects every `*.test.js` file under `test/`, including the new regression files.
 
+## Immediate next roadmap
+
+The next feature sequence is tracked in [`docs/IMMEDIATELY_NEXT.md`](docs/IMMEDIATELY_NEXT.md). It is gated on Jarvis finishing the current re-exploration, the owner synchronizing both repositories to current `main`, and the owner running/fixing both full test suites before any new feature implementation begins.
+
 ## Next engineering sequence
 
 1. Run `npm test` in both repositories and fix every failure before calling live resident activity visibility verified.
