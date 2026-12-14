@@ -41,7 +41,7 @@ function markNotExecuted(error) {
   return error;
 }
 
-async function getProviderRecoveryResolutionTarget(inspector, residentId, args = {}) {
+async function getProviderRecoveryResolutionTarget(inspector, residentId, args = {}, sourceTurnId = null) {
   if (typeof args.turn_id !== 'string' || !args.turn_id.trim()) {
     throw markNotExecuted(new Error('A House turn ID is required for provider recovery'));
   }
@@ -68,7 +68,7 @@ async function getProviderRecoveryResolutionTarget(inspector, residentId, args =
     throw markNotExecuted(new Error('House provider recovery inspection is unavailable'));
   }
 
-  const overview = await inspector(residentId);
+  const overview = await inspector(residentId, sourceTurnId);
   if (!overview?.success || !overview?.data) {
     throw markNotExecuted(new Error(overview?.error || 'House provider recovery inspection failed'));
   }
@@ -549,7 +549,9 @@ export class ToolExecutor {
         getRecoveryResolutionTarget(this.storage, residentId, args);
       }
       if (capability === 'house_resolve_provider_outcome') {
-        providerRecoveryPreflight = await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
+        providerRecoveryPreflight = await getProviderRecoveryResolutionTarget(
+          this.providerRecoveryInspector, residentId, args, provenance.turn_id,
+        );
       }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume');
@@ -834,13 +836,16 @@ export class ToolExecutor {
           turn_id: turn.id, call_id: call.call_id, decision: args.decision,
         });
       } else if (capability === 'house_resolve_provider_outcome') {
-        const target = await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
+        const target = await getProviderRecoveryResolutionTarget(
+          this.providerRecoveryInspector, residentId, args, provenance.turn_id,
+        );
         if (typeof this.providerRecoveryResolver !== 'function') {
           throw markNotExecuted(new Error('House provider recovery resolver is unavailable'));
         }
         const resolution = await this.providerRecoveryResolver(residentId, {
           ...args,
           request_id: target.request_id,
+          source_turn_id: provenance.turn_id,
         });
         if (!resolution?.success) {
           const error = new Error(resolution?.error || 'House could not record the provider recovery review');
