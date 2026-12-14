@@ -4624,7 +4624,7 @@ function connectHouseEventStream() {
             resident_id: payload.resident_id,
             conversation_id: payload.conversation_id,
             user_message_id: payload.user_message_id || null,
-            status: "running",
+            status: "interrupted",
             outcome_uncertain: true,
             error: payload.data?.error ||
                 "The inference provider did not confirm backend cancellation.",
