@@ -12,6 +12,7 @@
  */
 import { getCapabilityExecutionPolicy } from './idempotency.js';
 import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
+import { isAgencyActionLimitRejection } from './action-limit.js';
 
 export const RECOVERY_ATTEMPT_CLASSIFICATIONS = Object.freeze({
   NOT_EXECUTED: 'not_executed',
@@ -74,6 +75,12 @@ export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null
   }
 
   if (call.status === 'succeeded') return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  // Older builds omitted not_executed from this exact pre-execution policy
+  // rejection. Recognize only that known message/code, never generic failures.
+  if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'house_mutation' &&
+      isAgencyActionLimitRejection(call)) {
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+  }
   if (isCapabilityReadOnlyInvocation(call)) {
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT;
   }
