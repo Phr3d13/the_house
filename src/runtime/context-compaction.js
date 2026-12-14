@@ -114,6 +114,7 @@ function workspaceReadExchangeDigest(assistantMessage, tool) {
   const content = data.content;
   const reference = {
     kind: 'workspace_read_reference',
+    capability: 'house_workspace_read',
     original_args: readToolArguments(assistantMessage, tool),
     returned: {
       path: data.path,
@@ -157,6 +158,7 @@ function workspaceSearchExchangeDigest(assistantMessage, tool) {
   }));
   const reference = {
     kind: 'workspace_search_reference',
+    capability: 'house_workspace_search',
     original_args: readToolArguments(assistantMessage, tool),
     query: data.query || null,
     root: data.path || null,
