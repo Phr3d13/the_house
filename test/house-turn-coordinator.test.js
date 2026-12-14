@@ -420,6 +420,19 @@ test('targeted conversation interjection requests yield only for the exact resid
   });
   await new Promise(resolve => setImmediate(resolve));
 
+  const autonomy = coordinator.runTurn({
+    turnId: 'autonomy-cycle',
+    residentId: 'resident-a',
+    cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
+  }, async context => {
+    await Promise.resolve();
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(coordinator.requestCooperativeYield('resident-a', 'human_interaction'), true);
+  assert.equal(coordinator.isCooperativeYieldRequested('autonomy-cycle'), true);
+  // Explicit user interjections use the exact-turn API instead of this broad
+  // autonomy-only wake-up path.
   const queued = coordinator.runTurn({
     turnId: 'unrelated-queued-turn',
     residentId: 'resident-a',
@@ -439,7 +452,7 @@ test('targeted conversation interjection requests yield only for the exact resid
   ), false);
 
   gate.resolve();
-  await Promise.all([active, queued]);
+  await Promise.all([active, autonomy, queued]);
   assert.equal(activeSawYield, true);
   assert.equal(queuedSawYield, false,
     'an interjection for one turn must not mark later FIFO turns for yielding');
