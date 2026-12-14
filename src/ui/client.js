@@ -3832,9 +3832,14 @@ async function sendMessage() {
 
         // Complete the lease acquisition before the owner message enters
         // House's resident FIFO, so the scheduler sees human attention first.
-        await syncHumanInteractionTarget(targetResidentId, targetConversationId);
-        await setHumanInteractionEngaged(true);
-        await setHumanInteractionPageActive();
+        // A tab that navigated away while a new thread was being created must
+        // not resurrect engagement for the conversation it no longer displays.
+        if (selectionRevision === residentSelectionRevision &&
+            activeConversationId === targetConversationId) {
+            await syncHumanInteractionTarget(targetResidentId, targetConversationId);
+            await setHumanInteractionEngaged(true);
+            await setHumanInteractionPageActive();
+        }
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
