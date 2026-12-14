@@ -289,5 +289,26 @@ export async function refreshResidentRecoveryHold(storage, workStack, residentId
           ? 'Interrupted capability outcomes still require owner evidence.' : null,
     });
   }
-  return { provider_outcomes: providers, capability_outcomes: capabilities, reason: targetReason };
+
+  const providerTurns = new Set(providers.map(item => item.turn_id));
+  const capabilityTurns = new Set(capabilities.map(item => item.turn_id));
+  let workRunsPaused = 0;
+  for (const run of storage.listWorkRuns?.(residentId, { limit: 500 }) || []) {
+    if (run.status === 'blocked_uncertain' &&
+        run.recovery_requires_owner_attestation !== true &&
+        run.last_turn_id &&
+        !providerTurns.has(run.last_turn_id) && !capabilityTurns.has(run.last_turn_id)) {
+      storage.updateWorkRun?.(run.id, {
+        status: 'paused',
+        error: 'Interrupted slice reconciled. Resume this work run deliberately when ready.',
+      });
+      workRunsPaused += 1;
+    }
+  }
+  return {
+    provider_outcomes: providers,
+    capability_outcomes: capabilities,
+    reason: targetReason,
+    work_runs_paused: workRunsPaused,
+  };
 }
