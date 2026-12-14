@@ -8,7 +8,7 @@ import {
 } from '../src/security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
 
-function createHarness({ approval = true, providerUncertain = false } = {}) {
+function createHarness({ approval = true, providerUncertain = false, legacyProviderUncertain = false, ownerPaused = true, providerCanReconcile = true } = {}) {
   const residentId = 'resident-recovery-investigator';
   const turn = {
     id: 'turn-recovery-source',
@@ -39,7 +39,7 @@ function createHarness({ approval = true, providerUncertain = false } = {}) {
       mode: 'asleep',
       phase: 'asleep',
       reason: 'capability_outcome_uncertain',
-      owner_paused: true,
+      owner_paused: ownerPaused,
       current_intention_id: 'intention-1',
       recovered_checkpoint_ids: [],
       intentions: [{
@@ -117,33 +117,70 @@ function createHarness({ approval = true, providerUncertain = false } = {}) {
     },
   };
   const approvalRequests = [];
+  const providerResolutionCalls = [];
+  const providerRecoveryRecord = providerUncertain ? {
+    turn_id: turn.id,
+    turn_status: turn.status,
+    dispatch_state: turn.dispatch_state,
+    can_reconcile: providerCanReconcile && ownerPaused,
+    attempts: [{
+      request_id: 'request-uncertain',
+      provider_id: 'ollama',
+      model_id: 'qwen3-coder-next:latest',
+      status: 'uncertain',
+    }],
+  } : legacyProviderUncertain ? {
+    turn_id: turn.id,
+    turn_status: turn.status,
+    dispatch_state: turn.dispatch_state,
+    can_reconcile: providerCanReconcile && ownerPaused,
+    attempts: [],
+    legacy_untracked_dispatch: true,
+  } : null;
+  const providerRecoveryInspector = async () => ({
+    success: true,
+    data: {
+      owner_paused: ownerPaused,
+      provider_outcomes: providerRecoveryRecord ? [structuredClone(providerRecoveryRecord)] : [],
+    },
+  });
+  const providerRecoveryResolver = async (id, input) => {
+    providerResolutionCalls.push({ resident_id: id, input: structuredClone(input) });
+    return { success: true, data: { reviewed: true, ...structuredClone(input) } };
+  };
   const approvalManager = {
     async request(input) {
       approvalRequests.push(structuredClone(input));
       return { approved: approval };
     },
   };
-  const executor = new ToolExecutor({ storage, workStack, approvalManager });
+  const executor = new ToolExecutor({
+    storage, workStack, approvalManager,
+    providerRecoveryInspector, providerRecoveryResolver,
+  });
   return {
     residentId, turn, call, storage, workStack, executor,
-    reviews, activities, settings, approvalRequests,
+    reviews, activities, settings, approvalRequests, providerResolutionCalls,
   };
 }
 
 test('recovery investigation tools are registered with read-only and mutation policies', () => {
   assert.ok(RESIDENT_CAPABILITIES.includes('house_inspect_recovery_operation'));
   assert.ok(RESIDENT_CAPABILITIES.includes('house_resolve_recovery_operation'));
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_resolve_provider_outcome'));
   assert.ok(RESIDENT_MUTATING_CAPABILITIES.includes('house_resolve_recovery_operation'));
+  assert.ok(RESIDENT_MUTATING_CAPABILITIES.includes('house_resolve_provider_outcome'));
   assert.equal(RESIDENT_MUTATING_CAPABILITIES.includes('house_inspect_recovery_operation'), false);
   assert.equal(getCapabilityExecutionPolicy('house_inspect_recovery_operation')?.effect_class, 'read_only');
   assert.equal(getCapabilityExecutionPolicy('house_resolve_recovery_operation')?.effect_class, 'house_mutation');
+  assert.equal(getCapabilityExecutionPolicy('house_resolve_provider_outcome')?.effect_class, 'house_mutation');
 
   const harness = createHarness();
   const definitions = harness.executor.getNativeToolDefinitions(harness.residentId, [
-    'house_inspect_recovery_operation', 'house_resolve_recovery_operation',
+    'house_inspect_recovery_operation', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome',
   ]);
   assert.deepEqual(definitions.map(item => item.function.name), [
-    'house_inspect_recovery_operation', 'house_resolve_recovery_operation',
+    'house_inspect_recovery_operation', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome',
   ]);
 });
 
@@ -169,6 +206,17 @@ test('read-only recovery inspection returns turn, call, conversation, checkpoint
   assert.equal(result.data.resident_recovery_overview.unresolved_capability_outcomes[0].call_id, harness.call.call_id);
   assert.equal(result.data.resident_recovery_overview.unresolved_provider_outcome_count, 1);
   assert.equal(result.data.resident_recovery_overview.unresolved_provider_outcomes[0].request_id, 'request-uncertain');
+  assert.deepEqual(result.data.provider_resolution_targets, [{
+    target_type: 'provider_request',
+    turn_id: harness.turn.id,
+    request_id: 'request-uncertain',
+    provider_id: 'ollama',
+    model_id: 'qwen3-coder-next:latest',
+    status: 'uncertain',
+    error_code: null,
+    resolution_tool: 'house_resolve_provider_outcome',
+    instruction: 'Pass this exact request_id. It is not a turn_id or capability call_id.',
+  }]);
   assert.equal(harness.approvalRequests.length, 0);
   assert.deepEqual(harness.reviews, []);
   assert.deepEqual(harness.settings, before);
@@ -222,6 +270,139 @@ test('approved recovery resolution records an owner review, refreshes only the c
   assert.equal(result.data.capability_outcomes_remaining, 0);
   assert.equal(harness.settings.lifecycle.reason, 'owner_reconciled_interrupted_work');
   assert.equal(harness.settings.lifecycle.owner_paused, true);
+});
+
+test('provider outcome resolution requires exact provider request identity and owner approval', async () => {
+  const harness = createHarness({ approval: true, providerUncertain: true });
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_resolve_provider_outcome',
+    {
+      turn_id: harness.turn.id,
+      request_id: 'request-uncertain',
+      decision: 'confirmed_provider_idle',
+      confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+      evidence_note: 'I independently verified that the local Ollama generation is no longer active.',
+      external_reference: 'owner-observation:process-and-provider-check',
+    },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(harness.approvalRequests[0].toolName, 'house_resolve_provider_outcome');
+  assert.match(harness.approvalRequests[0].description, /provider request request-uncertain/i);
+  assert.match(harness.approvalRequests[0].description, /YOU independently attest/i);
+  assert.equal(harness.providerResolutionCalls.length, 1);
+  assert.equal(harness.providerResolutionCalls[0].resident_id, harness.residentId);
+  assert.equal(harness.providerResolutionCalls[0].input.turn_id, harness.turn.id);
+  assert.equal(harness.providerResolutionCalls[0].input.request_id, 'request-uncertain');
+  assert.equal(harness.providerResolutionCalls[0].input.call_id, undefined,
+    'provider resolution must never require or substitute a capability call ID');
+  assert.equal(harness.settings.lifecycle.owner_paused, true,
+    'provider recovery must not clear the independent owner pause');
+});
+
+test('provider outcome resolution is blocked before approval when the request ID is missing or confused with a turn ID', async () => {
+  for (const requestId of [undefined, 'turn-recovery-source']) {
+    const harness = createHarness({ approval: true, providerUncertain: true });
+    const args = {
+      turn_id: harness.turn.id,
+      decision: 'confirmed_provider_idle',
+      confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+      evidence_note: 'I independently verified provider idle.',
+      ...(requestId !== undefined ? { request_id: requestId } : {}),
+    };
+    const result = await harness.executor.executeResidentCapability(
+      harness.residentId,
+      'house_resolve_provider_outcome',
+      args,
+      createResidentPrincipal(harness.residentId),
+    );
+    assert.equal(result.success, false);
+    assert.equal(result.not_executed, true);
+    assert.match(result.error, /request_id/i);
+    assert.equal(harness.approvalRequests.length, 0);
+    assert.equal(harness.providerResolutionCalls.length, 0);
+  }
+});
+
+test('provider idle resolution requires an explicit owner attestation and remains blocked while execution is active', async () => {
+  const missingAttestation = createHarness({ approval: true, providerUncertain: true });
+  const missing = await missingAttestation.executor.executeResidentCapability(
+    missingAttestation.residentId,
+    'house_resolve_provider_outcome',
+    {
+      turn_id: missingAttestation.turn.id,
+      request_id: 'request-uncertain',
+      decision: 'confirmed_provider_idle',
+      evidence_note: 'The model believes the provider is idle.',
+    },
+    createResidentPrincipal(missingAttestation.residentId),
+  );
+  assert.equal(missing.success, false);
+  assert.match(missing.error, /explicit owner attestation/i);
+  assert.equal(missingAttestation.approvalRequests.length, 0);
+
+  const active = createHarness({ approval: true, providerUncertain: true, providerCanReconcile: false });
+  const blocked = await active.executor.executeResidentCapability(
+    active.residentId,
+    'house_resolve_provider_outcome',
+    {
+      turn_id: active.turn.id,
+      request_id: 'request-uncertain',
+      decision: 'confirmed_provider_idle',
+      confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+      evidence_note: 'Awaiting House execution to settle.',
+    },
+    createResidentPrincipal(active.residentId),
+  );
+  assert.equal(blocked.success, false);
+  assert.match(blocked.error, /still active or queued/i);
+  assert.equal(active.approvalRequests.length, 0);
+  assert.equal(active.providerResolutionCalls.length, 0);
+});
+
+test('legacy provider recovery omits request_id and is still owner-approved', async () => {
+  const harness = createHarness({ approval: true, legacyProviderUncertain: true });
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_resolve_provider_outcome',
+    {
+      turn_id: harness.turn.id,
+      decision: 'confirmed_provider_idle',
+      confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+      evidence_note: 'I independently verified that no request-level provider work remains.',
+    },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.match(harness.approvalRequests[0].description, /legacy untracked dispatch/i);
+  assert.equal(harness.providerResolutionCalls.length, 1);
+  assert.equal(harness.providerResolutionCalls[0].input.request_id, null);
+});
+
+test('provider recovery denial writes no review and does not call the provider resolver', async () => {
+  const harness = createHarness({ approval: false, providerUncertain: true });
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_resolve_provider_outcome',
+    {
+      turn_id: harness.turn.id,
+      request_id: 'request-uncertain',
+      decision: 'confirmed_provider_idle',
+      confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+      evidence_note: 'Owner has not verified the provider is idle.',
+    },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(harness.providerResolutionCalls.length, 0);
 });
 
 test('recovery resolution cannot bypass a separate unresolved provider outcome', async () => {
