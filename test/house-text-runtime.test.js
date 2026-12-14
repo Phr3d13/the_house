@@ -803,6 +803,116 @@ test('native runtime returns House tool results to the model for one bounded con
   await runtime.stop();
 });
 
+
+test('native runtime corrects a narrated House tool call and executes the real function', async () => {
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I’ll now call house_list_memories to inspect my saved records. Let me proceed.' },
+        });
+      } else if (requests.length === 2) {
+        const recovery = request.messages.at(-1);
+        assert.equal(recovery.role, 'system');
+        assert.match(recovery.content, /explicitly promised to call house_list_memories/);
+        assert.match(recovery.content, /Now invoke the exact house_list_memories function directly/);
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-list-memories', name: 'house_list_memories', arguments: { limit: 10 } },
+        });
+      } else {
+        const toolResult = request.messages.at(-1);
+        assert.equal(toolResult.role, 'tool');
+        assert.equal(toolResult.name, 'house_list_memories');
+        assert.deepEqual(JSON.parse(toolResult.content), {
+          success: true,
+          data: { memories: [{ id: 'memory-1', content: 'A saved memory.' }] },
+        });
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I reviewed the saved memory records.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-narrated-tool' });
+  const executed = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-narrated-tool',
+    resident_id: 'resident-narrated-tool',
+    conversation_id: 'conversation-narrated-tool',
+    house_context: houseContext('resident-narrated-tool', 'conversation-narrated-tool'),
+    input: { role: 'user', content: 'Assess your saved memory state.' },
+    available_capabilities: ['house_list_memories'],
+    capability_executor: async (name, args) => {
+      executed.push({ name, args });
+      return { success: true, data: { memories: [{ id: 'memory-1', content: 'A saved memory.' }] } };
+    },
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].request_id, 'turn-narrated-tool:tool-call-recovery:1');
+  assert.equal(requests[2].request_id, 'turn-narrated-tool:continuation:2');
+  assert.deepEqual(executed, [{ name: 'house_list_memories', args: { limit: 10 } }]);
+  assert.match(result.content, /I’ll now call house_list_memories/);
+  assert.match(result.content, /I reviewed the saved memory records/);
+  assert.doesNotMatch(result.content, /I have not inspected those records/);
+  assert.deepEqual(result.adapter_metadata.tool_calls, ['house_list_memories']);
+  await runtime.stop();
+});
+
+test('native runtime discloses when a narrated House tool call still was not issued after recovery', async () => {
+  const requests = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      const text = requests.length === 1
+        ? 'I’ll call house_list_memories now.'
+        : 'I have completed the assessment.';
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-narrated-tool-no-call' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-narrated-tool-no-call',
+    resident_id: 'resident-narrated-tool-no-call',
+    conversation_id: 'conversation-narrated-tool-no-call',
+    house_context: houseContext('resident-narrated-tool-no-call', 'conversation-narrated-tool-no-call'),
+    input: { role: 'user', content: 'Assess your saved memory state.' },
+    available_capabilities: ['house_list_memories'],
+    capability_executor: async () => {
+      throw new Error('The capability should not be executed without a structured function call.');
+    },
+    execution_context: execution.context,
+  });
+
+  assert.equal(requests.length, 2);
+  assert.match(result.content, /I did not actually issue its function call/);
+  assert.match(result.content, /House did not execute it/);
+  assert.equal(result.adapter_metadata.tool_calls, undefined);
+  await runtime.stop();
+});
+
 test('native runtime supports sequential bounded capability calls across continuations', async () => {
   let executions = 0;
   const requests = [];
