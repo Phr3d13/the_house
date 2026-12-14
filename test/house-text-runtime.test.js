@@ -2700,3 +2700,58 @@ test('native runtime forwards authoritative work-run state into inference contex
   await runtime.stop();
 });
 
+
+
+test('interactive conversation turn yields at a safe provider boundary for a targeted interjection', async () => {
+  let releaseProvider;
+  const providerGate = new Promise(resolve => { releaseProvider = resolve; });
+  let providerStarted;
+  const started = new Promise(resolve => { providerStarted = resolve; });
+  let yieldRequested = false;
+  const broker = {
+    calls: [],
+    async execute(request, options) {
+      this.calls.push(request);
+      options.onDispatch?.();
+      providerStarted();
+      await providerGate;
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: { text: 'This is a partial answer.' },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-interjection' });
+  const base = executionContext();
+  const context = Object.freeze({
+    ...base.context,
+    shouldYield: () => yieldRequested,
+    getYieldRequest: () => yieldRequested ? Object.freeze({ reason: 'human_interjection' }) : null,
+  });
+  const turn = runtime.executeTurn({
+    turn_id: 'turn-being-interjected',
+    resident_id: 'resident-interjection',
+    conversation_id: 'conversation-interjection',
+    house_context: houseContext('resident-interjection', 'conversation-interjection'),
+    input: { role: 'user', content: 'Please explain the whole thing.' },
+    execution_context: context,
+  });
+
+  await started;
+  yieldRequested = true;
+  releaseProvider();
+
+  await assert.rejects(turn, error =>
+    error.houseCooperativeYield === true &&
+    error.houseCooperativeYieldReason === 'human_interjection' &&
+    error.houseCooperativeYieldCheckpoint?.progress_text === 'This is a partial answer.',
+  );
+  await runtime.stop();
+});
