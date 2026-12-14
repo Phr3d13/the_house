@@ -337,7 +337,7 @@ test('turn duration is owned by House and pinned beneath the final assistant mes
   assert.match(source, /assistant_message_id/);
   assert.match(source, /finished_at/);
   assert.match(source, /message-turn-duration/);
-  assert.match(source, /element\.querySelector\("\.message-content"\)\?\.textContent\?\.trim\(\)/);
+  assert.match(source, /element\._houseRenderedText \|\| element\.querySelector\("\.message-content"\)\?\.textContent \|\| ""/);
   assert.match(source, /status\.dataset\.userMessageId = stream\.userMessageId/);
   assert.match(source, /resident-thinking-elapsed/);
   assert.match(source, /live-message-elapsed/);
