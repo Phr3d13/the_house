@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { HouseServer } from '../src/server.js';
 
 function makeTestServer(options = {}) {
-  return makeTestServer({
+  return new HouseServer({
     host: '127.0.0.1',
     tlsEnabled: false,
     allowInsecureRemote: false,
