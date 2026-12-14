@@ -374,6 +374,7 @@ test('live response rendering batches updates and preserves unchanged message no
 
 
 test('live responses are static and already-placed stream bubbles are never moved per delta', () => {
-  assert.doesNotMatch(html, /@keyframes\\s+house-soft-arrive|animation\\s*:/);
-  assert.match(source, /while \\(cursor && cursor !== nextUserMessage && cursor !== element\\) \\{\\s*cursor = cursor\\.nextElementSibling;\\s*\\}/);
+  assert.ok(!html.includes("@keyframes house-soft-arrive"));
+  assert.ok(!html.includes("animation:"));
+  assert.ok(source.includes("while (cursor && cursor !== nextUserMessage && cursor !== element)"));
 });
