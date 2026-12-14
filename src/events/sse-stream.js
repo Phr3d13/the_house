@@ -40,6 +40,15 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
           if (!await write(`id: ${event.stream_cursor}\n\n`)) break;
           continue;
         }
+        let visible = true;
+        if (filterEvent) {
+          try { visible = filterEvent(event) !== false; } catch { visible = false; }
+        }
+        if (!visible) {
+          if (Number.isSafeInteger(event.stream_cursor) &&
+              !await write(`id: ${event.stream_cursor}\n\n`)) break;
+          continue;
+        }
         const id = Number.isSafeInteger(event.stream_cursor) ? `id: ${event.stream_cursor}\n` : '';
         if (!await write(`${id}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)) break;
       }
