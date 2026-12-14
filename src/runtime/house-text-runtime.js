@@ -719,9 +719,16 @@ export class HouseTextResidentRuntime {
         houseContext.resident.model.trim()
       ? normalizeModel(houseContext.resident.model)
       : this.model;
+    const assignedModelSource = typeof houseContext.resident.model_source === 'string'
+      ? houseContext.resident.model_source
+      : (typeof houseContext.resident.model === 'string' ? 'resident_context' : 'house_runtime_default');
     let effectiveModel = assignedModel;
     let activeModelHandoff = null;
-    houseDebug.log('runtime', 'model_selected', { turn_id: turnId, resident_id: residentId, assigned_model: typeof assignedModel === 'string' ? assignedModel : `${assignedModel.provider_id}/${assignedModel.model_id}` });
+    houseDebug.log('runtime', 'model_selected', {
+      turn_id: turnId, resident_id: residentId,
+      assigned_model: `${assignedModel.provider_id}/${assignedModel.model_id}`,
+      assigned_model_source: assignedModelSource,
+    });
     const modelHandoffHistory = [];
     let visionHandoff = null;
     const sensoryEvidence = [];
@@ -1558,6 +1565,8 @@ export class HouseTextResidentRuntime {
                 action: 'failed_return',
                 from_model: failedSpecialist.model.model_id,
                 model: assignedModel.model_id,
+          assigned_model: `${assignedModel.provider_id}/${assignedModel.model_id}`,
+          assigned_model_source: assignedModelSource,
                 reason: failureCode,
                 at: new Date().toISOString(),
               });
