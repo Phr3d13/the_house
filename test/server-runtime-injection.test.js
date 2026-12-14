@@ -93,6 +93,30 @@ test('HouseServer defaults runtime inference concurrency to one', async (t) => {
   assert.equal(received, 1);
 });
 
+test('terminal HUD reports the active resident model assignment instead of the runtime fallback', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-terminal-hud-model-'));
+  const adapter = makeLifecycleAdapter();
+  adapter.activeTurns = new Map();
+  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  t.after(async () => {
+    if (server.storage.db) await server.stop().catch(() => server.storage.close());
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  const resident = server.storage.createResident({
+    id: 'terminal-hud-model-resident',
+    name: 'Jarvis',
+    system_prompt: 'Test resident.',
+    state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } },
+  });
+  adapter.activeTurns.set(resident.id, {});
+
+  const status = server.terminalHud.getStatus();
+  assert.equal(status.resident, 'Jarvis');
+  assert.equal(status.model, 'ollama/qwen3-coder-next:latest');
+});
+
 test('HouseServer rejects an invalid injected runtime adapter', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-invalid-runtime-'));
   const server = new HouseServer({
