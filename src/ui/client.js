@@ -1513,6 +1513,16 @@ function residentLifecycleLabel(state) {
     return state.phase || "Unknown";
 }
 
+function describeResidentLifecycleStatus(status) {
+    const labels = {
+        yielded_for_human_interaction: "Yielded safely while you were here",
+        deferred_human_interaction: "Waiting while you are here",
+        deferred_busy: "Waiting for the resident's turn queue",
+        blocked_uncertain: "Paused for outcome review",
+    };
+    return labels[status] || String(status).replaceAll("_", " ");
+}
+
 function residentLifecycleTitle(state) {
     if (!state) return "Lifecycle details have not loaded yet.";
     const details = [
@@ -1522,7 +1532,7 @@ function residentLifecycleTitle(state) {
         state.phase ? `Phase: ${state.phase}` : null,
         Number.isInteger(state.pending_work_count) ? `Queued work: ${state.pending_work_count}` :
             (state.pending_work?.length ? `Queued work: ${state.pending_work.length}` : null),
-        state.last_status ? `Last status: ${state.last_status}` : null,
+        state.last_status ? `Last status: ${describeResidentLifecycleStatus(state.last_status)}` : null,
         state.last_error ? `Last error: ${state.last_error}` : null,
     ].filter(Boolean);
     return details.join("\n") || "No additional lifecycle details.";
