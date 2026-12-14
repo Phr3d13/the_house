@@ -290,6 +290,17 @@ The default command runs the isolated Node test suite using temporary databases,
 
 ## Configuration
 
+### Persistent logs
+
+House writes copyable server and inference logs beside its private configuration files:
+
+- `~/.config/the-house/logs/house.log`
+- `~/.config/the-house/logs/inference.log`
+
+The logs directory is private (`700` on POSIX systems), log files are private (`600`), and each file rotates at 5 MiB while retaining four backups. Recognized House API keys, browser session cookies, bearer credentials, and common secret fields are redacted. Logs can still contain filesystem paths, model names, and error details; review them before sharing. Clearing a terminal HUD pane does not delete persistent log files.
+
+To follow the server log from another terminal, run `tail -f ~/.config/the-house/logs/house.log`. Use `~/.config/the-house/logs/inference.log` for inference-daemon messages.
+
 ### Owner authentication
 
 All House data and action endpoints under `/api/` require an authenticated House owner. The `/api/auth/login`, `/api/auth/logout`, and `/api/auth/session` routes are the limited session-lifecycle exceptions. Configure a unique secret of at least 32 characters. The server automatically loads the optional private environment file `~/.config/the-house/server.env` at startup, before creating its server instance. For example, create it once:
