@@ -2529,8 +2529,13 @@ function applyResidentPalette(palette) {
     };
     for (const [variable, field] of Object.entries(fields)) {
         const value = palette && palette[field];
-        if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) root.style.setProperty(variable, value);
-        else root.style.removeProperty(variable);
+        if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
+            if (root.style.getPropertyValue(variable).trim().toLowerCase() !== value.toLowerCase()) {
+                root.style.setProperty(variable, value);
+            }
+        } else if (root.style.getPropertyValue(variable)) {
+            root.style.removeProperty(variable);
+        }
     }
 }
 
