@@ -1097,14 +1097,14 @@ test('live autonomous provider attempts do not block a human prompt before coope
   const runtime = {
     adapterId: 'test-adapter',
     activeSessions: new Map([['resident-turn-test', {}]]),
-    activeTurns: new Map([['resident-turn-test', { turnId: activeTurn.turn.id }]]),
+    activeTurns: new Map(),
     async executeTurn() {
       return { content: 'I have your message.' };
     },
   };
   const turnCoordinator = {
     getTurnExecutionPhase(turnId) {
-      return turnId === activeTurn.turn.id ? 'active' : null;
+      return turnId === activeTurn.turn.id ? 'dispatched' : null;
     },
     getResidentStats() {
       return { active: 1, queued: 0, turn_ids: [activeTurn.turn.id] };
