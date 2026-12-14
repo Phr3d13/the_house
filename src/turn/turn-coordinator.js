@@ -192,6 +192,17 @@ export class HouseTurnCoordinator {
     return true;
   }
 
+  requestCooperativeYieldForTurn(turnId, residentId, reason = 'human_interjection') {
+    if (typeof turnId !== 'string' || !turnId ||
+        typeof residentId !== 'string' || !residentId) return false;
+    const request = this.requests.get(turnId);
+    if (!request || request.residentId !== residentId ||
+        request.cooperativeYieldable !== true) return false;
+    request.cooperativeYieldRequested = true;
+    request.cooperativeYieldReason = String(reason || 'human_interjection').slice(0, 120);
+    return true;
+  }
+
   isCooperativeYieldRequested(turnId) {
     return this.requests.get(turnId)?.cooperativeYieldRequested === true;
   }
