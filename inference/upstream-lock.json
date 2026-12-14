@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "ollama": {
+    "repository": "https://github.com/ollama/ollama.git",
+    "tag": "v0.40.22",
+    "commit": "e6d2dbc2842c67bbb5d5c3fa84139e7c226fe694",
+    "import_path": "inference/daemon",
+    "import_strategy": "git-subtree-squash",
+    "license": "MIT",
+    "go_version": "1.26.11"
+  },
+  "llama_cpp": {
+    "repository": "https://github.com/ggml-org/llama.cpp.git",
+    "upstream_version_file": "inference/daemon/LLAMA_CPP_VERSION",
+    "upstream_version": "b13085",
+    "commit": "aa16847d7c49c1094d076dc8e1cdd2413b485a98",
+    "import_path": "inference/engines/llama.cpp",
+    "vendored": false
+  }
+}
