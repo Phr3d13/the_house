@@ -70,12 +70,19 @@ export async function createDefaultRuntimeAdapter(options = {}) {
     const stop = runtime.stop.bind(runtime);
     runtime.stop = async () => {
       await stop();
-      broker.close();
+      await broker.close();
       if (supervisor) await supervisor.stop();
     };
     return runtime;
   } catch (error) {
-    broker?.close?.();
+    try {
+      await broker?.close?.();
+    } catch (closeError) {
+      error = new AggregateError(
+        [error, closeError],
+        'Runtime construction failed and the inference adapter could not be closed cleanly',
+      );
+    }
     if (supervisor) {
       try { await supervisor.stop(); }
       catch (stopError) {
