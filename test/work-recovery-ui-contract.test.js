@@ -23,6 +23,9 @@ test('work recovery routes use the shared actionable-checkpoint selector for bot
   const recovery = await readFile(new URL('../src/tool/interrupted-work-recovery.js', import.meta.url), 'utf8');
   assert.match(server, /residents.*work-recovery/);
   assert.match(server, /checkpoints.*continue/);
+  assert.match(server, /checkpoints.*archive/);
+  assert.match(api, /archiveResidentWorkCheckpoint/);
+  assert.match(api, /WORK_CHECKPOINT_NOT_ARCHIVABLE/);
   assert.doesNotMatch(server, /work-recovery.*replay/);
   assert.match(api, /listResidentInterruptedWorkCheckpoints/);
   assert.match(api, /resolveCheckpointSourceTurn/);
@@ -47,7 +50,10 @@ test('interrupted work is tucked behind an accessible neutral control and classi
   assert.match(client, /aria-expanded/);
   assert.match(client, /residentWorkRecoveryOpen/);
   assert.match(client, /panel\.hidden = !open/);
-  assert.match(client, /Continue from checkpoint/);
+  assert.match(client, /Continue this checkpoint once/);
+  assert.match(client, /Close as reviewed/);
+  assert.match(client, /archiveResidentWorkCheckpoint/);
+  assert.match(client, /safe_to_archive/);
   assert.match(client, /panel.addEventListener\("click", event => event.stopPropagation\(\)\)/);
 });
 
