@@ -4265,43 +4265,37 @@ export class HouseAPI {
         },
       });
 
+      const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
+      const isDirectOwnerTurn = actor?.kind !== 'user' &&
+        options.runtime_options?.agencyCycle !== true;
       if (ownerWorkItem && this.workStack) {
-        const autonomy = this.storage.getResidentAutonomySettings(residentId) || {};
         // Queue the continuation first. If the process stops between these
         // writes, the pending owner event lets startup reconciliation recreate
         // the same idempotent continuation rather than losing the wake.
-        if (autonomy.enabled) {
-          if (ownerWorkItem.payload?.interrupted_work_item_id) {
-            try {
-              await this.workStack.enqueue(residentId, {
-                id: `continuation:owner-turn:${turn.id}`,
-                type: 'continuation',
-                source_id: `owner-turn:${turn.id}`,
-                payload: {
-                  reason: 'owner_turn_completed',
-                  title: 'Continue interrupted work after owner interaction',
-                  next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
-                  conversation_id,
-                  turn_id: turn.id,
-                  message_id: userMessage.id,
-                  assistant_message_id: completed.assistant_message?.id || null,
-                  owner_message: String(content || '').slice(0, 6000),
-                  assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
-                  has_images: Boolean(images?.length),
-                  interrupted_work_item_id: ownerWorkItem.payload?.interrupted_work_item_id || null,
-                  interrupted_work_attempt_key: ownerWorkItem.payload?.interrupted_work_attempt_key || null,
-                },
-              });
-            } catch (error) {
-              console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
-            }
+        if (autonomy.enabled && ownerWorkItem.payload?.interrupted_work_item_id) {
+          try {
+            await this.workStack.enqueue(residentId, {
+              id: `continuation:owner-turn:${turn.id}`,
+              type: 'continuation',
+              source_id: `owner-turn:${turn.id}`,
+              payload: {
+                reason: 'owner_turn_completed',
+                title: 'Continue interrupted work after owner interaction',
+                next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
+                conversation_id,
+                turn_id: turn.id,
+                message_id: userMessage.id,
+                assistant_message_id: completed.assistant_message?.id || null,
+                owner_message: String(content || '').slice(0, 6000),
+                assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
+                has_images: Boolean(images?.length),
+                interrupted_work_item_id: ownerWorkItem.payload?.interrupted_work_item_id || null,
+                interrupted_work_attempt_key: ownerWorkItem.payload?.interrupted_work_attempt_key || null,
+              },
+            });
+          } catch (error) {
+            console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
           }
-          // This call is also the completion boundary for a resident who chose
-          // rest during the owner turn; it releases model residency without
-          // treating the same-turn continuation as a wake event.
-          this.autonomyScheduler?.wakeResident?.(residentId, {
-            sourceTurnId: turn.id, turnCompleted: true,
-          });
         }
         try {
           await this.workStack.settlePending(residentId, ownerWorkItem.id, 'completed', {
@@ -4311,6 +4305,15 @@ export class HouseAPI {
           // A directly handled owner turn is still complete if lifecycle bookkeeping fails.
           console.warn(`[House lifecycle] Could not settle owner message ${turn.id}: ${error.message}`);
         }
+      }
+      // Keep the direct-owner completion signal independent of whether this
+      // message interrupted a claimed work item. It releases model residency
+      // when the resident chose rest during this turn, without creating a
+      // redundant continuation or overriding resident-choice rest.
+      if (isDirectOwnerTurn && autonomy.enabled) {
+        this.autonomyScheduler?.wakeResident?.(residentId, {
+          sourceTurnId: turn.id, turnCompleted: true,
+        });
       }
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed');
       return ApiResponseSchema.parse({
