@@ -285,6 +285,117 @@ test('durable provider attempts can be reconciled by a paused owner without rewr
 });
 
 
+test('provider recovery can settle one exact request without clearing other requests on the same turn', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'provider-multi-request-turn',
+    user_message: { id: 'provider-multi-request-user', content: 'Run provider work with retries' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const timestamp = new Date().toISOString();
+  const first = storage.beginProviderAttempt({
+    request_id: 'provider-request-first',
+    turn_id: created.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+    started_at: timestamp,
+    dispatched_at: timestamp,
+  });
+  const second = storage.beginProviderAttempt({
+    request_id: 'provider-request-second',
+    turn_id: created.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3-coder-next:latest',
+    started_at: timestamp,
+    dispatched_at: timestamp,
+  });
+  storage.markProviderAttemptRunning(first.request_id);
+  storage.markProviderAttemptRunning(second.request_id);
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+  storage.recoverInterruptedConversationTurns();
+
+  const before = await api.getResidentRuntimeRecovery(resident.id);
+  const record = before.data.provider_outcomes.find(item => item.turn_id === created.turn.id);
+  assert.equal(record.attempts.length, 2);
+  assert.deepEqual(record.attempts.map(item => item.request_id), [
+    first.request_id, second.request_id,
+  ]);
+
+  const firstReview = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: created.turn.id,
+    request_id: first.request_id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'I checked this exact provider request and independently verified it is no longer active.',
+  });
+  assert.equal(firstReview.success, true);
+  assert.deepEqual(firstReview.data.reviewed_request_ids, [first.request_id]);
+  assert.equal(firstReview.data.turn_provider_outcomes_remaining, 1);
+  assert.equal(firstReview.data.provider_outcomes_remaining, 1);
+  assert.notEqual(storage.getConversationTurn(created.turn.id).dispatch_state, 'settled',
+    'one request review must not settle a turn containing a second unresolved provider request');
+  assert.equal(storage.listProviderRecoveryReviews({
+    turn_id: created.turn.id, request_id: first.request_id,
+  }).length, 1);
+  assert.equal(storage.listProviderRecoveryReviews({
+    turn_id: created.turn.id, request_id: second.request_id,
+  }).length, 0);
+
+  const secondReview = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: created.turn.id,
+    request_id: second.request_id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'I independently verified that this second provider request is no longer active.',
+  });
+  assert.equal(secondReview.success, true);
+  assert.deepEqual(secondReview.data.reviewed_request_ids, [second.request_id]);
+  assert.equal(secondReview.data.turn_provider_outcomes_remaining, 0);
+  assert.equal(secondReview.data.provider_outcomes_remaining, 0);
+  assert.equal(storage.getConversationTurn(created.turn.id).dispatch_state, 'settled');
+  assert.equal(workStack.list(resident.id).owner_paused, true);
+});
+
+test('provider recovery rejects a mismatched request ID without recording an owner review', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'provider-request-scope-reject',
+    user_message: { id: 'provider-request-scope-reject-user', content: 'Run provider work' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const attempt = storage.beginProviderAttempt({
+    request_id: 'provider-request-exact',
+    turn_id: created.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b-instruct',
+  });
+  storage.markProviderAttemptRunning(attempt.request_id);
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+  storage.recoverInterruptedConversationTurns();
+
+  const result = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: created.turn.id,
+    request_id: 'provider-request-not-this-one',
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'This request ID does not match the unresolved attempt.',
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.equal(result.code, 'PROVIDER_REQUEST_NOT_FOUND');
+  assert.equal(storage.listProviderRecoveryReviews({ turn_id: created.turn.id }).length, 0);
+  assert.equal((await api.getResidentRuntimeRecovery(resident.id)).data.provider_outcomes.length, 1);
+});
+
 test('structural work-run recovery requires paused owner attestation and keeps the run paused', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, api, workStack } = harness;
