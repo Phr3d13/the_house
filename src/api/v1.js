@@ -3889,9 +3889,16 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
+    // Ask active background autonomy to yield at its next safe boundary.
+    // This is a cooperative request, not an AbortSignal: the in-flight provider
+    // call and any capability already executing are allowed to settle.
+    const cooperativeYieldRequested = role === 'user' &&
+      options.runtime_options?.agencyCycle !== true &&
+      this.turnCoordinator?.requestCooperativeYield?.(residentId, 'human_interaction') === true;
+
     // Capture the exact resident work slice that was active when this owner
-    // message arrived. Its interrupted checkpoint can stay out of the recovery
-    // panel while this message and its follow-through continuation are handled.
+    // message arrived. A safely-yielding slice remains the original queued work
+    // item, so do not manufacture a second follow-through item for it.
     const lifecycleAtOwnerMessage = this.workStack?.list?.(residentId) || null;
     const interruptedWorkItem = lifecycleAtOwnerMessage?.items?.find(entry => entry?.status === 'claimed') || null;
     // Preserve an already-tracked checkpoint target when a follow-through
@@ -3905,7 +3912,7 @@ export class HouseAPI {
     // the durable owner interaction; manufacturing a follow-through job for an
     // otherwise idle resident creates a redundant inference cycle.
     let ownerWorkItem = null;
-    if (this.workStack && interruptedWorkItemId &&
+    if (this.workStack && interruptedWorkItemId && !cooperativeYieldRequested &&
         actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
         this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
       try {
@@ -4350,6 +4357,44 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     } catch (runtimeError) {
+      // A cooperative yield is a normal, durable pause of a background work
+      // slice. Complete its private autonomy transcript turn with a marker so
+      // the next bounded slice can reconstruct its logical context from House
+      // history and the saved work checkpoint. No provider abort was requested.
+      if (runtimeError?.houseCooperativeYield === true) {
+        const checkpoint = runtimeError.houseCooperativeYieldCheckpoint &&
+          typeof runtimeError.houseCooperativeYieldCheckpoint === 'object'
+          ? runtimeError.houseCooperativeYieldCheckpoint : {};
+        const note = 'House safely parked this work slice for a human interaction. Resume the same objective from the durable House work checkpoint and this autonomy conversation. Inspect completed actions before continuing; do not repeat them.';
+        const yielded = this.storage.completeConversationTurn(turn.id, {
+          id: createId(),
+          content: note,
+          metadata: {
+            source: 'house_cooperative_yield',
+            yielded_for_human_interaction: true,
+            checkpoint,
+            created_at: new Date().toISOString(),
+          },
+        });
+        await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed', {
+          yielded: true,
+          yielded_for_human_interaction: true,
+        });
+        return ApiResponseSchema.parse({
+          success: true,
+          data: {
+            turn: yielded.turn,
+            user_message: userMessage,
+            assistant_message: yielded.assistant_message,
+            status: 'yielded',
+            yielded: true,
+            yield_checkpoint: checkpoint,
+            dispatch_state: runtimeDispatchState,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       // Keep the user message and terminal failure record. A process crash
       // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
