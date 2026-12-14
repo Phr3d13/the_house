@@ -138,3 +138,16 @@ test('live chat updates preserve DOM nodes and skip unchanged snapshot work', ()
   assert.ok(client.includes('threadSignature !== conversationThreadOptionsSignature'));
   assert.ok(client.includes('targetSignature !== conversationTargetOptionsSignature'));
 });
+test('admin interject queues guidance behind an ordinary active conversation turn', () => {
+  const start = client.indexOf('async function interjectActiveWorkRun()');
+  const end = client.indexOf('async function sendMessage()', start);
+  const handler = client.slice(start, end);
+  assert.match(handler, /const precedingTurnId = activeTurnId \\|\\| activeConversationStream\\?\\.turnId \\|\\| null/);
+  assert.match(handler, /if \\(!conversationId \\|\\| !precedingTurnId\\)/);
+  assert.match(handler, /\/conversations\/\\$\\{encodeURIComponent\\(conversationId\\)\\}\/messages/);
+  assert.match(handler, /idempotency_key: messageId/);
+  assert.match(handler, /source: "owner_interjection"/);
+  assert.match(handler, /pendingConversationInterjections.add\\(messageId\\)/);
+  assert.match(client, /Owner · Interjection/);
+  assert.doesNotMatch(handler, /\/turns\/\\$\\{encodeURIComponent\\(precedingTurnId\\)\\}\/cancel/);
+});
