@@ -1455,9 +1455,9 @@ export class HouseTextResidentRuntime {
             consecutiveReasoningOnlySegments = reasoningOnlySegment
               ? consecutiveReasoningOnlySegments + 1 : 0;
             if (reasoningOnlySegment) {
-              // The model had a full bounded segment to reason but produced no
-              // answer or action. Ask the next segment for the visible answer
-              // instead of letting it spend the same budget thinking again.
+              // The model consumed a full bounded output segment but produced
+              // no answer or action. Ask the next segment for the visible answer
+              // instead of letting it spend the same budget internally again.
               continuationThinking = false;
             }
             if (consecutiveReasoningOnlySegments >= MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS) {

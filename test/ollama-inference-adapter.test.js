@@ -179,12 +179,15 @@ test('Ollama per-request thinking policy overrides the adapter default', async (
       ]);
     },
   });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
   for (const override of [undefined, false, true]) {
-    const handle = await adapter.startInference(request(
+    const result = await broker.execute(request(
       override === undefined ? {} : { thinking: override },
     ));
-    for await (const item of handle.events) assert.ok(item);
-    await handle.close();
+    assert.equal(result.status, 'completed');
   }
   assert.deepEqual(requestedModes, [true, false, true]);
 });
