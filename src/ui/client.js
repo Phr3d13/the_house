@@ -2678,7 +2678,7 @@ function applyResidentPalette(palette) {
 }
 
 async function loadResidentPaletteProposals(residentId = selectedResidentId, revision = residentSelectionRevision) {
-    if (!residentId || currentAccessRole === "user") return;
+    if (!residentId) return;
     try {
         const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity`, { cache: "no-store" });
         const result = await response.json().catch(() => ({}));
@@ -2686,7 +2686,8 @@ async function loadResidentPaletteProposals(residentId = selectedResidentId, rev
         if (residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
         applyResidentPalette(result.data?.active_palette || null);
 
-        const pending = (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
+        const pending = currentAccessRole === "user" ? []
+            : (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
         const pendingIds = new Set(pending.map(proposal => proposal.id));
         for (const card of chatContainer.querySelectorAll(".resident-palette-review")) {
             if (!pendingIds.has(card.dataset.proposalId)) card.remove();
