@@ -624,6 +624,39 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
 });
 
 
+test('ordinary owner conversations do not enqueue autonomous follow-through without interrupted work', async t => {
+  const storage = await createFixture(t);
+  const current = storage.getResidentAutonomySettings('resident-turn-test');
+  storage.updateResidentAutonomySettings('resident-turn-test', {
+    ...current,
+    enabled: true,
+    next_wake_at: null,
+  });
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() {
+        return { content: 'I handled the owner message in the direct conversation.' };
+      },
+    },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'A normal owner message with no active interrupted work.',
+  }, { idempotency_key: 'owner-message-no-followthrough' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  const ownerMessage = lifecycle.items.find(item => item.type === 'owner_message');
+  assert.ok(ownerMessage);
+  assert.equal(ownerMessage.status, 'completed');
+  assert.equal(lifecycle.items.some(item =>
+    item.type === 'continuation' && item.payload?.reason === 'owner_turn_completed'), false);
+});
+
 test('House owns the elapsed turn clock and publishes authoritative timer heartbeats', async (t) => {
   const storage = await createFixture(t);
   const events = [];
