@@ -180,7 +180,9 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
     })?.at(-1) || null,
   }));
   const residentProviderOutcomes = listResidentUnresolvedProviderOutcomes(storage, residentId);
-  const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(storage, residentId)
+  const allResidentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(storage, residentId);
+  const totalResidentCapabilityOutcomes = allResidentCapabilityOutcomes.length;
+  const residentCapabilityOutcomes = allResidentCapabilityOutcomes
     .slice(0, 50)
     .map(outcome => ({
       turn_id: outcome.turn_id,
@@ -194,10 +196,6 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
       error: typeof outcome.call.error === 'string' ? outcome.call.error.slice(0, 1500) : null,
       latest_owner_review: outcome.call.latest_owner_review,
     }));
-  const totalResidentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(
-    storage, residentId,
-  ).length;
-
   const truncated = {
     tool_calls: callId === null && allCalls.length > calls.length || selectedCalls.length > calls.length,
     checkpoints: checkpoints.length >= 1000,
