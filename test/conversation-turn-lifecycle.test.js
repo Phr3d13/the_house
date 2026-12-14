@@ -1304,3 +1304,99 @@ test('an autonomy slice yields before inference if a human lease appears during 
   assert.equal(lifecycle.items.some(item => item.type === 'owner_message'), false,
     'the original claimed work is parked; no duplicate synthetic follow-through is queued');
 });
+
+
+test('turn.uncertain stops its elapsed pulse before the database can close', async t => {
+  const storage = await createFixture(t);
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  const activeIntervals = new Set();
+  globalThis.setInterval = (callback, delay, ...args) => {
+    const handle = { callback, delay, args, unref() {} };
+    activeIntervals.add(handle);
+    return handle;
+  };
+  globalThis.clearInterval = handle => activeIntervals.delete(handle);
+  try {
+    const runtime = {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() {
+        const error = new Error('Provider outcome is uncertain');
+        error.houseRuntimeOutcomeUncertain = true;
+        error.houseRuntimeProviderOutcomeUncertain = true;
+        throw error;
+      },
+    };
+    const events = [];
+    const api = new HouseAPI(storage, {
+      runtime,
+      eventBus: { async publish(event) { events.push(event); } },
+    });
+    const result = await api.addConversationMessage('conversation-turn-test', {
+      role: 'user',
+      content: 'Trigger an uncertain local turn.',
+    }, { idempotency_key: 'uncertain-turn-cleans-elapsed-pulse' });
+
+    assert.equal(result.data.status, 'interrupted');
+    assert.ok(events.some(event => event.type === 'turn.uncertain'));
+    assert.equal(activeIntervals.size, 0,
+      'turn.uncertain must stop the interval synchronously, not wait for its next tick');
+    assert.equal(api.turnEventEmitters.size, 0,
+      'the terminal uncertainty event must release its registered emitter');
+  } finally {
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  }
+});
+
+test('shutdown can stop residual turn timers after handlers drain without dropping terminal events', async t => {
+  const storage = await createFixture(t);
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  const activeIntervals = new Set();
+  globalThis.setInterval = (callback, delay, ...args) => {
+    const handle = { callback, delay, args, unref() {} };
+    activeIntervals.add(handle);
+    return handle;
+  };
+  globalThis.clearInterval = handle => activeIntervals.delete(handle);
+  try {
+    let finishRuntime;
+    const runtime = {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() {
+        await new Promise(resolve => { finishRuntime = resolve; });
+        return { content: 'The turn finished after the timer sweep.' };
+      },
+    };
+    const events = [];
+    const api = new HouseAPI(storage, {
+      runtime,
+      eventBus: { async publish(event) { events.push(event); } },
+    });
+    const pending = api.addConversationMessage('conversation-turn-test', {
+      role: 'user',
+      content: 'Exercise the shutdown timer sweep.',
+    }, { idempotency_key: 'shutdown-stops-turn-timer' });
+
+    for (let attempt = 0; attempt < 30 && activeIntervals.size === 0; attempt += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(activeIntervals.size, 1, 'turn.started should establish one elapsed pulse');
+    assert.equal(api.stopTurnEventTimers(), 1);
+    assert.equal(activeIntervals.size, 0);
+    assert.equal(api.turnEventEmitters.size, 1,
+      'the timer sweep must not remove the emitter needed for the terminal event');
+
+    finishRuntime();
+    const result = await pending;
+    assert.equal(result.data.status, 'completed');
+    assert.ok(events.some(event => event.type === 'turn.completed'));
+    assert.equal(api.turnEventEmitters.size, 0);
+  } finally {
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  }
+});
