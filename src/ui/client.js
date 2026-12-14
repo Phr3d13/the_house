@@ -124,6 +124,10 @@ let conversationToolbar = null;
 let conversationThreadSelect = null;
 let newConversationButton = null;
 let newGroupConversationButton = null;
+let conversationTargetSelect = null;
+let conversationInvitationsButton = null;
+let conversationParticipants = [];
+let groupTargetResidentId = null;
 
 function ensureConversationToolbar() {
     if (conversationToolbar || !chatContainer?.parentElement) return;
@@ -149,9 +153,18 @@ function ensureConversationToolbar() {
     newGroupConversationButton.className = "btn btn-secondary";
     newGroupConversationButton.textContent = "New group";
     newGroupConversationButton.addEventListener("click", () => void openNewGroupConversation());
+    conversationTargetSelect = document.createElement("select");
+    conversationTargetSelect.setAttribute("aria-label", "Send message to resident");
+    conversationTargetSelect.title = "Choose which resident should respond in this group conversation.";
+    conversationTargetSelect.style.cssText = conversationThreadSelect.style.cssText;
+    conversationInvitationsButton = document.createElement("button");
+    conversationInvitationsButton.type = "button";
+    conversationInvitationsButton.className = "btn btn-secondary";
+    conversationInvitationsButton.textContent = "Invitations";
+    conversationInvitationsButton.addEventListener("click", () => void openConversationInvitations());
     label.htmlFor = "houseConversationThreadSelect";
     conversationThreadSelect.id = "houseConversationThreadSelect";
-    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton);
+    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, conversationInvitationsButton);
     chatContainer.parentElement.insertBefore(conversationToolbar, chatContainer);
 }
 
@@ -182,6 +195,22 @@ function renderConversationToolbar() {
     conversationThreadSelect.value = activeConversationId || "";
     newConversationButton.disabled = !selectedResidentId;
     newGroupConversationButton.disabled = !selectedResidentId;
+    conversationTargetSelect.replaceChildren();
+    const residentParticipants = conversationParticipants.filter(item => item.participant_kind === "resident");
+    for (const participant of residentParticipants) {
+        const option = document.createElement("option");
+        option.value = participant.participant_id;
+        option.textContent = "Send to " + (participant.display_name || "resident");
+        conversationTargetSelect.appendChild(option);
+    }
+    conversationTargetSelect.hidden = residentParticipants.length < 2;
+    if (residentParticipants.length) {
+        conversationTargetSelect.value = residentParticipants.some(item => item.participant_id === groupTargetResidentId)
+            ? groupTargetResidentId : (residentParticipants.some(item => item.participant_id === selectedResidentId)
+                ? selectedResidentId : residentParticipants[0].participant_id);
+        groupTargetResidentId = conversationTargetSelect.value;
+    }
+    conversationInvitationsButton.hidden = currentAccessRole !== "user";
 }
 
 async function createConversationThread() {
@@ -206,6 +235,80 @@ async function createConversationThread() {
     }
 }
 
+
+async function openConversationInvitations() {
+    if (currentAccessRole !== "user") return;
+    const dialog = document.createElement("dialog");
+    dialog.style.cssText = "width:min(560px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
+    const heading = document.createElement("h2");
+    heading.textContent = "Group conversation invitations";
+    const list = document.createElement("div");
+    list.style.cssText = "display:grid;gap:10px;margin:12px 0;";
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "btn btn-secondary";
+    close.textContent = "Close";
+    close.addEventListener("click", () => dialog.close());
+    dialog.append(heading, list, status, close);
+    document.body.appendChild(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    status.textContent = "Loading invitations…";
+    try {
+        const response = await apiFetch(API_BASE_URL + "/conversations/invitations", { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load invitations");
+        const invitations = Array.isArray(result.data) ? result.data : [];
+        list.replaceChildren();
+        if (!invitations.length) {
+            status.textContent = "You have no pending invitations.";
+            return;
+        }
+        status.textContent = invitations.length + " pending invitation" + (invitations.length === 1 ? "" : "s");
+        for (const invitation of invitations) {
+            const card = document.createElement("section");
+            card.style.cssText = "padding:12px;border:1px solid var(--house-border);border-radius:10px;";
+            const title = document.createElement("strong");
+            title.textContent = invitation.summary || "Group conversation";
+            const detail = document.createElement("p");
+            detail.style.cssText = "color:var(--house-muted);font-size:.9rem;";
+            const residentName = residents.find(item => item.id === invitation.resident_id)?.name || "a resident";
+            detail.textContent = "Invited by " + (invitation.invited_by_name || "a House user") + " · includes " + residentName;
+            const actions = document.createElement("div");
+            actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+            for (const decision of ["accept", "decline"]) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = decision === "accept" ? "btn btn-primary" : "btn btn-secondary";
+                button.textContent = decision === "accept" ? "Accept" : "Decline";
+                button.addEventListener("click", async () => {
+                    button.disabled = true;
+                    try {
+                        const action = await apiFetch(
+                            API_BASE_URL + "/conversations/" + encodeURIComponent(invitation.conversation_id) + "/invitations/" + decision,
+                            { method: "POST" }
+                        );
+                        const actionResult = await action.json();
+                        if (!action.ok || !actionResult.success) throw new Error(actionResult.error || "Could not update invitation");
+                        card.remove();
+                        status.textContent = decision === "accept" ? "Invitation accepted." : "Invitation declined.";
+                        if (decision === "accept" && selectedResidentId) await loadConversations(selectedResidentId);
+                    } catch (error) {
+                        status.textContent = error.message;
+                        button.disabled = false;
+                    }
+                });
+                actions.appendChild(button);
+            }
+            card.append(title, detail, actions);
+            list.appendChild(card);
+        }
+    } catch (error) {
+        status.textContent = "Invitations unavailable: " + error.message;
+    }
+}
 async function openNewGroupConversation() {
     if (!selectedResidentId) return;
     let eligibleUsers = [];
@@ -2543,6 +2646,8 @@ async function loadConversationHistory(conversationId, revision = residentSelect
         const historyParseMs = performance.now() - historyParseStartedAt;
         if (revision !== residentSelectionRevision) return;
         const state = result.data || {};
+        conversationParticipants = Array.isArray(state.participants) ? state.participants : [];
+        renderConversationToolbar();
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
         if (activeTurn?.error) showUncertainTurnNotice(activeTurn);
         reconcileResidentRuntimeStatus(residentId, activeTurn);
@@ -2631,6 +2736,8 @@ async function syncConversationState() {
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
             activeConversationId !== selectedConversation.id) return;
         const state = stateResult.data || {};
+        conversationParticipants = Array.isArray(state.participants) ? state.participants : [];
+        renderConversationToolbar();
         renderConversationMessages(state.messages || [], state.tool_calls || []);
         await loadResidentPaletteProposals(residentId, revision);
         const activeTurn = (state.active_turns || []).find(turn => ["pending", "running"].includes(turn.status)) || null;
@@ -3112,7 +3219,7 @@ async function sendMessage() {
 
     // Freeze the recipient and conversation for this turn. Changing residents
     // while the request is in flight must never retarget or misrender the reply.
-    const targetResidentId = selectedResidentId;
+    const targetResidentId = conversationTargetSelect?.value || selectedResidentId;
     let imageDataUrls = [];
     try {
         if (selectedFiles.length > 4) throw new Error("Attach no more than four images per message.");
@@ -3177,7 +3284,7 @@ async function sendMessage() {
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
+            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", target_resident_id: conversationTargetSelect?.value || selectedResidentId, ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
