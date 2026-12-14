@@ -1021,7 +1021,7 @@ test('owner HTTP approval queue exposes pending invocations and accepts one-shot
   assert.equal(deniedResult.reason, 'owner_denied');
 });
 
-test('granted human users can read active resident palettes without proposal or approval access', async t => {
+test('granted human users can review pending palettes only for residents granted to their account', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const resident = server.storage.createResident({
     id: 'palette-visible-resident',
@@ -1045,15 +1045,16 @@ test('granted human users can read active resident palettes without proposal or 
   });
   const approved = proposeResidentPalette(server.storage, resident.id, palette('Approved Theme', '#62a0ea'));
   reviewResidentPalette(server.storage, resident.id, approved.id, 'approved');
-  proposeResidentPalette(server.storage, resident.id, palette('Pending Theme', '#6aa6e8'));
+  const pendingApproval = proposeResidentPalette(server.storage, resident.id, palette('Pending Approval', '#6aa6e8'));
+  const pendingRejection = proposeResidentPalette(server.storage, resident.id, palette('Pending Rejection', '#72b2e9'));
 
-  const user = server.storage.createHouseUser({ login_name: 'palette-viewer', display_name: 'Palette Viewer' });
+  const user = server.storage.createHouseUser({ login_name: 'palette-reviewer', display_name: 'Palette Reviewer' });
   const credential = createUserApiKey();
   server.storage.createHouseUserApiKey({
     user_id: user.id,
     key_hash: credential.key_hash,
     key_prefix: credential.key_prefix,
-    label: 'Palette test key',
+    label: 'Palette review test key',
   });
   server.storage.grantHouseUserResidentAccess(user.id, resident.id);
 
@@ -1064,16 +1065,47 @@ test('granted human users can read active resident palettes without proposal or 
   const visibleResult = await visible.json();
   assert.equal(visibleResult.success, true);
   assert.equal(visibleResult.data.active_palette.name, 'Approved Theme');
-  assert.deepEqual(visibleResult.data.proposals, [],
-    'human users receive the active palette, not owner-only pending proposals');
+  assert.deepEqual(
+    visibleResult.data.proposals.map(item => item.id).sort(),
+    [pendingApproval.id, pendingRejection.id].sort(),
+    'human users see pending proposals for granted residents, but not approved history',
+  );
+  assert.ok(visibleResult.data.proposals.every(item => item.status === 'pending'));
+
+  const approveResponse = await fetch(
+    baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity/proposals/' + pendingApproval.id + '/decision',
+    {
+      method: 'POST',
+      headers: { 'X-API-Key': credential.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' }),
+    },
+  );
+  assert.equal(approveResponse.status, 200);
+  const approveResult = await approveResponse.json();
+  assert.equal(approveResult.success, true);
+  assert.equal(approveResult.data.proposal.status, 'approved');
+  assert.equal(approveResult.data.active_palette.name, 'Pending Approval');
+
+  const rejectResponse = await fetch(
+    baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity/proposals/' + pendingRejection.id + '/decision',
+    {
+      method: 'POST',
+      headers: { 'X-API-Key': credential.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'rejected' }),
+    },
+  );
+  assert.equal(rejectResponse.status, 200);
+  const rejectResult = await rejectResponse.json();
+  assert.equal(rejectResult.success, true);
+  assert.equal(rejectResult.data.proposal.status, 'rejected');
 
   const ownerView = await fetch(baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity', {
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
   });
   assert.equal(ownerView.status, 200);
   const ownerResult = await ownerView.json();
-  assert.equal(ownerResult.data.proposals.length, 2,
-    'the owner retains visibility into approved and pending proposal history');
+  assert.equal(ownerResult.data.proposals.length, 3,
+    'the owner retains full visibility into approved and rejected proposal history');
 
   const otherResident = server.storage.createResident({
     id: 'palette-hidden-resident',
@@ -1081,18 +1113,19 @@ test('granted human users can read active resident palettes without proposal or 
     system_prompt: 'Test resident',
     state: {},
   });
+  const hiddenProposal = proposeResidentPalette(server.storage, otherResident.id, palette('Hidden Theme', '#62a0ea'));
   const hidden = await fetch(baseUrl + '/api/v1/residents/' + otherResident.id + '/visual-identity', {
     headers: { 'X-API-Key': credential.key },
   });
   assert.equal(hidden.status, 404, 'a user cannot infer palette state for an ungranted resident');
 
   const forbiddenDecision = await fetch(
-    baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity/proposals/' + approved.id + '/decision',
+    baseUrl + '/api/v1/residents/' + otherResident.id + '/visual-identity/proposals/' + hiddenProposal.id + '/decision',
     {
       method: 'POST',
       headers: { 'X-API-Key': credential.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision: 'rejected' }),
+      body: JSON.stringify({ decision: 'approved' }),
     },
   );
-  assert.equal(forbiddenDecision.status, 403, 'palette decisions remain owner-only');
+  assert.equal(forbiddenDecision.status, 404, 'a user cannot review a palette for an ungranted resident');
 });
