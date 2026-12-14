@@ -2055,7 +2055,7 @@ test('native runtime records rejected model handoffs as not_executed rather than
     execution_context: executionContext().context,
   });
 
-  assert.deepEqual(journal.map(step => step.status), ['requested', 'executing', 'not_executed']);
+  assert.deepEqual(journal.map(step => step.status), ['requested', 'not_executed']);
   assert.equal(journal.at(-1).result.not_executed, true);
   assert.equal(result.content, 'The handoff was rejected before execution; I remain on my assigned model.');
   await runtime.stop();
