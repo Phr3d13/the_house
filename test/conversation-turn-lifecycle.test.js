@@ -598,6 +598,10 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
   assert.equal(events[0].type, 'turn.started');
   assert.equal(events[0].data.user_message.id, result.data.user_message.id);
   assert.equal(events[0].data.user_message.content, 'Hello');
+  const preparationProgress = events.find(event =>
+    event.type === 'turn.progress' && event.data?.turn_status === 'running' &&
+    event.data?.status === 'preparing_resident_runtime');
+  assert.ok(preparationProgress, 'progress phase must remain distinct from canonical turn state');
   assert.equal(checkpointAtPublish, 'Hello back');
   const completedTurn = storage.getConversationTurn(result.data.turn.id);
   assert.equal(completedTurn.stream_content, '');
@@ -1055,4 +1059,46 @@ test('provider-unconfirmed cancellation interrupts the House turn, pauses the re
   assert.match(nextMessage.error, /Recovery panel/);
   assert.equal(storage.countConversationMessages('conversation-turn-test'), 1,
     'a blocked follow-up must not be persisted or dispatched');
+});
+
+
+test('House retains the terminal event emitter until post-completion lifecycle work settles', async (t) => {
+  const storage = await createFixture(t);
+  storage.updateResidentAutonomySettings('resident-turn-test', { enabled: true });
+  const events = [];
+  const workStack = {
+    async enqueue(_residentId, item) {
+      return { item: { ...item, id: item.id } };
+    },
+    async settlePending() {
+      // Model the real lifecycle bookkeeping that can continue after the
+      // conversation turn is committed as completed.
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    },
+  };
+  const api = new HouseAPI(storage, {
+    workStack,
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() { return { content: 'A complete response after a lifecycle delay.' }; },
+    },
+    eventBus: { async publish(event) { events.push(event); } },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Finish, then settle lifecycle work.',
+  }, { idempotency_key: 'terminal-emitter-post-completion-race' });
+
+  assert.equal(result.data.status, 'completed');
+  const terminalEvents = events.filter(event =>
+    ['turn.completed', 'turn.failed', 'turn.cancelled'].includes(event.type));
+  assert.equal(terminalEvents.length, 1,
+    'the elapsed heartbeat may stop after the durable turn completes, but must not unregister its terminal event emitter');
+  assert.equal(terminalEvents[0].type, 'turn.completed');
+  assert.equal(terminalEvents[0].data.turn_status, 'completed');
+  assert.ok(terminalEvents[0].data.finished_at);
+  assert.equal(api.turnEventEmitters.has(result.data.turn.id), false,
+    'the explicit terminal event should perform final emitter cleanup');
 });
