@@ -120,6 +120,74 @@ test('SSE transport emits a reset marker when the requested cursor has expired',
   res.emit('close');
 });
 
+
+
+test('SSE filters hidden events without exposing payloads or stalling the durable cursor', async () => {
+  const stored = [];
+  const storage = {
+    nextCursor: 0,
+    appendHouseRuntimeEvent(item) {
+      const stream_cursor = ++this.nextCursor;
+      stored.push({ ...item, stream_cursor });
+      return stream_cursor;
+    },
+    getHouseRuntimeEventBounds() {
+      return {
+        oldest_cursor: stored[0]?.stream_cursor ?? null,
+        latest_cursor: this.nextCursor,
+      };
+    },
+    listHouseRuntimeEventsAfter(cursor, limit) {
+      return stored.filter(item => item.stream_cursor > cursor).slice(0, limit);
+    },
+  };
+  const bus = new HouseEventBus({ storage });
+  await bus.publish({
+    ...event,
+    event_id: 'user-filter-allowed:1',
+    turn_id: 'user-filter-allowed',
+    conversation_id: 'authorized-conversation',
+    data: { text: 'AUTHORIZED_DELTA' },
+  });
+  await bus.publish({
+    ...event,
+    event_id: 'user-filter-private:1',
+    turn_id: 'user-filter-private',
+    conversation_id: 'private-conversation',
+    data: { text: 'PRIVATE_CONVERSATION_PAYLOAD' },
+  });
+  await bus.publish({
+    ...event,
+    event_id: 'user-filter-tool:1',
+    turn_id: 'user-filter-tool',
+    conversation_id: 'authorized-conversation',
+    type: 'tool.call.status',
+    data: { arguments: { path: '/SECRET/TOOL/ARG' } },
+  });
+
+  const req = new EventEmitter();
+  req.headers = { 'last-event-id': '0' };
+  req.url = '/api/v1/events';
+  const res = new FakeResponse();
+  attachHouseEventStream({
+    req,
+    res,
+    eventBus: bus,
+    filterEvent: item => item.type === 'assistant.content.delta' &&
+      item.conversation_id === 'authorized-conversation',
+    heartbeatMs: 60_000,
+  });
+  await tick();
+
+  const output = res.chunks.join('');
+  assert.match(output, /event: assistant\.content\.delta/);
+  assert.match(output, /AUTHORIZED_DELTA/);
+  assert.match(output, /id: 2\n\n/);
+  assert.match(output, /id: 3\n\n/);
+  assert.doesNotMatch(output, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status/);
+  res.emit('close');
+});
+
 test('SSE transport rejects malformed replay cursors', () => {
   const req = new EventEmitter();
   req.headers = { 'last-event-id': 'not-a-cursor' };
