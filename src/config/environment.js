@@ -506,5 +506,9 @@ export function loadHouseConfiguration(options = {}) {
     HOUSE_TERMINAL_HUD_SHOW_RUNTIME: settings.terminal_hud_show_runtime,
     HOUSE_TERMINAL_HUD_SHOW_UPTIME: settings.terminal_hud_show_uptime,
   })) if (env[key] === undefined || env[key] === '') env[key] = String(value);
+  // Listener code consumes canonical true/false strings; normalize equivalent
+  // legacy environment values such as 1, yes, or on after validation.
+  env.HOUSE_TLS_ENABLED = String(settings.server_https_enabled);
+  env.HOUSE_COOKIE_SECURE = String(settings.server_secure_cookies);
   return { ...paths, server, settings, settingsStore };
 }
