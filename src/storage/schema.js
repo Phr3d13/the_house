@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.30.0';
+export const SCHEMA_VERSION = '1.31.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1143,13 +1143,30 @@ export const DATABASE_MIGRATIONS = [
       -- Conversation columns are intentionally retained for deployed databases.
     `,
   },
+  {
+    version: '1.31.0',
+    up: `
+      -- Group membership invitations are explicit. Pending invitees cannot read
+      -- history or post until they accept; existing resident memberships stay active.
+      ALTER TABLE house_conversation_participants
+        ADD COLUMN status TEXT NOT NULL DEFAULT 'accepted'
+        CHECK(status IN ('pending','accepted','declined'));
+      ALTER TABLE house_conversation_participants ADD COLUMN invited_by_user_id TEXT;
+      CREATE INDEX idx_house_conversation_participants_status
+        ON house_conversation_participants(participant_kind, participant_id, status);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_conversation_participants_status;
+      -- SQLite column rollback is intentionally not attempted on deployed databases.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.30.0',
+      version: '1.31.0',
     },
   },
 ];
