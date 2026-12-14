@@ -3684,9 +3684,9 @@ async function interjectActiveWorkRun() {
             return;
         }
 
-        // Ordinary conversation turns are serialized by House's resident-scoped
-        // turn coordinator. Persist a follow-up user turn now; it will run after
-        // the response already in progress without cancelling or truncating it.
+        // Persist a normal user turn and ask the exact preceding turn to yield
+        // cooperatively at its next safe inference boundary. House does not abort
+        // an in-flight provider request or a tool batch that has already started.
         const conversationId = activeConversationId;
         const activeConversationStream = Array.from(liveTurnStreams.values()).find(stream =>
             stream.residentId === residentId &&
@@ -3699,7 +3699,7 @@ async function interjectActiveWorkRun() {
             return;
         }
         const content = window.prompt(
-            "Queue guidance for the active conversation. The current response will finish first, then the resident will receive this as the next message (up to 2000 characters):",
+            "Send guidance to the active conversation. House will park the response at its next safe inference boundary; the current provider request and any already-started tool batch must finish first (up to 2000 characters):",
             "",
         );
         if (content === null || !content.trim()) return;
@@ -4597,7 +4597,7 @@ function connectHouseEventStream() {
             interjectBtn.disabled = pendingConversationInterjections.size > 0;
             if (payload.resident_id === selectedResidentId &&
                 payload.conversation_id === activeConversationId) {
-                showSystemMessage("Interjection queued. House will deliver it after the response already in progress finishes.");
+                showSystemMessage("Interjection accepted. The previous response has yielded or completed; the resident is receiving your guidance now.");
             }
         }
         updateResidentLiveActivity(payload.resident_id, "thinking");
