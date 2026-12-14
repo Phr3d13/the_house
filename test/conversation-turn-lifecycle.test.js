@@ -650,11 +650,54 @@ test('ordinary owner conversations do not enqueue autonomous follow-through with
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
   const lifecycle = api.workStack.list('resident-turn-test');
-  const ownerMessage = lifecycle.items.find(item => item.type === 'owner_message');
-  assert.ok(ownerMessage);
-  assert.equal(ownerMessage.status, 'completed');
+  assert.equal(lifecycle.items.some(item => item.type === 'owner_message'), false,
+    'the direct owner conversation is already durable; do not add redundant lifecycle work');
   assert.equal(lifecycle.items.some(item =>
     item.type === 'continuation' && item.payload?.reason === 'owner_turn_completed'), false);
+});
+
+test('owner conversation preserves follow-through when it interrupts a claimed work slice', async t => {
+  const storage = await createFixture(t);
+  const current = storage.getResidentAutonomySettings('resident-turn-test');
+  storage.updateResidentAutonomySettings('resident-turn-test', {
+    ...current,
+    enabled: true,
+    next_wake_at: null,
+  });
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() {
+        return { content: 'I have acknowledged the interruption and answered the owner.' };
+      },
+    },
+  });
+  const work = await api.workStack.enqueue('resident-turn-test', {
+    id: 'active-resident-work',
+    type: 'intention',
+    payload: { title: 'Existing intention', next_action: 'Continue the existing task.' },
+  });
+  const claimed = await api.workStack.claimNext('resident-turn-test');
+  assert.equal(claimed.id, work.item.id);
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Please handle this before continuing your current task.',
+  }, { idempotency_key: 'owner-message-interrupts-work' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  const ownerMessage = lifecycle.items.find(item => item.id === `owner-message:${result.data.turn.id}`);
+  assert.ok(ownerMessage);
+  assert.equal(ownerMessage.status, 'completed');
+  const continuation = lifecycle.items.find(item =>
+    item.id === `continuation:owner-turn:${result.data.turn.id}`);
+  assert.ok(continuation);
+  assert.equal(continuation.status, 'pending');
+  assert.equal(continuation.payload.interrupted_work_item_id, claimed.id);
+  assert.equal(continuation.payload.reason, 'owner_turn_completed');
 });
 
 test('House owns the elapsed turn clock and publishes authoritative timer heartbeats', async (t) => {
