@@ -2973,6 +2973,114 @@ export class DatabaseStorage {
     return this.getWorkCheckpoint(id);
   }
 
+  getConversationTurnToolCallEffectReceipt(turnId, callId) {
+    if (typeof turnId !== 'string' || !turnId ||
+        typeof callId !== 'string' || !callId) return null;
+    const row = this.db.prepare(`
+      SELECT turn_id, call_id, resident_id, capability, effect_type,
+             target_id, effect_json, created_at
+      FROM house_capability_effect_receipts
+      WHERE turn_id = :turn_id AND call_id = :call_id
+    `).get({ ':turn_id': turnId, ':call_id': callId });
+    return row ? { ...row, effect: JSON.parse(row.effect_json) } : null;
+  }
+
+  /**
+   * Apply a resident checkpoint update and persist its exact effect receipt in
+   * the same SQLite transaction. A committed update can therefore always be
+   * distinguished from a call that stopped before the checkpoint changed.
+   */
+  updateWorkCheckpointWithEffectReceipt({
+    turn_id, call_id, resident_id, checkpoint_id, updates = {},
+  } = {}) {
+    for (const [value, label] of [
+      [turn_id, 'turn ID'], [call_id, 'call ID'], [resident_id, 'resident ID'],
+      [checkpoint_id, 'checkpoint ID'],
+    ]) {
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new TypeError(`A non-empty ${label} is required for a checkpoint effect receipt`);
+      }
+    }
+    if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
+      throw new TypeError('Checkpoint updates must be an object');
+    }
+
+    const priorReceipt = this.getConversationTurnToolCallEffectReceipt(turn_id, call_id);
+    if (priorReceipt) {
+      const sameUpdates = JSON.stringify(priorReceipt.effect?.requested_updates || {}) ===
+        JSON.stringify(updates);
+      if (priorReceipt.resident_id !== resident_id ||
+          priorReceipt.capability !== 'house_update_checkpoint' ||
+          priorReceipt.target_id !== checkpoint_id || !sameUpdates) {
+        throw new Error('This native tool call already has a different durable effect receipt');
+      }
+      const current = this.getWorkCheckpoint(checkpoint_id);
+      if (!current || current.resident_id !== resident_id) {
+        throw new Error('The checkpoint effect receipt target is no longer available to this resident');
+      }
+      return { checkpoint: current, receipt: priorReceipt, duplicate: true };
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turn = this.getConversationTurn(turn_id);
+      if (!turn || turn.resident_id !== resident_id) {
+        throw new Error('Checkpoint effect receipt turn does not belong to this resident');
+      }
+      const call = this.getConversationTurnToolCall(turn_id, call_id);
+      if (!call || call.capability !== 'house_update_checkpoint' ||
+          call.status !== 'executing' ||
+          call.arguments?.checkpoint_id !== checkpoint_id) {
+        throw new Error('Checkpoint effect receipt does not match an executing journaled update call');
+      }
+      const allowed = new Set([
+        'intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status',
+      ]);
+      for (const [key, value] of Object.entries(updates)) {
+        if (!allowed.has(key) ||
+            !Object.hasOwn(call.arguments || {}, key) ||
+            JSON.stringify(call.arguments[key]) !== JSON.stringify(value)) {
+          throw new Error('Checkpoint effect receipt updates do not match the exact journaled call arguments');
+        }
+      }
+      const existing = this.getWorkCheckpoint(checkpoint_id);
+      if (!existing || existing.resident_id !== resident_id) {
+        throw new Error('Checkpoint effect receipt target does not belong to this resident');
+      }
+
+      const checkpoint = this.updateWorkCheckpoint(checkpoint_id, updates);
+      if (!checkpoint) throw new Error('Checkpoint update did not return a durable record');
+      const effect = {
+        version: 1,
+        checkpoint_id,
+        requested_updates: { ...updates },
+        applied_values: Object.fromEntries(Object.keys(updates).map(key => [key, checkpoint[key]])),
+      };
+      this.db.prepare(`
+        INSERT INTO house_capability_effect_receipts
+          (turn_id, call_id, resident_id, capability, effect_type, target_id, effect_json)
+        VALUES
+          (:turn_id, :call_id, :resident_id, 'house_update_checkpoint',
+           'checkpoint_update', :target_id, :effect_json)
+      `).run({
+        ':turn_id': turn_id,
+        ':call_id': call_id,
+        ':resident_id': resident_id,
+        ':target_id': checkpoint_id,
+        ':effect_json': JSON.stringify(effect),
+      });
+      this.db.exec('COMMIT');
+      return {
+        checkpoint,
+        receipt: this.getConversationTurnToolCallEffectReceipt(turn_id, call_id),
+        duplicate: false,
+      };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
   // ==================== House Relationships and Shared Conversations ====================
 
   createRelationship(input) {
