@@ -84,12 +84,11 @@ function parseEnvironmentFile(contents, filePath) {
     let value = match[2].trim();
     const quote = value[0];
     if ((quote === '"' && value.endsWith('"')) || (quote === "'" && value.endsWith("'"))) {
-      if (name === 'HOUSE_INFERENCE_MODELS' && quote === '"') {
+      if (quote === '"') {
         try { value = JSON.parse(value); }
-        catch { throw new Error(`Invalid quoted model store path at ${filePath}:${index + 1}`); }
+        catch { throw new Error(`Invalid quoted setting at ${filePath}:${index + 1}`); }
       } else {
         value = value.slice(1, -1);
-        if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
       }
     } else value = value.replace(/\s+#.*$/, '').trim();
     values[name] = value;
@@ -289,7 +288,7 @@ function writeOperationalSettings(settingsPath, updates) {
   const existing = readFileSync(settingsPath, 'utf8');
   const updateLines = new Map(Object.entries(updates).map(([key, value]) => [
     key,
-    `${key}=${key === 'HOUSE_INFERENCE_MODELS' ? JSON.stringify(value) : value}`,
+    `${key}=${STRING_SETTING_KEYS.has(key) ? JSON.stringify(value) : value}`,
   ]));
   const seen = new Set();
   const lines = existing.split(/\r?\n/).map(line => {
