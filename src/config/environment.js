@@ -29,8 +29,13 @@ function parseEnvironmentFile(contents, filePath) {
     let value = match[2].trim();
     const quote = value[0];
     if ((quote === '"' && value.endsWith('"')) || (quote === "'" && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-      if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+      if (name === 'HOUSE_INFERENCE_MODELS' && quote === '"') {
+        try { value = JSON.parse(value); }
+        catch { throw new Error(`Invalid quoted model store path at ${filePath}:${index + 1}`); }
+      } else {
+        value = value.slice(1, -1);
+        if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+      }
     } else value = value.replace(/\s+#.*$/, '').trim();
     values[name] = value;
   }
@@ -184,7 +189,10 @@ function validateOperationalSettings(values) {
 
 function writeOperationalSettings(settingsPath, updates) {
   const existing = readFileSync(settingsPath, 'utf8');
-  const updateLines = new Map(Object.entries(updates).map(([key, value]) => [key, `${key}=${value}`]));
+  const updateLines = new Map(Object.entries(updates).map(([key, value]) => [
+    key,
+    `${key}=${key === 'HOUSE_INFERENCE_MODELS' ? JSON.stringify(value) : value}`,
+  ]));
   const seen = new Set();
   const lines = existing.split(/\r?\n/).map(line => {
     const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);

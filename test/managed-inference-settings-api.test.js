@@ -52,6 +52,6 @@ test('House Settings exposes and persists managed inference tuning with restart-
   assert.equal(api.updateHouseSettings({ inference_kv_cache_type: 'q2_k' }).success, false);
   assert.equal(api.updateHouseSettings({ inference_num_parallel_requests: 17 }).success, false);
   assert.equal(api.updateHouseSettings({ inference_model_store_directory: 'x'.repeat(4097) }).success, false);
-  assert.equal(api.updateHouseSettings({ inference_model_store_directory: '/models\\ninvalid' }).success, false);
-  assert.equal(api.updateHouseSettings({ inference_model_store_directory: '/models\\0invalid' }).success, false);
+  assert.equal(api.updateHouseSettings({ inference_model_store_directory: '/models' + String.fromCharCode(10) + 'invalid' }).success, false);
+  assert.equal(api.updateHouseSettings({ inference_model_store_directory: '/models' + String.fromCharCode(0) + 'invalid' }).success, false);
 });

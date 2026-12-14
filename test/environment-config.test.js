@@ -132,8 +132,10 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.equal(reloaded.inference_num_parallel_requests, 4);
   assert.equal(reloaded.inference_model_store_directory, '/mnt/ext4_1/ollama');
   assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: 'x'.repeat(4097) }), /HOUSE_INFERENCE_MODELS/);
-  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models\\ncorrupt' }), /HOUSE_INFERENCE_MODELS/);
-  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models\\0bad' }), /HOUSE_INFERENCE_MODELS/);
+  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models' + String.fromCharCode(10) + 'corrupt' }), /HOUSE_INFERENCE_MODELS/);
+  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models' + String.fromCharCode(0) + 'bad' }), /HOUSE_INFERENCE_MODELS/);
+  configuration.settingsStore.update({ inference_model_store_directory: '/mnt/My Models/#archive' });
+  assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.inference_model_store_directory, '/mnt/My Models/#archive');
   assert.throws(() => configuration.settingsStore.update({ inference_context_length: 1024 }), /HOUSE_INFERENCE_CONTEXT_LENGTH/);
   assert.throws(() => configuration.settingsStore.update({ inference_kv_cache_type: 'q2_k' }), /HOUSE_INFERENCE_KV_CACHE_TYPE/);
   const unlimited = configuration.settingsStore.update({ conversation_turn_timeout_ms: 0 });
