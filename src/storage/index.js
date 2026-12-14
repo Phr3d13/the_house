@@ -997,6 +997,15 @@ export class DatabaseStorage {
     `).all();
   }
 
+  listEligibleHouseUsersForResidents(residentIds = [], excludeUserId = null) {
+    const ids = [...new Set(Array.isArray(residentIds) ? residentIds : [])];
+    if (!ids.length || ids.some(id => typeof id !== 'string' || !this.getResident(id))) return [];
+    return this.listHouseUsers()
+      .filter(user => user.status === 'active' && user.id !== excludeUserId &&
+        ids.every(residentId => this.isHouseUserGrantedResident(user.id, residentId)))
+      .map(({ id, login_name, display_name }) => ({ id, login_name, display_name }));
+  }
+
   setHouseUserStatus(userId, status) {
     if (!['active', 'disabled'].includes(status)) throw new TypeError('User status must be active or disabled');
     const result = this.db.prepare(`
