@@ -2,6 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseServer } from '../src/server.js';
 
+
+test('terminal HUD Ctrl+C invokes the installed House SIGINT shutdown handler directly', () => {
+  const server = new HouseServer({ dataDir: '/tmp/house-hud-sigint-routing-test' });
+  let signalCalls = 0;
+  server.signalHandlers = {
+    SIGINT() { signalCalls += 1; },
+    SIGTERM() {},
+  };
+
+  assert.equal(typeof server.terminalHud.onInterrupt, 'function');
+  server.terminalHud.onInterrupt();
+
+  assert.equal(signalCalls, 1);
+  server.signalHandlers = null;
+});
+
 test('server keeps database lease and runtime reference when runtime shutdown fails', async () => {
   let closeCalls = 0;
   let markShutdownCalls = 0;
