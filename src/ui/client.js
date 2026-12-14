@@ -3155,7 +3155,13 @@ function renderMessageAttachments(messageDiv, message) {
         attachmentLabel.title = "Original image files are retained with this conversation.";
         gallery = document.createElement("div");
         gallery.className = "message-attachments";
-        messageDiv.append(attachmentLabel, gallery);
+        const messageContent = messageDiv.querySelector(".message-content");
+        if (messageContent) {
+            messageDiv.insertBefore(attachmentLabel, messageContent);
+            messageDiv.insertBefore(gallery, messageContent);
+        } else {
+            messageDiv.append(attachmentLabel, gallery);
+        }
     }
     attachmentLabel.textContent = `📷 ${attachments.length} image${attachments.length === 1 ? "" : "s"} attached`;
     const renderedIds = new Set([...gallery.querySelectorAll("img[data-attachment-id]")].map(image => image.dataset.attachmentId));
