@@ -78,6 +78,8 @@ The coordinator should inspect the existing durable records and classify each in
 | compensatable | The exact effect and safe inverse are known and explicitly allowlisted. | Apply the bounded compensating action and verify it. |
 | unknown | The side effect may have occurred but cannot be proven either way. | Quarantine; never blindly replay. Escalate only when House cannot safely contain the risk. |
 
+Autonomy mutation-budget rejections happen before the capability executor is entered. They must be journaled as `not_executed` with a stable machine-readable reason, so they never create a side-effect uncertainty hold. Recovery recognizes the exact legacy action-limit rejection written by older builds; unrelated failed mutations remain unknown unless their own evidence proves otherwise.
+
 Never replay an old provider turn or tool call merely because a lease expired. A safe continuation is a new attempt linked to the old attempt's durable records. For provider work, aborting an HTTP stream is not proof that backend generation stopped; a provider adapter must expose reliable status/cancel confirmation before House may treat the lane as idle. Until then, isolate that lane and preserve unrelated safe work.
 
 Recovery should be idempotent across process restart and should close every crash window: claim, turn persistence, provider dispatch, tool execution, side effect, journal result, turn settlement, and work-item settlement.
