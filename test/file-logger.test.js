@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HouseFileLogger } from '../src/diagnostics/file-logger.js';
+
+function createConsoleTarget() {
+  const calls = [];
+  const target = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map(method => [
+    method,
+    (...args) => calls.push({ method, args }),
+  ]));
+  return { target, calls };
+}
+
+test('House file logger preserves console output and writes server/inference logs separately', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'house-file-logs-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { target, calls } = createConsoleTarget();
+  const logger = new HouseFileLogger({ directoryPath: root, consoleTarget: target });
+  logger.install();
+  t.after(() => logger.uninstall());
+
+  target.log('House server started');
+  target.error('Request failed:', new Error('example failure'));
+  target.warn('[House inference daemon] model loaded');
+
+  assert.equal(calls.length, 3);
+  const paths = logger.getPaths();
+  const serverLog = await readFile(paths.server, 'utf8');
+  const inferenceLog = await readFile(paths.inference, 'utf8');
+  assert.match(serverLog, /House server started/);
+  assert.match(serverLog, /example failure/);
+  assert.match(inferenceLog, /model loaded/);
+  assert.doesNotMatch(serverLog, /model loaded/);
+});
+
+test('House file logger redacts credentials and keeps logs private', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'house-file-log-secrets-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const logger = new HouseFileLogger({ directoryPath: root });
+  assert.equal(logger.write('server', 'key=house_owner_01234567890123456789012345678901 api_key: "super-secret-value" house_user_session=browser-token'), true);
+
+  const paths = logger.getPaths();
+  const content = await readFile(paths.server, 'utf8');
+  assert.doesNotMatch(content, /house_owner_01234567890123456789012345678901/);
+  assert.doesNotMatch(content, /super-secret-value/);
+  assert.doesNotMatch(content, /browser-token/);
+  assert.match(content, /REDACTED/);
+
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(logger.directoryPath)).mode & 0o777, 0o700);
+    assert.equal((await stat(paths.server)).mode & 0o777, 0o600);
+  }
+});
+
+test('House file logger rotates bounded logs and keeps recent entries', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'house-file-log-rotate-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const logger = new HouseFileLogger({
+    directoryPath: root,
+    maxFileBytes: 100,
+    rotatedFiles: 2,
+  });
+
+  logger.write('server', 'first line');
+  logger.write('server', 'second line');
+  logger.write('server', 'third line');
+  logger.write('server', 'fourth line');
+
+  const paths = logger.getPaths();
+  const current = await readFile(paths.server, 'utf8');
+  const previous = await readFile(paths.server + '.1', 'utf8');
+  assert.match(current, /fourth line/);
+  assert.match(previous, /third line/);
+  assert.doesNotMatch(current, /first line/);
+});
