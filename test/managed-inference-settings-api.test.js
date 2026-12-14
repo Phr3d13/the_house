@@ -91,6 +91,8 @@ test('House Settings validates and persists the complete terminal HUD configurat
     updateHouseSettings: updates => updates,
   };
   const api = new HouseAPI(storage, { operationalSettings });
+  const notifications = [];
+  api.onOperationalSettingsUpdated = (current, updates) => notifications.push({ current, updates });
 
   const initial = api.getHouseSettings();
   assert.equal(initial.data.terminal_hud_enabled, false);
