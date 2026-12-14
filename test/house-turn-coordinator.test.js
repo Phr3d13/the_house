@@ -399,3 +399,49 @@ test('cooperative yield reaches an autonomous turn already waiting in the reside
   assert.equal(coordinator.getStats().active, 0);
   scheduler.close();
 });
+
+
+test('targeted conversation interjection requests yield only for the exact resident turn', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const gate = deferred();
+  let activeSawYield = false;
+  let queuedSawYield = null;
+
+  const active = coordinator.runTurn({
+    turnId: 'interjection-target',
+    residentId: 'resident-a',
+    cooperativeYieldable: true,
+  }, async context => {
+    context.markDispatched();
+    await gate.promise;
+    activeSawYield = context.shouldYield();
+    assert.equal(context.getYieldRequest()?.reason, 'human_interjection');
+  });
+  await new Promise(resolve => setImmediate(resolve));
+
+  const queued = coordinator.runTurn({
+    turnId: 'unrelated-queued-turn',
+    residentId: 'resident-a',
+    cooperativeYieldable: true,
+  }, async context => {
+    queuedSawYield = context.shouldYield();
+  });
+
+  assert.equal(coordinator.requestCooperativeYieldForTurn(
+    'interjection-target', 'resident-a', 'human_interjection',
+  ), true);
+  assert.equal(coordinator.requestCooperativeYieldForTurn(
+    'interjection-target', 'resident-b', 'human_interjection',
+  ), false);
+  assert.equal(coordinator.requestCooperativeYieldForTurn(
+    'unrelated-queued-turn', 'resident-b', 'human_interjection',
+  ), false);
+
+  gate.resolve();
+  await Promise.all([active, queued]);
+  assert.equal(activeSawYield, true);
+  assert.equal(queuedSawYield, false,
+    'an interjection for one turn must not mark later FIFO turns for yielding');
+  scheduler.close();
+});
