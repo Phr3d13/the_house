@@ -1402,7 +1402,13 @@ export class HouseAPI {
       // human message that is asking the autonomous turn to yield.
       const activeHouseTurn = turn.status === 'running' && (phase === 'active' || runtimeActive);
       const unresolved = recovery.unresolvedProviderAttempts
-        .filter(entry => !(activeHouseTurn && ['dispatching', 'running'].includes(entry.attempt?.status)))
+        .filter(entry => {
+          const attempt = entry.attempt;
+          const isLiveAttempt = ['dispatching', 'running'].includes(attempt?.status);
+          // Do not hide an attempt that already carries an error code; that
+          // may be the only durable evidence of a failed cancellation path.
+          return !(activeHouseTurn && isLiveAttempt && !attempt.error_code);
+        })
         .map((entry) => {
           const attempt = entry.attempt;
           return {
