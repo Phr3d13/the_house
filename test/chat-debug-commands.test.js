@@ -32,6 +32,10 @@ test('owner chat debug commands are intercepted before conversation persistence'
     getResident(id) {
       return id === 'resident-a' ? { id, name: 'Test Resident', status: 'active' } : null;
     },
+    isConversationParticipant(conversationId, participantKind, participantId) {
+      return conversationId === 'conversation-a' &&
+        participantKind === 'resident' && participantId === 'resident-a';
+    },
     createConversationTurn() {
       persisted = true;
       throw new Error('debug commands must not create a conversation turn');
