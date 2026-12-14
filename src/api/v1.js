@@ -483,6 +483,7 @@ export class HouseAPI {
     }
     const allowed = [
       'default_model', 'owner_display_name',
+      'server_bind_address', 'server_port', 'server_https_enabled', 'server_tls_key_file', 'server_tls_cert_file',
       'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
       'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
       'inference_num_parallel_requests', 'inference_model_store_directory',
@@ -515,6 +516,7 @@ export class HouseAPI {
         (typeof body.owner_display_name !== 'string' || body.owner_display_name.trim().length > 60))
       return { success: false, error: 'owner_display_name must be text no longer than 60 characters', timestamp: new Date().toISOString() };
     const ranges = {
+      server_port: [1, 65535],
       conversation_turn_timeout_ms: [0, 24 * 60 * 60 * 1000],
       inference_idle_timeout_ms: [1000, 24 * 60 * 60 * 1000],
       max_concurrent_inference: [1, 16],
@@ -527,6 +529,20 @@ export class HouseAPI {
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || body[key] < min || body[key] > max)) {
         return { success: false, error: `${key} must be an integer between ${min} and ${max}`, timestamp: new Date().toISOString() };
+      }
+    }
+    if (body.server_bind_address !== undefined &&
+        (typeof body.server_bind_address !== 'string' || !body.server_bind_address.trim() ||
+         body.server_bind_address.length > 255 || body.server_bind_address.includes('/') ||
+         body.server_bind_address.includes('\\') || /\\s/.test(body.server_bind_address) || /[\\0\\r\\n]/.test(body.server_bind_address))) {
+      return { success: false, error: 'server_bind_address must be a hostname or IP address without spaces or path separators', timestamp: new Date().toISOString() };
+    }
+    if (body.server_https_enabled !== undefined && typeof body.server_https_enabled !== 'boolean') {
+      return { success: false, error: 'server_https_enabled must be true or false', timestamp: new Date().toISOString() };
+    }
+    for (const key of ['server_tls_key_file', 'server_tls_cert_file']) {
+      if (body[key] !== undefined && (typeof body[key] !== 'string' || body[key].length > 4096 || /[\\0\\r\\n]/.test(body[key]))) {
+        return { success: false, error: key + ' must be a file path no longer than 4096 characters', timestamp: new Date().toISOString() };
       }
     }
     if (body.conversation_turn_timeout_ms !== undefined &&
@@ -595,7 +611,9 @@ export class HouseAPI {
       this.inferenceScheduler.setMaxConcurrent(operational.max_concurrent_inference);
     }
     if (Object.keys(operational).length) this.onOperationalSettingsUpdated?.(operational, operationalUpdates);
-    return { success: true, data: { ...data, ...operational }, timestamp: new Date().toISOString() };
+    const restartRequired = ['server_bind_address', 'server_port', 'server_https_enabled', 'server_tls_key_file', 'server_tls_cert_file']
+      .some(key => body[key] !== undefined);
+    return { success: true, data: { ...data, ...operational }, restart_required: restartRequired, timestamp: new Date().toISOString() };
   }
   async listAvailableModels() {
     try { return { success: true, data: await this.runtime.listAvailableModels(), timestamp: new Date().toISOString() }; }
