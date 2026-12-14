@@ -1281,6 +1281,7 @@ export class AutonomyScheduler {
               ? { next_action: result.data.yield_checkpoint.next_action } : {}),
             ...(yieldedForHuman && Array.isArray(result?.data?.yield_checkpoint?.completed_steps)
               ? { completed_steps: result.data.yield_checkpoint.completed_steps } : {}),
+            ...(yieldedForHuman ? { retry_after_at: this.now().toISOString() } : {}),
             ...(retryAt ? { retry_after_at: retryAt } : {}),
           },
         );
