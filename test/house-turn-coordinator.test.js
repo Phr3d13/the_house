@@ -324,6 +324,7 @@ test('cooperative yield only targets active autonomy/background turns and never 
     residentId: 'resident-yield',
     inferenceLane: 'work_run',
     cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
   }, async executionContext => {
     context = executionContext;
     executionContext.markDispatched();
@@ -385,6 +386,7 @@ test('cooperative yield reaches an autonomous turn already waiting in the reside
     residentId: 'resident-queued-yield',
     inferenceLane: 'work_run',
     cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
   }, async context => {
     queuedContext = context;
     return 'observed';
@@ -456,5 +458,30 @@ test('targeted conversation interjection requests yield only for the exact resid
   assert.equal(activeSawYield, true);
   assert.equal(queuedSawYield, false,
     'an interjection for one turn must not mark later FIFO turns for yielding');
+  scheduler.close();
+});
+
+
+test('targeted interjection yield survives the turn-registration race', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  assert.equal(coordinator.requestCooperativeYieldForTurn(
+    'turn-not-registered-yet', 'resident-race', 'human_interjection',
+  ), true);
+
+  let observed;
+  await coordinator.runTurn({
+    turnId: 'turn-not-registered-yet',
+    residentId: 'resident-race',
+    cooperativeYieldable: true,
+  }, async context => {
+    observed = {
+      shouldYield: context.shouldYield(),
+      request: context.getYieldRequest(),
+    };
+  });
+  assert.equal(observed.shouldYield, true);
+  assert.deepEqual(observed.request, { reason: 'human_interjection' });
+  assert.equal(coordinator.pendingCooperativeYields.size, 0);
   scheduler.close();
 });
