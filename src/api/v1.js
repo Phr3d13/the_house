@@ -174,6 +174,19 @@ export class HouseAPI {
   }
 
 
+  /**
+   * Stop House-owned elapsed-time pulses once accepted requests have drained.
+   * Terminal event paths stop their own pulse; this is the shutdown backstop
+   * for any emitter that remains registered for an unusual lifecycle path.
+   */
+  stopTurnEventTimers() {
+    let stopped = 0;
+    for (const emit of this.turnEventEmitters.values()) {
+      if (emit.stopElapsedPulse?.()) stopped += 1;
+    }
+    return stopped;
+  }
+
   async #emitRegisteredTurnEvent(turnId, type, data = {}) {
     const emit = this.turnEventEmitters.get(turnId);
     if (!emit) return false;
@@ -202,8 +215,10 @@ export class HouseAPI {
   #createTurnEventEmitter({ turnId, residentId, conversationId, userMessageId, adapterId }) {
     let elapsedPulse = null;
     const stopElapsedPulse = () => {
-      if (elapsedPulse) clearInterval(elapsedPulse);
+      if (!elapsedPulse) return false;
+      clearInterval(elapsedPulse);
       elapsedPulse = null;
+      return true;
     };
     const emitRuntimeEvent = createRuntimeEventEmitter({
       turnId,
@@ -268,8 +283,11 @@ export class HouseAPI {
       },
     });
 
-    return async (type, data = {}, eventOptions = {}) => {
-      const terminal = ['turn.completed', 'turn.failed', 'turn.cancelled'].includes(type);
+    const emit = async (type, data = {}, eventOptions = {}) => {
+      // Uncertainty is terminal for the local House turn just like completion,
+      // failure, and confirmed cancellation. Stop the pulse before publishing
+      // so no delayed callback can outlive the durable interrupted state.
+      const terminal = ['turn.completed', 'turn.failed', 'turn.cancelled', 'turn.uncertain'].includes(type);
       if (terminal) stopElapsedPulse();
       const event = await emitRuntimeEvent(type, data, eventOptions);
       if (type === 'turn.started' && this.eventBus && !elapsedPulse) {
@@ -280,15 +298,6 @@ export class HouseAPI {
           if (!current || !['pending', 'running'].includes(current.status)) {
             stopElapsedPulse();
             if (current) {
-              // A persisted terminal state stops the heartbeat, but does not
-              // close the event emitter. addConversationMessage() may still
-              // be finishing durable lifecycle bookkeeping before it emits
-              // the explicit turn.completed/failed/cancelled event. Deleting
-              // the emitter here races that terminal notification.
-              void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
-                console.warn(`[House turn timer] Could not publish final elapsed update for ${turnId}:`, error.message);
-              });
-            } else {
               // The turn record itself disappeared; there can be no canonical
               // terminal event to deliver for this emitter.
               this.turnEventEmitters.delete(turnId);
@@ -303,7 +312,9 @@ export class HouseAPI {
       }
       return event;
     };
-  }
+    // The server invokes this only after accepted turn handlers have drained.
+    emit.stopElapsedPulse = stopElapsedPulse;
+    return emit;  }
 
   async #ensureResidentRuntime(resident, runtime) {
     if (!runtime) throw new Error('Runtime not attached');
