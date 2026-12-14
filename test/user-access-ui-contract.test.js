@@ -64,8 +64,8 @@ test('human prompts show a live elapsed ticker that freezes when the turn ends',
   assert.ok(client.includes('function registerPromptElapsedTicker('));
   assert.ok(client.includes('function updatePromptElapsedTicker('));
   assert.ok(client.includes('function finishPromptElapsedTicker('));
-  assert.ok(client.includes('registerPromptElapsedTicker(optimisticMessage.id, promptStartedAt)'));
-  assert.ok(client.includes('registerPromptElapsedForMessage(payload.data?.user_message)'));
+  assert.ok(client.includes('registerPromptElapsedTicker(optimisticMessage.id, promptStartedAt, targetResidentId)'));
+  assert.ok(client.includes('registerPromptElapsedForMessage(payload.data?.user_message, payload.resident_id)'));
   assert.ok(client.includes('turn.user_message_id'));
   assert.ok(client.includes('finishPromptElapsedTicker(stream?.userMessageId'));
 });
