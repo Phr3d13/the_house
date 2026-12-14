@@ -37,7 +37,8 @@ import { resolveResidentModelSelection } from './inference/resident-model-select
 import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
-import { createOwnerPrincipal, authorize } from './security/authorization.js';
+import { UserSessionStore } from './security/user-session-store.js';
+import { createOwnerPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
@@ -143,6 +144,7 @@ export class HouseServer {
     this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
     this.ownerSessions = new OwnerSessionStore();
+    this.userSessions = new UserSessionStore();
     this.loginRateLimiter = new LoginRateLimiter();
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
@@ -662,11 +664,13 @@ export class HouseServer {
 
         const requestPath = new URL(req.url, 'http://localhost').pathname;
 
-        // Apply a bounded per-address failed-login window before accepting a
-        // credential body. This protects the owner key exchange from guessing
-        // and avoids repeatedly parsing attacker-supplied login payloads.
+        // Both owner and human-user key exchanges share one bounded per-address
+        // failure window. Account status and resident grants are checked again
+        // when each authenticated request is authorized.
         const loginAddress = req.socket.remoteAddress || 'unknown';
-        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+        const loginPaths = ['/api/auth/login', '/api/auth/user/login'];
+        const isLoginRequest = req.method === 'POST' && loginPaths.includes(requestPath);
+        if (isLoginRequest) {
           const loginStatus = this.loginRateLimiter.getStatus(loginAddress);
           if (!loginStatus.allowed) {
             res.writeHead(429, {
@@ -678,19 +682,14 @@ export class HouseServer {
           }
         }
 
-        // Login needs its credential body before authentication. Read it once;
-        // all other request bodies are read after the authentication boundary.
         let body = null;
         let bodyRead = false;
-        if (requestPath === '/api/auth/login' && req.method === 'POST') {
+        if (isLoginRequest) {
           body = await this.readRequestBody(req);
           bodyRead = true;
         }
 
         if (requestPath === '/api/auth/login' && req.method === 'POST') {
-          // Prevent login-CSRF: an attacker-controlled site must not be able
-          // to make a browser exchange credentials into an attacker-chosen
-          // House session. Origin-less non-browser API clients remain valid.
           const loginOriginAllowed = isAllowedRequestOrigin(
             req.headers.origin,
             req.headers.host,
@@ -714,19 +713,44 @@ export class HouseServer {
             'Content-Type': 'application/json',
             'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=28800`
           });
-          res.end(JSON.stringify({ success: true, data: { authenticated: true } }));
+          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
           return;
         }
 
-        if (requestPath === '/api/auth/logout' && req.method === 'POST') {
-          // Logout changes browser authentication state too. Reject a
-          // cross-origin request before it can revoke the owner's session.
-          const logoutOriginAllowed = isAllowedRequestOrigin(
+        if (requestPath === '/api/auth/user/login' && req.method === 'POST') {
+          const loginOriginAllowed = isAllowedRequestOrigin(
             req.headers.origin,
             req.headers.host,
             Boolean(req.socket.encrypted || this.secureCookies)
           );
-          if (!logoutOriginAllowed) {
+          if (!loginOriginAllowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+            return;
+          }
+          const user = this.storage.authenticateHouseUserApiKey(body?.api_key);
+          if (!user) {
+            this.loginRateLimiter.recordFailure(loginAddress);
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Invalid or revoked user key' }));
+            return;
+          }
+          this.loginRateLimiter.reset(loginAddress);
+          const token = this.userSessions.create(user.id);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': `house_user_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=28800`
+          });
+          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'user', user_id: user.id } }));
+          return;
+        }
+
+        if (requestPath === '/api/auth/logout' && req.method === 'POST') {
+          const originAllowed = isAllowedRequestOrigin(
+            req.headers.origin, req.headers.host,
+            Boolean(req.socket.encrypted || this.secureCookies)
+          );
+          if (!originAllowed) {
             res.writeHead(403, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
             return;
@@ -741,31 +765,67 @@ export class HouseServer {
           return;
         }
 
+        if (requestPath === '/api/auth/user/logout' && req.method === 'POST') {
+          const originAllowed = isAllowedRequestOrigin(
+            req.headers.origin, req.headers.host,
+            Boolean(req.socket.encrypted || this.secureCookies)
+          );
+          if (!originAllowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+            return;
+          }
+          const token = this.#userSessionFromRequest(req);
+          if (token) this.userSessions.revoke(token);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': `house_user_session=; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=0`
+          });
+          res.end(JSON.stringify({ success: true }));
+          return;
+        }
+
         if (requestPath === '/api/auth/session' && req.method === 'GET') {
-          const token = this.#ownerSessionFromRequest(req);
-          const authenticated = this.ownerSessions.isValid(token);
+          const ownerToken = this.#ownerSessionFromRequest(req);
+          if (this.ownerSessions.isValid(ownerToken)) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
+            return;
+          }
+          const userToken = this.#userSessionFromRequest(req);
+          const userSession = this.userSessions.get(userToken);
+          const user = userSession ? this.storage.getHouseUser(userSession.userId) : null;
+          const authenticatedUser = Boolean(user && user.status === 'active');
+          if (!authenticatedUser && userSession) this.userSessions.revoke(userToken);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, data: { authenticated } }));
+          res.end(JSON.stringify({
+            success: true,
+            data: authenticatedUser
+              ? { authenticated: true, role: 'user', user_id: user.id, display_name: user.display_name }
+              : { authenticated: false, role: null },
+          }));
           return;
         }
 
         if (requestPath.startsWith('/api/')) {
-          const token = this.#ownerSessionFromRequest(req);
-          const sessionValid = this.ownerSessions.isValid(token);
+          const ownerToken = this.#ownerSessionFromRequest(req);
+          const ownerSessionValid = this.ownerSessions.isValid(ownerToken);
+          const userToken = this.#userSessionFromRequest(req);
+          const userSession = this.userSessions.get(userToken);
+          const sessionUser = userSession ? this.storage.getHouseUser(userSession.userId) : null;
+          const userSessionValid = Boolean(sessionUser && sessionUser.status === 'active');
+          if (!userSessionValid && userSession) this.userSessions.revoke(userToken);
 
-          // Cookie-authenticated state changes must originate from this
-          // House origin. SameSite=Strict is the primary CSRF defense; this
-          // origin check is an additional boundary when browsers send Origin.
-          if (sessionValid && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+          const hasCookieSession = ownerSessionValid || userSessionValid;
+          if (hasCookieSession && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
             const origin = req.headers.origin;
-            if (origin) {
-              const expectedSecureTransport = Boolean(req.socket.encrypted || this.secureCookies);
-              const sameOrigin = isAllowedRequestOrigin(origin, req.headers.host, expectedSecureTransport);
-              if (!sameOrigin) {
-                res.writeHead(403, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
-                return;
-              }
+            if (origin && !isAllowedRequestOrigin(
+              origin, req.headers.host,
+              Boolean(req.socket.encrypted || this.secureCookies)
+            )) {
+              res.writeHead(403, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Request origin is not allowed' }));
+              return;
             }
           }
 
@@ -773,24 +833,64 @@ export class HouseServer {
           const bearerKey = typeof authorizationHeader === 'string' && authorizationHeader.startsWith('Bearer ')
             ? authorizationHeader.slice(7) : null;
           const suppliedKey = req.headers['x-api-key'] || bearerKey;
-          const directAuthentication = ownerApiAuthentication(this.ownerApiKey, suppliedKey);
-          if (!sessionValid && !directAuthentication.authenticated) {
-            const statusCode = directAuthentication.statusCode === 503 ? 503 : 401;
+          let principal = null;
+          if (ownerSessionValid) {
+            principal = createOwnerPrincipal();
+          } else if (userSessionValid) {
+            principal = createUserPrincipal(sessionUser.id);
+          } else if (suppliedKey) {
+            const user = this.storage.authenticateHouseUserApiKey(suppliedKey);
+            if (user) {
+              principal = createUserPrincipal(user.id);
+            } else {
+              const ownerAuthentication = ownerApiAuthentication(this.ownerApiKey, suppliedKey);
+              if (ownerAuthentication.authenticated) principal = createOwnerPrincipal();
+              else {
+                const statusCode = ownerAuthentication.statusCode === 503 && !String(suppliedKey).startsWith('house_user_')
+                  ? 503 : 401;
+                res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({
+                  success: false,
+                  error: statusCode === 503 ? ownerAuthentication.error : 'Authentication required',
+                }));
+                return;
+              }
+            }
+          } else {
+            const ownerAuthentication = ownerApiAuthentication(this.ownerApiKey, null);
+            const statusCode = ownerAuthentication.statusCode === 503 ? 503 : 401;
             res.writeHead(statusCode, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: false, error: statusCode === 503 ? directAuthentication.error : 'Authentication required' }));
+            res.end(JSON.stringify({
+              success: false,
+              error: statusCode === 503 ? ownerAuthentication.error : 'Authentication required',
+            }));
             return;
           }
 
-          // Authentication establishes a House-owned principal. At this stage
-          // the public HTTP surface is owner-only; resident principals are
-          // reserved for trusted internal orchestration and are never minted
-          // from request parameters or headers.
-          const principal = createOwnerPrincipal();
-          const decision = authorize(principal, 'house:admin');
-          if (!decision.allowed) {
-            res.writeHead(decision.statusCode, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: false, error: 'Forbidden' }));
-            return;
+          if (principal.kind === 'owner') {
+            const decision = authorize(principal, 'house:admin');
+            if (!decision.allowed) {
+              res.writeHead(decision.statusCode, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Forbidden' }));
+              return;
+            }
+          } else if (principal.kind === 'user') {
+            // A human account has no administrative capabilities. Keep its HTTP
+            // surface to chat, invitations, self-profile, and granted residents.
+            const path = requestPath.replace(/^\/api\/v1\//, '');
+            const allowed =
+              (path === 'residents' && req.method === 'GET') ||
+              (path === 'conversations' && req.method === 'POST') ||
+              (path === 'users/me' && req.method === 'GET') ||
+              (path === 'conversations/invitations' && req.method === 'GET') ||
+              /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
+              /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
+              /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(path) && req.method === 'POST';
+            if (!allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'This action is not available to a user account' }));
+              return;
+            }
           }
           req.housePrincipal = principal;
         }
@@ -1281,6 +1381,12 @@ export class HouseServer {
     const cookieHeader = req.headers.cookie || '';
     const match = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('house_owner_session='));
     return match ? match.slice('house_owner_session='.length) : null;
+  }
+
+  #userSessionFromRequest(req) {
+    const cookieHeader = req.headers.cookie || '';
+    const match = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('house_user_session='));
+    return match ? match.slice('house_user_session='.length) : null;
   }
 
   /**
