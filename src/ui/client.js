@@ -685,6 +685,11 @@ const inferenceKvCacheTypeSelect = document.getElementById("inferenceKvCacheType
 const inferenceParallelRequestsInput = document.getElementById("inferenceParallelRequests");
 const inferenceModelStoreDirectoryInput = document.getElementById("inferenceModelStoreDirectory");
 const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
+const houseBindAddressInput = document.getElementById("houseBindAddress");
+const housePortInput = document.getElementById("housePort");
+const houseHttpsEnabledCheckbox = document.getElementById("houseHttpsEnabled");
+const houseTlsKeyFileInput = document.getElementById("houseTlsKeyFile");
+const houseTlsCertFileInput = document.getElementById("houseTlsCertFile");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
 const terminalHudDefaults = {
@@ -822,6 +827,11 @@ async function openSettings() {
     inferenceKvCacheTypeSelect.value = result.data.inference_kv_cache_type || "q8_0";
     inferenceParallelRequestsInput.value = result.data.inference_num_parallel_requests ?? 4;
     inferenceModelStoreDirectoryInput.value = result.data.inference_model_store_directory || "";
+    houseBindAddressInput.value = result.data.server_bind_address || "127.0.0.1";
+    housePortInput.value = result.data.server_port ?? 8000;
+    houseHttpsEnabledCheckbox.checked = result.data.server_https_enabled === true;
+    houseTlsKeyFileInput.value = result.data.server_tls_key_file || "";
+    houseTlsCertFileInput.value = result.data.server_tls_cert_file || "";
     houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Managed-daemon tuning below takes effect only after restarting House; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
@@ -1270,11 +1280,14 @@ async function saveSettings() {
     const concurrency = Number(maxConcurrentInferenceInput.value);
     const contextLength = Number(inferenceContextLengthInput.value);
     const parallelRequests = Number(inferenceParallelRequestsInput.value);
+    const listenerPort = Number(housePortInput.value);
     if (!Number.isInteger(turnMinutes) || turnMinutes < 0 || turnMinutes > 1440) throw new Error("Conversation turn duration must be 0 (no overall deadline) or between 1 and 1440 minutes.");
     if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) throw new Error("Inference idle timeout must be between 1 and 1440 minutes.");
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Concurrent resident turns must be between 1 and 16.");
     if (!Number.isInteger(contextLength) || contextLength < 2048 || contextLength > 1048576) throw new Error("Model context length must be between 2,048 and 1,048,576 tokens.");
     if (!Number.isInteger(parallelRequests) || parallelRequests < 1 || parallelRequests > 16) throw new Error("Parallel model requests must be between 1 and 16.");
+    if (!Number.isInteger(listenerPort) || listenerPort < 1 || listenerPort > 65535) throw new Error("House listening port must be between 1 and 65535.");
+    if (houseHttpsEnabledCheckbox.checked && (!houseTlsKeyFileInput.value.trim() || !houseTlsCertFileInput.value.trim())) throw new Error("HTTPS requires both TLS private key and certificate file paths.");
     const response = await apiFetch(`${API_BASE_URL}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -1288,7 +1301,12 @@ async function saveSettings() {
             inference_flash_attention: inferenceFlashAttentionCheckbox.checked,
             inference_kv_cache_type: inferenceKvCacheTypeSelect.value,
             inference_num_parallel_requests: parallelRequests,
-            inference_model_store_directory: inferenceModelStoreDirectoryInput.value.trim()
+            inference_model_store_directory: inferenceModelStoreDirectoryInput.value.trim(),
+            server_bind_address: houseBindAddressInput.value.trim(),
+            server_port: listenerPort,
+            server_https_enabled: houseHttpsEnabledCheckbox.checked,
+            server_tls_key_file: houseTlsKeyFileInput.value.trim(),
+            server_tls_cert_file: houseTlsCertFileInput.value.trim()
         })
     });
     const result = await response.json();
@@ -1298,7 +1316,7 @@ async function saveSettings() {
         message.textContent = ownerDisplayName;
     }
     settingsModal.classList.add("hidden");
-    showSystemMessage("House settings saved. Operational settings were applied; managed inference tuning will take effect after you restart House. Existing residents keep their assigned models.");
+    showSystemMessage("House settings saved. Network listener, HTTPS, and managed inference changes take effect after you restart House. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident = residents.find(item => item.id === selectedResidentId);
