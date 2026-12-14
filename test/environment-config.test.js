@@ -235,6 +235,7 @@ test('persists House listener address, port, and TLS settings as startup configu
 
   assert.throws(() => configuration.settingsStore.update({ server_port: 70000 }), /HOUSE_PORT/);
   assert.throws(() => configuration.settingsStore.update({ server_bind_address: 'bad host' }), /HOUSE_HOST/);
+  assert.throws(() => configuration.settingsStore.update({ server_https_enabled: false }), /non-loopback House listener requires HTTPS/);
   assert.throws(() => configuration.settingsStore.update({
     server_https_enabled: true,
     server_tls_key_file: '',
