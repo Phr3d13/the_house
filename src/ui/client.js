@@ -3464,7 +3464,12 @@ async function interjectActiveWorkRun() {
         // turn coordinator. Persist a follow-up user turn now; it will run after
         // the response already in progress without cancelling or truncating it.
         const conversationId = activeConversationId;
-        const precedingTurnId = activeTurnId;
+        const activeConversationStream = Array.from(liveTurnStreams.values()).find(stream =>
+            stream.residentId === residentId &&
+            stream.conversationId === conversationId &&
+            stream.active
+        );
+        const precedingTurnId = activeTurnId || activeConversationStream?.turnId || null;
         if (!conversationId || !precedingTurnId) {
             showSystemMessage("There is no active conversation turn or long-running task to interject into.");
             return;
