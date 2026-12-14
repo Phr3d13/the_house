@@ -57,7 +57,140 @@ export function isCapabilityReadOnlyInvocation(call) {
  * text or arbitrary result fields cannot turn an uncertain mutation into a
  * repeatable operation.
  */
-export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null) {
+function getResidentLifecycle(storage, residentId) {
+  if (typeof storage?.getResidentAutonomySettings !== 'function' ||
+      typeof residentId !== 'string' || !residentId) return null;
+  try {
+    return storage.getResidentAutonomySettings(residentId)?.lifecycle || null;
+  } catch {
+    return null;
+  }
+}
+
+function hasResidentDecision(record, action, turnId) {
+  return Array.isArray(record?.decisions) && record.decisions.some(decision =>
+    decision?.source === 'resident' &&
+    decision.action === action &&
+    decision.turn_id === turnId
+  );
+}
+
+/**
+ * Verify only mutations whose durable House records contain exact provenance.
+ * A null result means this capability has no verifier here; UNKNOWN is returned
+ * when a known verifier cannot obtain sufficient evidence.
+ */
+export function classifyDurableHouseMutationOutcome(storage, turn, call) {
+  if (!storage || !turn || typeof turn.id !== 'string' ||
+      typeof turn.resident_id !== 'string' || !call) {
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+  }
+
+  const args = readRecord(call.arguments);
+
+  if (call.capability === 'house_manage_intention') {
+    if (!['create', 'update', 'complete', 'abandon'].includes(args.action)) return null;
+    const lifecycle = getResidentLifecycle(storage, turn.resident_id);
+    if (!Array.isArray(lifecycle?.intentions)) return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+
+    if (args.action === 'create') {
+      const created = lifecycle.intentions.find(intention =>
+        hasResidentDecision(intention, 'create', turn.id)
+      );
+      if (created) return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+
+      // An already-active intention with the same normalized title is a
+      // successful deduplicated no-op in manageIntention().
+      const title = typeof args.title === 'string' ? args.title.trim().toLocaleLowerCase() : '';
+      if (title && lifecycle.intentions.some(intention =>
+        intention.status === 'active' &&
+        typeof intention.title === 'string' &&
+        intention.title.trim().toLocaleLowerCase() === title
+      )) {
+        return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+      }
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+
+    const intention = lifecycle.intentions.find(item => item.id === args.intention_id);
+    if (!intention || !hasResidentDecision(intention, args.action, turn.id)) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (args.action === 'complete' && intention.status !== 'completed') {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (args.action === 'abandon' && intention.status !== 'abandoned') {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  }
+
+  if (call.capability === 'house_manage_interrupted_work') {
+    if (args.action !== 'resume' || typeof args.checkpoint_id !== 'string' ||
+        !args.checkpoint_id.trim()) return null;
+
+    let checkpoint;
+    try {
+      checkpoint = storage.getWorkCheckpoint?.(args.checkpoint_id) || null;
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (!checkpoint || checkpoint.resident_id !== turn.resident_id) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    const lifecycle = getResidentLifecycle(storage, turn.resident_id);
+    if (!Array.isArray(lifecycle?.items) ||
+        !Array.isArray(lifecycle?.recovered_checkpoint_ids)) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+
+    const queuedContinuation = lifecycle.items.some(item =>
+      item?.payload?.recovery_checkpoint_id === checkpoint.id
+    );
+    const recoveredMarker = lifecycle.recovered_checkpoint_ids.includes(checkpoint.id);
+    const checkpointLink = typeof checkpoint.recovery_continuation_id === 'string' &&
+      checkpoint.recovery_continuation_id.length > 0;
+    if (queuedContinuation || recoveredMarker || checkpointLink) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+    }
+
+    // enqueueResidentRecovery persists the queue entry and recovered marker
+    // together before attempting the secondary checkpoint mirror. With a
+    // readable authoritative lifecycle and an unchanged interrupted checkpoint,
+    // absence of all three records proves that this resume did not take effect.
+    if (checkpoint.status === 'interrupted' &&
+        !queuedContinuation && !recoveredMarker && !checkpointLink) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+    }
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+  }
+
+  if (call.capability === 'house_update_checkpoint') {
+    if (typeof call.call_id !== 'string' || !call.call_id) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    let receipt;
+    try {
+      receipt = storage.getConversationTurnToolCallEffectReceipt?.(turn.id, call.call_id) || null;
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (!receipt ||
+        receipt.turn_id !== turn.id ||
+        receipt.call_id !== call.call_id ||
+        receipt.resident_id !== turn.resident_id ||
+        receipt.capability !== 'house_update_checkpoint' ||
+        receipt.effect_type !== 'checkpoint_update' ||
+        receipt.target_id !== args.checkpoint_id) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  }
+
+  return null;
+}
+
+export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null, context = {}) {
   if (!call || typeof call !== 'object') return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
 
   if (latestOwnerReview?.decision === 'confirmed_applied') {
@@ -85,9 +218,13 @@ export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT;
   }
 
-  // No currently registered House mutation has an operation-specific
-  // verification or compensating-action contract. Keep all other outcomes
-  // conservative until such a contract is added to the capability policy.
+  const durableClassification = classifyDurableHouseMutationOutcome(
+    context.storage, context.turn, call,
+  );
+  if (durableClassification) return durableClassification;
+
+  // Other House mutations remain conservative until their own exact
+  // read-after-write or compensation contract is registered.
   return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
 }
 
@@ -95,11 +232,12 @@ export function requiresCapabilityRecoveryReview(
   call,
   turnStatus,
   latestOwnerReview = null,
+  context = {},
 ) {
   if (!call || !TERMINAL_TURN_STATUSES.has(turnStatus)) return false;
   // Any unrecognized mutating state remains reviewable. Known not-executed,
   // completed, and repeatable-read outcomes are filtered by the classifier.
-  return classifyCapabilityRecoveryAttempt(call, latestOwnerReview) ===
+  return classifyCapabilityRecoveryAttempt(call, latestOwnerReview, context) ===
     RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
 }
 
@@ -170,13 +308,13 @@ export function inspectTurnRecoveryAttempts(storage, turn, options = {}) {
       return {
         call,
         latest_owner_review: latestOwnerReview,
-        classification: classifyCapabilityRecoveryAttempt(call, latestOwnerReview),
+        classification: classifyCapabilityRecoveryAttempt(call, latestOwnerReview, { storage, turn }),
       };
     });
 
   const unresolvedToolCalls = capabilityAttempts
     .filter(entry => requiresCapabilityRecoveryReview(
-      entry.call, turn.status, entry.latest_owner_review,
+      entry.call, turn.status, entry.latest_owner_review, { storage, turn },
     ));
 
   const providerAttempts = (includeProviders ? storage.listProviderAttempts?.({
