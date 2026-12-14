@@ -1184,6 +1184,53 @@ export class DatabaseStorage {
     `).all({ ':user_id': userId, ':limit': limit, ':offset': offset });
   }
 
+  listConversationsForHouseUserAndResident(userId, residentId, options = {}) {
+    if (!this.isHouseUserGrantedResident(userId, residentId)) return [];
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    return this.db.prepare(`
+      SELECT c.id, c.resident_id, c.room_id, c.summary,
+        datetime(c.created_at) AS created_at,
+        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at
+      FROM conversations c
+      JOIN house_conversation_participants human
+        ON human.conversation_id = c.id
+       AND human.participant_kind = 'user'
+       AND human.participant_id = :user_id
+      JOIN house_conversation_participants resident
+        ON resident.conversation_id = c.id
+       AND resident.participant_kind = 'resident'
+       AND resident.participant_id = :resident_id
+      WHERE c.kind = 'chat'
+      ORDER BY COALESCE(c.updated_at, c.created_at) DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':user_id': userId, ':resident_id': residentId, ':limit': limit, ':offset': offset });
+  }
+
+  isHouseUserAuthorizedForConversation(userId, conversationId) {
+    return Boolean(this.db.prepare(`
+      SELECT 1
+      FROM conversations c
+      JOIN house_conversation_participants human
+        ON human.conversation_id = c.id
+       AND human.participant_kind = 'user'
+       AND human.participant_id = :user_id
+      WHERE c.id = :conversation_id
+        AND c.kind = 'chat'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM house_conversation_participants resident
+          WHERE resident.conversation_id = c.id
+            AND resident.participant_kind = 'resident'
+            AND NOT EXISTS (
+              SELECT 1 FROM house_user_resident_access access
+              WHERE access.user_id = :user_id
+                AND access.resident_id = resident.participant_id
+            )
+        )
+    `).get({ ':user_id': userId, ':conversation_id': conversationId }));
+  }
+
   markConversationRead(conversationId, participantKind, participantId) {
     if (!this.isConversationParticipant(conversationId, participantKind, participantId)) return false;
     const result = this.db.prepare(`
@@ -1921,8 +1968,8 @@ export class DatabaseStorage {
       throw new TypeError('A resident, conversation, idempotency key, and user message ID are required');
     }
     const conversation = this.getConversation(conversation_id);
-    if (!conversation || conversation.resident_id !== resident_id) {
-      throw new Error('Conversation does not belong to the specified resident');
+    if (!conversation || !this.isConversationParticipant(conversation_id, 'resident', resident_id)) {
+      throw new Error('Conversation is not shared with the specified resident');
     }
 
     this.db.exec('BEGIN IMMEDIATE');
