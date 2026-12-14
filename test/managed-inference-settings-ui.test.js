@@ -29,7 +29,7 @@ test('House Settings loads, validates, and submits managed inference settings', 
   assert.match(client, /inference_num_parallel_requests: parallelRequests/);
   assert.match(client, /inference_model_store_directory/);
   assert.match(html, /Network &amp; HTTPS listener/);
-  for (const id of ['houseBindAddress', 'housePort', 'houseHttpsEnabled', 'houseTlsKeyFile', 'houseTlsCertFile']) {
+  for (const id of ['houseBindAddress', 'housePort', 'houseHttpsEnabled', 'houseSecureCookies', 'houseTlsKeyFile', 'houseTlsCertFile']) {
     assert.ok(html.includes(`id="${id}"`), `missing listener settings control ${id}`);
   }
   assert.match(client, /result\.data\.server_bind_address/);
