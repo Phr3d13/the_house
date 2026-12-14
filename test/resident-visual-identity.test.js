@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { proposeResidentPalette, getResidentVisualIdentity, reviewResidentPalette } from '../src/identity/resident-visual-identity.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 
 const palette = {
   name: 'Midnight Library',
@@ -82,7 +83,7 @@ test('palette preflight validation rejects invalid input before the mutating cap
     resident.id,
     'house_propose_color_palette',
     { ...palette, primary: '#101820' },
-    (await import('../src/security/authorization.js')).createResidentPrincipal(resident.id),
+    createResidentPrincipal(resident.id),
     null,
     { onExecutionStarting() { executionStarting = true; } },
   );
