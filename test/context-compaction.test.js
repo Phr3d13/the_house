@@ -34,7 +34,6 @@ test('context compaction replaces old completed tool exchanges and preserves rec
   const result = compactCompletedToolHistory(messages, {
     maxChars: 1000,
     preserveRecentMessages: 2,
-    previewChars: 200,
   });
 
   assert.equal(result.changed, true);
