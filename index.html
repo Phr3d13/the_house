@@ -390,6 +390,23 @@
         }
         .message.user .message-speaker { background: rgba(105,155,220,0.18); color: #c8ddf7; }
         .message.assistant .message-speaker { background: rgba(130,170,145,0.16); color: #c5e0cf; }
+        .message-attachments {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .message-attachment-image {
+            display: block;
+            max-width: min(100%, 520px);
+            max-height: 420px;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            border-radius: 6px;
+            cursor: zoom-in;
+        }
+
         .message-content {
             white-space: normal;
             overflow-wrap: anywhere;
