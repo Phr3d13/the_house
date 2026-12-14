@@ -19,6 +19,10 @@ import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
 import { proposeResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+import {
+  createAgencyActionLimitRejection,
+  isMutatingResidentCapabilityInvocation,
+} from './action-limit.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -1528,7 +1532,6 @@ export class ToolExecutor {
     const maxMutations = Number.isInteger(options.maxMutations) ? Math.max(0, options.maxMutations) : Infinity;
     const agencyCycle = options.agencyCycle === true;
     let mutationCount = 0;
-    const mutatingCapabilities = new Set(RESIDENT_MUTATING_CAPABILITIES);
     const definitions = [
       ['house_request_model_residency', 'Request a short-lived warm lease for your currently assigned model before an intentional resident-initiated temporary handoff. This only asks House/provider to keep that assigned model warm; it does not select, load, or switch to another model. Do not use this for image inspection or vision: House automatically selects and runs a vision-capable specialist when needed. Explain why you expect to return soon and provide an estimated return time. Wait for the actual grant/denial result. A grant does not guarantee VRAM placement or mean that a model handoff occurred.', {
         type: 'object', properties: {
@@ -1843,13 +1846,10 @@ export class ToolExecutor {
           if (signal?.aborted) throw new Error('Tool execution cancelled');
           // Count every mutating tool-call attempt, including a prohibited
           // attempt to close work. A rejected mutation still consumes budget.
-          const isMutation = mutatingCapabilities.has(name) &&
-            !(name === 'house_manage_intention' && args.action === 'list') &&
-            !(name === 'house_manage_desire' && args.action === 'list') &&
-            !(name === 'house_manage_interrupted_work' && args.action === 'list');
+          const isMutation = isMutatingResidentCapabilityInvocation(name, args);
           if (isMutation) {
             if (mutationCount >= maxMutations) {
-              return toSDKToolResult({ success: false, error: 'This agency cycle has reached its permitted action limit.' });
+              return toSDKToolResult(createAgencyActionLimitRejection());
             }
             mutationCount += 1;
           }
