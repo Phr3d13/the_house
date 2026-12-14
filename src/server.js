@@ -322,17 +322,33 @@ export class HouseServer {
         const residentNames = activeResidents
           .map(resident => resident.name)
           .filter(name => typeof name === 'string' && name.trim());
-        const activeModels = [...new Set(activeResidents
+        const assignedModels = [...new Set(activeResidents
           .map(resident => resolveResidentModelSelection(resident, this.runtime?.model))
           .filter(model => typeof model === 'string' && model.trim()))];
         const defaultModel = resolveResidentModelSelection(null, this.runtime?.model) ||
           this.runtimeModel || 'unknown';
+        // The broker's active list is the actual provider inference model,
+        // which may be a temporary vision/model-fluidity specialist. The
+        // resident assignment is distinct and remains useful between
+        // inference invocations while a House turn is still processing.
+        let activeInferenceModels = [];
+        try {
+          const residency = this.runtime?.broker?.getResidencyStatus?.();
+          activeInferenceModels = [...new Set((residency?.active || [])
+            .map(item => item?.model)
+            .filter(model => typeof model === 'string' && model.trim()))];
+        } catch { /* HUD status must remain available if telemetry is unavailable. */ }
+        const modelStatus = activeInferenceModels.length
+          ? `active: ${activeInferenceModels.join(', ')}`
+          : activeIds.length
+            ? `assigned: ${assignedModels.join(', ') || defaultModel}`
+            : `idle · House default: ${defaultModel}`;
         const daemonState = this.runtime?.inferenceDaemonSupervisor?.getStatus?.()?.state;
         return {
           health: report?.checks?.house?.status || report?.status || 'unknown',
           inference: daemonState || (this.runtime?.isInitialized ? 'ready' : 'offline'),
           resident: residentNames.join(', ') || 'idle',
-          model: activeModels.join(', ') || defaultModel,
+          model: modelStatus,
           runtime: this.runtimeProfile,
           uptime_seconds: process.uptime(),
         };
