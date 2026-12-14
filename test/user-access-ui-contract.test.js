@@ -110,12 +110,15 @@ test('user conversation sync does not call owner-only runtime recovery APIs', ()
   assert.match(client, /function startToolApprovalWatch\(\) \{\s*if \(currentAccessRole === "user"\) return;\s*startHostResourceStatusWatch\(\);/);
 });
 
-test('human prompts show a live elapsed ticker that freezes when the turn ends', () => {
-  assert.ok(client.includes('function registerPromptElapsedTicker('));
-  assert.ok(client.includes('function updatePromptElapsedTicker('));
-  assert.ok(client.includes('function finishPromptElapsedTicker('));
-  assert.ok(client.includes('registerPromptElapsedTicker(optimisticMessage.id, promptStartedAt, targetResidentId)'));
-  assert.ok(client.includes('registerPromptElapsedForMessage(payload.data?.user_message, payload.resident_id)'));
-  assert.ok(client.includes('turn.user_message_id'));
-  assert.ok(client.includes('finishPromptElapsedTicker(stream?.userMessageId'));
+test('human prompts show House-owned elapsed timing that freezes when the turn ends', () => {
+  assert.ok(client.includes('const turnTimingsByUserMessage = new Map()'));
+  assert.ok(client.includes('function applyHouseTurnTiming(timing)'));
+  assert.ok(client.includes('function updateTurnElapsedDisplay(userMessageId)'));
+  assert.ok(client.includes('function pinHouseTurnElapsed(timing)'));
+  assert.ok(client.includes('state.turn_timings || []'));
+  assert.ok(client.includes('turn_timings'));
+  assert.ok(client.includes('message-turn-duration'));
+  assert.ok(client.includes('House-recorded turn duration'));
+  assert.ok(!client.includes('registerPromptElapsedTicker('), 'the browser must not own a prompt timer');
+  assert.ok(!client.includes('updatePromptElapsedTicker('), 'the browser must not run a local elapsed interval');
 });
