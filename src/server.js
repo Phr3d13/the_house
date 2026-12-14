@@ -304,15 +304,23 @@ export class HouseServer {
         const activeIds = this.runtime?.activeTurns instanceof Map
           ? [...this.runtime.activeTurns.keys()]
           : [];
-        const residentNames = activeIds
-          .map(id => this.storage.getResident(id)?.name)
+        const activeResidents = activeIds
+          .map(id => this.storage.getResident(id))
+          .filter(Boolean);
+        const residentNames = activeResidents
+          .map(resident => resident.name)
           .filter(name => typeof name === 'string' && name.trim());
+        const activeModels = [...new Set(activeResidents
+          .map(resident => resolveResidentModelSelection(resident, this.runtime?.model))
+          .filter(model => typeof model === 'string' && model.trim()))];
+        const defaultModel = resolveResidentModelSelection(null, this.runtime?.model) ||
+          this.runtimeModel || 'unknown';
         const daemonState = this.runtime?.inferenceDaemonSupervisor?.getStatus?.()?.state;
         return {
           health: report?.checks?.house?.status || report?.status || 'unknown',
           inference: daemonState || (this.runtime?.isInitialized ? 'ready' : 'offline'),
           resident: residentNames.join(', ') || 'idle',
-          model: this.runtime?.model || this.runtimeModel || 'unknown',
+          model: activeModels.join(', ') || defaultModel,
           runtime: this.runtimeProfile,
           uptime_seconds: process.uptime(),
         };
