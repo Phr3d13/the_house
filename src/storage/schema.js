@@ -1045,7 +1045,7 @@ export const DATABASE_MIGRATIONS = [
     up: `
       -- Record local House mutation receipts atomically with the state change.
       -- The first registered operation is the resident-owned checkpoint update.
-      CREATE TABLE house_capability_effect_receipts (
+      CREATE TABLE IF NOT EXISTS house_capability_effect_receipts (
         turn_id TEXT NOT NULL,
         call_id TEXT NOT NULL,
         resident_id TEXT NOT NULL,
@@ -1058,7 +1058,7 @@ export const DATABASE_MIGRATIONS = [
         FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE,
         FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
       );
-      CREATE INDEX idx_house_capability_effect_receipts_resident
+      CREATE INDEX IF NOT EXISTS idx_house_capability_effect_receipts_resident
         ON house_capability_effect_receipts(resident_id, created_at DESC);
     `,
     down: `
