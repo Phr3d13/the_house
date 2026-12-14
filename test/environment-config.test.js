@@ -241,3 +241,30 @@ test('persists House listener address, port, and TLS settings as startup configu
     server_tls_key_file: '',
   }), /HTTPS requires both/);
 });
+
+
+test('migrates legacy environment-provided House TLS paths into persistent settings', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-legacy-tls-migration-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'server.env');
+  const env = {
+    HOUSE_TLS_KEY_FILE: '/home/test/My TLS/server key.pem',
+    HOUSE_TLS_CERT_FILE: '/home/test/My TLS/server cert.pem',
+  };
+
+  const migrated = loadHouseConfiguration({ env, configPath });
+  assert.equal(migrated.settings.server_https_enabled, true);
+  assert.equal(migrated.settings.server_tls_key_file, env.HOUSE_TLS_KEY_FILE);
+  assert.equal(migrated.settings.server_tls_cert_file, env.HOUSE_TLS_CERT_FILE);
+  assert.equal(env.HOUSE_TLS_ENABLED, 'true');
+
+  const fs = await import('node:fs/promises');
+  const persisted = await fs.readFile(migrated.settingsPath, 'utf8');
+  assert.match(persisted, /HOUSE_TLS_ENABLED=true/);
+  assert.match(persisted, /HOUSE_TLS_KEY_FILE="\\/home\\/test\\/My TLS\\/server key\\.pem"/);
+
+  const restarted = loadHouseConfiguration({ env: {}, configPath });
+  assert.equal(restarted.settings.server_https_enabled, true);
+  assert.equal(restarted.settings.server_tls_key_file, '/home/test/My TLS/server key.pem');
+  assert.equal(restarted.settings.server_tls_cert_file, '/home/test/My TLS/server cert.pem');
+});
