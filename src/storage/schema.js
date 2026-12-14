@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.28.0';
+export const SCHEMA_VERSION = '1.29.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1040,13 +1040,39 @@ export const DATABASE_MIGRATIONS = [
       -- Column removal is intentionally unsupported across deployed builds.
     `,
   },
+  {
+    version: '1.29.0',
+    up: `
+      -- Record local House mutation receipts atomically with the state change.
+      -- The first registered operation is the resident-owned checkpoint update.
+      CREATE TABLE house_capability_effect_receipts (
+        turn_id TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        capability TEXT NOT NULL CHECK(capability = 'house_update_checkpoint'),
+        effect_type TEXT NOT NULL CHECK(effect_type = 'checkpoint_update'),
+        target_id TEXT NOT NULL,
+        effect_json TEXT NOT NULL CHECK(json_valid(effect_json)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (turn_id, call_id),
+        FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_capability_effect_receipts_resident
+        ON house_capability_effect_receipts(resident_id, created_at DESC);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_capability_effect_receipts_resident;
+      DROP TABLE IF EXISTS house_capability_effect_receipts;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.28.0',
+      version: '1.29.0',
     },
   },
 ];
