@@ -18,6 +18,7 @@ export class HouseTurnCoordinator {
     this.inferenceScheduler = inferenceScheduler;
     this.residentTails = new Map();
     this.requests = new Map();
+    this.pendingCooperativeYields = new Map();
     this.activeByResident = new Map();
     this.idleWaiters = new Map();
     this.closed = false;
@@ -66,6 +67,10 @@ export class HouseTurnCoordinator {
       if (remaining <= 0) expireBeforeDispatch();
       else deadlineTimer = setTimeout(expireBeforeDispatch, remaining);
     }
+    const pendingYield = this.pendingCooperativeYields.get(turnId);
+    if (pendingYield) this.pendingCooperativeYields.delete(turnId);
+    const pendingYieldMatches = pendingYield?.residentId === residentId &&
+      pendingYield.expiresAt > Date.now() && cooperativeYieldable === true;
     const request = {
       turnId,
       residentId,
@@ -76,8 +81,8 @@ export class HouseTurnCoordinator {
       inferenceLane: lane,
       cooperativeYieldable: cooperativeYieldable === true,
       cooperativeYieldOnHumanInteraction: cooperativeYieldOnHumanInteraction === true,
-      cooperativeYieldRequested: false,
-      cooperativeYieldReason: null,
+      cooperativeYieldRequested: Boolean(pendingYieldMatches),
+      cooperativeYieldReason: pendingYieldMatches ? pendingYield.reason : null,
     };
     this.requests.set(turnId, request);
 
@@ -197,11 +202,30 @@ export class HouseTurnCoordinator {
   requestCooperativeYieldForTurn(turnId, residentId, reason = 'human_interjection') {
     if (typeof turnId !== 'string' || !turnId ||
         typeof residentId !== 'string' || !residentId) return false;
+    const normalizedReason = String(reason || 'human_interjection').slice(0, 120);
     const request = this.requests.get(turnId);
-    if (!request || request.residentId !== residentId ||
-        request.cooperativeYieldable !== true) return false;
-    request.cooperativeYieldRequested = true;
-    request.cooperativeYieldReason = String(reason || 'human_interjection').slice(0, 120);
+    if (request) {
+      if (request.residentId !== residentId || request.cooperativeYieldable !== true) return false;
+      request.cooperativeYieldRequested = true;
+      request.cooperativeYieldReason = normalizedReason;
+      return true;
+    }
+    // A turn.started event can reach the UI just before the API registers its
+    // coordinator request (runtime preparation happens in between). Remember
+    // the exact-turn request briefly so that this race cannot silently turn
+    // an interjection back into an ordinary queued message.
+    for (const [pendingId, pending] of this.pendingCooperativeYields) {
+      if (pending.expiresAt <= Date.now()) this.pendingCooperativeYields.delete(pendingId);
+    }
+    if (this.pendingCooperativeYields.size >= 256) {
+      const oldest = this.pendingCooperativeYields.keys().next().value;
+      if (oldest) this.pendingCooperativeYields.delete(oldest);
+    }
+    this.pendingCooperativeYields.set(turnId, {
+      residentId,
+      reason: normalizedReason,
+      expiresAt: Date.now() + 60_000,
+    });
     return true;
   }
 
