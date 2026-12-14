@@ -492,3 +492,79 @@ test('House context emits a content-free assembly diagnostic summary when diagno
   assert.equal(JSON.stringify(record).includes('Earlier question'), false);
   assert.equal(JSON.stringify(record).includes('Private conversation summary'), false);
 });
+
+
+test('autonomy context excludes prior House cycle prompts and paired replies from active history', () => {
+  const base = makeStorage();
+  const messages = [
+    { id: 'old-cycle-prompt', conversation_id: 'conversation-a', role: 'user',
+      content: 'STALE DIRECTIVE: resume yesterday unrelated investigation.',
+      metadata: { source: 'house-resident-work-cycle', work_item_type: 'work_run' } },
+    { id: 'old-cycle-reply', conversation_id: 'conversation-a', role: 'assistant',
+      content: 'I will keep investigating that old task.',
+      metadata: { source: 'house_runtime', reply_to_message_id: 'old-cycle-prompt' } },
+    { id: 'legacy-cycle-prompt', conversation_id: 'conversation-a', role: 'user',
+      content: 'LEGACY DIRECTIVE: wait for the owner.',
+      metadata: { source: 'house-agency-cycle' } },
+    { id: 'legacy-cycle-reply', conversation_id: 'conversation-a', role: 'assistant',
+      content: 'I will wait.',
+      metadata: { source: 'house_runtime', reply_to_message_id: 'legacy-cycle-prompt' } },
+    { id: 'ordinary-user', conversation_id: 'conversation-a', role: 'user', content: 'A relevant past owner question.' },
+    { id: 'ordinary-assistant', conversation_id: 'conversation-a', role: 'assistant', content: 'A relevant past answer.' },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Current user message' },
+  ];
+  const storage = {
+    ...base,
+    countConversationMessages: () => messages.length,
+    listConversationMessages: (_id, options = {}) => messages.slice(
+      options.offset || 0, (options.offset || 0) + (options.limit || 50),
+    ),
+  };
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: { id: 'self-directed-now', type: 'self_directed', payload: {} },
+  });
+  const history = context.conversation_history.map(item => item.content).join('\n');
+  assert.match(history, /A relevant past owner question/);
+  assert.match(history, /A relevant past answer/);
+  assert.doesNotMatch(history, /STALE DIRECTIVE|old task|LEGACY DIRECTIVE|I will wait/);
+});
+
+test('self-directed cycles receive a bounded snapshot of all current active intentions', () => {
+  const intentions = Array.from({ length: 15 }, (_, index) => ({
+    id: `intention-${index + 1}`,
+    title: `Current intention ${index + 1}`,
+    description: 'A current resident-selected objective.',
+    next_action: `Next step ${index + 1}`,
+    status: 'active',
+  }));
+  const storage = makeStorage({
+    getResidentAutonomySettings: () => ({ lifecycle: { intentions } }),
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: { id: 'self-directed-review', type: 'self_directed', payload: {} },
+  });
+  assert.equal(context.active_intentions.length, 12);
+  assert.equal(context.active_intentions_truncated, true);
+  assert.equal(context.included.active_intentions_truncated, true);
+  assert.deepEqual(context.active_intentions.map(item => item.id),
+    intentions.slice(-12).map(item => item.id));
+});
+
+test('ordinary conversations still do not receive unrelated active intentions', () => {
+  const storage = makeStorage({
+    getResidentAutonomySettings: () => ({ lifecycle: { intentions: [
+      { id: 'unrelated', title: 'Unrelated', status: 'active' },
+    ] } }),
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.deepEqual(context.active_intentions, []);
+  assert.equal(context.active_intentions_truncated, false);
+});
+

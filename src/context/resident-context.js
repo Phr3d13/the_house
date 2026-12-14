@@ -83,17 +83,22 @@ export function buildHouseResidentContext({
   // the owner's visible conversation. Those turns now belong to a separate
   // hidden autonomy conversation; exclude the legacy pair when restoring the
   // owner's clean chat context, using durable provenance rather than wording.
-  const legacyAutonomyPromptIds = new Set((rawHistory || [])
+  const historicalCycleSources = new Set([
+    'house-autonomy-cycle',
+    'house-agency-cycle',
+    'house-resident-work-cycle',
+  ]);
+  const historicalCyclePromptIds = new Set((rawHistory || [])
     .filter(message => message?.role === 'user' &&
-      message.metadata?.source === 'house-autonomy-cycle' &&
+      historicalCycleSources.has(message.metadata?.source) &&
       typeof message.id === 'string')
     .map(message => message.id));
   let remainingHistoryChars = historyTotalChars;
   const history = [];
   for (const message of rawHistory || []) {
     if (!message || message.id === currentMessageId ||
-        legacyAutonomyPromptIds.has(message.id) ||
-        legacyAutonomyPromptIds.has(message.metadata?.reply_to_message_id) ||
+        historicalCyclePromptIds.has(message.id) ||
+        historicalCyclePromptIds.has(message.metadata?.reply_to_message_id) ||
         !['user', 'assistant'].includes(message.role) ||
         typeof message.content !== 'string') continue;
     if (remainingHistoryChars <= 0) break;
@@ -172,17 +177,24 @@ export function buildHouseResidentContext({
     ? storage.getResidentAutonomySettings(residentId) || {} : {};
   const lifecycle = autonomySettings.lifecycle && typeof autonomySettings.lifecycle === 'object'
     ? autonomySettings.lifecycle : {};
-  // Lifecycle state is not general-purpose conversation context. Only expose
-  // an intention when this specific work item identifies it, or when the item
-  // belongs to an explicitly validated work run.
+  // Lifecycle state is not ambient conversation context. Work runs receive
+  // only their own intentions; intention work receives its exact intention.
+  // A self-directed cycle is explicitly tasked with deciding which active
+  // resident intentions, if any, remain worth pursuing.
   const requestedIntentionId = typeof workPayload.intention_id === 'string'
     ? workPayload.intention_id : null;
-  const activeIntentions = (Array.isArray(lifecycle.intentions) ? lifecycle.intentions : [])
-    .filter(item => item?.status === 'active' && (
-      workRunId
-        ? item.source_context?.work_run_id === workRunId
-        : requestedIntentionId && item.id === requestedIntentionId
-    ))
+  const allActiveIntentions = (Array.isArray(lifecycle.intentions) ? lifecycle.intentions : [])
+    .filter(item => item?.status === 'active');
+  const selfDirectedReview = lifecycleWorkItem?.type === 'self_directed';
+  const scopedActiveIntentions = allActiveIntentions.filter(item => (
+    workRunId
+      ? item.source_context?.work_run_id === workRunId
+      : requestedIntentionId
+        ? item.id === requestedIntentionId
+        : selfDirectedReview
+  ));
+  const activeIntentionsTruncated = selfDirectedReview && scopedActiveIntentions.length > 12;
+  const activeIntentions = scopedActiveIntentions
     .slice(-12)
     .map(item => ({
       id: item.id,
@@ -293,11 +305,14 @@ export function buildHouseResidentContext({
     lifecycle_work: lifecycleWork,
     work_run: workRunContext,
     active_intentions: freezeRows(activeIntentions),
+    active_intentions_truncated: activeIntentionsTruncated,
     recent_checkpoints: freezeRows(recentCheckpoints),
     included: Object.freeze({
       history_messages: history.length,
       goals: goals.length,
       tasks: tasks.length,
+      active_intentions: activeIntentions.length,
+      active_intentions_truncated: activeIntentionsTruncated,
      }),
   });
   houseDebug.log('context', 'context.assembled', {
@@ -319,7 +334,12 @@ export function buildHouseResidentContext({
     tasks: { included: tasks.length },
     lifecycle_work: { included: Boolean(lifecycleWork) },
     work_run: { included: Boolean(workRunContext) },
-    intentions: { included: activeIntentions.length },
+    intentions: {
+      included: activeIntentions.length,
+      truncated: activeIntentionsTruncated,
+      scope: workRunId ? 'work_run' : requestedIntentionId ? 'intention' :
+        selfDirectedReview ? 'self_directed_review' : 'none',
+    },
     checkpoints: {
       queried: shouldLoadCheckpoints,
       included: recentCheckpoints.length,
