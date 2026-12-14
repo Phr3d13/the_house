@@ -4365,7 +4365,17 @@ export class HouseAPI {
         const checkpoint = runtimeError.houseCooperativeYieldCheckpoint &&
           typeof runtimeError.houseCooperativeYieldCheckpoint === 'object'
           ? runtimeError.houseCooperativeYieldCheckpoint : {};
-        const note = 'House safely parked this work slice for a human interaction. Resume the same objective from the durable House work checkpoint and this autonomy conversation. Inspect completed actions before continuing; do not repeat them.';
+        const noteParts = [
+          'House safely parked this work slice for a human interaction. Resume the same objective from the durable House work checkpoint and this autonomy conversation. Inspect completed actions before continuing; do not repeat them.',
+        ];
+        if (Array.isArray(checkpoint.completed_steps) && checkpoint.completed_steps.length) {
+          noteParts.push('Completed actions recorded by House:\n' +
+            checkpoint.completed_steps.slice(-20).map(step => '- ' + String(step).slice(0, 500)).join('\n'));
+        }
+        if (typeof checkpoint.progress_text === 'string' && checkpoint.progress_text.trim()) {
+          noteParts.push('Visible progress before yielding:\n' + checkpoint.progress_text.slice(-6000));
+        }
+        const note = noteParts.join('\n\n');
         const yielded = this.storage.completeConversationTurn(turn.id, {
           id: createId(),
           content: note,
