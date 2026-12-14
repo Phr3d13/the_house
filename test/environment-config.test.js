@@ -211,6 +211,7 @@ test('persists House listener address, port, and TLS settings as startup configu
   assert.equal(configuration.settings.server_bind_address, '127.0.0.1');
   assert.equal(configuration.settings.server_port, 8000);
   assert.equal(configuration.settings.server_https_enabled, false);
+  assert.equal(configuration.settings.server_secure_cookies, false);
   assert.equal(configuration.settings.server_tls_key_file, '');
   assert.equal(configuration.settings.server_tls_cert_file, '');
 
@@ -218,18 +219,21 @@ test('persists House listener address, port, and TLS settings as startup configu
     server_bind_address: '0.0.0.0',
     server_port: 8443,
     server_https_enabled: true,
+    server_secure_cookies: true,
     server_tls_key_file: '/home/test/My TLS/server key.pem',
     server_tls_cert_file: '/home/test/My TLS/server cert.pem',
   });
   assert.equal(updated.server_bind_address, '0.0.0.0');
   assert.equal(updated.server_port, 8443);
   assert.equal(updated.server_https_enabled, true);
+  assert.equal(updated.server_secure_cookies, true);
   assert.equal(configuration.settingsStore.settingsPath.endsWith('settings.env'), true);
 
   const reloaded = loadHouseConfiguration({ env: {}, configPath }).settings;
   assert.equal(reloaded.server_bind_address, '0.0.0.0');
   assert.equal(reloaded.server_port, 8443);
   assert.equal(reloaded.server_https_enabled, true);
+  assert.equal(reloaded.server_secure_cookies, true);
   assert.equal(reloaded.server_tls_key_file, '/home/test/My TLS/server key.pem');
   assert.equal(reloaded.server_tls_cert_file, '/home/test/My TLS/server cert.pem');
 
