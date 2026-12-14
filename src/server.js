@@ -1394,6 +1394,21 @@ export class HouseServer {
         );
       }
     }
+    // All accepted handlers and turn work have drained. Clear any residual
+    // House elapsed-time pulses before runtime teardown and, critically,
+    // before DatabaseStorage.close() can null the SQLite handle.
+    const turnTimersStopped = await attempt('Turn event timer cleanup', async () => {
+      const count = this.api?.stopTurnEventTimers?.() || 0;
+      if (count) console.log(`[House server] Stopped ${count} residual turn timer(s)`);
+    });
+    if (!turnTimersStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: turn event timers could not be stopped; runtime and storage were intentionally kept available. Retry shutdown.',
+      );
+    }
+
     this.server = null;
     this.listenerClosePromise = null;
 
