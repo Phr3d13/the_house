@@ -40,12 +40,13 @@ test('House file logger redacts credentials and keeps logs private', async t => 
   const root = await mkdtemp(join(tmpdir(), 'house-file-log-secrets-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const logger = new HouseFileLogger({ directoryPath: root });
-  assert.equal(logger.write('server', 'key=house_owner_01234567890123456789012345678901 api_key: "super-secret-value" house_user_session=browser-token'), true);
+  assert.equal(logger.write('server', 'key=house_owner_01234567890123456789012345678901 api_key: "super-secret-value" HOUSE_OWNER_API_KEY=environment-secret house_user_session=browser-token'), true);
 
   const paths = logger.getPaths();
   const content = await readFile(paths.server, 'utf8');
   assert.doesNotMatch(content, /house_owner_01234567890123456789012345678901/);
   assert.doesNotMatch(content, /super-secret-value/);
+  assert.doesNotMatch(content, /environment-secret/);
   assert.doesNotMatch(content, /browser-token/);
   assert.match(content, /REDACTED/);
 
