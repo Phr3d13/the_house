@@ -9,6 +9,7 @@ import {
   requiresCapabilityRecoveryReview,
   RECOVERY_ATTEMPT_CLASSIFICATIONS as CLASS,
 } from '../src/tool/recovery-coordinator.js';
+import { listResidentUnresolvedCapabilityOutcomes } from '../src/tool/capability-recovery.js';
 
 const turn = {
   id: 'turn-recovery-evidence',
@@ -168,6 +169,25 @@ test('interrupted-work resume stays unknown when the authoritative lifecycle can
     classifyCapabilityRecoveryAttempt(call, null, { storage, turn }),
     CLASS.UNKNOWN,
   );
+});
+
+test('resident-wide recovery listings omit operations proven by House-owned intention history', () => {
+  const intention = {
+    id: 'intention-listing',
+    status: 'active',
+    title: 'Keep investigating',
+    decisions: [{ action: 'update', source: 'resident', turn_id: turn.id }],
+  };
+  const call = mutation('house_manage_intention', {
+    action: 'update', intention_id: intention.id, next_action: 'Inspect findings',
+  });
+  const storage = storageWithLifecycle({ intentions: [intention] }, {
+    listResidentConversationTurns: () => [turn],
+    listConversationTurnToolCalls: () => [call],
+    listConversationTurnToolCallReviews: () => [],
+  });
+
+  assert.deepEqual(listResidentUnresolvedCapabilityOutcomes(storage, turn.resident_id), []);
 });
 
 test('checkpoint update recovery requires a matching durable effect receipt', () => {
