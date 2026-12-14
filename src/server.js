@@ -709,10 +709,16 @@ export class HouseServer {
             return;
           }
           this.loginRateLimiter.reset(loginAddress);
+          const previousUserToken = this.#userSessionFromRequest(req);
+          if (previousUserToken) this.userSessions.revoke(previousUserToken);
           const token = this.ownerSessions.create();
+          const secureCookie = req.socket.encrypted || this.secureCookies ? '; Secure' : '';
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Set-Cookie': `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=28800`
+            'Set-Cookie': [
+              `house_owner_session=${token}; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=28800`,
+              `house_user_session=; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=0`,
+            ]
           });
           res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
           return;
@@ -737,10 +743,16 @@ export class HouseServer {
             return;
           }
           this.loginRateLimiter.reset(loginAddress);
+          const previousOwnerToken = this.#ownerSessionFromRequest(req);
+          if (previousOwnerToken) this.ownerSessions.revoke(previousOwnerToken);
           const token = this.userSessions.create(user.id);
+          const secureCookie = req.socket.encrypted || this.secureCookies ? '; Secure' : '';
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Set-Cookie': `house_user_session=${token}; HttpOnly; SameSite=Strict; Path=/${req.socket.encrypted || this.secureCookies ? '; Secure' : ''}; Max-Age=28800`
+            'Set-Cookie': [
+              `house_user_session=${token}; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=28800`,
+              `house_owner_session=; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=0`,
+            ]
           });
           res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'user', user_id: user.id } }));
           return;
