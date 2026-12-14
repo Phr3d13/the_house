@@ -894,6 +894,23 @@ test('human user event streams deliver only authorized conversation updates', as
   assert.match(received, /id: 2\n\n/);
   assert.match(received, /id: 3\n\n/);
   assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status/);
+  server.storage.setHouseUserStatus(user.id, 'disabled');
+  await server.eventBus.publish({
+    ...eventBase,
+    event_id: 'user-sse-disabled:1',
+    turn_id: 'user-sse-disabled',
+    sequence: 2,
+    conversation_id: accessibleConversation.id,
+    type: 'assistant.content.delta',
+    data: { text: 'DISABLED_USER_PAYLOAD' },
+  });
+  let afterDisable = '';
+  while (!afterDisable.includes('id: 4\\n\\n')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    afterDisable += new TextDecoder().decode(chunk.value);
+  }
+  assert.doesNotMatch(afterDisable, /DISABLED_USER_PAYLOAD/);
   await reader.cancel();
 });
 
