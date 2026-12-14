@@ -136,14 +136,14 @@ export class HouseServer {
     this.fileLoggingEnabled = options.fileLoggingEnabled === undefined
       ? shouldEnableHouseFileLogging()
       : options.fileLoggingEnabled === true;
-    this.port = options.port ?? 8000;
+    this.port = options.port ?? Number(process.env.HOUSE_PORT || 8000);
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.tlsKeyFile = options.tlsKeyFile || process.env.HOUSE_TLS_KEY_FILE || null;
     this.tlsCertFile = options.tlsCertFile || process.env.HOUSE_TLS_CERT_FILE || null;
-    if (Boolean(this.tlsKeyFile) !== Boolean(this.tlsCertFile)) {
-      throw new Error('Configure both HOUSE_TLS_KEY_FILE and HOUSE_TLS_CERT_FILE to enable HTTPS.');
+    this.tlsEnabled = process.env.HOUSE_TLS_ENABLED === 'true';
+    if (this.tlsEnabled && (!this.tlsKeyFile || !this.tlsCertFile)) {
+      throw new Error('HTTPS requires both HOUSE_TLS_KEY_FILE and HOUSE_TLS_CERT_FILE.');
     }
-    this.tlsEnabled = Boolean(this.tlsKeyFile && this.tlsCertFile);
     this.allowInsecureRemote = options.allowInsecureRemote ??
       process.env.HOUSE_ALLOW_INSECURE_REMOTE === 'true';
     if (!isLoopbackBindHost(this.host) && !this.tlsEnabled && !this.allowInsecureRemote) {
@@ -2732,7 +2732,7 @@ export const houseServer = new HouseServer();
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('src/server.js')) {
   // Parse command line arguments
   const args = process.argv.slice(2);
-  const options = { port: 8000 }; // Default port
+  const options = { port: Number(process.env.HOUSE_PORT || 8000), host: process.env.HOUSE_HOST || '127.0.0.1' };
   
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--debug') {
