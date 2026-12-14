@@ -2922,10 +2922,10 @@ function renderMarkdown(container, source) {
 }
 
 /**
- * Prompt elapsed time is attached to the originating human message. It measures
- * the full House turn, including queueing, runtime preparation, tools, and
- * inference. The timestamp is wall-clock based so an active ticker can resume
- * after a page refresh from the persisted user-message timestamp.
+ * Prompt elapsed time is keyed by its canonical human message but displayed
+ * in the resident's live status. It measures the full House turn, including
+ * queueing, runtime preparation, tools, and inference. The wall-clock start
+ * allows an active ticker to resume after a refresh from the stored timestamp.
  */
 const promptElapsedTimers = new Map();
 const activePromptByResident = new Map();
