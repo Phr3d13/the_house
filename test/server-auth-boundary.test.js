@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { ToolRegistry } from '../src/tool/registry.js';
+import { createUserApiKey } from '../src/security/user-api-key.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-http-auth-'));
@@ -798,6 +799,103 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
   await reader.cancel();
 });
 
+
+
+
+test('human user event streams deliver only authorized conversation updates', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const allowedResident = server.storage.createResident({
+    id: 'user-sse-allowed-resident',
+    name: 'Allowed Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  server.storage.createResident({
+    id: 'user-sse-private-resident',
+    name: 'Private Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const user = server.storage.createHouseUser({
+    login_name: 'sse-user',
+    display_name: 'SSE User',
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Test key',
+  });
+  server.storage.grantHouseUserResidentAccess(user.id, allowedResident.id);
+  const accessibleConversation = server.storage.createConversation({
+    id: 'user-sse-accessible-conversation',
+    resident_id: allowedResident.id,
+    created_by_user_id: user.id,
+  });
+  const inaccessibleConversation = server.storage.createConversation({
+    id: 'user-sse-inaccessible-conversation',
+    resident_id: 'user-sse-private-resident',
+  });
+
+  const unauthenticated = await fetch(`${baseUrl}/api/v1/events`);
+  assert.equal(unauthenticated.status, 401);
+  const response = await fetch(`${baseUrl}/api/v1/events`, {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+  const reader = response.body.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  assert.match(new TextDecoder().decode(first.value), /house-event-stream/);
+
+  const eventBase = {
+    schema_version: 1,
+    resident_id: allowedResident.id,
+    sequence: 1,
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'runtime_adapter', adapter_id: 'test-adapter' },
+  };
+  await server.eventBus.publish({
+    ...eventBase,
+    event_id: 'user-sse-allowed:1',
+    turn_id: 'user-sse-allowed',
+    conversation_id: accessibleConversation.id,
+    type: 'assistant.content.delta',
+    data: { text: 'AUTHORIZED_DELTA' },
+  });
+  await server.eventBus.publish({
+    ...eventBase,
+    event_id: 'user-sse-private:1',
+    turn_id: 'user-sse-private',
+    resident_id: 'user-sse-private-resident',
+    conversation_id: inaccessibleConversation.id,
+    type: 'assistant.content.delta',
+    data: { text: 'PRIVATE_CONVERSATION_PAYLOAD' },
+  });
+  await server.eventBus.publish({
+    ...eventBase,
+    event_id: 'user-sse-tool:1',
+    turn_id: 'user-sse-tool',
+    conversation_id: accessibleConversation.id,
+    type: 'tool.call.status',
+    data: { arguments: { path: '/SECRET/TOOL/ARG' } },
+  });
+
+  let received = '';
+  while (!received.includes('id: 3\n\n')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += new TextDecoder().decode(chunk.value);
+  }
+  assert.match(received, /event: assistant\.content\.delta/);
+  assert.match(received, /AUTHORIZED_DELTA/);
+  assert.match(received, /id: 2\n\n/);
+  assert.match(received, /id: 3\n\n/);
+  assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status/);
+  await reader.cancel();
+});
 
 test('owner HTTP approval queue exposes pending invocations and accepts one-shot decisions', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
