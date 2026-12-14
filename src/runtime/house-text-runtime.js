@@ -112,13 +112,18 @@ export const HOUSE_MEMORY_CHECKPOINT_GUIDANCE = [
 export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   const available = new Set(Array.isArray(availableCapabilities) ? availableCapabilities : []);
   const has = (...names) => names.some(name => available.has(name));
-  const hasMemory = has('house_search_memories', 'house_list_memories');
+  const canSearchMemories = has('house_search_memories');
+  const canListMemories = has('house_list_memories');
+  const hasMemory = canSearchMemories || canListMemories;
   const hasExperience = has('house_search_experiences');
   const hasInterruptedWork = has('house_manage_interrupted_work');
   const hasCheckpoints = has('house_list_checkpoints');
   const hasWorkRuns = has('house_list_work_runs');
   const hasRecovery = has('house_list_recovery_operations');
-  const hasDocuments = has('house_search_documents', 'house_list_documents', 'house_read_document');
+  const canSearchDocuments = has('house_search_documents');
+  const canListDocuments = has('house_list_documents');
+  const canReadDocuments = has('house_read_document');
+  const hasDocuments = canSearchDocuments || canListDocuments || canReadDocuments;
   if (!(hasMemory || hasExperience || hasInterruptedWork || hasCheckpoints ||
         hasWorkRuns || hasRecovery || hasDocuments)) return '';
 
@@ -144,9 +149,14 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
       'Use house_list_work_runs for long-running work runs and their slices/checkpoints; those are tracked separately from the ordinary interrupted-work queue.'
     );
   }
-  if (hasMemory) {
+  if (canSearchMemories) {
     guidance.push(
-      'When asked what you remember or to check your memories, use house_search_memories for saved durable memories. Use house_list_memories when browsing or paging through saved memories. Do not answer that you have no memory between turns without checking the House memory tools that are actually available.'
+      'When asked what you remember or to check your memories, use house_search_memories for saved durable memories. Do not answer that you have no memory between turns without checking this House memory tool.'
+    );
+  }
+  if (canListMemories) {
+    guidance.push(
+      'Use house_list_memories when browsing or paging through saved memories, including when no distinctive search phrase is available.'
     );
   }
   if (hasExperience) {
@@ -161,7 +171,12 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   }
   if (hasDocuments) {
     guidance.push(
-      'Use house_search_documents only when the owner is asking for documents in Personal Space or House Space. An empty document result says nothing about saved memories, experience history, or interrupted work.'
+      'Use document capabilities only when the owner is asking for documents in Personal Space or House Space. Document results do not search saved memories, experience history, or interrupted work.'
+    );
+  }
+  if (canSearchDocuments) {
+    guidance.push(
+      'Use house_search_documents to search for documents in Personal Space or House Space. An empty result says nothing about memories, experience history, or interrupted work.'
     );
   }
   guidance.push(

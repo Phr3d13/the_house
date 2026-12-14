@@ -45,8 +45,12 @@ test('resident retrieval guidance distinguishes memory, experience, and document
 
 test('resident retrieval guidance does not promise unavailable retrieval capabilities', () => {
   const guidance = buildHouseRecordRetrievalGuidance(['house_search_documents']);
-  assert.match(guidance, /house_search_documents only when the owner is asking for documents/);
+  assert.match(guidance, /house_search_documents to search for documents/);
   assert.doesNotMatch(guidance, /Do not describe yourself as stateless/);
   assert.doesNotMatch(guidance, /house_search_memories/);
+
+  const listOnly = buildHouseRecordRetrievalGuidance(['house_list_memories']);
+  assert.match(listOnly, /Use house_list_memories/);
+  assert.doesNotMatch(listOnly, /use house_search_memories/);
   assert.equal(buildHouseRecordRetrievalGuidance([]), '');
 });
