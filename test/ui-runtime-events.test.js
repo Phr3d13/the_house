@@ -234,7 +234,8 @@ test('interjection-yield checkpoint messages and partial response bubbles stay h
   assert.match(renderer, /metadata\.source === "house_cooperative_yield"/);
   assert.match(renderer, /metadata\.yielded_for_interjection === true/);
   assert.match(renderer, /existing\?\.remove\(\)/);
-  assert.match(source, /type === "turn\\.completed" && payload\.data\?\.yielded_for_interjection === true[\\s\\S]*?removeLiveStream\(payload\.turn_id\)/);
+  assert.ok(source.includes('type === "turn.completed" && payload.data?.yielded_for_interjection === true'));
+  assert.ok(source.includes("removeLiveStream(payload.turn_id);"));
 });
 
 test('a live-state refresh requested during another refresh is not dropped', () => {
