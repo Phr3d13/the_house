@@ -1062,6 +1062,7 @@ async function pullManagedModel(event) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let pending = "";
+        let streamComplete = false;
         try {
             while (true) {
                 const { done, value } = await reader.read();
@@ -1069,15 +1070,20 @@ async function pullManagedModel(event) {
                 const records = pending.split(/\r?\n/);
                 pending = records.pop() || "";
                 for (const record of records) updateProgress(record);
-                if (done) break;
+                if (done) {
+                    streamComplete = true;
+                    break;
+                }
             }
             if (pending.trim()) updateProgress(pending);
         } finally {
+            if (!streamComplete) {
+                try { await reader.cancel(); } catch {}
+            }
             try { reader.releaseLock(); } catch {}
         }
         if (!sawSuccess) throw new Error("The download stream ended before House Ollama confirmed success.");
         managedModelManagerStatus.textContent = `Model ${model} is installed in House Ollama.`;
-        await refreshManagedModels();
     } catch (error) {
         if (controller.signal.aborted) {
             managedModelPullProgressLabel.textContent = "Download cancelled.";
