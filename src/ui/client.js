@@ -3317,6 +3317,19 @@ function renderMessageAttachments(messageDiv, message) {
  * Render a message in the chat container
  */
 function renderMessage(message) {
+    const metadata = typeof message.metadata === "string"
+        ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
+        : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
+    if (message.role === "assistant" &&
+        metadata.source === "house_cooperative_yield" &&
+        metadata.yielded_for_interjection === true) {
+        if (message.id) {
+            const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
+                .find(element => element.dataset.messageId === message.id);
+            existing?.remove();
+        }
+        return;
+    }
     reconcileLiveStreamWithMessage(message);
     if (message.id) {
         const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
@@ -3332,9 +3345,6 @@ function renderMessage(message) {
     if (message.id) messageDiv.dataset.messageId = message.id;
     if (message.created_at) messageDiv.dataset.createdAt = String(message.created_at);
 
-    const metadata = typeof message.metadata === "string"
-        ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
-        : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
     const messageSource = metadata.source;
     const speaker = document.createElement("div");
     speaker.className = "message-speaker";
@@ -4824,7 +4834,9 @@ function connectHouseEventStream() {
                 setResidentThinking(false);
             }
             const stream = liveTurnStreams.get(payload.turn_id);
-            if (type !== "turn.completed" && stream?.text) {
+            if (type === "turn.completed" && payload.data?.yielded_for_interjection === true) {
+                removeLiveStream(payload.turn_id);
+            } else if (type !== "turn.completed" && stream?.text) {
                 stream.active = false;
                 stream.terminalStatus = type === "turn.cancelled" ? "cancelled" : "failed";
                 stream.statusLabel = type === "turn.cancelled"
