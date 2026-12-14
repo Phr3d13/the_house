@@ -265,7 +265,7 @@ Residents now have a bounded, resident-scoped recovery investigation capability.
 
 The existing `house_manage_interrupted_work:resume` action is also owner-approval-gated; its `list` action remains read-only and does not prompt. A resume creates a new continuation and never replays the interrupted turn.
 
-Capability review is blocked while any provider outcome for the resident remains uncertain. Residents now have a separate `house_resolve_provider_outcome` capability for that provider barrier; it is not interchangeable with capability-call resolution.
+Capability review is blocked while any provider outcome for the resident remains uncertain. Residents now have a read-only `house_list_recovery_operations` inventory for the entire resident backlog and a separate `house_resolve_provider_outcome` capability for the provider barrier; these are not interchangeable with capability-call resolution. The inventory returns exact identifier pairs for every bounded unresolved item and reports truncation explicitly. Residents should use it before resolving, then inspect individual turns to collect operation-specific evidence.
 
 The provider resolver is request-scoped. For a journaled attempt, the resident must supply the exact `turn_id` and `request_id` returned by inspection. A legacy untracked dispatch has no request ID, so the argument is omitted only when inspection explicitly identifies that legacy case. Reviewing one provider request never clears another unresolved request on the same turn. Existing owner-facing bulk reconciliation remains available separately.
 
