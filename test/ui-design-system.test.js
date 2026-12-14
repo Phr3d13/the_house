@@ -37,3 +37,10 @@ test('Server WebUI design system: feed and thread presentation primitives are re
     assert.ok(html.includes(selector), 'missing reusable board primitive ' + selector);
   }
 });
+test('resident operational status indicators follow the active palette', () => {
+  assert.ok(html.includes('data-mode="normal"] .host-resource-status-dot { background: var(--house-primary'));
+  assert.ok(html.includes('data-mode="constrained"] .host-resource-status-dot { background: var(--house-accent'));
+  assert.ok(html.includes('data-mode="critical"] .host-resource-status-dot { background: var(--house-link'));
+  assert.ok(html.includes('.resident-work-recovery-attention, .resident-work-recovery-blockers'));
+});
+
