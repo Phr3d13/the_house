@@ -1444,8 +1444,9 @@ export class ToolExecutor {
         if (args.model && args.required_capabilities?.length) throw new Error('Specify a target model or required_capabilities, not both');
         const result = await this.residencyBroker.prepareResidentModelHandoff({
           residentId, fromModel: assignedModel, model: args.model || null,
-          requiredCapabilities: args.required_capabilities || [], reason: args.reason,
-          expectedReturnMs: args.expected_return_ms,
+          requiredCapabilities: args.required_capabilities || [],
+          excludedCapabilities: args.excluded_capabilities || [],
+          reason: args.reason, expectedReturnMs: args.expected_return_ms,
         });
         data = { operation: 'resident_model_handoff', ...result, assigned_model: assignedModel,
           model_switch_performed: result.switched === true, model_load_requested: false,
