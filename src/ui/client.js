@@ -3109,8 +3109,7 @@ function getHouseTurnTimingForAssistantMessage(messageId) {
     return null;
 }
 
-async function loadConversationAttachmentImage(image, message, attachment) {
-    const attachmentUrl = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+async function loadConversationAttachmentImage(image, attachmentUrl) {
     try {
         const response = await apiFetch(attachmentUrl, { cache: "force-cache" });
         if (!response.ok) throw new Error(`Attachment request failed: ${response.status}`);
@@ -3204,11 +3203,12 @@ function renderMessage(message) {
             image.style.display = "block";
             image.style.borderRadius = "6px";
             image.title = "Open image in a new tab";
+            image.dataset.attachmentUrl = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
             image.addEventListener("click", () => {
-                if (image.dataset.objectUrl) window.open(image.dataset.objectUrl, "_blank", "noopener");
+                if (image.dataset.attachmentUrl) window.open(image.dataset.attachmentUrl, "_blank", "noopener");
             });
             gallery.appendChild(image);
-            void loadConversationAttachmentImage(image, message, attachment);
+            void loadConversationAttachmentImage(image, image.dataset.attachmentUrl);
         }
         messageDiv.appendChild(gallery);
     }
