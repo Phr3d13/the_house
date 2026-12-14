@@ -883,10 +883,12 @@ export class HouseServer {
               (path === 'residents' && req.method === 'GET') ||
               (path === 'conversations' && req.method === 'POST') ||
               (path === 'users/me' && req.method === 'GET') ||
+              (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
-              /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(path) && req.method === 'POST';
+              /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(path) && req.method === 'POST' ||
+              /^conversations\/[^/]+\/invitations$/.test(path) && req.method === 'POST';
             if (!allowed) {
               res.writeHead(403, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ success: false, error: 'This action is not available to a user account' }));
@@ -1651,6 +1653,25 @@ export class HouseServer {
           const revoked = this.storage.revokeHouseUserResidentAccess(match[1], match[2]);
           return { statusCode: revoked ? 200 : 404, body: { success: revoked, data: { revoked }, timestamp: new Date().toISOString() } };
         }
+      }
+
+      if (path === 'users/available' && method === 'GET') {
+        const residentIds = [...new Set(String(query.resident_ids || query.resident_id || '')
+          .split(',').map(value => value.trim()).filter(Boolean))];
+        if (principal?.kind === 'user' &&
+            residentIds.some(id => !this.storage.isHouseUserGrantedResident(principal.subjectId, id))) {
+          return { statusCode: 403, body: { success: false, error: 'You do not have access to every selected resident' } };
+        }
+        return {
+          statusCode: 200,
+          body: {
+            success: true,
+            data: this.storage.listEligibleHouseUsersForResidents(
+              residentIds, principal?.kind === 'user' ? principal.subjectId : null,
+            ),
+            timestamp: new Date().toISOString(),
+          },
+        };
       }
 
       if (path === 'users/me' && method === 'GET' && principal?.kind === 'user') {
