@@ -983,6 +983,7 @@ export class HouseTextResidentRuntime {
     // is a safety ceiling, not a session-duration limit.
     const maxCapabilityCalls = 100;
     const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
+    let inferenceInvocations = 0;
     // UI/event-stream notifications are observational. A disconnected SSE
     // consumer must never abort inference, tool execution, or turn recovery.
     const reportEvent = async (type, payload) => {
@@ -1163,7 +1164,6 @@ export class HouseTextResidentRuntime {
         throw turnSignal.reason || new Error('House turn cancelled before inference dispatch');
       }
 
-      let inferenceInvocations = 0;
       let consecutiveStreamResumeAttempts = 0;
       let consecutiveReasoningOnlySegments = 0;
       let finalInvocationContentLength = 0;
