@@ -688,6 +688,7 @@ const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
 const houseBindAddressInput = document.getElementById("houseBindAddress");
 const housePortInput = document.getElementById("housePort");
 const houseHttpsEnabledCheckbox = document.getElementById("houseHttpsEnabled");
+const houseSecureCookiesCheckbox = document.getElementById("houseSecureCookies");
 const houseTlsKeyFileInput = document.getElementById("houseTlsKeyFile");
 const houseTlsCertFileInput = document.getElementById("houseTlsCertFile");
 let ownerDisplayName = "Owner";
@@ -830,6 +831,7 @@ async function openSettings() {
     houseBindAddressInput.value = result.data.server_bind_address || "127.0.0.1";
     housePortInput.value = result.data.server_port ?? 8000;
     houseHttpsEnabledCheckbox.checked = result.data.server_https_enabled === true;
+    houseSecureCookiesCheckbox.checked = result.data.server_secure_cookies === true;
     houseTlsKeyFileInput.value = result.data.server_tls_key_file || "";
     houseTlsCertFileInput.value = result.data.server_tls_cert_file || "";
     houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
@@ -1305,6 +1307,7 @@ async function saveSettings() {
             server_bind_address: houseBindAddressInput.value.trim(),
             server_port: listenerPort,
             server_https_enabled: houseHttpsEnabledCheckbox.checked,
+            server_secure_cookies: houseSecureCookiesCheckbox.checked,
             server_tls_key_file: houseTlsKeyFileInput.value.trim(),
             server_tls_cert_file: houseTlsCertFileInput.value.trim()
         })
