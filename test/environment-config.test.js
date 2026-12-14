@@ -254,10 +254,12 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
   const env = {
     HOUSE_TLS_KEY_FILE: '/home/test/My TLS/server key.pem',
     HOUSE_TLS_CERT_FILE: '/home/test/My TLS/server cert.pem',
+    HOUSE_COOKIE_SECURE: 'true',
   };
 
   const migrated = loadHouseConfiguration({ env, configPath });
   assert.equal(migrated.settings.server_https_enabled, true);
+  assert.equal(migrated.settings.server_secure_cookies, true);
   assert.equal(migrated.settings.server_tls_key_file, env.HOUSE_TLS_KEY_FILE);
   assert.equal(migrated.settings.server_tls_cert_file, env.HOUSE_TLS_CERT_FILE);
   assert.equal(env.HOUSE_TLS_ENABLED, 'true');
@@ -265,10 +267,12 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
   const fs = await import('node:fs/promises');
   const persisted = await fs.readFile(migrated.settingsPath, 'utf8');
   assert.match(persisted, /HOUSE_TLS_ENABLED=true/);
+  assert.match(persisted, /HOUSE_COOKIE_SECURE=true/);
   assert.ok(persisted.includes('HOUSE_TLS_KEY_FILE="/home/test/My TLS/server key.pem"'));
 
   const restarted = loadHouseConfiguration({ env: {}, configPath });
   assert.equal(restarted.settings.server_https_enabled, true);
+  assert.equal(restarted.settings.server_secure_cookies, true);
   assert.equal(restarted.settings.server_tls_key_file, '/home/test/My TLS/server key.pem');
   assert.equal(restarted.settings.server_tls_cert_file, '/home/test/My TLS/server cert.pem');
 });
