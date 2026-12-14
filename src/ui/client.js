@@ -2054,6 +2054,15 @@ function appendResidentWorkRecoveryControls(residentItem, resident) {
             void archiveResidentWorkCheckpoint(resident.id, record);
         });
         actions.appendChild(archive);
+        const archiveOnlyBlockers = (record.archive_blockers || []).filter(blocker =>
+            !(record.blockers || []).includes(blocker)
+        );
+        if (record.safe_to_archive !== true && archiveOnlyBlockers.length) {
+            const archiveNotice = document.createElement("div");
+            archiveNotice.className = "resident-work-recovery-meta";
+            archiveNotice.textContent = `Cannot close as reviewed yet: ${archiveOnlyBlockers.join(" ")}`;
+            card.appendChild(archiveNotice);
+        }
         card.appendChild(actions);
         panel.appendChild(card);
     }
