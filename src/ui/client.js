@@ -639,6 +639,7 @@ const imageInput = document.getElementById("imageInput");
 const attachImageBtn = document.getElementById("attachImageBtn");
 const sendBtn = document.getElementById("sendBtn");
 const stopBtn = document.getElementById("stopBtn");
+const interjectBtn = document.getElementById("interjectBtn");
 const addResidentBtn = document.getElementById("addResidentBtn");
 
 // Administration controls
@@ -3359,6 +3360,52 @@ function showUncertainTurnNotice(turn) {
 /**
  * Send a message to the selected resident
  */
+async function interjectActiveWorkRun() {
+    if (!selectedResidentId || !isResidentActive(selectedResidentId)) return;
+    const content = window.prompt(
+        "Send guidance to the active long-running task. It will be incorporated after the current bounded slice finishes (up to 2000 characters):",
+        "",
+    );
+    if (content === null || !content.trim()) return;
+    interjectBtn.disabled = true;
+    try {
+        const runsResponse = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(selectedResidentId)}/work-runs?limit=20`,
+            { cache: "no-store" },
+        );
+        const runsResult = await runsResponse.json();
+        if (!runsResponse.ok || !runsResult.success) {
+            throw new Error(runsResult.error || "Could not inspect long-running work");
+        }
+        const run = (runsResult.data?.runs || []).find(item =>
+            ["queued", "running", "paused"].includes(item.status),
+        );
+        if (!run) {
+            showSystemMessage("There is no active long-running task to interject into.");
+            return;
+        }
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(selectedResidentId)}/work-runs/${encodeURIComponent(run.id)}/interjections`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: content.trim() }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not queue interjection");
+        }
+        showSystemMessage(run.status === "paused"
+            ? "Interjection queued. This work run is paused; your guidance will be delivered after you resume it."
+            : "Interjection queued. The current slice will finish; the resident will receive your guidance at the next work-run boundary.");
+    } catch (error) {
+        showSystemMessage(`Could not interject: ${error.message}`);
+    } finally {
+        interjectBtn.disabled = false;
+    }
+}
+
 async function sendMessage() {
     const text = messageInput.value.trim();
     const selectedFiles = Array.from(imageInput?.files || []);
@@ -3410,6 +3457,7 @@ async function sendMessage() {
     if (imageInput) imageInput.value = "";
     if (attachImageBtn) attachImageBtn.textContent = "Attach image";
     messageInput.style.height = "auto";
+    messageInput.style.overflowY = "hidden";
 
     // The indicator is also driven by shared House turn state in other clients.
     setResidentThinking(true);
@@ -4814,12 +4862,20 @@ async function init() {
         await selectResident(residents[0].id);
     }
 
-    // Auto-resize textarea
-    messageInput.addEventListener("input", function() {
-        this.style.height = "auto";
-        this.style.height = Math.min(this.scrollHeight, 200) + "px";
+    // Keep a compact single-line composer that expands with multiline input.
+    const resizeComposer = () => {
+        messageInput.style.height = "auto";
+        const maxHeight = Math.min(240, Math.max(48, Math.floor(window.innerHeight * 0.38)));
+        const nextHeight = Math.max(48, Math.min(messageInput.scrollHeight, maxHeight));
+        messageInput.style.height = `${nextHeight}px`;
+        messageInput.style.overflowY = messageInput.scrollHeight > maxHeight ? "auto" : "hidden";
+    };
+    messageInput.addEventListener("input", () => {
+        resizeComposer();
         updateSendButton();
     });
+    window.addEventListener("resize", resizeComposer);
+    resizeComposer();
 
     // Event listeners
     sendBtn.addEventListener("click", sendMessage);
@@ -4829,6 +4885,7 @@ async function init() {
         if (attachImageBtn) attachImageBtn.textContent = count ? `Images (${count})` : "Attach image";
     });
     stopBtn?.addEventListener("click", cancelActiveTurn);
+    interjectBtn?.addEventListener("click", interjectActiveWorkRun);
     messageInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
