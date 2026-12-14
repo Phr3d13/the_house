@@ -1077,7 +1077,10 @@ test('granted human users can review pending palettes only for residents granted
     {
       method: 'POST',
       headers: { 'X-API-Key': credential.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision: 'approved' }),
+      body: JSON.stringify({
+        decision: 'approved',
+        actor: { kind: 'owner', subjectId: 'spoofed-owner' },
+      }),
     },
   );
   assert.equal(approveResponse.status, 200);
