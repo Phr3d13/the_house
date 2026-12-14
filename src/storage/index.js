@@ -1122,6 +1122,39 @@ export class DatabaseStorage {
     return this.getConversationParticipants(conversationId);
   }
 
+  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId) {
+    const invitee = this.getHouseUser(inviteeUserId);
+    if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
+    if (!this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId)) {
+      throw new Error('Inviter is not an active member of this conversation');
+    }
+    const residentIds = this.db.prepare(`
+      SELECT participant_id FROM house_conversation_participants
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = 'resident' AND status = 'accepted'
+    `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
+    if (!residentIds.length || residentIds.some(id => !this.isHouseUserGrantedResident(inviteeUserId, id))) {
+      throw new Error('Invited user must have grants for every resident in the conversation');
+    }
+    const existing = this.db.prepare(`
+      SELECT status FROM house_conversation_participants
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = 'user' AND participant_id = :invitee_id
+    `).get({ ':conversation_id': conversationId, ':invitee_id': inviteeUserId });
+    if (existing?.status === 'accepted') return { invited: false, reason: 'already_member' };
+    this.db.prepare(`
+      INSERT INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, role, status, invited_by_user_id)
+      VALUES (:conversation_id, 'user', :invitee_id, 'member', 'pending', :inviter_id)
+      ON CONFLICT(conversation_id, participant_kind, participant_id)
+      DO UPDATE SET status = 'pending', invited_by_user_id = excluded.invited_by_user_id
+      WHERE house_conversation_participants.status = 'declined'
+    `).run({
+      ':conversation_id': conversationId, ':invitee_id': inviteeUserId, ':inviter_id': inviterUserId,
+    });
+    return { invited: true, participants: this.getConversationParticipants(conversationId) };
+  }
+
   acceptConversationInvitation(conversationId, userId) {
     const result = this.db.prepare(`
       UPDATE house_conversation_participants
