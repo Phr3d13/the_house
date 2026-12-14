@@ -200,3 +200,43 @@ test('persists terminal HUD configuration as non-secret server settings', async 
   assert.throws(() => configuration.settingsStore.update({ terminal_hud_scrollback_lines: 10 }), /HOUSE_TERMINAL_HUD_SCROLLBACK_LINES/);
   assert.throws(() => configuration.settingsStore.update({ terminal_hud_show_cpu: 'yes' }), /HOUSE_TERMINAL_HUD_SHOW_CPU/);
 });
+
+
+test('persists House listener address, port, and TLS settings as startup configuration', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-listener-settings-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'server.env');
+  const configuration = loadHouseConfiguration({ env: {}, configPath });
+
+  assert.equal(configuration.settings.server_bind_address, '127.0.0.1');
+  assert.equal(configuration.settings.server_port, 8000);
+  assert.equal(configuration.settings.server_https_enabled, false);
+  assert.equal(configuration.settings.server_tls_key_file, '');
+  assert.equal(configuration.settings.server_tls_cert_file, '');
+
+  const updated = configuration.settingsStore.update({
+    server_bind_address: '0.0.0.0',
+    server_port: 8443,
+    server_https_enabled: true,
+    server_tls_key_file: '/home/test/.config/the-house/tls/server-key.pem',
+    server_tls_cert_file: '/home/test/.config/the-house/tls/server-cert.pem',
+  });
+  assert.equal(updated.server_bind_address, '0.0.0.0');
+  assert.equal(updated.server_port, 8443);
+  assert.equal(updated.server_https_enabled, true);
+  assert.equal(configuration.settingsStore.settingsPath.endsWith('settings.env'), true);
+
+  const reloaded = loadHouseConfiguration({ env: {}, configPath }).settings;
+  assert.equal(reloaded.server_bind_address, '0.0.0.0');
+  assert.equal(reloaded.server_port, 8443);
+  assert.equal(reloaded.server_https_enabled, true);
+  assert.equal(reloaded.server_tls_key_file, '/home/test/.config/the-house/tls/server-key.pem');
+  assert.equal(reloaded.server_tls_cert_file, '/home/test/.config/the-house/tls/server-cert.pem');
+
+  assert.throws(() => configuration.settingsStore.update({ server_port: 70000 }), /HOUSE_PORT/);
+  assert.throws(() => configuration.settingsStore.update({ server_bind_address: 'bad host' }), /HOUSE_HOST/);
+  assert.throws(() => configuration.settingsStore.update({
+    server_https_enabled: true,
+    server_tls_key_file: '',
+  }), /HTTPS requires both/);
+});
