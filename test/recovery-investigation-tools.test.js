@@ -234,7 +234,8 @@ test('recovery resolution cannot bypass a separate unresolved provider outcome',
     createResidentPrincipal(harness.residentId),
   );
 
-  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(harness.approvalRequests.length, 0,
+    'House should reject a provider-blocked recovery resolution before prompting for approval');
   assert.equal(result.success, false);
   assert.equal(result.not_executed, true);
   assert.match(result.error, /provider-outcome uncertainty/i);
