@@ -1280,6 +1280,7 @@ export class AutonomyScheduler {
             turn_id: result?.data?.turn?.id || null,
             status: cycleStatus,
             error: cycleError,
+            ...(yieldedForHuman ? { checkpoint_status: 'yielded' } : {}),
             error_code: result?.data?.error_code || null,
             ...(yieldedForHuman && result?.data?.yield_checkpoint?.next_action
               ? { next_action: result.data.yield_checkpoint.next_action } : {}),
