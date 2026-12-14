@@ -86,6 +86,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_manage_intention: HOUSE_MUTATION_WITH_TURN_DECISION,
   house_manage_interrupted_work: HOUSE_MUTATION_WITH_LIFECYCLE_MARKER,
   house_resolve_recovery_operation: HOUSE_MUTATION,
+  house_resolve_provider_outcome: HOUSE_MUTATION,
   house_manage_desire: HOUSE_MUTATION,
   house_rest: HOUSE_MUTATION,
   house_start_work_run: HOUSE_MUTATION,
