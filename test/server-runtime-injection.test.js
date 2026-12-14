@@ -93,10 +93,11 @@ test('HouseServer defaults runtime inference concurrency to one', async (t) => {
   assert.equal(received, 1);
 });
 
-test('terminal HUD reports the active resident model assignment instead of the runtime fallback', async (t) => {
+test('terminal HUD distinguishes idle House default, assigned resident model, and active specialist model', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-terminal-hud-model-'));
   const adapter = makeLifecycleAdapter();
   adapter.activeTurns = new Map();
+  adapter.broker = { getResidencyStatus: () => ({ active: [] }) };
   const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.stop().catch(() => server.storage.close());
@@ -110,11 +111,22 @@ test('terminal HUD reports the active resident model assignment instead of the r
     system_prompt: 'Test resident.',
     state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } },
   });
-  adapter.activeTurns.set(resident.id, {});
 
-  const status = server.terminalHud.getStatus();
-  assert.equal(status.resident, 'Jarvis');
-  assert.equal(status.model, 'ollama/qwen3-coder-next:latest');
+  const idleStatus = server.terminalHud.getStatus();
+  assert.equal(idleStatus.resident, 'idle');
+  assert.equal(idleStatus.model, 'idle · House default: ollama/qwen3:0.6b');
+
+  adapter.activeTurns.set(resident.id, {});
+  const assignedStatus = server.terminalHud.getStatus();
+  assert.equal(assignedStatus.resident, 'Jarvis');
+  assert.equal(assignedStatus.model, 'assigned: ollama/qwen3-coder-next:latest');
+
+  adapter.broker.getResidencyStatus = () => ({ active: [
+    { model: 'ollama/gemma3:4b' },
+  ] });
+  const specialistStatus = server.terminalHud.getStatus();
+  assert.equal(specialistStatus.model, 'active: ollama/gemma3:4b',
+    'during a vision handoff the HUD should show the model actually running inference');
 });
 
 test('HouseServer rejects an invalid injected runtime adapter', async (t) => {
