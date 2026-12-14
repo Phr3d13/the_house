@@ -1098,6 +1098,11 @@ test('granted human users can review pending palettes only for residents granted
   const rejectResult = await rejectResponse.json();
   assert.equal(rejectResult.success, true);
   assert.equal(rejectResult.data.proposal.status, 'rejected');
+  const reviewActivity = server.storage.listAgencyActivity(resident.id)
+    .find(item => item.details?.proposal_id === pendingApproval.id);
+  assert.equal(reviewActivity.details.actor, 'house-user');
+  assert.equal(reviewActivity.details.actor_id, user.id,
+    'the audit trail records the authenticated reviewer, not a client-supplied actor');
 
   const ownerView = await fetch(baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity', {
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
