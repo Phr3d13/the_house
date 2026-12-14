@@ -3937,6 +3937,7 @@ export class HouseAPI {
     // otherwise idle resident creates a redundant inference cycle.
     let ownerWorkItem = null;
     if (this.workStack && interruptedWorkItemId && !cooperativeYieldRequested &&
+        !this.humanInteractionRegistry?.hasActiveForResident?.(residentId) &&
         actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
         this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
       try {
