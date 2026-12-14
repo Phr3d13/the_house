@@ -36,6 +36,10 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
     try {
       while (queue.length && !closed) {
         const event = queue.shift();
+        if (event.cursor_only === true) {
+          if (!await write(`id: ${event.stream_cursor}\n\n`)) break;
+          continue;
+        }
         const id = Number.isSafeInteger(event.stream_cursor) ? `id: ${event.stream_cursor}\n` : '';
         if (!await write(`${id}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)) break;
       }
