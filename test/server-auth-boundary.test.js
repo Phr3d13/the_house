@@ -33,6 +33,36 @@ async function startIsolatedServer(t) {
   return { server, baseUrl };
 }
 
+test('server HTTP fixtures ignore production bind and TLS environment defaults', () => {
+  const saved = {
+    host: process.env.HOUSE_HOST,
+    tls: process.env.HOUSE_TLS_ENABLED,
+    insecure: process.env.HOUSE_ALLOW_INSECURE_REMOTE,
+    cookies: process.env.HOUSE_COOKIE_SECURE,
+  };
+  process.env.HOUSE_HOST = '0.0.0.0';
+  process.env.HOUSE_TLS_ENABLED = 'true';
+  process.env.HOUSE_ALLOW_INSECURE_REMOTE = 'true';
+  process.env.HOUSE_COOKIE_SECURE = 'true';
+  try {
+    const server = new HouseServer({ dataDir: '/tmp/house-test-env-isolation' });
+    assert.equal(server.host, '127.0.0.1');
+    assert.equal(server.tlsEnabled, false);
+    assert.equal(server.allowInsecureRemote, false);
+    assert.equal(server.secureCookies, false);
+  } finally {
+    for (const [key, value] of Object.entries({
+      HOUSE_HOST: saved.host,
+      HOUSE_TLS_ENABLED: saved.tls,
+      HOUSE_ALLOW_INSECURE_REMOTE: saved.insecure,
+      HOUSE_COOKIE_SECURE: saved.cookies,
+    })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('House refuses non-loopback HTTP binds unless the operator explicitly accepts the risk', () => {
   assert.throws(
     () => new HouseServer({ host: '0.0.0.0' }),
