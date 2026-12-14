@@ -23,8 +23,10 @@ export function isCapabilityReadOnlyInvocation(call) {
   return isCapabilityReadOnlyInvocationFromCoordinator(call);
 }
 
-export function requiresCapabilityOutcomeReview(call, turnStatus) {
-  return requiresCapabilityRecoveryReview(call, turnStatus);
+export function requiresCapabilityOutcomeReview(
+  call, turnStatus, latestOwnerReview = null, context = {},
+) {
+  return requiresCapabilityRecoveryReview(call, turnStatus, latestOwnerReview, context);
 }
 
 export function listResidentUnresolvedCapabilityOutcomes(storage, residentId) {
@@ -45,7 +47,9 @@ export function listResidentUnresolvedCapabilityOutcomes(storage, residentId) {
     for (const turn of turns) {
       for (const call of storage.listConversationTurnToolCalls(turn.id) || []) {
         const latestReview = storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
-        if (!requiresCapabilityRecoveryReview(call, turn.status, latestReview)) continue;
+        if (!requiresCapabilityRecoveryReview(
+          call, turn.status, latestReview, { storage, turn },
+        )) continue;
 
         outcomes.push({
           turn_id: turn.id,
