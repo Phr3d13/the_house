@@ -3531,6 +3531,7 @@ async function sendMessage() {
         if (selectionRevision !== residentSelectionRevision) return;
         const turn = result.data || {};
         const canonicalTurn = turn.turn || null;
+        if (canonicalTurn) applyHouseTurnTiming(canonicalTurn);
         const turnStatus = turn.status || canonicalTurn?.status || "unknown";
         activeTurnId = turnStatus === "running"
             ? (canonicalTurn?.id || turn.id || optimisticMessage.id)
