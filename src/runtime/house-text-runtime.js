@@ -193,6 +193,41 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_inspect_recovery_operation: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_inspect_recovery_operation',
+      description: 'Read-only forensic inspection of one of your own interrupted House turns. Returns original call arguments/results, owner reviews, conversation context, related checkpoints, lifecycle intentions/work items, and provider attempts. It never changes recovery state. Inspect a turn before proposing any resolution; missing evidence is not proof that an operation did not happen.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          turn_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          call_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200, description: 'Optional exact capability call ID. Omit to inspect every call in this turn.' }),
+        }),
+        required: Object.freeze(['turn_id']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_resolve_recovery_operation: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_resolve_recovery_operation',
+      description: 'Submit a proposed outcome for an unresolved capability call. This is a House mutation and ALWAYS requires the owner approval wall for this exact invocation. After approval, House records the formal owner review and refreshes the recovery hold. Use only after inspecting the original turn and gathering concrete evidence. This never authorizes replay, does not resolve provider uncertainty, and does not unpause the resident.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          turn_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          call_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          decision: Object.freeze({ type: 'string', enum: Object.freeze(['confirmed_applied', 'confirmed_not_applied']) }),
+          evidence_note: Object.freeze({ type: 'string', minLength: 1, maxLength: 4000 }),
+          external_reference: Object.freeze({ type: 'string', maxLength: 1000 }),
+        }),
+        required: Object.freeze(['turn_id', 'call_id', 'decision', 'evidence_note']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_manage_intention: Object.freeze({
     type: 'function',
     function: Object.freeze({
