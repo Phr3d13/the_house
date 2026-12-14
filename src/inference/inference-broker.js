@@ -760,6 +760,12 @@ export class HouseInferenceBroker {
         throw this.#abortError(controller.signal, false);
       }
       if (controller.signal.aborted && dispatched && !handle) {
+        // The adapter dispatch boundary was crossed, but House never received
+        // a handle whose cancellation could be confirmed. Preserve uncertainty
+        // in the durable provider-attempt ledger, even when nextOrAbort rejected
+        // with the caller's plain abort reason rather than a coded error.
+        invocationStatus = 'uncertain';
+        errorCode = 'inference_cancellation_unconfirmed';
         const uncertain = new Error('Inference dispatch began, but no execution handle was returned to confirm cancellation');
         uncertain.code = 'inference_cancellation_unconfirmed';
         uncertain.cancellationConfirmed = false;
@@ -771,6 +777,11 @@ export class HouseInferenceBroker {
           reason: controller.signal.reason?.message ?? 'Inference cancelled',
         });
         if (!confirmed) {
+          // The original iterator rejection is often just the external abort
+          // reason. It does not itself encode provider uncertainty. Persist the
+          // safety classification before throwing the normalized error.
+          invocationStatus = 'uncertain';
+          errorCode = 'inference_cancellation_unconfirmed';
           const reason = controller.signal.reason?.message || 'inference was interrupted';
           const uncertain = new Error(`Inference was interrupted (${reason}), but backend cancellation could not be confirmed`);
           uncertain.code = 'inference_cancellation_unconfirmed';
