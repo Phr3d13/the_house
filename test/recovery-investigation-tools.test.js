@@ -165,6 +165,9 @@ test('read-only recovery inspection returns turn, call, conversation, checkpoint
   assert.equal(result.data.related_checkpoints[0].id, 'checkpoint-1');
   assert.equal(result.data.related_intentions[0].id, 'intention-1');
   assert.equal(result.data.lifecycle_state.owner_paused, true);
+  assert.equal(result.data.resident_recovery_overview.unresolved_capability_outcome_count, 1);
+  assert.equal(result.data.resident_recovery_overview.unresolved_capability_outcomes[0].call_id, harness.call.call_id);
+  assert.equal(result.data.resident_recovery_overview.unresolved_provider_outcome_count, 0);
   assert.equal(harness.approvalRequests.length, 0);
   assert.deepEqual(harness.reviews, []);
   assert.deepEqual(harness.settings, before);
