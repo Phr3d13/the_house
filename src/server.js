@@ -2331,13 +2331,14 @@ export class HouseServer {
               !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
+          const result = await this.api.addConversationMessage(conversationId, body, {
+            idempotency_key: headers['idempotency-key'],
+            actor: principal,
+            targetResidentId: body?.target_resident_id || null,
+          });
           return {
-            statusCode: 201,
-            body: await this.api.addConversationMessage(conversationId, body, {
-              idempotency_key: headers['idempotency-key'],
-              actor: principal,
-              targetResidentId: body?.target_resident_id || null,
-            }),
+            statusCode: result.success ? 201 : result.code === 'PROVIDER_OUTCOME_UNCERTAIN' ? 409 : 400,
+            body: result,
           };
         }
       }
