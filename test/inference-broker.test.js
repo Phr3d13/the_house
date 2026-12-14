@@ -702,6 +702,9 @@ test('resident model handoff selects a different model and honors excluded capab
         },
       ];
     },
+    async retainModel() {
+      return { retained: true };
+    },
     async startInference() {
       throw new Error('This test exercises model selection only.');
     },
