@@ -60,9 +60,9 @@ test('resident model handoff uses the canonical model assignment resolver', asyn
     async prepareResidentModelHandoff(request) {
       calls.push(request);
       return {
-        switched: false,
-        selected_model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
-        selected_capabilities: ['vision'],
+        switched: true,
+        selected_model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+        selected_capabilities: ['completion', 'tools'],
         lease: null,
       };
     },
@@ -70,7 +70,7 @@ test('resident model handoff uses the canonical model assignment resolver', asyn
   const result = await executor.executeResidentCapability(
     resident.id,
     'house_request_model_handoff',
-    { required_capabilities: ['vision'], reason: 'Verify vision routing' },
+    { required_capabilities: ['completion'], excluded_capabilities: ['vision'], reason: 'Verify non-vision model routing' },
     createResidentPrincipal(resident.id),
     null,
     { house_native_runtime: true },
@@ -78,4 +78,5 @@ test('resident model handoff uses the canonical model assignment resolver', asyn
   assert.equal(result.success, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].fromModel, 'ollama/gemma3:4b');
+  assert.deepEqual(calls[0].excludedCapabilities, ['vision']);
 });
