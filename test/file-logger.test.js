@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HouseFileLogger } from '../src/diagnostics/file-logger.js';
+import { HouseFileLogger, shouldEnableHouseFileLogging } from '../src/diagnostics/file-logger.js';
 
 function createConsoleTarget() {
   const calls = [];
@@ -13,6 +13,14 @@ function createConsoleTarget() {
   ]));
   return { target, calls };
 }
+
+test('persistent House logging is disabled for tests but can be explicitly enabled', () => {
+  assert.equal(shouldEnableHouseFileLogging({}), true);
+  assert.equal(shouldEnableHouseFileLogging({ HOUSE_TEST_RUN: '1' }), false);
+  assert.equal(shouldEnableHouseFileLogging({ NODE_TEST_CONTEXT: 'child-v8' }), false);
+  assert.equal(shouldEnableHouseFileLogging({ HOUSE_TEST_RUN: '1', HOUSE_FILE_LOGGING: '1' }), true);
+  assert.equal(shouldEnableHouseFileLogging({}, ['node', '--test', 'sample.test.js']), false);
+});
 
 test('House file logger preserves console output and writes server/inference logs separately', async t => {
   const root = await mkdtemp(join(tmpdir(), 'house-file-logs-'));
