@@ -1207,25 +1207,55 @@ export class DatabaseStorage {
    * @returns {Object} Created conversation
    */
   createConversation(conversation) {
-    const { id, resident_id, room_id, summary, kind = 'chat' } = conversation;
-    if (!['chat', 'autonomy'].includes(kind)) {
-      throw new TypeError('Conversation kind must be chat or autonomy');
-    }
-
-    // Generate ID if not provided
+    const {
+      id, resident_id, room_id, summary, kind = 'chat', created_by_user_id = null,
+      participant_user_ids = [], participant_resident_ids = [],
+    } = conversation;
+    if (!['chat', 'autonomy'].includes(kind)) throw new TypeError('Conversation kind must be chat or autonomy');
+    if (!resident_id || !this.getResident(resident_id)) throw new Error('A valid primary resident is required');
+    if (created_by_user_id && !this.getHouseUser(created_by_user_id)) throw new Error('Conversation creator user was not found');
     const conversationId = id || createId();
-
-    this.db.prepare(
-      `INSERT INTO conversations (id, resident_id, room_id, summary, kind, created_at)
-       VALUES (:id, :resident_id, :room_id, :summary, :kind, CURRENT_TIMESTAMP)`
-    ).run({
-      ':id': conversationId,
-      ':resident_id': resident_id,
-      ':room_id': room_id || null,
-      ':summary': summary || null,
-      ':kind': kind,
-    });
-
+    const userIds = [...new Set([...(created_by_user_id ? [created_by_user_id] : []), ...participant_user_ids])];
+    const residentIds = [...new Set([resident_id, ...participant_resident_ids])];
+    if (kind === 'autonomy' && (created_by_user_id || participant_user_ids.length || participant_resident_ids.length)) {
+      throw new Error('Internal autonomy conversations cannot have human or group participants');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(
+        `INSERT INTO conversations
+          (id, resident_id, room_id, summary, kind, created_by_user_id, created_at, updated_at)
+         VALUES (:id, :resident_id, :room_id, :summary, :kind, :created_by_user_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+      ).run({
+        ':id': conversationId, ':resident_id': resident_id, ':room_id': room_id || null,
+        ':summary': summary || null, ':kind': kind, ':created_by_user_id': created_by_user_id,
+      });
+      if (kind === 'chat') {
+        const addParticipant = this.db.prepare(`
+          INSERT INTO house_conversation_participants
+            (conversation_id, participant_kind, participant_id, role)
+          VALUES (:conversation_id, :kind, :participant_id, :role)
+        `);
+        for (const userId of userIds) {
+          if (!this.getHouseUser(userId)) throw new Error('Conversation user participant was not found');
+          addParticipant.run({
+            ':conversation_id': conversationId, ':kind': 'user', ':participant_id': userId,
+            ':role': userId === created_by_user_id ? 'owner' : 'member',
+          });
+        }
+        for (const memberResidentId of residentIds) {
+          if (!this.getResident(memberResidentId)) throw new Error('Conversation resident participant was not found');
+          addParticipant.run({
+            ':conversation_id': conversationId, ':kind': 'resident', ':participant_id': memberResidentId,
+            ':role': 'member',
+          });
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
     return this.getConversation(conversationId);
   }
 
