@@ -1370,49 +1370,121 @@ export class HouseAPI {
   }
 
   async reconcileResidentRuntimeRecovery(residentId, body = {}) {
-    if (!this.storage.getResident(residentId)) return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    const failure = (code, error, extra = {}) => ({
+      success: false, not_executed: true, code, error, ...extra,
+      timestamp: new Date().toISOString(),
+    });
+    if (!this.storage.getResident(residentId)) return failure('RESIDENT_NOT_FOUND', 'Resident not found');
     const lifecycle = this.workStack?.list?.(residentId);
-    if (lifecycle?.owner_paused !== true) return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident before reviewing interrupted provider work.', timestamp: new Date().toISOString() };
-    if (!['confirmed_provider_idle','unable_to_determine','deferred'].includes(body.decision)) return { success: false, code: 'INVALID_PROVIDER_REVIEW', error: 'Choose whether the provider is confirmed idle, cannot be determined, or review is deferred.', timestamp: new Date().toISOString() };
-    if (body.decision === 'confirmed_provider_idle' && body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') return { success: false, code: 'PROVIDER_IDLE_CONFIRMATION_REQUIRED', error: 'Explicitly confirm that you verified the provider is no longer running the interrupted request.', timestamp: new Date().toISOString() };
+    if (lifecycle?.owner_paused !== true) return failure('RESIDENT_NOT_PAUSED', 'Pause the resident before reviewing interrupted provider work.');
+    if (!['confirmed_provider_idle','unable_to_determine','deferred'].includes(body.decision)) return failure('INVALID_PROVIDER_REVIEW', 'Choose whether the provider is confirmed idle, cannot be determined, or review is deferred.');
+    if (body.decision === 'confirmed_provider_idle' && body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') {
+      return failure('PROVIDER_IDLE_CONFIRMATION_REQUIRED', 'Explicitly confirm that you independently verified the provider is no longer processing the interrupted request.');
+    }
     if (typeof body.turn_id !== 'string' || !body.turn_id.trim() ||
         typeof body.evidence_note !== 'string' || !body.evidence_note.trim() || body.evidence_note.length > 4000) {
-      return { success: false, code: 'PROVIDER_RECOVERY_EVIDENCE_REQUIRED', error: 'A turn ID and an evidence note of 1 to 4000 characters are required.', timestamp: new Date().toISOString() };
+      return failure('PROVIDER_RECOVERY_EVIDENCE_REQUIRED', 'A turn ID and an evidence note of 1 to 4000 characters are required.');
+    }
+    if (body.external_reference !== undefined &&
+        (typeof body.external_reference !== 'string' || body.external_reference.length > 1000)) {
+      return failure('PROVIDER_RECOVERY_REFERENCE_INVALID', 'external_reference must be text no longer than 1000 characters.');
     }
     const turn = this.storage.getConversationTurn(body.turn_id);
-    if (!turn || turn.resident_id !== residentId) return { success: false, code: 'TURN_NOT_FOUND', error: 'Turn not found for this resident.', timestamp: new Date().toISOString() };
+    if (!turn || turn.resident_id !== residentId) return failure('TURN_NOT_FOUND', 'Turn not found for this resident.');
     const record = this.#listResidentProviderRecovery(residentId).find(item => item.turn_id === turn.id);
-    if (!record) return { success: false, code: 'PROVIDER_OUTCOME_NOT_FOUND', error: 'No unresolved provider operation is recorded for this turn.', timestamp: new Date().toISOString() };
-    if (!record.can_reconcile) return { success: false, code: 'HOUSE_TURN_STILL_ACTIVE', error: 'The originating House turn or resident worker is still active. Wait for it to settle before reconciliation.', timestamp: new Date().toISOString() };
+    if (!record) return failure('PROVIDER_OUTCOME_NOT_FOUND', 'No unresolved provider operation is recorded for this turn.');
+    if (!record.can_reconcile) return failure('HOUSE_TURN_STILL_ACTIVE', 'The originating House turn or resident worker is still active. Wait for it to settle before reconciliation.');
+
+    // A resident tool must name one exact provider request. Omitting request_id
+    // is reserved for legacy dispatches that predate the provider-attempt journal.
+    // Existing owner-facing bulk review remains compatible when no request_id
+    // property is supplied at all.
+    const scopedRequest = Object.hasOwn(body, 'request_id');
+    let selectedAttempts = record.attempts;
+    let selectedLegacy = record.legacy_untracked_dispatch === true;
+    if (scopedRequest) {
+      if (body.request_id === null) {
+        if (!record.legacy_untracked_dispatch || record.attempts.length) {
+          return failure('LEGACY_PROVIDER_TARGET_MISMATCH', 'This turn has journaled provider requests. Select an exact request_id instead of a legacy target.');
+        }
+        selectedAttempts = [];
+        selectedLegacy = true;
+      } else {
+        if (typeof body.request_id !== 'string' || !body.request_id.trim()) {
+          return failure('PROVIDER_REQUEST_ID_REQUIRED', 'Provide the exact non-empty provider request_id, or omit it only for a legacy untracked dispatch.');
+        }
+        const target = record.attempts.find(attempt => attempt.request_id === body.request_id);
+        if (!target) return failure('PROVIDER_REQUEST_NOT_FOUND', 'That exact provider request is not unresolved for this turn.');
+        selectedAttempts = [target];
+        selectedLegacy = false;
+      }
+    }
+    if (!selectedAttempts.length && !selectedLegacy) {
+      return failure('PROVIDER_RECOVERY_TARGET_EMPTY', 'No unresolved provider request was selected.');
+    }
+
+    const reviews = [];
     try {
-      const reviews = [];
-      for (const attempt of record.attempts) {
+      for (const attempt of selectedAttempts) {
         reviews.push(this.storage.recordProviderRecoveryReview({
           resident_id: residentId, turn_id: turn.id, request_id: attempt.request_id,
           decision: body.decision, evidence_note: body.evidence_note, external_reference: body.external_reference ?? null,
         }));
       }
-      if (record.legacy_untracked_dispatch) {
+      if (selectedLegacy) {
         reviews.push(this.storage.recordProviderRecoveryReview({
           resident_id: residentId, turn_id: turn.id, request_id: null,
           decision: body.decision, evidence_note: body.evidence_note, external_reference: body.external_reference ?? null,
         }));
       }
-      if (body.decision === 'confirmed_provider_idle') this.storage.resolveConversationTurnProviderIdle(turn.id, body.evidence_note);
-      else this.storage.interruptConversationTurnForRecovery(turn.id, 'House runtime stream ended; provider outcome is still awaiting owner confirmation.');
+
+      // Settling one provider request must not settle a different uncertain
+      // request belonging to the same House turn.
+      const turnProviderOutcomesRemaining = this.#listResidentProviderRecovery(residentId)
+        .filter(item => item.turn_id === turn.id);
+      if (body.decision === 'confirmed_provider_idle' && turnProviderOutcomesRemaining.length === 0) {
+        this.storage.resolveConversationTurnProviderIdle(turn.id, body.evidence_note);
+      } else {
+        this.storage.interruptConversationTurnForRecovery(
+          turn.id,
+          body.decision === 'confirmed_provider_idle'
+            ? 'One provider request was reviewed; other provider requests for this turn remain unresolved.'
+            : 'House runtime stream ended; provider outcome is still awaiting owner confirmation.',
+        );
+      }
       const hold = await this.#refreshResidentOutcomeHold(residentId);
       this.storage.addAgencyActivity?.({
         resident_id: residentId, activity_type: 'decision', status: 'recorded',
-        summary: body.decision === 'confirmed_provider_idle' ? 'Owner confirmed an interrupted provider is idle' : 'Owner recorded an interrupted provider recovery review',
-        details: { turn_id: turn.id, decision: body.decision, request_ids: record.attempts.map(item => item.request_id), legacy_untracked_dispatch: record.legacy_untracked_dispatch },
+        summary: body.decision === 'confirmed_provider_idle'
+          ? 'Owner confirmed an interrupted provider request is idle'
+          : 'Owner recorded an interrupted provider recovery review',
+        details: {
+          turn_id: turn.id,
+          decision: body.decision,
+          request_ids: selectedAttempts.map(item => item.request_id),
+          legacy_untracked_dispatch: selectedLegacy,
+        },
       });
       return { success: true, data: {
-        turn: this.storage.getConversationTurn(turn.id), reviewed_invocations: reviews.length,
-        decision: body.decision, provider_outcomes_remaining: hold.provider_outcomes.length,
-        capability_outcomes_remaining: hold.capability_outcomes.length, lifecycle: this.workStack.list(residentId),
+        turn: this.storage.getConversationTurn(turn.id),
+        reviewed_invocations: reviews.length,
+        reviewed_request_ids: selectedAttempts.map(item => item.request_id),
+        legacy_untracked_dispatch: selectedLegacy,
+        decision: body.decision,
+        turn_provider_outcomes_remaining: turnProviderOutcomesRemaining.length,
+        provider_outcomes_remaining: hold.provider_outcomes.length,
+        capability_outcomes_remaining: hold.capability_outcomes.length,
+        lifecycle: this.workStack.list(residentId),
       }, timestamp: new Date().toISOString() };
     } catch (error) {
-      return { success: false, code: 'PROVIDER_RECOVERY_FAILED', error: error.message, timestamp: new Date().toISOString() };
+      return {
+        success: false,
+        not_executed: reviews.length === 0,
+        code: 'PROVIDER_RECOVERY_FAILED',
+        error: error.message,
+        data: { review_recorded: reviews.length > 0, reviewed_invocations: reviews.length },
+        timestamp: new Date().toISOString(),
+      };
     }
   }
 
