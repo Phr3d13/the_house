@@ -216,7 +216,15 @@ export class HouseAPI {
         if (turn) {
           event = {
             ...event,
-            data: { ...event.data, ...projectHouseTurnTiming(turn) },
+            data: {
+              ...projectHouseTurnTiming(turn),
+              ...event.data,
+              // `status` on progress events describes the current phase
+              // (model_processing, resident_model_handoff, etc.). Keep the
+              // canonical conversation-turn state in its own field so the
+              // UI can render both without one overwriting the other.
+              turn_status: turn.status,
+            },
           };
         }
         if (event.type === 'assistant.content.delta' &&
@@ -271,11 +279,19 @@ export class HouseAPI {
           if (!current || !['pending', 'running'].includes(current.status)) {
             stopElapsedPulse();
             if (current) {
+              // A persisted terminal state stops the heartbeat, but does not
+              // close the event emitter. addConversationMessage() may still
+              // be finishing durable lifecycle bookkeeping before it emits
+              // the explicit turn.completed/failed/cancelled event. Deleting
+              // the emitter here races that terminal notification.
               void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
                 console.warn(`[House turn timer] Could not publish final elapsed update for ${turnId}:`, error.message);
               });
+            } else {
+              // The turn record itself disappeared; there can be no canonical
+              // terminal event to deliver for this emitter.
+              this.turnEventEmitters.delete(turnId);
             }
-            this.turnEventEmitters.delete(turnId);
             return;
           }
           void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
