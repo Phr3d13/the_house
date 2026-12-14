@@ -333,6 +333,6 @@ test('generic serialized tool outputs are omitted as a whole instead of slicing 
   assert.equal(digest.content.includes('characters omitted by House context compaction'), false);
 });
 
-test('context compaction protects a larger recent working history by default', () => {
-  assert.equal(DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES, 24);
+test('context compaction keeps its bounded recent-history window', () => {
+  assert.equal(DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES, 10);
 });
