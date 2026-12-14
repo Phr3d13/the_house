@@ -3132,6 +3132,92 @@ export class HouseAPI {
     });
   }
 
+  createUserConversation(userId, body = {}) {
+    const timestamp = new Date().toISOString();
+    const residentId = typeof body.resident_id === 'string' ? body.resident_id : '';
+    const residentIds = [...new Set([residentId, ...(Array.isArray(body.resident_ids) ? body.resident_ids : [])])];
+    const invitedUserIds = [...new Set(Array.isArray(body.user_ids) ? body.user_ids : [])];
+    if (!residentId || !this.storage.getResident(residentId)) {
+      return ApiResponseSchema.parse({ success: false, error: 'A valid primary resident is required', timestamp });
+    }
+    if (residentIds.some(id => typeof id !== 'string' || !id)) {
+      return ApiResponseSchema.parse({ success: false, error: 'resident_ids must contain resident IDs', timestamp });
+    }
+    if (invitedUserIds.some(id => typeof id !== 'string' || !id || id === userId)) {
+      return ApiResponseSchema.parse({ success: false, error: 'user_ids must contain other user IDs', timestamp });
+    }
+    for (const memberResidentId of residentIds) {
+      const resident = this.storage.getResident(memberResidentId);
+      if (!resident || (resident.status && resident.status !== 'active')) {
+        return ApiResponseSchema.parse({ success: false, error: 'Every conversation resident must be active', timestamp });
+      }
+      if (!this.storage.isHouseUserGrantedResident(userId, memberResidentId)) {
+        return ApiResponseSchema.parse({ success: false, error: 'You do not have access to every requested resident', timestamp });
+      }
+    }
+    for (const inviteeId of invitedUserIds) {
+      const invitee = this.storage.getHouseUser(inviteeId);
+      if (!invitee || invitee.status !== 'active') {
+        return ApiResponseSchema.parse({ success: false, error: 'Every invited user must be active', timestamp });
+      }
+      if (residentIds.some(id => !this.storage.isHouseUserGrantedResident(inviteeId, id))) {
+        return ApiResponseSchema.parse({ success: false, error: 'Every invited user must already have access to all residents in this group', timestamp });
+      }
+    }
+    try {
+      const conversation = this.storage.createConversation({
+        id: body.id,
+        resident_id: residentId,
+        summary: typeof body.summary === 'string' ? body.summary.slice(0, 160) : 'Conversation',
+        created_by_user_id: userId,
+        participant_user_ids: invitedUserIds,
+        participant_resident_ids: residentIds.filter(id => id !== residentId),
+      });
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          ...conversation,
+          participants: this.storage.getConversationParticipants(conversation.id),
+        },
+        timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not create conversation', timestamp });
+    }
+  }
+
+  listUserConversations(userId, residentId = null, query = {}) {
+    const conversations = residentId
+      ? this.storage.listConversationsForHouseUserAndResident(userId, residentId, query)
+      : this.storage.listConversationsForHouseUser(userId, query);
+    return ApiResponseSchema.parse({
+      success: true, data: conversations, timestamp: new Date().toISOString(),
+    });
+  }
+
+  listUserConversationInvitations(userId) {
+    return ApiResponseSchema.parse({
+      success: true, data: this.storage.listPendingConversationInvitations(userId),
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  respondToUserConversationInvitation(userId, conversationId, decision) {
+    if (!['accept', 'decline'].includes(decision)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Decision must be accept or decline', timestamp: new Date().toISOString() });
+    }
+    const result = decision === 'accept'
+      ? this.storage.acceptConversationInvitation(conversationId, userId)
+      : this.storage.declineConversationInvitation(conversationId, userId);
+    if (!result) {
+      return ApiResponseSchema.parse({ success: false, error: 'Pending conversation invitation not found', timestamp: new Date().toISOString() });
+    }
+    return ApiResponseSchema.parse({
+      success: true, data: { conversation_id: conversationId, decision, participants: result },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   /**
    * Get a conversation by ID
    * GET /api/v1/conversations/{id}
