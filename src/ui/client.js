@@ -2716,7 +2716,7 @@ async function syncConversationState() {
     const revision = residentSelectionRevision;
     conversationSyncInFlight = true;
     try {
-        await syncRuntimeRecovery(residentId);
+        if (currentAccessRole !== "user") await syncRuntimeRecovery(residentId);
         const conversationsResponse = await apiFetch(`${API_BASE_URL}/residents/${residentId}/conversations`);
         if (!conversationsResponse.ok) throw new Error(`Conversation discovery failed: ${conversationsResponse.status}`);
         const conversationsResult = await conversationsResponse.json();
