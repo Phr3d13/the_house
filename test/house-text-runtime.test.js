@@ -1831,6 +1831,8 @@ test('resident-directed vision falls back to automatic inspection when handoff i
     assert.equal(requests[1].messages.some(message => message.images?.length), false);
     assert.deepEqual(result.adapter_metadata.sensory_evidence?.map(item => item.status), ['processed']);
     assert.equal(result.content, 'I inspected the attached image.');
+    assert.equal(result.adapter_metadata.assigned_model, 'ollama/qwen3:4b');
+    assert.equal(result.adapter_metadata.assigned_model_source, 'state.configuration.model');
   } finally {
     await runtime.stop();
     if (previousMode === undefined) delete process.env.HOUSE_VISION_ROUTING;
@@ -1871,11 +1873,21 @@ test('current-turn attachments are automatically inspected even when resident-di
   try {
     await runtime.initialize();
     await runtime.provisionResident({ id: 'resident-current-turn-image' });
+    const assignedContext = houseContext('resident-current-turn-image', 'conversation-current-turn-image');
+    const contextWithAssignment = Object.freeze({
+      ...assignedContext,
+      resident: Object.freeze({
+        ...assignedContext.resident,
+        model: 'ollama/qwen3:4b',
+        model_source: 'state.configuration.model',
+      }),
+    });
+
     const result = await runtime.executeTurn({
       turn_id: 'turn-current-turn-image',
       resident_id: 'resident-current-turn-image',
       conversation_id: 'conversation-current-turn-image',
-      house_context: houseContext('resident-current-turn-image', 'conversation-current-turn-image'),
+      house_context: contextWithAssignment,
       input: {
         role: 'user', content: 'Can you run that same sequence again with this image?',
         images: ['data:image/png;base64,aGVsbG8='],
