@@ -33,7 +33,7 @@ test('resident lifecycle changes update sidebar state live and reconcile after S
   assert.match(source, /residentLifecycleStates\.set\(residentId, \{ \.\.\.previous, \.\.\.lifecycle \}\)/);
   assert.match(source, /void refreshResidentLifecycles\(\)/);
   assert.match(source, /if \(state\.phase === "reviewing"\) return "Reviewing"/);
-  assert.match(source, /waiting_for_model_slot: "Waiting for model slot"/);
+  assert.match(source, /waiting_for_model_slot: "Waiting for inference slot"/);
   assert.match(source, /live_turn_status = status/);
 });
 
@@ -239,14 +239,31 @@ test('a live message bubble replaces the duplicate generic thinking indicator', 
   assert.match(source, /if \(active && chatContainer\.querySelector\("\.live-stream-message"\)\) \{\s*indicator\?\.remove\(\);\s*return;/);
 });
 
+test('resident activity status labels resolve the active resident instead of saying Model', () => {
+  const thinkingStart = source.indexOf('function setResidentThinking(');
+  const thinkingEnd = source.indexOf('\\n}', thinkingStart) + 2;
+  const thinking = source.slice(thinkingStart, thinkingEnd);
+  assert.ok(thinking.includes('residents.find(item => item.id === selectedResidentId)'));
+  assert.ok(thinking.includes('model_processing: `${residentName} is processing the request...`'));
+  assert.ok(thinking.includes('model_thinking: `${residentName} is thinking; private reasoning is hidden...`'));
+  assert.ok(thinking.includes('waiting_for_model_slot: "Waiting for an inference slot..."'));
+  assert.ok(!thinking.includes('The model') && !thinking.includes('Model is'));
+  const progressStart = source.indexOf('source.addEventListener("turn.progress"');
+  const progressEnd = source.indexOf('source.addEventListener("tool.call.status"', progressStart);
+  const progress = source.slice(progressStart, progressEnd);
+  assert.ok(progress.includes('residents.find(item => item.id === payload.resident_id)'));
+  assert.ok(progress.includes('model_processing: `${residentName} is processing…`'));
+  assert.ok(progress.includes('model_thinking: `${residentName} is thinking · private reasoning hidden…`'));
+  assert.ok(progress.includes('waiting_for_model_slot: "Waiting for an inference slot…"'));
+});
+
 test('browser renders resident preparation, queue, inference, and requested-tool progress', () => {
   assert.match(source, /addEventListener\("turn\.progress"/);
   for (const label of [
     'Preparing resident runtime…',
     'Waiting for this resident\'s turn…',
-    'Waiting for the model slot…',
-    'Model is processing…',
-    'Model is thinking · private reasoning hidden…',
+    'Waiting for an inference slot…',
+    'Tool request received…',
     'Tool request received…',
   ]) assert.ok(source.includes(label), `expected visible progress label ${label}`);
   assert.match(source, /"requested", "awaiting_approval", "executing"/);
