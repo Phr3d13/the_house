@@ -2264,6 +2264,52 @@ export class DatabaseStorage {
         }
         return this.getConversationTurnToolCall(turn_id, call_id);
       }
+
+      // markConversationTurnUncertain() provisionally closes calls when provider
+      // cancellation cannot be confirmed. The same live runtime may still be
+      // unwinding its capability executor and can report a definitive outcome.
+      // Accept only those exact interruption markers here; restart-recovered
+      // uncertainty and ordinary terminal outcomes remain immutable.
+      const currentCall = this.getConversationTurnToolCall(turn_id, call_id);
+      if (!currentCall) throw new Error('Native tool journal call not found');
+      const liveInterruptionNotExecuted =
+        currentCall.status === 'not_executed' &&
+        currentCall.error === 'House runtime ended before capability execution began' &&
+        status === 'not_executed';
+      const liveInterruptionExecuting =
+        currentCall.status === 'uncertain' &&
+        currentCall.error === 'House runtime ended while capability execution outcome was unknown' &&
+        ['succeeded', 'failed', 'not_executed', 'uncertain'].includes(status);
+      if (liveInterruptionNotExecuted || liveInterruptionExecuting) {
+        const updated = this.db.prepare(`
+          UPDATE conversation_turn_tool_calls
+          SET status = :status,
+              awaiting_approval = 0,
+              error = CASE
+                WHEN :status = 'succeeded' THEN NULL
+                WHEN :error IS NOT NULL THEN :error
+                ELSE error
+              END,
+              result = CASE WHEN :result IS NOT NULL THEN :result ELSE result END,
+              finished_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE turn_id = :turn_id AND call_id = :call_id
+            AND status = :current_status AND error = :interruption_error
+        `).run({
+          ':turn_id': turn_id,
+          ':call_id': call_id,
+          ':status': status,
+          ':error': error === null ? null : String(error),
+          ':result': ['failed', 'succeeded', 'not_executed'].includes(status) ? serializedResult : null,
+          ':current_status': currentCall.status,
+          ':interruption_error': currentCall.error,
+        });
+        if (Number(updated.changes) !== 1) {
+          throw new Error(`Native tool journal changed while settling interrupted call ${call_id}`);
+        }
+        return this.getConversationTurnToolCall(turn_id, call_id);
+      }
+
       const transitions = {
         executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
