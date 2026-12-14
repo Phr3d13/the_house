@@ -4632,10 +4632,22 @@ function connectHouseEventStream() {
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
         liveResidentActivity.delete(payload.resident_id);
-        activeTurnOutcomeUncertain = true;
+        // Local House execution is drained; retain provider uncertainty in the
+        // recovery record instead of leaving a phantom active Stop control.
+        activeTurnId = null;
+        activeTurnOutcomeUncertain = false;
         setResidentThinking(false);
         updateTurnControls();
         void syncConversationState();
+        if (currentAccessRole !== "user") {
+            void Promise.all([
+                refreshResidentWorkRecovery(payload.resident_id),
+                refreshResidentLifecycles(),
+            ]).then(() => {
+                residentWorkRecoveryOpen.add(payload.resident_id);
+                renderResidentList();
+            }).catch(error => console.warn("Provider recovery refresh failed:", error.message));
+        }
     });
 
     for (const type of ["turn.completed", "turn.failed", "turn.cancelled"]) {
