@@ -147,8 +147,8 @@ test('recovery investigation tools are registered with read-only and mutation po
   ]);
 });
 
-test('read-only recovery inspection returns turn, call, conversation, checkpoint, and lifecycle evidence without approval', async () => {
-  const harness = createHarness();
+test('read-only recovery inspection returns turn, call, conversation, checkpoint, lifecycle, and provider evidence without approval', async () => {
+  const harness = createHarness({ providerUncertain: true });
   const before = structuredClone(harness.settings);
   const result = await harness.executor.executeResidentCapability(
     harness.residentId,
@@ -167,7 +167,8 @@ test('read-only recovery inspection returns turn, call, conversation, checkpoint
   assert.equal(result.data.lifecycle_state.owner_paused, true);
   assert.equal(result.data.resident_recovery_overview.unresolved_capability_outcome_count, 1);
   assert.equal(result.data.resident_recovery_overview.unresolved_capability_outcomes[0].call_id, harness.call.call_id);
-  assert.equal(result.data.resident_recovery_overview.unresolved_provider_outcome_count, 0);
+  assert.equal(result.data.resident_recovery_overview.unresolved_provider_outcome_count, 1);
+  assert.equal(result.data.resident_recovery_overview.unresolved_provider_outcomes[0].request_id, 'request-uncertain');
   assert.equal(harness.approvalRequests.length, 0);
   assert.deepEqual(harness.reviews, []);
   assert.deepEqual(harness.settings, before);
