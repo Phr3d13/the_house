@@ -133,6 +133,32 @@ test('Ollama adapter maps normalized tool continuation messages to its chat prot
   await handle.close();
 });
 
+test('Ollama adapter closes its owned dispatcher exactly once', async () => {
+  const adapter = new OllamaInferenceAdapter({ fetchImpl: async () => ndjsonResponse([]) });
+  let closeCalls = 0;
+  const originalClose = adapter.dispatcher.close.bind(adapter.dispatcher);
+  adapter.dispatcher.close = async () => {
+    closeCalls += 1;
+    return originalClose();
+  };
+
+  assert.equal(await adapter.close(), true);
+  assert.equal(await adapter.close(), true);
+  assert.equal(closeCalls, 1);
+});
+
+test('Ollama adapter does not close an injected dispatcher it does not own', async () => {
+  let closeCalls = 0;
+  const dispatcher = { async close() { closeCalls += 1; } };
+  const adapter = new OllamaInferenceAdapter({
+    dispatcher,
+    fetchImpl: async () => ndjsonResponse([]),
+  });
+
+  assert.equal(await adapter.close(), false);
+  assert.equal(closeCalls, 0);
+});
+
 test('Ollama generation option mapping is provider-local', () => {
   assert.deepEqual(mapOllamaInferenceOptions({ temperature: 0.5, max_output_tokens: 50 }), {
     temperature: 0.5, num_predict: 50,
