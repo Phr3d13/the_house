@@ -2950,13 +2950,19 @@ function updatePromptElapsedTicker(messageId) {
     for (const status of chatContainer.querySelectorAll(".live-message-status[data-user-message-id]")) {
         if (status.dataset.userMessageId !== messageId) continue;
         const ticker = status.querySelector(".live-message-elapsed");
-        if (ticker) ticker.textContent = elapsed;
+        if (ticker) {
+            ticker.textContent = elapsed;
+            ticker.hidden = false;
+        }
     }
 
     const indicator = chatContainer.querySelector(".resident-thinking[data-user-message-id]");
     if (indicator?.dataset.userMessageId === messageId) {
         const ticker = indicator.querySelector(".resident-thinking-elapsed");
-        if (ticker) ticker.textContent = elapsed;
+        if (ticker) {
+            ticker.textContent = elapsed;
+            ticker.hidden = false;
+        }
     }
 }
 
@@ -3675,16 +3681,6 @@ function renderLiveStream(stream) {
 function renderLiveStreamNow(stream) {
     if (!stream || stream.residentId !== selectedResidentId ||
         stream.conversationId !== activeConversationId) return;
-    if (stream.renderFrame !== null && stream.renderFrame !== undefined) return;
-    stream.renderFrame = window.requestAnimationFrame(() => {
-        stream.renderFrame = null;
-        renderLiveStreamNow(stream);
-    });
-}
-
-function renderLiveStreamNow(stream) {
-    if (!stream || stream.residentId !== selectedResidentId ||
-        stream.conversationId !== activeConversationId) return;
     // A single House turn can contain several assistant text segments separated
     // by tool calls. Keep those segments in distinct bubbles instead of
     // concatenating text from before and after a tool invocation.
@@ -3722,13 +3718,6 @@ function renderLiveStreamNow(stream) {
         content.className = "message-content";
         const status = document.createElement("div");
         status.className = "live-message-status";
-        const statusLabel = document.createElement("span");
-        statusLabel.className = "live-message-status-label";
-        const elapsedLabel = document.createElement("span");
-        elapsedLabel.className = "live-message-elapsed";
-        elapsedLabel.setAttribute("aria-live", "off");
-        elapsedLabel.hidden = true;
-        status.append(statusLabel, elapsedLabel);
         const statusLabel = document.createElement("span");
         statusLabel.className = "live-message-status-label";
         const elapsedLabel = document.createElement("span");
@@ -3831,15 +3820,7 @@ function renderLiveStreamNow(stream) {
             return true;
         });
         if (!alreadyInOrder) {
-            let cursor = anchor.nextElementSibling;
-        const alreadyInOrder = stream.elements.every(element => {
-            if (cursor !== element) return false;
-            cursor = cursor.nextElementSibling;
-            return true;
-        });
-        if (!alreadyInOrder) {
             for (const element of stream.elements) chatContainer.insertBefore(element, nextUserMessage);
-        }
         }
     } else {
         // An event can arrive before its user message (for example, after an
