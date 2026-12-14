@@ -1074,6 +1074,89 @@ test('House refuses to dispatch a claimed work-run turn after the owner pauses i
   assert.equal(storage.getWorkRun(run.id).status, 'paused');
   assert.equal(storage.getConversationTurn(result.data.turn.id).status, 'cancelled');
 });
+test('live autonomous provider attempts do not block a human prompt before cooperative yield', async t => {
+  const storage = await createFixture(t);
+  const activeTurn = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'live-autonomy-provider-turn',
+    user_message: { id: 'live-autonomy-provider-user', content: 'An autonomous slice is working.' },
+  });
+  storage.startConversationTurn(activeTurn.turn.id);
+  storage.markConversationTurnRuntimeStarting?.(activeTurn.turn.id);
+  storage.beginProviderAttempt({
+    request_id: 'live-autonomy-provider-request',
+    turn_id: activeTurn.turn.id,
+    resident_id: 'resident-turn-test',
+    provider_id: 'ollama',
+    model_id: 'test-model',
+  });
+  storage.markProviderAttemptRunning('live-autonomy-provider-request');
+
+  const yieldRequests = [];
+  const runtime = {
+    adapterId: 'test-adapter',
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    activeTurns: new Map([['resident-turn-test', { turnId: activeTurn.turn.id }]]),
+    async executeTurn() {
+      return { content: 'I have your message.' };
+    },
+  };
+  const turnCoordinator = {
+    getTurnExecutionPhase(turnId) {
+      return turnId === activeTurn.turn.id ? 'active' : null;
+    },
+    getResidentStats() {
+      return { active: 1, queued: 0, turn_ids: [activeTurn.turn.id] };
+    },
+    requestCooperativeYield(residentId, reason) {
+      yieldRequests.push({ residentId, reason });
+      return true;
+    },
+    async runTurn(_request, operation) {
+      return operation({});
+    },
+  };
+  const api = new HouseAPI(storage, { runtime, turnCoordinator });
+
+  const initialRecovery = await api.getResidentRuntimeRecovery('resident-turn-test');
+  assert.equal(initialRecovery.data.status, 'clear');
+  assert.deepEqual(initialRecovery.data.provider_outcomes, [],
+    'a running provider request owned by a live House turn is not an interrupted recovery case');
+
+  const message = await api.addConversationMessage('conversation-turn-test', {
+    id: 'human-message-during-autonomy',
+    role: 'user',
+    content: 'Jarvis, please pause your autonomous work and talk to me.',
+  }, { idempotency_key: 'human-message-during-autonomy-key' });
+
+  assert.equal(message.success, true,
+    'the live autonomous request must not trip the interrupted-outcome gate');
+  assert.equal(message.data.status, 'completed');
+  assert.equal(message.data.assistant_message.content, 'I have your message.');
+  assert.deepEqual(yieldRequests, [{
+    residentId: 'resident-turn-test',
+    reason: 'human_interaction',
+  }], 'the accepted human message should request a cooperative yield');
+  assert.equal(storage.getProviderAttempt('live-autonomy-provider-request').status, 'running',
+    'the in-flight autonomous provider attempt remains recorded while it settles');
+
+  storage.finishProviderAttempt({
+    request_id: 'live-autonomy-provider-request',
+    status: 'uncertain',
+    error_code: 'inference_cancellation_unconfirmed',
+  });
+  storage.markConversationTurnUncertain(
+    activeTurn.turn.id,
+    'Inference was interrupted, but backend cancellation could not be confirmed',
+  );
+  const uncertainRecovery = await api.getResidentRuntimeRecovery('resident-turn-test');
+  assert.equal(uncertainRecovery.data.status, 'review_required');
+  assert.equal(uncertainRecovery.data.provider_outcomes.length, 1,
+    'explicit cancellation uncertainty must remain a hard recovery barrier');
+  assert.equal(uncertainRecovery.data.provider_outcomes[0].attempts[0].status, 'uncertain');
+});
+
 test('provider-unconfirmed cancellation interrupts the House turn, pauses the resident, and blocks new prompts', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
