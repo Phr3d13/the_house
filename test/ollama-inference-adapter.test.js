@@ -136,10 +136,8 @@ test('Ollama adapter maps normalized tool continuation messages to its chat prot
 test('Ollama adapter closes its owned dispatcher exactly once', async () => {
   const adapter = new OllamaInferenceAdapter({ fetchImpl: async () => ndjsonResponse([]) });
   let closeCalls = 0;
-  const originalClose = adapter.dispatcher.close.bind(adapter.dispatcher);
-  adapter.dispatcher.close = async () => {
-    closeCalls += 1;
-    return originalClose();
+  adapter.dispatcher = {
+    async close() { closeCalls += 1; },
   };
 
   assert.equal(await adapter.close(), true);
