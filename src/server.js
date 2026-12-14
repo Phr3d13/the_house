@@ -313,9 +313,23 @@ export class HouseServer {
       getMetrics: () => this.diagnostics?.systemResources?.() || Promise.resolve({}),
       getStatus: () => {
         const report = this.hostHealthMonitor?.getLatest?.();
-        const activeIds = this.runtime?.activeTurns instanceof Map
-          ? [...this.runtime.activeTurns.keys()]
-          : [];
+        // House's persisted turn lifecycle is authoritative. The runtime may
+        // finish its adapter call a moment before House commits the assistant
+        // message and emits turn.completed; do not show the idle default in
+        // that finalization window just because runtime.activeTurns cleared.
+        let activeIds = [];
+        try {
+          if (typeof this.storage.listAllActiveConversationTurns === 'function') {
+            activeIds = [...new Set(this.storage.listAllActiveConversationTurns()
+              .map(turn => turn.resident_id)
+              .filter(id => typeof id === 'string' && id.trim()))];
+          } else if (this.runtime?.activeTurns instanceof Map) {
+            activeIds = [...this.runtime.activeTurns.keys()];
+          }
+        } catch {
+          activeIds = this.runtime?.activeTurns instanceof Map
+            ? [...this.runtime.activeTurns.keys()] : [];
+        }
         const activeResidents = activeIds
           .map(id => this.storage.getResident(id))
           .filter(Boolean);
