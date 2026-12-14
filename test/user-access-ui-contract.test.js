@@ -80,6 +80,22 @@ test('owner and user key exchanges establish mutually exclusive sessions', () =>
   assert.match(server, /this\.ownerSessions\.revoke\(previousOwnerToken\)/);
 });
 
+test('granted user sessions load active resident palettes without exposing proposal review', () => {
+  const allowList = server.match(/const allowed =([\\s\\S]*?)if \\(!allowed\\)/)?.[1] || '';
+  assert.match(allowList, /residents\\/\\[\\^\\/\\]\\+\\/visual-identity/);
+  const identityRouteStart = server.indexOf('// Resident-authored visual identity is House-owned.');
+  const identityRouteEnd = server.indexOf('// Owner-readable resident lifecycle state', identityRouteStart);
+  const identityRoute = server.slice(identityRouteStart, identityRouteEnd);
+  assert.match(identityRoute, /principal\\?\\.kind === 'user'/);
+  assert.match(identityRoute, /isHouseUserGrantedResident\\(principal\\.subjectId, residentId\\)/);
+  assert.match(identityRoute, /data: \\{ active_palette: identity\\.data\\.active_palette \\|\\| null, proposals: \\[\\] \\}/);
+  const loaderStart = client.indexOf('async function loadResidentPaletteProposals(');
+  const loaderEnd = client.indexOf('function renderResidentPaletteReview(', loaderStart);
+  const loader = client.slice(loaderStart, loaderEnd);
+  assert.match(loader, /if \\(!residentId\\) return;/);
+  assert.match(loader, /applyResidentPalette\\(result\\.data\\?\\.active_palette \\|\\| null\\)/);
+  assert.match(loader, /currentAccessRole === \\"user\\" \\? \\[\\] :/);
+});
 test('human user API surface excludes resident administration and House settings', () => {
   const allowList = server.match(/const allowed =([\s\S]*?)if \(!allowed\)/)?.[1] || '';
   assert.match(allowList, /users\/me/);
