@@ -436,7 +436,9 @@ export class ToolExecutor {
     let executionStarted = false;
     try {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
-      if (OWNER_APPROVAL_CAPABILITIES.has(capability)) {
+      const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
+        (capability === 'house_manage_interrupted_work' && args.action === 'resume');
+      if (requiresOwnerApproval) {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing this protected tool execution.');
         }
@@ -454,6 +456,7 @@ export class ToolExecutor {
             house_process_snapshot: 'Read a bounded process-name/resource snapshot and listening TCP ports. No processes are started, stopped, or modified.',
             house_start_work_run: 'Queue a resident-owned multi-slice work run with a finite time budget. House processes it in bounded slices and preserves checkpoints. This does not enable scheduled autonomy.',
             house_resolve_recovery_operation: `Record an owner-approved recovery decision for turn ${String(args.turn_id || '').slice(0, 80)}, call ${String(args.call_id || '').slice(0, 80)}. Requested decision: ${String(args.decision || '')}. Evidence supplied: ${String(args.evidence_note || '').slice(0, 700)}. This writes a formal owner review and may release the capability safety hold; it does not unpause the resident or authorize replay.`,
+            house_manage_interrupted_work: `Queue a NEW continuation from checkpoint ${String(args.checkpoint_id || '').slice(0, 100)}. Review the checkpoint and note carefully. This does not replay the original turn or its tool calls.`,
           }[capability]),
           arguments: args, signal,
         });
@@ -1765,7 +1768,7 @@ export class ToolExecutor {
           source_desire_id: { type: 'string', maxLength: 200 },
         }, required: ['action'],
       }],
-      ['house_manage_interrupted_work', 'List actionable interrupted checkpoints (excluding completed recoveries and work-run checkpoints, which use the dedicated work-run controls) and any additional resident-wide capability outcomes that are not attached to a checkpoint. Those additional outcomes may represent a House change and require owner review; do not retry or replay them. When a checkpoint is safe, continue from it with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
+      ['house_manage_interrupted_work', 'List actionable interrupted checkpoints (excluding completed recoveries and work-run checkpoints, which use the dedicated work-run controls) and any additional resident-wide capability outcomes that are not attached to a checkpoint. Those additional outcomes may represent a House change and require owner review; do not retry or replay them. When a checkpoint is safe, continue from it with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume requires an explicit owner approval and queues a NEW continuation; it never replays the original turn or its tool calls. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['list', 'resume'] },
           checkpoint_id: { type: 'string', minLength: 1, maxLength: 200 },
