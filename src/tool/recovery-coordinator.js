@@ -6,9 +6,9 @@
  * does not execute retries, settle work, or override run-level authorization.
  *
  * "safe_to_repeat" means a NEW operation may be admitted; it never authorizes
- * replaying an old provider request or capability invocation. Verification and
- * compensation remain reserved classifications until an operation-specific
- * read-after-write or allowlisted inverse contract exists.
+ * replaying an old provider request or capability invocation. Local mutation
+ * verification is enabled only for capabilities with exact durable evidence;
+ * every other mutation remains UNKNOWN until its own contract is registered.
  */
 import { getCapabilityExecutionPolicy } from './idempotency.js';
 import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
@@ -50,13 +50,6 @@ export function isCapabilityReadOnlyInvocation(call) {
     readRecord(call.arguments).action === 'list';
 }
 
-/**
- * Classify one durable capability invocation.
- *
- * An owner review is authoritative only for the exact journaled call. Model
- * text or arbitrary result fields cannot turn an uncertain mutation into a
- * repeatable operation.
- */
 function getResidentLifecycle(storage, residentId) {
   if (typeof storage?.getResidentAutonomySettings !== 'function' ||
       typeof residentId !== 'string' || !residentId) return null;
@@ -101,11 +94,11 @@ export function classifyDurableHouseMutationOutcome(storage, turn, call) {
 
       // An already-active intention with the same normalized title is a
       // successful deduplicated no-op in manageIntention().
-      const title = typeof args.title === 'string' ? args.title.trim().toLocaleLowerCase() : '';
+      const title = typeof args.title === 'string' ? args.title.trim().toLowerCase() : '';
       if (title && lifecycle.intentions.some(intention =>
         intention.status === 'active' &&
         typeof intention.title === 'string' &&
-        intention.title.trim().toLocaleLowerCase() === title
+        intention.title.trim().toLowerCase() === title
       )) {
         return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
       }
