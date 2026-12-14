@@ -622,7 +622,7 @@ test('storage rejects cross-resident goal, task, checkpoint, conversation, and a
       idempotency_key: 'cross-resident-turn',
       user_message: { id: 'cross-resident-message', content: 'Must not cross' },
     }),
-    /does not belong to the specified resident/i,
+    /not shared with the specified resident/i,
   );
   assert.equal(storage.listConversationMessages(conversationA.id).length, 0);
 
