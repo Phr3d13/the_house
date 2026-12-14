@@ -395,15 +395,32 @@ test('resident provider recovery excludes only its own active resolver turn from
   api.runtime = {
     activeTurns: new Map([[resident.id, { turnId: resolverTurn.turn.id }]]),
   };
+  let activeCount = 2;
+  let queuedCount = 0;
   api.turnCoordinator = {
     getTurnExecutionPhase: turnId => turnId === resolverTurn.turn.id ? 'capability_execution' : null,
-    getResidentStats: () => ({ active: 1, queued: 0 }),
+    getResidentStats: () => ({ active: activeCount, queued: queuedCount }),
   };
 
   const ordinaryOwnerInspection = await api.getResidentRuntimeRecovery(resident.id);
   assert.equal(ordinaryOwnerInspection.data.provider_outcomes[0].can_reconcile, false,
     'an active resident turn blocks provider recovery when it is not identified as the resolver turn');
 
+  const withAnotherActiveTurn = await api.getResidentRuntimeRecovery(resident.id, {
+    source_turn_id: resolverTurn.turn.id,
+  });
+  assert.equal(withAnotherActiveTurn.data.provider_outcomes[0].can_reconcile, false,
+    'excluding the resolver turn must not hide a second active resident turn');
+
+  activeCount = 1;
+  queuedCount = 1;
+  const withQueuedTurn = await api.getResidentRuntimeRecovery(resident.id, {
+    source_turn_id: resolverTurn.turn.id,
+  });
+  assert.equal(withQueuedTurn.data.provider_outcomes[0].can_reconcile, false,
+    'queued resident work still blocks provider recovery');
+
+  queuedCount = 0;
   const residentToolInspection = await api.getResidentRuntimeRecovery(resident.id, {
     source_turn_id: resolverTurn.turn.id,
   });
