@@ -1900,7 +1900,7 @@ export class DatabaseStorage {
     this.db.prepare(`
       UPDATE conversation_turns SET status='interrupted',
         error=CASE WHEN error IS NULL OR error='' THEN :reason ELSE error END,
-        finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP
+        finished_at=COALESCE(finished_at,strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),updated_at=CURRENT_TIMESTAMP
       WHERE id=:id AND status='running'
     `).run({':id':id,':reason':String(reason||'House execution ended; provider outcome remains under review').slice(0,1000)});
     return this.getConversationTurn(id);
@@ -1948,7 +1948,7 @@ export class DatabaseStorage {
       const resolveTurn = this.db.prepare(`
         UPDATE conversation_turns SET status='interrupted',
           error=CASE WHEN error IS NULL OR error='' THEN :reason ELSE error || ' (owner confirmed provider idle)' END,
-          dispatch_state='settled',finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP
+          dispatch_state='settled',finished_at=COALESCE(finished_at,strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),updated_at=CURRENT_TIMESTAMP
         WHERE id=:id AND status IN ('running','interrupted') AND dispatch_state='unknown'
       `);
       for (const turnId of turn_ids) {
@@ -1982,7 +1982,7 @@ export class DatabaseStorage {
     this.db.prepare(`
       UPDATE conversation_turns SET status='interrupted',
         error=CASE WHEN error IS NULL OR error='' THEN :reason ELSE error || ' (owner confirmed provider idle)' END,
-        dispatch_state='settled',finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP
+        dispatch_state='settled',finished_at=COALESCE(finished_at,strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),updated_at=CURRENT_TIMESTAMP
       WHERE id=:id AND status IN ('running','interrupted')
     `).run({':id':id,':reason':String(evidenceNote||'Provider idle confirmed by owner').slice(0,1000)});
     return this.getConversationTurn(id);
