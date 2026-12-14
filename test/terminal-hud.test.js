@@ -116,6 +116,18 @@ test('Terminal HUD captures server and inference output in separate stacked pane
   assert.match(stdout.output, /\u001b\[\?1049l/);
 });
 
+test('Terminal HUD persists captured output even when its display log level filters it', () => {
+  const persisted = [];
+  const { hud, consoleTarget } = createHud({ settings: { terminal_hud_log_level: 'error' } });
+  hud.onLog = record => persisted.push(record);
+  assert.equal(hud.start(), true);
+  consoleTarget.log('an informational line');
+  consoleTarget.error('a terminal error');
+  assert.equal(hud.logs.server.length, 1);
+  assert.deepEqual(persisted.map(record => record.message), ['an informational line', 'a terminal error']);
+  hud.stop();
+});
+
 test('Terminal HUD formats structured model selections as provider/model identifiers', () => {
   const { hud, stdout } = createHud({
     getStatus: () => ({
