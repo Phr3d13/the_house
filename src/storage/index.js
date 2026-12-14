@@ -1572,6 +1572,8 @@ export class DatabaseStorage {
       ':content': content,
       ':metadata': metadata ? (typeof metadata === 'string' ? metadata : JSON.stringify(metadata)) : null,
     });
+    this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+      .run({ ':id': conversation_id });
 
     return this.getConversationMessage(messageId);
   }
@@ -2164,6 +2166,8 @@ export class DatabaseStorage {
         ':idempotency_key': idempotency_key,
       });
 
+      this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+        .run({ ':id': conversation_id });
       this.db.exec('COMMIT');
       return {
         created: true,
