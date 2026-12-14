@@ -3109,6 +3109,39 @@ function getHouseTurnTimingForAssistantMessage(messageId) {
     return null;
 }
 
+async function loadConversationAttachmentImage(image, message, attachment) {
+    const attachmentUrl = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+    try {
+        const response = await apiFetch(attachmentUrl, { cache: "force-cache" });
+        if (!response.ok) throw new Error(`Attachment request failed: ${response.status}`);
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/")) throw new Error(`Unexpected attachment content type: ${blob.type || "unknown"}`);
+        const objectUrl = URL.createObjectURL(blob);
+        image.dataset.objectUrl = objectUrl;
+        image.addEventListener("load", () => {
+            URL.revokeObjectURL(objectUrl);
+            delete image.dataset.objectUrl;
+        }, { once: true });
+        image.addEventListener("error", () => {
+            URL.revokeObjectURL(objectUrl);
+            delete image.dataset.objectUrl;
+            image.alt = "Attached image could not be displayed";
+        }, { once: true });
+        image.src = objectUrl;
+        if (typeof image.decode === "function") {
+            try { await image.decode(); } catch { /* the error handler exposes the failed image state */ }
+            if (image.dataset.objectUrl === objectUrl) {
+                URL.revokeObjectURL(objectUrl);
+                delete image.dataset.objectUrl;
+            }
+        }
+    } catch (error) {
+        image.alt = "Attached image unavailable: " + error.message;
+        image.title = image.alt;
+        console.warn("Could not load conversation attachment:", error.message);
+    }
+}
+
 /**
  * Render a message in the chat container
  */
@@ -3163,14 +3196,19 @@ function renderMessage(message) {
             image.alt = "Image attached to this message";
             image.loading = "lazy";
             image.decoding = "async";
-            image.style.maxWidth = "100%";
+            image.style.maxWidth = "min(100%, 520px)";
             image.style.maxHeight = "420px";
+            image.style.width = "auto";
             image.style.height = "auto";
             image.style.objectFit = "contain";
             image.style.display = "block";
-            image.style.marginTop = "8px";
-            image.src = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+            image.style.borderRadius = "6px";
+            image.title = "Open image in a new tab";
+            image.addEventListener("click", () => {
+                if (image.dataset.objectUrl) window.open(image.dataset.objectUrl, "_blank", "noopener");
+            });
             gallery.appendChild(image);
+            void loadConversationAttachmentImage(image, message, attachment);
         }
         messageDiv.appendChild(gallery);
     }
