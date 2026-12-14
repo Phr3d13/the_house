@@ -213,6 +213,8 @@ test('uncertain turn events clear the Stop control and open recovery', () => {
   assert.ok(handler.includes("activeTurnId = null;"));
   assert.ok(handler.includes("activeTurnOutcomeUncertain = false;"));
   assert.ok(handler.includes("setResidentThinking(false);"));
+  assert.ok(handler.includes('status: "interrupted"'));
+
   assert.ok(handler.includes("residentWorkRecoveryOpen.add(payload.resident_id)"));
   assert.ok(!handler.includes("activeTurnOutcomeUncertain = true;"),
     "provider uncertainty belongs in recovery state, not the active-turn control");
