@@ -253,7 +253,8 @@ test('tool results stay in the canonical journal instead of multiplying autonomy
   assert.equal(result.data.status, 'completed');
   assert.equal(journaled.length, 1);
   assert.equal(journaled[0].call_id, 'tool-call-1');
-  assert.deepEqual(queued.map(item => item.type), ['owner_message', 'continuation']);
+  assert.deepEqual(queued, [],
+    'a normal owner conversation records tool results in the canonical journal without creating autonomy work items');
   assert.equal(queued.some(item => item.type === 'tool_result'), false);
   assert.equal(wakeCount, 1,
     'the completed-turn continuation requests the wake after the direct owner turn settles');
