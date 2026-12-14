@@ -38,6 +38,7 @@ import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { UserSessionStore } from './security/user-session-store.js';
+import { createUserApiKey } from './security/user-api-key.js';
 import { createOwnerPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
@@ -1599,6 +1600,95 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      // Owner-only human account administration.
+      if (path === 'users') {
+        if (method === 'GET') {
+          return { statusCode: 200, body: { success: true, data: this.storage.listHouseUsers(), timestamp: new Date().toISOString() } };
+        }
+        if (method === 'POST') {
+          const user = this.storage.createHouseUser(body || {});
+          const generated = createUserApiKey();
+          const key = this.storage.createHouseUserApiKey({
+            user_id: user.id, key_hash: generated.key_hash, key_prefix: generated.key_prefix,
+            label: body?.key_label || 'Primary key',
+          });
+          return { statusCode: 201, body: { success: true, data: { user, key: { ...key, api_key: generated.key } }, timestamp: new Date().toISOString() } };
+        }
+      }
+      {
+        let match = path.match(/^users\/([^/]+)$/);
+        if (match && method === 'PATCH') {
+          const user = this.storage.setHouseUserStatus(match[1], body?.status);
+          if (body?.status === 'disabled') this.userSessions.revokeUser(match[1]);
+          return { statusCode: user ? 200 : 404, body: { success: Boolean(user), data: user, timestamp: new Date().toISOString() } };
+        }
+        match = path.match(/^users\/([^/]+)\/api-keys$/);
+        if (match && method === 'POST') {
+          const user = this.storage.getHouseUser(match[1]);
+          if (!user || user.status !== 'active') return { statusCode: 404, body: { success: false, error: 'Active user not found' } };
+          const generated = createUserApiKey();
+          const key = this.storage.createHouseUserApiKey({
+            user_id: user.id, key_hash: generated.key_hash, key_prefix: generated.key_prefix,
+            label: body?.label || 'Additional key',
+          });
+          return { statusCode: 201, body: { success: true, data: { ...key, api_key: generated.key }, timestamp: new Date().toISOString() } };
+        }
+        match = path.match(/^users\/([^/]+)\/api-keys\/([^/]+)$/);
+        if (match && method === 'DELETE') {
+          const revoked = this.storage.revokeHouseUserApiKey(match[1], match[2]);
+          return { statusCode: revoked ? 200 : 404, body: { success: revoked, data: { revoked }, timestamp: new Date().toISOString() } };
+        }
+        match = path.match(/^users\/([^/]+)\/resident-access$/);
+        if (match && method === 'GET') {
+          return { statusCode: 200, body: { success: true, data: this.storage.listHouseUserResidentAccess(match[1]), timestamp: new Date().toISOString() } };
+        }
+        match = path.match(/^users\/([^/]+)\/resident-access\/([^/]+)$/);
+        if (match && method === 'PUT') {
+          this.storage.grantHouseUserResidentAccess(match[1], match[2]);
+          return { statusCode: 200, body: { success: true, data: this.storage.listHouseUserResidentAccess(match[1]), timestamp: new Date().toISOString() } };
+        }
+        if (match && method === 'DELETE') {
+          const revoked = this.storage.revokeHouseUserResidentAccess(match[1], match[2]);
+          return { statusCode: revoked ? 200 : 404, body: { success: revoked, data: { revoked }, timestamp: new Date().toISOString() } };
+        }
+      }
+
+      if (path === 'users/me' && method === 'GET' && principal?.kind === 'user') {
+        const user = this.storage.getHouseUser(principal.subjectId);
+        if (!user || user.status !== 'active') return { statusCode: 401, body: { success: false, error: 'User account is no longer active' } };
+        return {
+          statusCode: 200,
+          body: {
+            success: true,
+            data: {
+              user,
+              residents: this.storage.listHouseUserResidentAccess(user.id),
+              pending_invitations: this.storage.listPendingConversationInvitations(user.id),
+            },
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
+      if (path === 'conversations/invitations' && method === 'GET' && principal?.kind === 'user') {
+        return { statusCode: 200, body: this.api.listUserConversationInvitations(principal.subjectId) };
+      }
+      {
+        const invitationMatch = path.match(/^conversations\/([^/]+)\/invitations\/(accept|decline)$/);
+        if (invitationMatch && method === 'POST' && principal?.kind === 'user') {
+          const result = this.api.respondToUserConversationInvitation(
+            principal.subjectId, invitationMatch[1], invitationMatch[2],
+          );
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+        const createInviteMatch = path.match(/^conversations\/([^/]+)\/invitations$/);
+        if (createInviteMatch && method === 'POST' && principal?.kind === 'user') {
+          const result = this.api.inviteUserToConversation(
+            principal.subjectId, createInviteMatch[1], body?.user_id,
+          );
+          return { statusCode: result.success ? 201 : 403, body: result };
+        }
+      }
+
       // Full diagnostic trace exports are owner-authenticated downloads. The
       // trace ID is resolved only against the in-memory trace buffer; no
       // caller-controlled filesystem path is accepted.
@@ -1653,14 +1743,21 @@ export class HouseServer {
         };
       }
 
-      // Residents
+      // Residents. Human users receive only explicitly granted residents.
       if (path === 'residents') {
-        if (method === 'POST') {
-          return { statusCode: 201, body: await this.api.createResident(body) };
+        if (method === 'POST') return { statusCode: 201, body: await this.api.createResident(body) };
+        if (method === 'GET' && principal?.kind === 'user') {
+          const rows = this.storage.listResidentsForHouseUser(principal.subjectId);
+          return {
+            statusCode: 200,
+            body: {
+              success: true,
+              data: { data: rows, pagination: { current_page: 1, total_pages: 1, total: rows.length, per_page: rows.length } },
+              timestamp: new Date().toISOString(),
+            },
+          };
         }
-        if (method === 'GET') {
-          return { statusCode: 200, body: await this.api.listResidents(query) };
-        }
+        if (method === 'GET') return { statusCode: 200, body: await this.api.listResidents(query) };
       }
 
       // Owner-controlled runtime recovery is backed by House's durable provider-attempt journal.
@@ -1983,16 +2080,23 @@ export class HouseServer {
         }
       }
 
-      // Conversations (must come before general residents/ route)
+      // Conversation discovery is scoped to the authenticated participant.
       if (path.startsWith('residents/') && path.includes('/conversations')) {
-        // Extract resident ID from path: residents/{id}/conversations
         const match = path.match(/^residents\/([^/]+)\/conversations$/);
-        if (match) {
+        if (match && method === 'GET' && principal?.kind === 'user') {
           const residentId = match[1];
-          if (method === 'GET') {
-            return { statusCode: 200, body: this.api.listConversations(residentId) };
+          if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
           }
+          return {
+            statusCode: 200,
+            body: this.api.listUserConversations(principal.subjectId, residentId, {
+              limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 200),
+              offset: Math.max(parseInt(query.offset) || 0, 0),
+            }),
+          };
         }
+        if (match && method === 'GET') return { statusCode: 200, body: this.api.listConversations(match[1]) };
       }
 
       // Responses endpoint (must come before general residents/ route)
@@ -2089,7 +2193,14 @@ export class HouseServer {
       if (path.startsWith('conversations/') && path.endsWith('/state') && method === 'GET') {
         const match = path.match(/^conversations\/([^/]+)\/state$/);
         if (match) {
-          const result = this.api.getConversationState(match[1], {
+          const conversationId = match[1];
+          if (principal?.kind === 'user') {
+            if (!this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
+              return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+            }
+            this.storage.markConversationRead(conversationId, 'user', principal.subjectId);
+          }
+          const result = this.api.getConversationState(conversationId, {
             limit: parseInt(query.limit) || 100,
             ...(query.offset !== undefined ? { offset: parseInt(query.offset) || 0 } : {}),
           });
@@ -2152,7 +2263,18 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
-          return { statusCode: 201, body: await this.api.addConversationMessage(conversationId, body, { idempotency_key: headers['idempotency-key'] }) };
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
+          return {
+            statusCode: 201,
+            body: await this.api.addConversationMessage(conversationId, body, {
+              idempotency_key: headers['idempotency-key'],
+              actor: principal,
+              targetResidentId: body?.target_resident_id || null,
+            }),
+          };
         }
       }
 
@@ -2160,6 +2282,11 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
+          if (principal?.kind === 'user') this.storage.markConversationRead(conversationId, 'user', principal.subjectId);
           return { statusCode: 200, body: this.api.listConversationMessages(conversationId, {
             limit: parseInt(query.limit) || 50,
             offset: parseInt(query.offset) || 0,
@@ -2194,10 +2321,26 @@ export class HouseServer {
         }
       }
 
-      // Conversations
-      if (path === 'conversations') {
-        if (method === 'POST') {
-          return { statusCode: 201, body: this.api.createConversation(body) };
+      // Create private human conversations or owner-managed resident conversations.
+      if (path === 'conversations' && method === 'POST') {
+        if (principal?.kind === 'user') {
+          const result = this.api.createUserConversation(principal.subjectId, body || {});
+          return { statusCode: result.success ? 201 : 400, body: result };
+        }
+        return { statusCode: 201, body: this.api.createConversation(body) };
+      }
+      {
+        const participantMatch = path.match(/^conversations\/([^/]+)\/participants$/);
+        if (participantMatch && method === 'GET') {
+          const conversationId = participantMatch[1];
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
+          return {
+            statusCode: 200,
+            body: { success: true, data: this.storage.getConversationParticipants(conversationId), timestamp: new Date().toISOString() },
+          };
         }
       }
 
