@@ -12,6 +12,26 @@ const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
 
 
 
+
+test('composer places Attach, expanding input, Send, and stacked Interject/Stop in one row', () => {
+  const rowStart = html.indexOf('<div class="composer-input-row">');
+  assert.ok(rowStart >= 0, 'composer input row exists');
+  const attach = html.indexOf('id="attachImageBtn"', rowStart);
+  const input = html.indexOf('id="messageInput"', rowStart);
+  const send = html.indexOf('id="sendBtn"', rowStart);
+  const stack = html.indexOf('class="composer-side-actions"', rowStart);
+  const interject = html.indexOf('id="interjectBtn"', stack);
+  const stop = html.indexOf('id="stopBtn"', stack);
+  assert.ok(attach < input && input < send && send < stack && stack < interject && interject < stop,
+    'composer order is Attach, message, Send, Interject, Stop');
+  assert.match(html, /\.composer-side-actions\s*\{[\s\S]*?grid-template-rows:\s*repeat\(2/);
+  assert.match(html, /\.composer-side-actions\s*\{[\s\S]*?height:\s*48px/);
+  assert.match(html, /\.composer-input-row \.message-input\s*\{[\s\S]*?max-height:\s*min\(240px,\s*38vh\)/);
+  assert.match(client, /const resizeComposer = \(\) =>/);
+  assert.match(client, /messageInput\.style\.overflowY = messageInput\.scrollHeight > maxHeight \? "auto" : "hidden"/);
+  assert.match(client, /interjectBtn\?\.addEventListener\("click", interjectActiveWorkRun\)/);
+});
+
 test('inference metrics and Details share the conversation thread toolbar', () => {
   assert.match(client, /conversationToolbar\.append\([\s\S]*?conversationInvitationsButton, inferenceUsagePanel\)/);
   assert.match(client, /inferenceUsagePanel\.hidden = false/);
