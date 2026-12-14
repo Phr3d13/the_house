@@ -218,8 +218,8 @@ test('persists House listener address, port, and TLS settings as startup configu
     server_bind_address: '0.0.0.0',
     server_port: 8443,
     server_https_enabled: true,
-    server_tls_key_file: '/home/test/.config/the-house/tls/server-key.pem',
-    server_tls_cert_file: '/home/test/.config/the-house/tls/server-cert.pem',
+    server_tls_key_file: '/home/test/My TLS/server key.pem',
+    server_tls_cert_file: '/home/test/My TLS/server cert.pem',
   });
   assert.equal(updated.server_bind_address, '0.0.0.0');
   assert.equal(updated.server_port, 8443);
@@ -230,8 +230,8 @@ test('persists House listener address, port, and TLS settings as startup configu
   assert.equal(reloaded.server_bind_address, '0.0.0.0');
   assert.equal(reloaded.server_port, 8443);
   assert.equal(reloaded.server_https_enabled, true);
-  assert.equal(reloaded.server_tls_key_file, '/home/test/.config/the-house/tls/server-key.pem');
-  assert.equal(reloaded.server_tls_cert_file, '/home/test/.config/the-house/tls/server-cert.pem');
+  assert.equal(reloaded.server_tls_key_file, '/home/test/My TLS/server key.pem');
+  assert.equal(reloaded.server_tls_cert_file, '/home/test/My TLS/server cert.pem');
 
   assert.throws(() => configuration.settingsStore.update({ server_port: 70000 }), /HOUSE_PORT/);
   assert.throws(() => configuration.settingsStore.update({ server_bind_address: 'bad host' }), /HOUSE_HOST/);
