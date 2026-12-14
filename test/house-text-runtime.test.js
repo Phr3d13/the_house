@@ -1991,6 +1991,76 @@ test('native runtime retains current-turn images for an explicit second-opinion 
   await runtime.stop();
 });
 
+test('native runtime records rejected model handoffs as not_executed rather than uncertain', async () => {
+  const requests = [];
+  const journal = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'rejected-model-handoff',
+            name: 'house_request_model_handoff',
+            arguments: {
+              model: 'ollama/gemma3:4b',
+              required_capabilities: ['completion'],
+            },
+          },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The handoff was rejected before execution; I remain on my assigned model.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3-coder-next:latest' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-rejected-handoff' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-rejected-handoff',
+    resident_id: 'resident-rejected-handoff',
+    conversation_id: 'conversation-rejected-handoff',
+    house_context: houseContext('resident-rejected-handoff', 'conversation-rejected-handoff'),
+    input: { role: 'user', content: 'Try a model handoff.' },
+    available_capabilities: ['house_request_model_handoff'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_request_model_handoff',
+        description: 'Request a temporary model handoff.',
+        parameters: {
+          type: 'object',
+          properties: {
+            model: { type: 'string' },
+            required_capabilities: { type: 'array', items: { type: 'string' } },
+          },
+          additionalProperties: false,
+        },
+      },
+    }],
+    capability_executor: async () => ({
+      success: false,
+      error: 'Specify a target model or required_capabilities, not both',
+      not_executed: true,
+    }),
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: executionContext().context,
+  });
+
+  assert.deepEqual(journal.map(step => step.status), ['requested', 'executing', 'not_executed']);
+  assert.equal(journal.at(-1).result.not_executed, true);
+  assert.equal(result.content, 'The handoff was rejected before execution; I remain on my assigned model.');
+  await runtime.stop();
+});
+
 test('native runtime returns to the assigned model when a no-tools specialist returns an empty response', async () => {
   const requests = [];
   const releasedLeases = [];
