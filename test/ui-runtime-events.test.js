@@ -310,7 +310,7 @@ test('server admin chat loads and reviews resident-authored palette proposals', 
   assert.match(source, /Decline/);
   assert.match(source, /resident-palette-review/);
   assert.match(source, /result\.success/);
-  assert.match(source, /Palette approved\./);
+  assert.match(source, /Palette approved and applied\./);
   assert.match(source, /Palette declined\./);
 });
 
