@@ -1165,6 +1165,17 @@ export class DatabaseStorage {
   }
 
   acceptConversationInvitation(conversationId, userId) {
+    if (!this.isHouseUserAuthorizedForConversation(userId, conversationId) &&
+        !this.db.prepare(`
+          SELECT 1 FROM house_conversation_participants
+          WHERE conversation_id = :conversation_id AND participant_kind = 'user'
+            AND participant_id = :user_id AND status = 'pending'
+        `).get({ ':conversation_id': conversationId, ':user_id': userId })) return null;
+    const residentIds = this.db.prepare(`
+      SELECT participant_id FROM house_conversation_participants
+      WHERE conversation_id = :conversation_id AND participant_kind = 'resident'
+    `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
+    if (!residentIds.length || residentIds.some(id => !this.isHouseUserGrantedResident(userId, id))) return null;
     const result = this.db.prepare(`
       UPDATE house_conversation_participants
       SET status = 'accepted', joined_at = CURRENT_TIMESTAMP
@@ -1194,6 +1205,14 @@ export class DatabaseStorage {
       LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
       WHERE p.participant_kind = 'user' AND p.participant_id = :user_id
         AND p.status = 'pending' AND c.kind = 'chat'
+        AND NOT EXISTS (
+          SELECT 1 FROM house_conversation_participants resident
+          WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
+            AND NOT EXISTS (
+              SELECT 1 FROM house_user_resident_access access
+              WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+            )
+        )
       ORDER BY c.created_at DESC
     `).all({ ':user_id': userId });
   }
@@ -1257,6 +1276,14 @@ export class DatabaseStorage {
        AND p.participant_id = :user_id
        AND p.status = 'accepted'
       WHERE c.kind = 'chat'
+        AND NOT EXISTS (
+          SELECT 1 FROM house_conversation_participants resident
+          WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
+            AND NOT EXISTS (
+              SELECT 1 FROM house_user_resident_access access
+              WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+            )
+        )
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC
       LIMIT :limit OFFSET :offset
     `).all({ ':user_id': userId, ':limit': limit, ':offset': offset });
@@ -1282,6 +1309,14 @@ export class DatabaseStorage {
        AND resident.participant_id = :resident_id
        AND resident.status = 'accepted'
       WHERE c.kind = 'chat'
+        AND NOT EXISTS (
+          SELECT 1 FROM house_conversation_participants member
+          WHERE member.conversation_id = c.id AND member.participant_kind = 'resident'
+            AND NOT EXISTS (
+              SELECT 1 FROM house_user_resident_access access
+              WHERE access.user_id = :user_id AND access.resident_id = member.participant_id
+            )
+        )
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC
       LIMIT :limit OFFSET :offset
     `).all({ ':user_id': userId, ':resident_id': residentId, ':limit': limit, ':offset': offset });
