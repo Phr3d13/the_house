@@ -3420,6 +3420,7 @@ function showUncertainTurnNotice(turn) {
  */
 async function interjectActiveWorkRun() {
     if (!selectedResidentId || !isResidentActive(selectedResidentId) || !interjectBtn) return;
+    let pendingMessageId = null;
     interjectBtn.disabled = true;
     try {
         const residentId = selectedResidentId;
@@ -3489,6 +3490,7 @@ async function interjectActiveWorkRun() {
             created_at: new Date().toISOString(),
         };
         renderMessage(optimisticMessage);
+        pendingMessageId = messageId;
         pendingConversationInterjections.add(messageId);
 
         const response = await apiFetch(
@@ -3509,6 +3511,7 @@ async function interjectActiveWorkRun() {
         const result = await response.json();
         if (!response.ok || !result.success) {
             pendingConversationInterjections.delete(messageId);
+            pendingMessageId = null;
             chatContainer.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)?.remove();
             throw new Error(result.error || `Could not queue conversation interjection (${response.status})`);
         }
@@ -3520,11 +3523,17 @@ async function interjectActiveWorkRun() {
         if (pendingConversationInterjections.delete(messageId)) {
             showSystemMessage("Interjection accepted. It has been queued after the response that was already in progress.");
         }
+        pendingMessageId = null;
     } catch (error) {
         // A transport failure may happen after House has persisted the
         // message. Keep the optimistic entry so the owner can refresh and
         // inspect it rather than accidentally submitting a duplicate.
-        showSystemMessage(`Could not interject: ${error.message}`);
+        if (pendingMessageId) {
+            pendingConversationInterjections.delete(pendingMessageId);
+            showSystemMessage(`Could not confirm the interjection: ${error.message}. Refresh the conversation before resending it.`);
+        } else {
+            showSystemMessage(`Could not interject: ${error.message}`);
+        }
     } finally {
         interjectBtn.disabled = pendingConversationInterjections.size > 0;
     }
