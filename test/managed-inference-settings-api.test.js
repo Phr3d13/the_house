@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { HouseAPI } from '../src/api/v1.js';
+
+test('House Settings exposes and persists managed inference tuning with restart-only semantics', () => {
+  const values = {
+    conversation_turn_timeout_ms: 0,
+    inference_idle_timeout_ms: 1_800_000,
+    max_concurrent_inference: 1,
+    inference_context_length: 65_536,
+    inference_flash_attention: true,
+    inference_kv_cache_type: 'q8_0',
+    inference_num_parallel_requests: 4,
+  };
+  const operationalSettings = {
+    get: () => ({ ...values }),
+    update: updates => Object.assign(values, updates),
+  };
+  const preferences = { default_model: 'ollama/qwen3:0.6b', owner_display_name: 'Owner' };
+  const storage = {
+    getHouseSettings: () => ({ ...preferences }),
+    updateHouseSettings: updates => Object.assign(preferences, updates),
+  };
+  const api = new HouseAPI(storage, { operationalSettings });
+
+  const initial = api.getHouseSettings();
+  assert.equal(initial.success, true);
+  assert.equal(initial.data.inference_context_length, 65_536);
+  assert.equal(initial.data.inference_flash_attention, true);
+  assert.equal(initial.data.inference_kv_cache_type, 'q8_0');
+  assert.equal(initial.data.inference_num_parallel_requests, 4);
+
+  const updated = api.updateHouseSettings({
+    inference_context_length: 32_768,
+    inference_flash_attention: false,
+    inference_kv_cache_type: 'f16',
+    inference_num_parallel_requests: 2,
+  });
+  assert.equal(updated.success, true);
+  assert.equal(updated.data.inference_context_length, 32_768);
+  assert.equal(updated.data.inference_flash_attention, false);
+  assert.equal(updated.data.inference_kv_cache_type, 'f16');
+  assert.equal(updated.data.inference_num_parallel_requests, 2);
+  assert.equal(api.getHouseSettings().data.inference_context_length, 32_768);
+
+  assert.equal(api.updateHouseSettings({ inference_context_length: 1024 }).success, false);
+  assert.equal(api.updateHouseSettings({ inference_flash_attention: 'true' }).success, false);
+  assert.equal(api.updateHouseSettings({ inference_kv_cache_type: 'q2_k' }).success, false);
+  assert.equal(api.updateHouseSettings({ inference_num_parallel_requests: 17 }).success, false);
+});

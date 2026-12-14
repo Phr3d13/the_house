@@ -264,6 +264,10 @@ const defaultModelSelect = document.getElementById("defaultModel");
 const conversationTurnTimeoutInput = document.getElementById("conversationTurnTimeoutMinutes");
 const inferenceIdleTimeoutInput = document.getElementById("inferenceIdleTimeoutMinutes");
 const maxConcurrentInferenceInput = document.getElementById("maxConcurrentInference");
+const inferenceContextLengthInput = document.getElementById("inferenceContextLength");
+const inferenceFlashAttentionCheckbox = document.getElementById("inferenceFlashAttention");
+const inferenceKvCacheTypeSelect = document.getElementById("inferenceKvCacheType");
+const inferenceParallelRequestsInput = document.getElementById("inferenceParallelRequests");
 const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
@@ -352,7 +356,11 @@ async function openSettings() {
     conversationTurnTimeoutInput.value = Math.round((result.data.conversation_turn_timeout_ms ?? 0) / 60000);
     inferenceIdleTimeoutInput.value = Math.round((result.data.inference_idle_timeout_ms || 1800000) / 60000);
     maxConcurrentInferenceInput.value = result.data.max_concurrent_inference || 1;
-    houseSettingsStatus.textContent = "Operational settings are stored separately from the owner key in settings.env.";
+    inferenceContextLengthInput.value = result.data.inference_context_length ?? 65536;
+    inferenceFlashAttentionCheckbox.checked = result.data.inference_flash_attention !== false;
+    inferenceKvCacheTypeSelect.value = result.data.inference_kv_cache_type || "q8_0";
+    inferenceParallelRequestsInput.value = result.data.inference_num_parallel_requests ?? 4;
+    houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Managed-daemon tuning below takes effect only after restarting House; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
 const capabilityDescriptions = {
@@ -660,9 +668,13 @@ async function saveSettings() {
     const turnMinutes = Number(conversationTurnTimeoutInput.value);
     const idleMinutes = Number(inferenceIdleTimeoutInput.value);
     const concurrency = Number(maxConcurrentInferenceInput.value);
+    const contextLength = Number(inferenceContextLengthInput.value);
+    const parallelRequests = Number(inferenceParallelRequestsInput.value);
     if (!Number.isInteger(turnMinutes) || turnMinutes < 0 || turnMinutes > 1440) throw new Error("Conversation turn duration must be 0 (no overall deadline) or between 1 and 1440 minutes.");
     if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) throw new Error("Inference idle timeout must be between 1 and 1440 minutes.");
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Concurrent resident turns must be between 1 and 16.");
+    if (!Number.isInteger(contextLength) || contextLength < 2048 || contextLength > 1048576) throw new Error("Model context length must be between 2,048 and 1,048,576 tokens.");
+    if (!Number.isInteger(parallelRequests) || parallelRequests < 1 || parallelRequests > 16) throw new Error("Parallel model requests must be between 1 and 16.");
     const response = await apiFetch(`${API_BASE_URL}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -671,7 +683,11 @@ async function saveSettings() {
             owner_display_name: ownerDisplayNameInput.value.trim(),
             conversation_turn_timeout_ms: turnMinutes * 60000,
             inference_idle_timeout_ms: idleMinutes * 60000,
-            max_concurrent_inference: concurrency
+            max_concurrent_inference: concurrency,
+            inference_context_length: contextLength,
+            inference_flash_attention: inferenceFlashAttentionCheckbox.checked,
+            inference_kv_cache_type: inferenceKvCacheTypeSelect.value,
+            inference_num_parallel_requests: parallelRequests
         })
     });
     const result = await response.json();
@@ -681,7 +697,7 @@ async function saveSettings() {
         message.textContent = ownerDisplayName;
     }
     settingsModal.classList.add("hidden");
-    showSystemMessage("House settings saved. Operational settings were applied; existing residents keep their assigned models.");
+    showSystemMessage("House settings saved. Operational settings were applied; managed inference tuning will take effect after you restart House. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident = residents.find(item => item.id === selectedResidentId);

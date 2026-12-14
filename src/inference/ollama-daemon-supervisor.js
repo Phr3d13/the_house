@@ -186,6 +186,17 @@ export class OllamaDaemonSupervisor {
       this.env.HOUSE_INFERENCE_NUM_PARALLEL ||
       this.env.OLLAMA_NUM_PARALLEL ||
       '1';
+    if (this.env.HOUSE_INFERENCE_CONTEXT_LENGTH !== undefined) {
+      childEnv.OLLAMA_CONTEXT_LENGTH = String(this.env.HOUSE_INFERENCE_CONTEXT_LENGTH);
+    }
+    if (this.env.HOUSE_INFERENCE_FLASH_ATTENTION !== undefined) {
+      const enabled = this.env.HOUSE_INFERENCE_FLASH_ATTENTION === true ||
+        ['true', '1', 'yes', 'on'].includes(String(this.env.HOUSE_INFERENCE_FLASH_ATTENTION).trim().toLowerCase());
+      childEnv.OLLAMA_FLASH_ATTENTION = String(enabled);
+    }
+    if (this.env.HOUSE_INFERENCE_KV_CACHE_TYPE !== undefined) {
+      childEnv.OLLAMA_KV_CACHE_TYPE = String(this.env.HOUSE_INFERENCE_KV_CACHE_TYPE);
+    }
 
     const libraryRoots = [
       resolve(this.daemonDirectory, 'build', 'lib', 'ollama'),

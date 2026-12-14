@@ -393,7 +393,12 @@ export class HouseAPI {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return { success: false, error: 'House settings must be an object', timestamp: new Date().toISOString() };
     }
-    const allowed = ['default_model', 'owner_display_name', 'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference'];
+    const allowed = [
+      'default_model', 'owner_display_name',
+      'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
+      'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
+      'inference_num_parallel_requests',
+    ];
     const unknown = Object.keys(body).filter(key => !allowed.includes(key));
     if (unknown.length) return { success: false, error: `Unsupported House setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
     if (body.default_model !== undefined && (typeof body.default_model !== 'string' || !body.default_model.trim()))
@@ -405,6 +410,8 @@ export class HouseAPI {
       conversation_turn_timeout_ms: [0, 24 * 60 * 60 * 1000],
       inference_idle_timeout_ms: [1000, 24 * 60 * 60 * 1000],
       max_concurrent_inference: [1, 16],
+      inference_context_length: [2048, 1_048_576],
+      inference_num_parallel_requests: [1, 16],
     };
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || body[key] < min || body[key] > max)) {
@@ -414,6 +421,12 @@ export class HouseAPI {
     if (body.conversation_turn_timeout_ms !== undefined &&
         body.conversation_turn_timeout_ms !== 0 && body.conversation_turn_timeout_ms < 1000) {
       return { success: false, error: 'conversation_turn_timeout_ms must be 0 (disabled) or at least 1000 milliseconds', timestamp: new Date().toISOString() };
+    }
+    if (body.inference_flash_attention !== undefined && typeof body.inference_flash_attention !== 'boolean') {
+      return { success: false, error: 'inference_flash_attention must be true or false', timestamp: new Date().toISOString() };
+    }
+    if (body.inference_kv_cache_type !== undefined && !['f16', 'q8_0', 'q4_0'].includes(body.inference_kv_cache_type)) {
+      return { success: false, error: 'inference_kv_cache_type must be f16, q8_0, or q4_0', timestamp: new Date().toISOString() };
     }
     const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
     let operational;

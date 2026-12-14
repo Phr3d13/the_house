@@ -170,3 +170,19 @@ The first import is successful only when:
 - cancellation and resource telemetry are tested as separate properties.
 
 The Node test suite remains important for House integration, but it does not replace the daemon's Go, CMake, and native integration tests.
+
+
+## Managed inference settings
+
+The owner-facing House Settings panel persists managed-daemon tuning in the private
+`settings.env` file alongside House's other non-secret settings. The supported
+controls are context length (`OLLAMA_CONTEXT_LENGTH`), flash attention
+(`OLLAMA_FLASH_ATTENTION`), KV-cache quantization (`OLLAMA_KV_CACHE_TYPE`),
+and parallel requests (`OLLAMA_NUM_PARALLEL`). Defaults are 65,536 tokens,
+enabled, `q8_0`, and 4 respectively.
+
+These settings are loaded before the House runtime is constructed and copied into
+the environment of the House-owned daemon. Saving them does not reconfigure an
+already-running daemon; restart House to apply changes. They do not modify an
+external Ollama service. Explicit `HOUSE_INFERENCE_*` environment values remain
+available as deployment overrides.

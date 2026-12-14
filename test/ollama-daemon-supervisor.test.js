@@ -41,7 +41,11 @@ test('House daemon supervisor starts the bundled child and waits for its version
     env: {
       HOUSE_INFERENCE_MODELS: '/tmp/house-owned-models',
       HOUSE_INFERENCE_PORT: '0',
-      OLLAMA_NUM_PARALLEL: '4',
+      HOUSE_INFERENCE_CONTEXT_LENGTH: '65536',
+      HOUSE_INFERENCE_FLASH_ATTENTION: 'true',
+      HOUSE_INFERENCE_KV_CACHE_TYPE: 'q8_0',
+      HOUSE_INFERENCE_NUM_PARALLEL: '4',
+      OLLAMA_NUM_PARALLEL: '2',
       LD_LIBRARY_PATH: '/existing/libraries',
     },
     platform: 'linux',
@@ -77,6 +81,9 @@ test('House daemon supervisor starts the bundled child and waits for its version
   assert.equal(options.env.OLLAMA_HOST, '127.0.0.1:41237');
   assert.equal(options.env.OLLAMA_MODELS, '/tmp/house-owned-models');
   assert.equal(options.env.OLLAMA_NUM_PARALLEL, '4');
+  assert.equal(options.env.OLLAMA_CONTEXT_LENGTH, '65536');
+  assert.equal(options.env.OLLAMA_FLASH_ATTENTION, 'true');
+  assert.equal(options.env.OLLAMA_KV_CACHE_TYPE, 'q8_0');
   assert.match(options.env.LD_LIBRARY_PATH, /build\/lib\/ollama/);
   assert.match(options.env.LD_LIBRARY_PATH, /cuda_v13/);
   assert.equal(healthRequests[0].url, 'http://127.0.0.1:41237/api/version');
