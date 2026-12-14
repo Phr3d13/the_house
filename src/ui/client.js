@@ -2979,6 +2979,11 @@ function pinHouseTurnElapsed(timing) {
     const target = canonicalAssistant || streamedAssistant || userMessage;
     if (!target || !target.querySelector(".message-content")) return;
 
+    for (const previous of chatContainer.querySelectorAll(".message-turn-duration[data-user-message-id]")) {
+        if (previous.dataset.userMessageId === timing.user_message_id && previous.parentElement !== target) {
+            previous.remove();
+        }
+    }
     let footer = [...target.children].find(element => element.classList.contains("message-turn-duration"));
     if (!footer) {
         footer = document.createElement("div");
@@ -2986,6 +2991,7 @@ function pinHouseTurnElapsed(timing) {
         footer.setAttribute("aria-label", "House-recorded turn duration");
         target.appendChild(footer);
     }
+    footer.dataset.userMessageId = timing.user_message_id;
     footer.textContent = elapsed;
     footer.title = "Final elapsed duration recorded by The House.";
     const liveElapsed = target.querySelector(".live-message-elapsed");
@@ -3151,6 +3157,7 @@ function renderMessage(message) {
     if (completedTurnTiming?.finished_at) {
         const duration = document.createElement("div");
         duration.className = "message-turn-duration";
+        duration.dataset.userMessageId = completedTurnTiming.user_message_id;
         duration.setAttribute("aria-label", "House-recorded turn duration");
         duration.textContent = `Elapsed ${formatPromptElapsedDuration(completedTurnTiming.elapsed_ms)}`;
         duration.title = "Final elapsed duration recorded by The House.";
