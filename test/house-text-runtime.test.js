@@ -1991,6 +1991,104 @@ test('native runtime retains current-turn images for an explicit second-opinion 
   await runtime.stop();
 });
 
+test('native runtime returns to the assigned model when a no-tools specialist returns an empty response', async () => {
+  const requests = [];
+  const releasedLeases = [];
+  const progress = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: {
+            id: 'empty-specialist-handoff',
+            name: 'house_request_model_handoff',
+            arguments: { model: 'ollama/gemma3:4b', reason: 'Run the specialist test.' },
+          },
+        });
+      } else if (requests.length === 2) {
+        const error = new Error('Ollama completed without assistant content.');
+        error.code = 'ollama_empty_response';
+        error.retryable = false;
+        throw error;
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'I recovered and completed the task on my assigned model.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+    releaseResidencyLease(leaseId, residentId) {
+      releasedLeases.push({ leaseId, residentId });
+      return true;
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({
+    broker,
+    model: 'ollama/qwen3-coder-next:latest',
+  });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-empty-specialist' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-empty-specialist',
+    resident_id: 'resident-empty-specialist',
+    conversation_id: 'conversation-empty-specialist',
+    house_context: houseContext('resident-empty-specialist', 'conversation-empty-specialist'),
+    input: { role: 'user', content: 'Try a short task on another model, then report back.' },
+    available_capabilities: ['house_request_model_handoff'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_request_model_handoff',
+        description: 'Request a temporary model handoff.',
+        parameters: {
+          type: 'object',
+          properties: { model: { type: 'string' }, reason: { type: 'string' } },
+          required: ['model'],
+        },
+      },
+    }],
+    capability_executor: async () => ({
+      success: true,
+      data: { operation: 'resident_model_handoff' },
+      runtime_control: {
+        action: 'handoff',
+        model: { provider_id: 'ollama', model_id: 'gemma3:4b' },
+        capabilities: ['vision'],
+        lease_id: 'assigned-model-lease',
+      },
+    }),
+    execution_context: executionContext().context,
+    event_reporter: (type, data) => progress.push({ type, data }),
+  });
+
+  assert.deepEqual(requests.map(request => request.model.model_id), [
+    'qwen3-coder-next:latest', 'gemma3:4b', 'qwen3-coder-next:latest',
+  ]);
+  assert.equal(requests[1].tools.length, 0, 'the non-tool specialist receives no House tools');
+  assert.match(requests[2].messages.at(-1).content, /HOUSE MODEL HANDOFF RECOVERY/);
+  assert.match(requests[2].messages.at(-1).content, /ollama_empty_response/);
+  assert.deepEqual(releasedLeases, [{
+    leaseId: 'assigned-model-lease',
+    residentId: 'resident-empty-specialist',
+  }]);
+  assert.match(result.content, /recovered and completed the task/);
+  assert.ok(result.adapter_metadata.model_handoffs.some(item => item.action === 'failed_return'));
+  assert.ok(progress.some(item => item.data?.status === 'resident_model_handoff_failed'));
+  await runtime.stop();
+});
+
 test('chained model handoffs preserve a renewed assigned-model residency lease', async () => {
   const requests = [];
   const releasedLeases = [];
