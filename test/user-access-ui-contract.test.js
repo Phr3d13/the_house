@@ -84,7 +84,26 @@ test('granted user sessions can review pending resident palettes without seeing 
   const allowListStart = server.indexOf('const allowed =');
   const allowListEnd = server.indexOf('if (!allowed)', allowListStart);
   const allowList = server.slice(allowListStart, allowListEnd);
-  assert.ok(allowList.includes('visual-identitytest('human user API surface excludes resident administration and House settings', () => {
+  assert.ok(allowList.includes('visual-identity$'));
+  assert.ok(allowList.includes('decision$'));
+  assert.ok(allowList.includes("req.method === 'GET'"));
+  assert.ok(allowList.includes("req.method === 'POST'"));
+  const identityRouteStart = server.indexOf('// Resident-authored visual identity is House-owned.');
+  const identityRouteEnd = server.indexOf('// Owner-readable resident lifecycle state', identityRouteStart);
+  const identityRoute = server.slice(identityRouteStart, identityRouteEnd);
+  assert.ok(identityRoute.includes("principal?.kind === 'user'"));
+  assert.ok(identityRoute.includes('isHouseUserGrantedResident(principal.subjectId, residentId)'));
+  assert.ok(identityRoute.includes("filter(item => item.status === 'pending')"));
+  assert.ok(identityRoute.includes('this.api.reviewResidentVisualPalette(residentId, proposalMatch[2], body || {}, principal)'));
+  const loaderStart = client.indexOf('async function loadResidentPaletteProposals(');
+  const loaderEnd = client.indexOf('function renderResidentPaletteReview(', loaderStart);
+  const loader = client.slice(loaderStart, loaderEnd);
+  assert.ok(loader.includes('if (!residentId) return;'));
+  assert.ok(loader.includes('applyResidentPalette(result.data?.active_palette || null)'));
+  assert.ok(loader.includes('(result.data?.proposals || []).filter(proposal => proposal.status === "pending")'));
+  assert.ok(!loader.includes('currentAccessRole === "user" ? []'));
+});
+test('human user API surface excludes resident administration and House settings', () => {
   const allowList = server.match(/const allowed =([\s\S]*?)if \(!allowed\)/)?.[1] || '';
   assert.match(allowList, /users\/me/);
   assert.match(allowList, /conversations/);
