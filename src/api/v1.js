@@ -4370,6 +4370,7 @@ export class HouseAPI {
             inferenceLane: inferenceLane || 'interactive',
             cooperativeYieldable: runtimeOptions.agencyCycle === true ||
               (role === 'user' && actor?.kind !== 'resident'),
+            cooperativeYieldOnHumanInteraction: runtimeOptions.agencyCycle === true,
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
