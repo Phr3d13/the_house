@@ -18,6 +18,7 @@ import { createResidentPrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
   isCheckpointCurrentWorkAttempt,
+  isCheckpointAwaitingOwnerFollowThrough,
   listResidentInterruptedWorkCheckpoints,
   resolveCheckpointSourceTurn,
 } from '../tool/interrupted-work-recovery.js';
@@ -1678,8 +1679,27 @@ export class HouseAPI {
     );
     const providerOutcomes = this.#listResidentProviderRecovery(residentId);
     const capabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
-    const data = checkpoints.map(checkpoint =>
-      this.#assessWorkRecovery(residentId, checkpoint, lifecycle, providerOutcomes, capabilityOutcomes));
+    // Never defer a checkpoint while any provider/capability side-effect
+    // outcome still needs owner attention, even if it is not this checkpoint.
+    const hasUnresolvedSideEffectOutcomes = providerOutcomes.length > 0 || capabilityOutcomes.length > 0;
+    const data = checkpoints.map(checkpoint => {
+      const record = this.#assessWorkRecovery(
+        residentId, checkpoint, lifecycle, providerOutcomes, capabilityOutcomes,
+      );
+      const checkpointHasUnresolvedOutcome = record.provider_outcome_uncertain === true ||
+        Boolean(record.provider_recovery) ||
+        record.resident_provider_outcome_hold === true ||
+        record.resident_capability_outcome_hold === true ||
+        (record.tool_calls || []).some(call =>
+          call.owner_review_required === true && call.owner_review_resolved !== true);
+      return {
+        ...record,
+        defer_display_until_owner_work_settles:
+          !hasUnresolvedSideEffectOutcomes &&
+          !checkpointHasUnresolvedOutcome &&
+          isCheckpointAwaitingOwnerFollowThrough(this.storage, lifecycle, checkpoint),
+      };
+    });
     return {
       success: true,
       data: {
@@ -3425,6 +3445,13 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
+    // Capture the exact resident work slice that was active when this owner
+    // message arrived. Its interrupted checkpoint can stay out of the recovery
+    // panel while this message and its follow-through continuation are handled.
+    const lifecycleAtOwnerMessage = this.workStack?.list?.(residentId) || null;
+    const interruptedWorkItem = lifecycleAtOwnerMessage?.items?.find(entry => entry?.status === 'claimed') || null;
+    const interruptedWorkAttemptKey = interruptedWorkItem?.active_attempt_key ||
+      interruptedWorkItem?.last_attempt_key || null;
     // Persist owner input in the resident-owned work stack before dispatch.
     // The normal conversation turn remains the immediate response path; this
     // durable event is also the priority boundary for later autonomous work.
@@ -3442,6 +3469,8 @@ export class HouseAPI {
             message_id: userMessage.id,
             content: String(content || '').slice(0, 8000),
             has_images: Boolean(images?.length),
+            interrupted_work_item_id: interruptedWorkItem?.id || null,
+            interrupted_work_attempt_key: interruptedWorkAttemptKey,
           },
         });
         ownerWorkItem = queued.item;
@@ -3826,6 +3855,8 @@ export class HouseAPI {
                 owner_message: String(content || '').slice(0, 6000),
                 assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
                 has_images: Boolean(images?.length),
+                interrupted_work_item_id: ownerWorkItem.payload?.interrupted_work_item_id || null,
+                interrupted_work_attempt_key: ownerWorkItem.payload?.interrupted_work_attempt_key || null,
               },
             });
           } catch (error) {

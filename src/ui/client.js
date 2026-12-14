@@ -1228,11 +1228,12 @@ function classifyResidentRecoveryRecord(record) {
 
 function appendResidentWorkRecoveryControls(residentItem, resident) {
     const recovery = residentWorkRecoveryStates.get(resident.id);
-    const records = recovery?.items || [];
+    const allRecords = recovery?.items || [];
+    const records = allRecords.filter(record => record.defer_display_until_owner_work_settles !== true);
     const capabilityOutcomes = recovery?.capability_outcomes || [];
     const providerOutcomes = recovery?.provider_outcomes || [];
-    const standaloneProviderOutcomes = getStandaloneProviderOutcomes(records, providerOutcomes);
-    const standaloneCapabilityOutcomes = getStandaloneCapabilityOutcomes(records, capabilityOutcomes);
+    const standaloneProviderOutcomes = getStandaloneProviderOutcomes(allRecords, providerOutcomes);
+    const standaloneCapabilityOutcomes = getStandaloneCapabilityOutcomes(allRecords, capabilityOutcomes);
     const itemCount = records.length + standaloneProviderOutcomes.length + standaloneCapabilityOutcomes.length;
     if (!itemCount) {
         residentWorkRecoveryOpen.delete(resident.id);
