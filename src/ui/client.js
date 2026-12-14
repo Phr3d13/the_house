@@ -3652,6 +3652,11 @@ async function sendMessage() {
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
+            if (result.code === "PROVIDER_OUTCOME_UNCERTAIN") {
+                optimisticElement?.remove();
+                showSystemMessage(result.error || "The resident is paused for recovery. Review the unresolved operation before sending another prompt.");
+                return;
+            }
             throw new Error(result.error || `House could not accept the message: ${response.status}`);
         }
 
@@ -3769,8 +3774,10 @@ async function cancelActiveTurn() {
                 "House stopped the local response. The provider did not confirm that generation stopped, so the resident is paused and new prompts are blocked until you review the provider outcome in the resident Recovery panel.",
             );
             await Promise.all([
-                refreshResidentWorkRecovery(selectedResidentId),
-                refreshResidentLifecycles(),
+                refreshResidentWorkRecovery(selectedResidentId).catch(error =>
+                    console.warn("Provider recovery refresh failed:", error.message)),
+                refreshResidentLifecycles().catch(error =>
+                    console.warn("Resident lifecycle refresh failed:", error.message)),
             ]);
             residentWorkRecoveryOpen.add(selectedResidentId);
             renderResidentList();
