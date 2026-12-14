@@ -2361,31 +2361,6 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       };
     }
-    // An interrupted provider request is a resident-wide no-new-inference barrier.
-    // Do not queue another interactive/autonomous turn while the provider may
-    // still be generating; the owner must explicitly reconcile the prior outcome.
-    if (role === 'user') {
-      const unresolvedProviderOutcomes = this.#listResidentProviderRecovery(residentId);
-      const unresolvedCapabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
-      if (unresolvedProviderOutcomes.length || unresolvedCapabilityOutcomes.length) {
-        return {
-          success: false,
-          code: 'PROVIDER_OUTCOME_UNCERTAIN',
-          error: 'This resident has an interrupted provider or capability operation whose outcome is unresolved. Review it in the resident Recovery panel before sending another message.',
-          data: {
-            resident_id: residentId,
-            unresolved_turn_ids: [...new Set([
-              ...unresolvedProviderOutcomes.map(item => item.turn_id),
-              ...unresolvedCapabilityOutcomes.map(item => item.turn_id),
-            ])],
-            provider_outcomes: unresolvedProviderOutcomes.length,
-            capability_outcomes: unresolvedCapabilityOutcomes.length,
-          },
-          timestamp: new Date().toISOString(),
-        };
-      }
-    }
-
     const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
       return { success: false, error: 'idempotency_key must be a non-empty string of at most 200 characters', timestamp: new Date().toISOString() };
@@ -3690,6 +3665,31 @@ export class HouseAPI {
         data: { message, status: 'stored' },
         timestamp: new Date().toISOString(),
       });
+    }
+
+    // An interrupted provider request is a resident-wide no-new-inference barrier.
+    // Do not queue another interactive/autonomous turn while the provider may
+    // still be generating; the owner must explicitly reconcile the prior outcome.
+    if (role === 'user') {
+      const unresolvedProviderOutcomes = this.#listResidentProviderRecovery(residentId);
+      const unresolvedCapabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
+      if (unresolvedProviderOutcomes.length || unresolvedCapabilityOutcomes.length) {
+        return {
+          success: false,
+          code: 'PROVIDER_OUTCOME_UNCERTAIN',
+          error: 'This resident has an interrupted provider or capability operation whose outcome is unresolved. Review it in the resident Recovery panel before sending another message.',
+          data: {
+            resident_id: residentId,
+            unresolved_turn_ids: [...new Set([
+              ...unresolvedProviderOutcomes.map(item => item.turn_id),
+              ...unresolvedCapabilityOutcomes.map(item => item.turn_id),
+            ])],
+            provider_outcomes: unresolvedProviderOutcomes.length,
+            capability_outcomes: unresolvedCapabilityOutcomes.length,
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
     }
 
     const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
