@@ -256,3 +256,13 @@ Recovery now verifies three resident-owned mutation paths against their exact du
 - **Checkpoint update:** native House calls now carry their exact tool-call ID into the capability executor. The checkpoint update and its `house_capability_effect_receipts` row commit in one SQLite transaction. The receipt is keyed by `(turn_id, call_id)` and binds the resident, capability, and checkpoint target. A missing receipt does not clear an older uncertain call; only the new transaction can establish this proof.
 
 The shared recovery coordinator consumes these verifiers for startup holds, work/checkpoint inspection, and stale-work settlement. No generic failed mutation is promoted to success, and no uncertain provider outcome is inferred from local House state. The initial receipt contract covers `house_update_checkpoint`; other mutation capabilities remain conservative until they receive their own operation-specific transaction or verification contract.
+
+## Resident-led recovery investigation and owner-gated resolution
+
+Residents now have a bounded, resident-scoped recovery investigation capability. `house_inspect_recovery_operation` reads the original turn and capability journal, relevant conversation messages, lifecycle intentions/work items, related checkpoints, owner reviews, and provider-attempt history. Results are bounded; truncation is explicit. Inspection does not write a recovery decision.
+
+`house_resolve_recovery_operation` accepts only a confirmed-applied or confirmed-not-applied proposal with an evidence note. It is a House mutation and must pass through the existing per-invocation owner approval wall before writing a formal owner review. The approval request displays the target turn/call, proposed decision, and evidence note. The journal status is not rewritten, the old call is never replayed, and the operation does not unpause the resident.
+
+The existing `house_manage_interrupted_work:resume` action is also owner-approval-gated; its `list` action remains read-only and does not prompt. A resume creates a new continuation and never replays the interrupted turn.
+
+Capability review is blocked while any provider outcome for the resident remains uncertain. Refreshing the capability hold never clears an independent owner pause. Provider-idle confirmation remains a separate owner action requiring independent evidence from the provider side.
