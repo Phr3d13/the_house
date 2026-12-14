@@ -887,6 +887,8 @@ export class HouseServer {
               (path === 'conversations/invitations' && req.method === 'GET') ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
+              /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
+              /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(path) && req.method === 'POST' ||
               /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(path) && req.method === 'POST' ||
               /^conversations\/[^/]+\/invitations$/.test(path) && req.method === 'POST';
             if (!allowed) {
@@ -1644,7 +1646,8 @@ export class HouseServer {
         match = path.match(/^users\/([^/]+)\/api-keys\/([^/]+)$/);
         if (match && method === 'DELETE') {
           const revoked = this.storage.revokeHouseUserApiKey(match[1], match[2]);
-          return { statusCode: revoked ? 200 : 404, body: { success: revoked, data: { revoked }, timestamp: new Date().toISOString() } };
+          if (revoked) this.userSessions.revokeUser(match[1]);
+          return { statusCode: revoked ? 200 : 404, body: { success: revoked, data: { revoked, user_sessions_revoked: revoked }, timestamp: new Date().toISOString() } };
         }
         match = path.match(/^users\/([^/]+)\/resident-access$/);
         if (match && method === 'GET') {
@@ -2259,6 +2262,10 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/cancel$/);
         if (match && method === 'POST') {
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, match[1])) {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           const result = await this.api.cancelConversationTurn(match[1], match[2]);
           return { statusCode: result.success ? 200 : 409, body: result };
         }
@@ -2270,6 +2277,10 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages\/([^/]+)\/attachments\/([^/]+)$/);
         if (match && method === 'GET') {
           const [, conversationId, messageId, attachmentId] = match;
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
+            return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
+          }
           const attachment = this.storage.getConversationAttachment(conversationId, messageId, attachmentId);
           if (!attachment) return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
           return {
