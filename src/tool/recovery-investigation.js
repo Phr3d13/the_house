@@ -181,7 +181,7 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
   }));
 
   const truncated = {
-    tool_calls: allCalls.length > selectedCalls.length || selectedCalls.length > 20,
+    tool_calls: callId === null && allCalls.length > calls.length || selectedCalls.length > calls.length,
     checkpoints: checkpoints.length >= 1000,
     lifecycle_items: (lifecycle.items || []).length > items.length,
     intentions: (lifecycle.intentions || []).length > intentions.length,
