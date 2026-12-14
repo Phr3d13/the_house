@@ -7,6 +7,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
  */
 
 import { describeHostResourceStatus } from "./host-resource-status.js";
+import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
@@ -121,6 +122,39 @@ async function apiFetch(input, init = {}) {
     return fetch(input, options);
 }
 
+const humanInteractionLeaseController = new HumanInteractionLeaseController({
+    request: async payload => {
+        const response = await apiFetch(`${API_BASE_URL}/human-interaction`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) {
+            throw new Error(result.error || `Human interaction lease failed (HTTP ${response.status})`);
+        }
+        return result.data;
+    },
+});
+
+function syncHumanInteractionTarget() {
+    const residentId = conversationTargetSelect?.value || selectedResidentId;
+    void humanInteractionLeaseController.setTarget({
+        residentId,
+        conversationId: activeConversationId,
+    });
+}
+
+function setHumanInteractionEngaged(engaged) {
+    void humanInteractionLeaseController.setEngaged(engaged);
+}
+
+function setHumanInteractionPageActive() {
+    void humanInteractionLeaseController.setPageActive(
+        document.visibilityState === "visible" && document.hasFocus(),
+    );
+}
+
 // State
 let residents = [];
 const residentLifecycleStates = new Map();
@@ -179,6 +213,7 @@ function ensureConversationToolbar() {
     conversationTargetSelect.setAttribute("aria-label", "Send message to resident");
     conversationTargetSelect.title = "Choose which resident should respond in this group conversation.";
     conversationTargetSelect.style.cssText = conversationThreadSelect.style.cssText;
+    conversationTargetSelect.addEventListener("change", () => syncHumanInteractionTarget());
     conversationInvitationsButton = document.createElement("button");
     conversationInvitationsButton.type = "button";
     conversationInvitationsButton.className = "btn btn-secondary";
@@ -2571,8 +2606,10 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
 async function selectResident(residentId) {
     const revision = ++residentSelectionRevision;
     applyResidentPalette(null);
+    setHumanInteractionEngaged(false);
     selectedResidentId = residentId;
     activeConversationId = null;
+    syncHumanInteractionTarget();
     conversationParticipants = [];
     groupTargetResidentId = null;
     renderConversationToolbar();
@@ -2780,7 +2817,9 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     // Capture the resident associated with this selection. The history request
     // is asynchronous, so do not rely on an undeclared/global residentId.
     const residentId = selectedResidentId;
+    if (activeConversationId !== conversationId) setHumanInteractionEngaged(false);
     activeConversationId = conversationId;
+    syncHumanInteractionTarget();
     try { sessionStorage.setItem("house.activeConversation." + currentAccessRole + "." + selectedResidentId, conversationId); } catch {}
     renderConversationToolbar();
     chatFollowingLatest = true;
@@ -3795,6 +3834,9 @@ async function sendMessage() {
             if (selectionRevision === residentSelectionRevision) activeConversationId = targetConversationId;
         }
 
+        syncHumanInteractionTarget();
+        setHumanInteractionEngaged(true);
+        setHumanInteractionPageActive();
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -4859,6 +4901,7 @@ function connectHouseEventStream() {
     };
 
     window.addEventListener("beforeunload", () => {
+        void humanInteractionLeaseController.dispose();
         source.close();
         if (houseEventSource === source) houseEventSource = null;
     }, { once: true });
@@ -5267,6 +5310,7 @@ async function init() {
         if (!document.hidden) void fetchResidents({ quiet: true });
     }, 30_000);
     document.addEventListener("visibilitychange", () => {
+        setHumanInteractionPageActive();
         if (!document.hidden) {
             syncConversationState();
             if (currentAccessRole === "owner") void refreshHostResourceStatus();
@@ -5274,14 +5318,17 @@ async function init() {
         }
     });
     window.addEventListener("focus", () => {
+        setHumanInteractionPageActive();
         void checkClientVersion();
         maybeReloadForClientUpdate();
     });
+    window.addEventListener("blur", () => setHumanInteractionPageActive());
 
     // Load conversation history for the first resident if available
     if (residents.length > 0) {
         await selectResident(residents[0].id);
     }
+    setHumanInteractionPageActive();
 
     // Keep a compact single-line composer that expands with multiline input.
     const resizeComposer = () => {
