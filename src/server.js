@@ -950,6 +950,7 @@ export class HouseServer {
               (path === 'users/me' && req.method === 'GET') ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
+              (path === 'events' && req.method === 'GET') ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -985,15 +986,31 @@ export class HouseServer {
           return;
         }
 
-        // Authenticated owner-only stream of normalized House runtime events.
-        // The durable journal lets clients replay the ordered tail after a
-        // transient disconnect or browser refresh.
+        // Authenticated, role-scoped stream of normalized House runtime events.
+        // Human users receive only safe turn events for conversations in which
+        // they are currently accepted members and still hold every resident grant.
         if (pathname === '/api/v1/events' && method === 'GET') {
+          const principal = req.housePrincipal || null;
+          const userVisibleEventTypes = new Set([
+            'turn.started',
+            'turn.progress',
+            'assistant.content.delta',
+            'turn.completed',
+            'turn.failed',
+            'turn.cancelled',
+            'turn.uncertain',
+          ]);
+          const filterEvent = principal?.kind === 'user'
+            ? event => userVisibleEventTypes.has(event.type) &&
+              typeof event.conversation_id === 'string' &&
+              this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id)
+            : null;
           let closeStream;
           closeStream = attachHouseEventStream({
             req,
             res,
             eventBus: this.eventBus,
+            filterEvent,
             onClose: () => this.eventStreams.delete(closeStream),
           });
           this.eventStreams.add(closeStream);
