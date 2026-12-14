@@ -959,6 +959,7 @@ export class HouseServer {
               (path === 'conversations/invitations' && req.method === 'GET') ||
               (path === 'events' && req.method === 'GET') ||
               (path === 'human-interaction' && req.method === 'POST') ||
+              /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -2011,7 +2012,25 @@ export class HouseServer {
       {
         const match = path.match(/^residents\/([^/]+)\/visual-identity$/);
         if (match && method === 'GET') {
-          return { statusCode: 200, body: this.api.getResidentVisualIdentity(match[1]) };
+          const residentId = match[1];
+          if (principal?.kind === 'user') {
+            // A user may see the active palette only for residents explicitly
+            // granted to that account. Pending proposals and review metadata
+            // remain owner-only.
+            if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+              return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+            }
+            const identity = this.api.getResidentVisualIdentity(residentId);
+            if (!identity.success) return { statusCode: 404, body: identity };
+            return {
+              statusCode: 200,
+              body: {
+                ...identity,
+                data: { active_palette: identity.data.active_palette || null, proposals: [] },
+              },
+            };
+          }
+          return { statusCode: 200, body: this.api.getResidentVisualIdentity(residentId) };
         }
         const proposalMatch = path.match(/^residents\/([^/]+)\/visual-identity\/proposals\/([^/]+)\/decision$/);
         if (proposalMatch && method === 'POST') {
