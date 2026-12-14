@@ -1104,7 +1104,10 @@ export class HouseTextResidentRuntime {
         } catch (journalError) {
           error.message = `Capability executor failed and its journal could not be updated: ${journalError.message}`;
         }
-        if (active.capabilityOutcomeUncertain) error.houseRuntimeOutcomeUncertain = true;
+        if (active.capabilityOutcomeUncertain) {
+          error.houseRuntimeOutcomeUncertain = true;
+          error.houseRuntimeCapabilityOutcomeUncertain = true;
+        }
         throw error;
       }
       const { ephemeral_images: ephemeralImages = [], runtime_control: ignoredRuntimeControl, ...durableCapabilityResult } = capabilityResult || {};
@@ -1127,7 +1130,10 @@ export class HouseTextResidentRuntime {
           active.capabilityOutcomeReason =
             `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
         }
-        if (active.capabilityOutcomeUncertain) error.houseRuntimeOutcomeUncertain = true;
+        if (active.capabilityOutcomeUncertain) {
+          error.houseRuntimeOutcomeUncertain = true;
+          error.houseRuntimeCapabilityOutcomeUncertain = true;
+        }
         error.message = active.capabilityOutcomeReason || error.message;
         throw error;
       }
@@ -2164,6 +2170,7 @@ export class HouseTextResidentRuntime {
       if (error?.code === 'inference_cancellation_unconfirmed' ||
           error?.cancellationConfirmed === false) {
         error.houseRuntimeOutcomeUncertain = true;
+        error.houseRuntimeProviderOutcomeUncertain = true;
         this.unconfirmedBackendTurns.set(turnId, Object.freeze({
           turn_id: turnId,
           resident_id: residentId,
