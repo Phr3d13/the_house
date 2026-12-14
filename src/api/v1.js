@@ -2395,7 +2395,7 @@ export class HouseAPI {
         (candidate.work_item_id === checkpoint.work_item_id &&
           ((attemptKey && (candidate.associated_attempt_key === attemptKey || candidate.active_attempt_key === attemptKey)) ||
            (sourceTurnId && (candidate.source_turn_id === sourceTurnId ||
-             candidate.source_event_ids?.includes(sourceTurnId)))));
+             candidate.source_event_ids?.includes(sourceTurnId))))));
     const archivedAt = new Date().toISOString();
     const auditLine = `Owner closed this interrupted checkpoint after review at ${archivedAt}: ${body.owner_note.trim()}`;
     const archived = [];
