@@ -28,7 +28,15 @@ test('House Settings loads, validates, and submits managed inference settings', 
   assert.match(client, /inference_kv_cache_type: inferenceKvCacheTypeSelect\.value/);
   assert.match(client, /inference_num_parallel_requests: parallelRequests/);
   assert.match(client, /inference_model_store_directory/);
-  assert.match(client, /managed inference tuning will take effect after you restart House/);
+  assert.match(html, /Network &amp; HTTPS listener/);
+  for (const id of ['houseBindAddress', 'housePort', 'houseHttpsEnabled', 'houseTlsKeyFile', 'houseTlsCertFile']) {
+    assert.ok(html.includes(`id="${id}"`), `missing listener settings control ${id}`);
+  }
+  assert.match(client, /result\.data\.server_bind_address/);
+  assert.match(client, /server_https_enabled: houseHttpsEnabledCheckbox\.checked/);
+  assert.match(client, /server_tls_key_file: houseTlsKeyFileInput\.value\.trim\(\)/);
+  assert.match(client, /network listener, HTTPS, and managed inference changes take effect after you restart House/);
+
 });
 
 
