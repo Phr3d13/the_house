@@ -41,6 +41,46 @@ function markNotExecuted(error) {
   return error;
 }
 
+function getRecoveryResolutionTarget(storage, residentId, args = {}) {
+  if (typeof args.turn_id !== 'string' || !args.turn_id.trim() ||
+      typeof args.call_id !== 'string' || !args.call_id.trim()) {
+    throw markNotExecuted(new Error('A turn ID and capability call ID are required'));
+  }
+  if (!['confirmed_applied', 'confirmed_not_applied'].includes(args.decision)) {
+    throw markNotExecuted(new Error('Recovery resolution must be confirmed_applied or confirmed_not_applied'));
+  }
+  if (typeof args.evidence_note !== 'string' || !args.evidence_note.trim() ||
+      args.evidence_note.length > 4000) {
+    throw markNotExecuted(new Error('A non-empty evidence note of at most 4000 characters is required'));
+  }
+  if (args.external_reference !== undefined &&
+      (typeof args.external_reference !== 'string' || args.external_reference.length > 1000)) {
+    throw markNotExecuted(new Error('external_reference must be text no longer than 1000 characters'));
+  }
+
+  const turn = storage.getConversationTurn?.(args.turn_id) || null;
+  if (!turn || turn.resident_id !== residentId) {
+    throw markNotExecuted(new Error('The requested turn was not found for this resident'));
+  }
+  if (!['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+    throw markNotExecuted(new Error('A capability outcome can be resolved only after its House turn is terminal'));
+  }
+  if (listResidentUnresolvedProviderOutcomes(storage, residentId).length) {
+    throw markNotExecuted(new Error('Resolve the separate provider-outcome uncertainty before recording a capability outcome'));
+  }
+  const call = storage.getConversationTurnToolCall?.(turn.id, args.call_id) || null;
+  if (!call) throw markNotExecuted(new Error('The requested capability call was not found in the House journal'));
+  const latestReview = storage.listConversationTurnToolCallReviews?.(
+    turn.id, call.call_id,
+  )?.at(-1) || null;
+  if (!requiresCapabilityOutcomeReview(call, turn.status, latestReview, {
+    storage, turn,
+  })) {
+    throw markNotExecuted(new Error('This capability call is not awaiting an unresolved outcome review'));
+  }
+  return { turn, call, latestReview };
+}
+
 function optionalText(args, field, maxLength = 10000) {
   const value = args[field];
   if (value !== undefined && (typeof value !== 'string' || value.length > maxLength)) {
@@ -436,6 +476,12 @@ export class ToolExecutor {
     let executionStarted = false;
     try {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
+      // Do not open an owner approval prompt for a recovery resolution that is
+      // already blocked by the resident-wide provider safety barrier. Recheck
+      // the same evidence after approval before writing, closing the prompt race.
+      if (capability === 'house_resolve_recovery_operation') {
+        getRecoveryResolutionTarget(this.storage, residentId, args);
+      }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume');
       if (requiresOwnerApproval) {
@@ -673,43 +719,9 @@ export class ToolExecutor {
         }
         data = inspection;
       } else if (capability === 'house_resolve_recovery_operation') {
-        if (typeof args.turn_id !== 'string' || !args.turn_id.trim() ||
-            typeof args.call_id !== 'string' || !args.call_id.trim()) {
-          throw markNotExecuted(new Error('A turn ID and capability call ID are required'));
-        }
-        if (!['confirmed_applied', 'confirmed_not_applied'].includes(args.decision)) {
-          throw markNotExecuted(new Error('Recovery resolution must be confirmed_applied or confirmed_not_applied'));
-        }
-        if (typeof args.evidence_note !== 'string' || !args.evidence_note.trim() ||
-            args.evidence_note.length > 4000) {
-          throw markNotExecuted(new Error('A non-empty evidence note of at most 4000 characters is required'));
-        }
-        if (args.external_reference !== undefined &&
-            (typeof args.external_reference !== 'string' || args.external_reference.length > 1000)) {
-          throw markNotExecuted(new Error('external_reference must be text no longer than 1000 characters'));
-        }
-
-        const turn = this.storage.getConversationTurn?.(args.turn_id) || null;
-        if (!turn || turn.resident_id !== residentId) {
-          throw markNotExecuted(new Error('The requested turn was not found for this resident'));
-        }
-        if (!['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
-          throw markNotExecuted(new Error('A capability outcome can be resolved only after its House turn is terminal'));
-        }
-        const unresolvedProviders = listResidentUnresolvedProviderOutcomes(this.storage, residentId);
-        if (unresolvedProviders.length) {
-          throw markNotExecuted(new Error('Resolve the separate provider-outcome uncertainty before recording a capability outcome'));
-        }
-        const call = this.storage.getConversationTurnToolCall?.(turn.id, args.call_id) || null;
-        if (!call) throw markNotExecuted(new Error('The requested capability call was not found in the House journal'));
-        const latestReview = this.storage.listConversationTurnToolCallReviews?.(
-          turn.id, call.call_id,
-        )?.at(-1) || null;
-        if (!requiresCapabilityOutcomeReview(call, turn.status, latestReview, {
-          storage: this.storage, turn,
-        })) {
-          throw markNotExecuted(new Error('This capability call is not awaiting an unresolved outcome review'));
-        }
+        // Repeat the preflight after the owner approval wait. The target must
+        // still be unresolved and provider-safe immediately before the write.
+        const { turn, call } = getRecoveryResolutionTarget(this.storage, residentId, args);
         if (typeof this.storage.recordConversationTurnToolCallReview !== 'function') {
           throw markNotExecuted(new Error('House recovery review storage is unavailable'));
         }
