@@ -18,10 +18,10 @@ function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
     const ownerOnlyIds = [
-        "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn",
-        "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
-        "hostResourceStatusToggle", "inferenceUsagePanel", "toolApprovalsBtn",
-        "hostResourceStatusPanel"
+        "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
+        "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
+        "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
+        "houseEventStreamStatus"
     ];
     for (const id of ownerOnlyIds) {
         const element = document.getElementById(id);
@@ -4167,6 +4167,239 @@ function closeMemoryPalace() { memoryPalaceModal.classList.add("hidden"); }
 /**
  * Initialize the UI
  */
+
+const manageUsersBtn = document.getElementById("manageUsersBtn");
+const manageUsersModal = document.getElementById("manageUsersModal");
+const houseUsersList = document.getElementById("houseUsersList");
+const houseUsersStatus = document.getElementById("houseUsersStatus");
+const createHouseUserForm = document.getElementById("createHouseUserForm");
+const createHouseUserBtn = document.getElementById("createHouseUserBtn");
+const houseUserKeyReveal = document.getElementById("houseUserKeyReveal");
+const houseUserKeyValue = document.getElementById("houseUserKeyValue");
+
+function userManagementElement(tag, className, textContent) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (textContent !== undefined) element.textContent = textContent;
+    return element;
+}
+
+function revealHouseUserKey(key, description = "This credential will only be shown once.") {
+    houseUserKeyValue.value = key;
+    document.getElementById("houseUserKeyRevealNote").textContent = description;
+    houseUserKeyReveal.hidden = false;
+    houseUserKeyValue.focus();
+    houseUserKeyValue.select();
+}
+
+async function loadHouseUserManagement() {
+    if (currentAccessRole !== "owner") return;
+    houseUsersStatus.textContent = "Loading accounts and access grants…";
+    houseUsersList.replaceChildren();
+    try {
+        const [usersResponse, residentsResponse] = await Promise.all([
+            apiFetch(API_BASE_URL + "/users", { cache: "no-store" }),
+            apiFetch(API_BASE_URL + "/residents", { cache: "no-store" }),
+        ]);
+        const usersResult = await usersResponse.json();
+        const residentsResult = await residentsResponse.json();
+        if (!usersResponse.ok || !usersResult.success) throw new Error(usersResult.error || "Could not load users");
+        if (!residentsResponse.ok || !residentsResult.success) throw new Error(residentsResult.error || "Could not load residents");
+        const users = Array.isArray(usersResult.data) ? usersResult.data : [];
+        const allResidents = residentsResult.data?.data || residentsResult.data || [];
+        if (!users.length) {
+            houseUsersStatus.textContent = "No human user accounts have been created.";
+            return;
+        }
+        houseUsersStatus.textContent = users.length + " account" + (users.length === 1 ? "" : "s");
+        for (const user of users) {
+            const [accessResponse, keysResponse] = await Promise.all([
+                apiFetch(API_BASE_URL + "/users/" + encodeURIComponent(user.id) + "/resident-access", { cache: "no-store" }),
+                apiFetch(API_BASE_URL + "/users/" + encodeURIComponent(user.id) + "/api-keys", { cache: "no-store" }),
+            ]);
+            const accessResult = await accessResponse.json();
+            const keysResult = await keysResponse.json();
+            if (!accessResponse.ok || !accessResult.success) throw new Error(accessResult.error || "Could not load resident grants");
+            if (!keysResponse.ok || !keysResult.success) throw new Error(keysResult.error || "Could not load account keys");
+            const granted = new Set((accessResult.data || []).map(item => item.resident_id));
+            const card = userManagementElement("section", "house-card");
+            card.style.cssText = "border:1px solid var(--house-border);border-radius:12px;padding:14px;background:var(--house-surface);";
+            const heading = userManagementElement("div");
+            heading.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;";
+            const identity = userManagementElement("div");
+            identity.append(
+                userManagementElement("strong", "", user.display_name),
+                userManagementElement("div", "", "@" + user.login_name),
+            );
+            identity.lastChild.style.cssText = "font-size:.84rem;color:var(--house-muted);margin-top:3px;";
+            const actions = userManagementElement("div");
+            actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
+            actions.appendChild(userManagementElement("span", "", user.status === "active" ? "Active" : "Disabled"));
+            const toggle = userManagementElement("button", "btn btn-secondary", user.status === "active" ? "Disable account" : "Enable account");
+            toggle.type = "button";
+            toggle.addEventListener("click", async () => {
+                toggle.disabled = true;
+                try {
+                    const response = await apiFetch(API_BASE_URL + "/users/" + encodeURIComponent(user.id), {
+                        method: "PATCH", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ status: user.status === "active" ? "disabled" : "active" }),
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) throw new Error(result.error || "Could not update account");
+                    await loadHouseUserManagement();
+                } catch (error) {
+                    houseUsersStatus.textContent = error.message;
+                    toggle.disabled = false;
+                }
+            });
+            const addKey = userManagementElement("button", "btn btn-secondary", "Add key");
+            addKey.type = "button";
+            addKey.disabled = user.status !== "active";
+            addKey.addEventListener("click", async () => {
+                const label = window.prompt("Label for this new key:", "Additional key");
+                if (label === null) return;
+                try {
+                    const response = await apiFetch(API_BASE_URL + "/users/" + encodeURIComponent(user.id) + "/api-keys", {
+                        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label }),
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) throw new Error(result.error || "Could not create key");
+                    revealHouseUserKey(result.data.api_key, "New key for " + user.display_name + ". Copy it now; only its prefix will remain visible in the account list.");
+                    await loadHouseUserManagement();
+                } catch (error) { houseUsersStatus.textContent = error.message; }
+            });
+            actions.append(addKey, toggle);
+            heading.append(identity, actions);
+            card.appendChild(heading);
+
+            const grants = userManagementElement("fieldset");
+            grants.style.cssText = "border:1px solid var(--house-border);border-radius:9px;padding:10px;margin:14px 0;";
+            grants.appendChild(userManagementElement("legend", "", "Resident access"));
+            if (!allResidents.length) grants.appendChild(userManagementElement("p", "", "Create a resident before granting access."));
+            for (const resident of allResidents) {
+                const label = userManagementElement("label");
+                label.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 0;";
+                const checkbox = userManagementElement("input");
+                checkbox.type = "checkbox";
+                checkbox.checked = granted.has(resident.id);
+                checkbox.disabled = user.status !== "active";
+                checkbox.addEventListener("change", async () => {
+                    const nextChecked = checkbox.checked;
+                    checkbox.disabled = true;
+                    try {
+                        const method = nextChecked ? "PUT" : "DELETE";
+                        const response = await apiFetch(
+                            API_BASE_URL + "/users/" + encodeURIComponent(user.id) + "/resident-access/" + encodeURIComponent(resident.id),
+                            { method }
+                        );
+                        const result = await response.json();
+                        if (!response.ok || !result.success) throw new Error(result.error || "Could not change resident access");
+                        houseUsersStatus.textContent = (nextChecked ? "Granted " : "Revoked ") + resident.name + " for " + user.display_name + ".";
+                        await loadHouseUserManagement();
+                    } catch (error) {
+                        checkbox.checked = !nextChecked;
+                        checkbox.disabled = false;
+                        houseUsersStatus.textContent = error.message;
+                    }
+                });
+                label.append(checkbox, document.createTextNode(resident.name + (resident.status === "deactivated" ? " · deactivated" : "")));
+                grants.appendChild(label);
+            }
+            card.appendChild(grants);
+
+            const keySection = userManagementElement("div");
+            keySection.style.cssText = "display:grid;gap:6px;";
+            keySection.appendChild(userManagementElement("strong", "", "API keys"));
+            const keys = Array.isArray(keysResult.data) ? keysResult.data : [];
+            if (!keys.length) keySection.appendChild(userManagementElement("p", "", "No keys registered."));
+            for (const key of keys) {
+                const row = userManagementElement("div");
+                row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.84rem;";
+                const details = userManagementElement("span", "", key.label + " · " + key.key_prefix + "… · " + (key.revoked_at ? "Revoked" : "Active") + (key.last_used_at ? " · Last used " + new Date(key.last_used_at).toLocaleString() : ""));
+                row.appendChild(details);
+                if (!key.revoked_at) {
+                    const revoke = userManagementElement("button", "btn btn-secondary", "Revoke");
+                    revoke.type = "button";
+                    revoke.addEventListener("click", async () => {
+                        if (!window.confirm("Revoke this key? Existing browser sessions remain valid until they expire. Disable the account to end sessions immediately.")) return;
+                        try {
+                            const response = await apiFetch(API_BASE_URL + "/users/" + encodeURIComponent(user.id) + "/api-keys/" + encodeURIComponent(key.id), { method: "DELETE" });
+                            const result = await response.json();
+                            if (!response.ok || !result.success) throw new Error(result.error || "Could not revoke key");
+                            await loadHouseUserManagement();
+                        } catch (error) { houseUsersStatus.textContent = error.message; }
+                    });
+                    row.appendChild(revoke);
+                }
+                keySection.appendChild(row);
+            }
+            card.appendChild(keySection);
+            houseUsersList.appendChild(card);
+        }
+    } catch (error) {
+        houseUsersStatus.textContent = "User management unavailable: " + error.message;
+    }
+}
+
+function openHouseUserManagement() {
+    if (currentAccessRole !== "owner") return;
+    houseUserKeyReveal.hidden = true;
+    houseUserKeyValue.value = "";
+    manageUsersModal.classList.remove("hidden");
+    void loadHouseUserManagement();
+}
+
+manageUsersBtn?.addEventListener("click", openHouseUserManagement);
+document.getElementById("closeManageUsersBtn")?.addEventListener("click", () => manageUsersModal.classList.add("hidden"));
+document.getElementById("closeManageUsersFooterBtn")?.addEventListener("click", () => manageUsersModal.classList.add("hidden"));
+document.getElementById("refreshHouseUsersBtn")?.addEventListener("click", () => void loadHouseUserManagement());
+manageUsersModal?.addEventListener("click", event => {
+    if (event.target === manageUsersModal) manageUsersModal.classList.add("hidden");
+});
+document.getElementById("copyHouseUserKeyBtn")?.addEventListener("click", async () => {
+    const key = houseUserKeyValue.value;
+    try {
+        await navigator.clipboard.writeText(key);
+        houseUsersStatus.textContent = "Key copied.";
+    } catch {
+        houseUserKeyValue.focus();
+        houseUserKeyValue.select();
+        houseUsersStatus.textContent = "Clipboard access was unavailable; copy the selected key manually.";
+    }
+});
+document.getElementById("dismissHouseUserKeyBtn")?.addEventListener("click", () => {
+    houseUserKeyReveal.hidden = true;
+    houseUserKeyValue.value = "";
+});
+createHouseUserForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (currentAccessRole !== "owner") return;
+    createHouseUserBtn.disabled = true;
+    houseUsersStatus.textContent = "Creating account…";
+    try {
+        const response = await apiFetch(API_BASE_URL + "/users", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                login_name: document.getElementById("houseUserLoginName").value.trim(),
+                display_name: document.getElementById("houseUserDisplayName").value.trim(),
+                key_label: document.getElementById("houseUserKeyLabel").value.trim() || "Primary key",
+            }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not create user");
+        revealHouseUserKey(result.data.key.api_key,
+            "Created " + result.data.user.display_name + ". Copy this key and deliver it securely. No resident access has been granted yet.");
+        createHouseUserForm.reset();
+        document.getElementById("houseUserKeyLabel").value = "Primary key";
+        await loadHouseUserManagement();
+        houseUsersStatus.textContent = "Account created. It has no resident access until you grant it.";
+    } catch (error) {
+        houseUsersStatus.textContent = error.message;
+    } finally {
+        createHouseUserBtn.disabled = false;
+    }
+});
+
 async function init() {
     try {
         const sessionResponse = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
@@ -4175,15 +4408,17 @@ async function init() {
     } catch {}
     await fetchResidents();
     try {
-        const settingsResponse = await apiFetch(`${API_BASE_URL}/settings`, { cache: "no-store" });
-        const settingsResult = await settingsResponse.json();
-        if (settingsResponse.ok && settingsResult.success) {
-            ownerDisplayName = settingsResult.data.owner_display_name || "Owner";
+        if (currentAccessRole !== "user") {
+            const settingsResponse = await apiFetch(`${API_BASE_URL}/settings`, { cache: "no-store" });
+            const settingsResult = await settingsResponse.json();
+            if (settingsResponse.ok && settingsResult.success) {
+                ownerDisplayName = settingsResult.data.owner_display_name || "Owner";
+            }
         }
     } catch (error) {
         console.debug("Owner display name unavailable; using Owner:", error.message);
     }
-    houseSettingsBtn.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    houseSettingsBtn?.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
     terminalConfiguratorBtn?.addEventListener("click", () => openTerminalConfigurator().catch(error => alert(error.message)));
     document.getElementById("closeTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
     document.getElementById("cancelTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
@@ -4194,6 +4429,7 @@ async function init() {
     terminalHudModal?.addEventListener("click", event => {
         if (event.target === terminalHudModal) terminalHudModal.classList.add("hidden");
     });
+    manageUsersBtn?.addEventListener("click", openHouseUserManagement);
     toolProposalsBtn.addEventListener("click", openToolProposals);
     document.getElementById("closeToolProposalsBtn").addEventListener("click", () => toolProposalsModal.classList.add("hidden"));
     toolProposalsModal.addEventListener("click", (event) => {
@@ -4234,7 +4470,7 @@ async function init() {
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
             syncConversationState();
-            void refreshHostResourceStatus();
+            if (currentAccessRole === "owner") void refreshHostResourceStatus();
             maybeReloadForClientUpdate();
         }
     });
@@ -4491,6 +4727,7 @@ function startHostResourceStatusWatch() {
 }
 
 function startToolApprovalWatch() {
+    if (currentAccessRole === "user") return;
     startHostResourceStatusWatch();
     if (toolApprovalRefreshTimer) return;
     void pollToolApprovalQueue();
