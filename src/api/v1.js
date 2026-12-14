@@ -1002,14 +1002,14 @@ export class HouseAPI {
     return { success: true, data, timestamp: new Date().toISOString() };
   }
 
-  reviewResidentVisualPalette(residentId, proposalId, body = {}) {
+  reviewResidentVisualPalette(residentId, proposalId, body = {}, actor = { kind: 'owner', subjectId: 'house-owner' }) {
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         !['approved', 'rejected'].includes(body.decision) ||
         (body.review_note !== undefined && typeof body.review_note !== 'string')) {
       return { success: false, error: 'A valid approved/rejected decision is required', timestamp: new Date().toISOString() };
     }
     try {
-      const data = reviewResidentPalette(this.storage, residentId, proposalId, body.decision, body.review_note || '');
+      const data = reviewResidentPalette(this.storage, residentId, proposalId, body.decision, body.review_note || '', actor);
       return { success: true, data, timestamp: new Date().toISOString() };
     } catch (error) {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
