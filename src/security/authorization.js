@@ -9,7 +9,7 @@
 const PRINCIPAL_BRAND = Symbol('house.security.principal');
 
 function principal(kind, subjectId, capabilities = []) {
-  if (!['owner', 'resident', 'service'].includes(kind)) {
+  if (!['owner', 'resident', 'user', 'service'].includes(kind)) {
     throw new TypeError('Unsupported House principal kind');
   }
   if (typeof subjectId !== 'string' || !subjectId.trim()) {
@@ -36,6 +36,15 @@ export function createResidentPrincipal(residentId) {
   return principal('resident', residentId, ['resident:act']);
 }
 
+/**
+ * Create a human user principal only after House validates its key or session.
+ * A user principal carries identity only; resident access is checked against
+ * the current grant table for every request.
+ */
+export function createUserPrincipal(userId) {
+  return principal('user', userId, ['user:chat']);
+}
+
 /** Create a narrowly scoped internal service principal. */
 export function createServicePrincipal(serviceId, capabilities = []) {
   return principal('service', serviceId, capabilities);
@@ -58,6 +67,23 @@ export function authorize(principalValue, action, target = {}) {
     return principalValue.capabilities.includes('house:admin')
       ? { allowed: true, statusCode: 200, reason: 'owner' }
       : { allowed: false, statusCode: 403, reason: 'missing_capability' };
+  }
+
+
+  if (principalValue.kind === 'user') {
+    if (action === 'resident:read' || action === 'resident:conversation:read' ||
+        action === 'resident:conversation:write') {
+      return target.hasResidentGrant === true
+        ? { allowed: true, statusCode: 200, reason: 'user_resident_grant' }
+        : { allowed: false, statusCode: 403, reason: 'resident_access_not_granted' };
+    }
+    if (action === 'conversation:read' || action === 'conversation:write' ||
+        action === 'conversation:manage') {
+      return target.isMember === true
+        ? { allowed: true, statusCode: 200, reason: 'conversation_member' }
+        : { allowed: false, statusCode: 403, reason: 'not_a_member' };
+    }
+    return { allowed: false, statusCode: 403, reason: 'user_action_not_permitted' };
   }
 
   if (principalValue.kind === 'resident') {
