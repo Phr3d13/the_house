@@ -1109,7 +1109,11 @@ export const DATABASE_MIGRATIONS = [
       -- The resident_id column remains the primary runtime target for compatibility;
       -- additional resident members may take turns independently in the same thread.
       ALTER TABLE conversations ADD COLUMN created_by_user_id TEXT;
-      ALTER TABLE conversations ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
+      -- SQLite cannot add a column with a non-constant CURRENT_TIMESTAMP default.
+      -- Existing rows receive their original creation time; future writes supply
+      -- updated_at explicitly through the House storage layer.
+      ALTER TABLE conversations ADD COLUMN updated_at TEXT;
+      UPDATE conversations SET updated_at = created_at WHERE updated_at IS NULL;
       CREATE TABLE house_conversation_participants (
         conversation_id TEXT NOT NULL,
         participant_kind TEXT NOT NULL CHECK(participant_kind IN ('user','resident')),
