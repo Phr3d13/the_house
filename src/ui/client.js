@@ -2158,6 +2158,23 @@ function appendProviderRecoveryCard(container, residentId, recovery) {
     card.appendChild(hint);
     const actions = document.createElement("div");
     actions.className = "resident-work-recovery-actions";
+    const refreshStatus = document.createElement("button");
+    refreshStatus.type = "button";
+    refreshStatus.textContent = "Refresh status";
+    refreshStatus.disabled = recoveryActionInFlight.has(residentId);
+    refreshStatus.title = "Recheck whether House execution has fully drained and provider review can proceed.";
+    refreshStatus.addEventListener("click", async event => {
+        event.stopPropagation();
+        refreshStatus.disabled = true;
+        try {
+            await refreshResidentWorkRecovery(residentId);
+            renderResidentList();
+        } catch (error) {
+            showSystemMessage(`Could not refresh provider recovery status: ${error.message}`);
+            refreshStatus.disabled = false;
+        }
+    });
+    actions.appendChild(refreshStatus);
     const addAction = (decision, label) => {
         const button = document.createElement("button");
         button.type = "button";
