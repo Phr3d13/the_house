@@ -928,9 +928,34 @@ export class HouseInferenceBroker {
     return error;
   }
 
-  close() {
+  async close() {
+    if (this.closePromise) return this.closePromise;
     this.closed = true;
-    this.adapters.clear();
+    const operation = (async () => {
+      const entries = [...this.adapters.entries()];
+      const outcomes = await Promise.all(entries.map(async ([providerId, adapter]) => {
+        try {
+          await adapter.close?.();
+          this.adapters.delete(providerId);
+          return null;
+        } catch (error) {
+          return new Error(`Inference adapter ${providerId} failed to close: ${error?.message || error}`, {
+            cause: error,
+          });
+        }
+      }));
+      const failures = outcomes.filter(Boolean);
+      if (failures.length > 0) {
+        throw new AggregateError(failures, 'One or more inference adapters failed to close');
+      }
+      return true;
+    })();
+    this.closePromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.closePromise === operation) this.closePromise = null;
+    }
   }
 
   getStats() {
