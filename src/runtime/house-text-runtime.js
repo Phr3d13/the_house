@@ -193,6 +193,20 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
       }),
     }),
   }),
+  house_list_recovery_operations: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_list_recovery_operations',
+      description: 'Read-only inventory of your resident-wide unresolved recovery backlog. Returns every bounded capability outcome with its exact (turn_id, call_id) pair and every provider outcome with its exact (turn_id, request_id) pair; legacy provider dispatches explicitly have no request_id. These ID types are not interchangeable. Use this first to discover exact targets, then inspect each operation before proposing a resolution. Check truncation flags before treating the list as complete.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 100, description: 'Maximum capability and provider outcomes returned separately; defaults to 50.' }),
+        }),
+        additionalProperties: false,
+      }),
+    }),
+  }),
   house_inspect_recovery_operation: Object.freeze({
     type: 'function',
     function: Object.freeze({
@@ -739,6 +753,7 @@ export class HouseTextResidentRuntime {
           'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
           'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
           'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
+          'Use house_list_recovery_operations first when investigating the backlog. It returns exact (turn_id, call_id) pairs for capability outcomes and exact (turn_id, request_id) pairs for provider outcomes. Inspect each target before proposing a resolution, and honor every truncation flag.',
           'Recovery IDs are distinct: turn_id identifies a House conversation turn, request_id identifies a provider inference request, and call_id identifies a capability call. For provider uncertainty, inspect the turn and use house_resolve_provider_outcome with its exact request_id; omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Never substitute one ID type for another.',
           'Never infer that a provider is idle from warm-lease expiry, missing output, an absent local process, or model reasoning. confirmed_provider_idle requires independent owner verification and the explicit owner approval prompt. unable_to_determine and deferred leave the provider safety hold in place.',
           'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read.',
