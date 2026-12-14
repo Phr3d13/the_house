@@ -132,3 +132,51 @@ test('House Settings validates and persists the complete terminal HUD configurat
     assert.equal(api.updateHouseSettings(invalid).success, false, JSON.stringify(invalid));
   }
 });
+
+
+test('House Settings exposes and persists network listener changes as restart-required settings', () => {
+  const values = {
+    server_bind_address: '127.0.0.1',
+    server_port: 8000,
+    server_https_enabled: false,
+    server_tls_key_file: '',
+    server_tls_cert_file: '',
+  };
+  const operationalSettings = {
+    get: () => ({ ...values }),
+    update: updates => Object.assign(values, updates),
+  };
+  const storage = {
+    getHouseSettings: () => ({ default_model: 'ollama/qwen3:0.6b', owner_display_name: 'Owner' }),
+    updateHouseSettings: updates => updates,
+  };
+  const api = new HouseAPI(storage, { operationalSettings });
+
+  const initial = api.getHouseSettings();
+  assert.equal(initial.data.server_bind_address, '127.0.0.1');
+  assert.equal(initial.data.server_port, 8000);
+  assert.equal(initial.data.server_https_enabled, false);
+
+  const updated = api.updateHouseSettings({
+    server_bind_address: '0.0.0.0',
+    server_port: 8443,
+    server_https_enabled: true,
+    server_tls_key_file: '/home/test/tls/server-key.pem',
+    server_tls_cert_file: '/home/test/tls/server-cert.pem',
+  });
+  assert.equal(updated.success, true);
+  assert.equal(updated.restart_required, true);
+  assert.equal(updated.data.server_bind_address, '0.0.0.0');
+  assert.equal(updated.data.server_port, 8443);
+  assert.equal(updated.data.server_https_enabled, true);
+  assert.equal(updated.data.server_tls_key_file, '/home/test/tls/server-key.pem');
+  assert.equal(updated.data.server_tls_cert_file, '/home/test/tls/server-cert.pem');
+
+  assert.equal(api.updateHouseSettings({ server_port: 0 }).success, false);
+  assert.equal(api.updateHouseSettings({ server_bind_address: 'bad host' }).success, false);
+  assert.equal(api.updateHouseSettings({ server_https_enabled: 'true' }).success, false);
+  assert.equal(api.updateHouseSettings({ server_tls_key_file: '/key.pem' + String.fromCharCode(10) }).success, false);
+  const nonListenerUpdate = api.updateHouseSettings({ owner_display_name: 'Caretaker' });
+  assert.equal(nonListenerUpdate.success, true);
+  assert.equal(nonListenerUpdate.restart_required, false);
+});
