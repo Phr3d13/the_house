@@ -7,7 +7,7 @@ import sqlite from 'node:sqlite';
 import path from 'path';
 import fs from 'fs/promises';
 import { hostname } from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
@@ -960,6 +960,239 @@ export class DatabaseStorage {
     const result = this.db.prepare(
       'DELETE FROM memories WHERE id = :id AND resident_id = :resident_id'
     ).run({ ':id': id, ':resident_id': residentId });
+    return Number(result.changes) === 1;
+  }
+
+
+  // ==================== Human User Identity and Access ====================
+
+  createHouseUser(input = {}) {
+    const loginName = typeof input.login_name === 'string' ? input.login_name.trim() : '';
+    const displayName = typeof input.display_name === 'string' ? input.display_name.trim() : '';
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,39}$/.test(loginName)) {
+      throw new TypeError('Login name must be 2-40 characters using letters, numbers, dots, underscores, or hyphens');
+    }
+    if (!displayName || displayName.length > 80) throw new TypeError('Display name must contain 1-80 characters');
+    const id = input.id || createId();
+    this.db.prepare(`
+      INSERT INTO house_users (id, login_name, display_name)
+      VALUES (:id, :login_name, :display_name)
+    `).run({ ':id': id, ':login_name': loginName, ':display_name': displayName });
+    return this.getHouseUser(id);
+  }
+
+  getHouseUser(id) {
+    return this.db.prepare(`
+      SELECT id, login_name, display_name, status,
+        datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
+      FROM house_users WHERE id = :id
+    `).get({ ':id': id }) || null;
+  }
+
+  listHouseUsers() {
+    return this.db.prepare(`
+      SELECT id, login_name, display_name, status,
+        datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
+      FROM house_users ORDER BY login_name COLLATE NOCASE
+    `).all();
+  }
+
+  setHouseUserStatus(userId, status) {
+    if (!['active', 'disabled'].includes(status)) throw new TypeError('User status must be active or disabled');
+    const result = this.db.prepare(`
+      UPDATE house_users SET status = :status, updated_at = CURRENT_TIMESTAMP WHERE id = :id
+    `).run({ ':id': userId, ':status': status });
+    return Number(result.changes) === 1 ? this.getHouseUser(userId) : null;
+  }
+
+  createHouseUserApiKey({ user_id, key_hash, key_prefix, label = 'Primary key', id } = {}) {
+    if (!this.getHouseUser(user_id)) throw new Error('House user not found');
+    if (typeof key_hash !== 'string' || !/^[a-f0-9]{64}$/.test(key_hash)) throw new TypeError('A SHA-256 API key verifier is required');
+    if (typeof key_prefix !== 'string' || !key_prefix.startsWith('house_user_')) throw new TypeError('A valid API key prefix is required');
+    const normalizedLabel = typeof label === 'string' ? label.trim().slice(0, 60) : '';
+    const keyId = id || createId();
+    this.db.prepare(`
+      INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
+      VALUES (:id, :user_id, :label, :key_hash, :key_prefix)
+    `).run({
+      ':id': keyId, ':user_id': user_id, ':label': normalizedLabel || 'Primary key',
+      ':key_hash': key_hash, ':key_prefix': key_prefix,
+    });
+    return this.listHouseUserApiKeys(user_id).find(key => key.id === keyId) || null;
+  }
+
+  authenticateHouseUserApiKey(key) {
+    if (typeof key !== 'string' || !key.startsWith('house_user_')) return null;
+    const keyHash = createHash('sha256').update(key, 'utf8').digest('hex');
+    const row = this.db.prepare(`
+      SELECT u.id, u.login_name, u.display_name, u.status, k.id AS key_id
+      FROM house_user_api_keys k
+      JOIN house_users u ON u.id = k.user_id
+      WHERE k.key_hash = :key_hash AND k.revoked_at IS NULL AND u.status = 'active'
+    `).get({ ':key_hash': keyHash });
+    if (!row) return null;
+    this.db.prepare('UPDATE house_user_api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = :id')
+      .run({ ':id': row.key_id });
+    const { key_id, status, ...user } = row;
+    return user;
+  }
+
+  listHouseUserApiKeys(userId) {
+    return this.db.prepare(`
+      SELECT id, user_id, label, key_prefix,
+        datetime(created_at) AS created_at,
+        CASE WHEN last_used_at IS NULL THEN NULL ELSE datetime(last_used_at) END AS last_used_at,
+        CASE WHEN revoked_at IS NULL THEN NULL ELSE datetime(revoked_at) END AS revoked_at
+      FROM house_user_api_keys WHERE user_id = :user_id ORDER BY created_at DESC
+    `).all({ ':user_id': userId });
+  }
+
+  revokeHouseUserApiKey(userId, keyId) {
+    const result = this.db.prepare(`
+      UPDATE house_user_api_keys SET revoked_at = CURRENT_TIMESTAMP
+      WHERE id = :key_id AND user_id = :user_id AND revoked_at IS NULL
+    `).run({ ':key_id': keyId, ':user_id': userId });
+    return Number(result.changes) === 1;
+  }
+
+  grantHouseUserResidentAccess(userId, residentId, grantedBy = 'owner') {
+    if (!this.getHouseUser(userId)) throw new Error('House user not found');
+    if (!this.getResident(residentId)) throw new Error('Resident not found');
+    this.db.prepare(`
+      INSERT OR IGNORE INTO house_user_resident_access (user_id, resident_id, granted_by)
+      VALUES (:user_id, :resident_id, :granted_by)
+    `).run({ ':user_id': userId, ':resident_id': residentId, ':granted_by': grantedBy });
+    return this.isHouseUserGrantedResident(userId, residentId);
+  }
+
+  revokeHouseUserResidentAccess(userId, residentId) {
+    const result = this.db.prepare(`
+      DELETE FROM house_user_resident_access WHERE user_id = :user_id AND resident_id = :resident_id
+    `).run({ ':user_id': userId, ':resident_id': residentId });
+    return Number(result.changes) === 1;
+  }
+
+  isHouseUserGrantedResident(userId, residentId) {
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM house_user_resident_access
+      WHERE user_id = :user_id AND resident_id = :resident_id
+    `).get({ ':user_id': userId, ':resident_id': residentId }));
+  }
+
+  listHouseUserResidentAccess(userId) {
+    return this.db.prepare(`
+      SELECT a.resident_id, r.name AS resident_name, datetime(a.granted_at) AS granted_at, a.granted_by
+      FROM house_user_resident_access a
+      JOIN residents r ON r.id = a.resident_id
+      WHERE a.user_id = :user_id ORDER BY r.name COLLATE NOCASE
+    `).all({ ':user_id': userId });
+  }
+
+  listResidentsForHouseUser(userId, options = {}) {
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 200, 1), 500);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    return this.db.prepare(`
+      SELECT r.id, r.name, r.status, r.created_at, r.updated_at
+      FROM residents r
+      JOIN house_user_resident_access a ON a.resident_id = r.id
+      WHERE a.user_id = :user_id
+      ORDER BY r.name COLLATE NOCASE
+      LIMIT :limit OFFSET :offset
+    `).all({ ':user_id': userId, ':limit': limit, ':offset': offset });
+  }
+
+  // ==================== Typed Conversation Participation ====================
+
+  addConversationParticipant(conversationId, participantKind, participantId, role = 'member') {
+    if (!['user', 'resident'].includes(participantKind)) throw new TypeError('Conversation participant kind must be user or resident');
+    if (!['owner', 'member'].includes(role)) throw new TypeError('Conversation participant role must be owner or member');
+    if (participantKind === 'user' && !this.getHouseUser(participantId)) throw new Error('House user not found');
+    if (participantKind === 'resident' && !this.getResident(participantId)) throw new Error('Resident not found');
+    if (!this.getConversation(conversationId)) throw new Error('Conversation not found');
+    this.db.prepare(`
+      INSERT INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, role)
+      VALUES (:conversation_id, :kind, :participant_id, :role)
+      ON CONFLICT(conversation_id, participant_kind, participant_id)
+      DO UPDATE SET role = excluded.role
+    `).run({
+      ':conversation_id': conversationId, ':kind': participantKind,
+      ':participant_id': participantId, ':role': role,
+    });
+    return this.getConversationParticipants(conversationId);
+  }
+
+  removeConversationParticipant(conversationId, participantKind, participantId) {
+    if (!['user', 'resident'].includes(participantKind)) return false;
+    const result = this.db.prepare(`
+      DELETE FROM house_conversation_participants
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = :kind AND participant_id = :participant_id AND role != 'owner'
+    `).run({
+      ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
+    });
+    return Number(result.changes) === 1;
+  }
+
+  isConversationParticipant(conversationId, participantKind, participantId) {
+    if (!['user', 'resident'].includes(participantKind)) return false;
+    const explicit = this.db.prepare(`
+      SELECT 1 FROM house_conversation_participants
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = :kind AND participant_id = :participant_id
+    `).get({
+      ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
+    });
+    if (explicit) return true;
+    if (participantKind === 'resident') {
+      const conversation = this.getConversation(conversationId);
+      return Boolean(conversation && conversation.resident_id === participantId);
+    }
+    return false;
+  }
+
+  getConversationParticipants(conversationId) {
+    return this.db.prepare(`
+      SELECT p.participant_kind, p.participant_id, p.role,
+        datetime(p.joined_at) AS joined_at,
+        CASE WHEN p.last_read_at IS NULL THEN NULL ELSE datetime(p.last_read_at) END AS last_read_at,
+        CASE
+          WHEN p.participant_kind = 'user' THEN (SELECT display_name FROM house_users WHERE id = p.participant_id)
+          ELSE (SELECT name FROM residents WHERE id = p.participant_id)
+        END AS display_name
+      FROM house_conversation_participants p
+      WHERE p.conversation_id = :conversation_id
+      ORDER BY p.joined_at, p.participant_kind, p.participant_id
+    `).all({ ':conversation_id': conversationId });
+  }
+
+  listConversationsForHouseUser(userId, options = {}) {
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    return this.db.prepare(`
+      SELECT c.id, c.resident_id, c.room_id, c.summary,
+        datetime(c.created_at) AS created_at,
+        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at
+      FROM conversations c
+      JOIN house_conversation_participants p
+        ON p.conversation_id = c.id
+       AND p.participant_kind = 'user'
+       AND p.participant_id = :user_id
+      WHERE c.kind = 'chat'
+      ORDER BY COALESCE(c.updated_at, c.created_at) DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':user_id': userId, ':limit': limit, ':offset': offset });
+  }
+
+  markConversationRead(conversationId, participantKind, participantId) {
+    if (!this.isConversationParticipant(conversationId, participantKind, participantId)) return false;
+    const result = this.db.prepare(`
+      UPDATE house_conversation_participants SET last_read_at = CURRENT_TIMESTAMP
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = :kind AND participant_id = :participant_id
+    `).run({
+      ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
+    });
     return Number(result.changes) === 1;
   }
 
