@@ -12,7 +12,7 @@ import { createDefaultRuntimeAdapter } from '../src/runtime/default-adapter.js';
 // Server tests must not inherit the developer's persisted listener/TLS settings.
 // These fixtures exercise the local HTTP server contract, not deployment config.
 function makeTestServer(options = {}) {
-  return makeTestServer({
+  return new HouseServer({
     host: '127.0.0.1',
     tlsEnabled: false,
     allowInsecureRemote: false,
