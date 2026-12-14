@@ -228,6 +228,8 @@ export class HouseServer {
     this.ollamaDiscoveryOptions = options.ollama || {};
     this.ollamaDiscoveryInjected = Boolean(options.ollamaDiscovery);
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(this.ollamaDiscoveryOptions);
+    this.managedInferenceFetch = options.managedInferenceFetch || globalThis.fetch;
+    this.managedModelPullActive = false;
     
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
@@ -1043,6 +1045,37 @@ export class HouseServer {
           ...response.headers
         };
         res.writeHead(response.statusCode || 200, headers);
+        if (response.stream && typeof response.stream.getReader === 'function') {
+          const reader = response.stream.getReader();
+          const cancelUpstream = () => { void reader.cancel().catch(() => {}); };
+          const handleClose = () => cancelUpstream();
+          res.once('close', handleClose);
+          try {
+            while (!res.destroyed) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!res.write(Buffer.from(value))) {
+                await new Promise(resolveDrain => {
+                  const finish = () => {
+                    res.off('drain', finish);
+                    res.off('close', finish);
+                    resolveDrain();
+                  };
+                  res.once('drain', finish);
+                  res.once('close', finish);
+                });
+              }
+            }
+          } catch (error) {
+            if (!res.destroyed) console.warn('[House model manager] Download stream ended:', error.message);
+          } finally {
+            res.off('close', handleClose);
+            try { reader.releaseLock(); } catch {}
+            try { response.onStreamComplete?.(); } catch {}
+          }
+          if (!res.destroyed && !res.writableEnded) res.end();
+          return;
+        }
         const contentType = response.headers?.['Content-Type'] || 'application/json';
         if (Buffer.isBuffer(response.body) || contentType.includes('text/html') || contentType.includes('javascript')) {
           res.end(response.body);
@@ -1579,6 +1612,77 @@ export class HouseServer {
     });
   }
 
+
+  #getManagedInferenceEndpoint() {
+    const runtime = this.runtime;
+    const supervisorStatus = runtime?.inferenceDaemonSupervisor?.getStatus?.() || null;
+    if (runtime?.inferenceMode !== 'managed' ||
+        typeof runtime.inferenceBaseUrl !== 'string' ||
+        !runtime.inferenceBaseUrl.trim() ||
+        (supervisorStatus && supervisorStatus.state !== 'running')) {
+      return null;
+    }
+    return {
+      baseUrl: runtime.inferenceBaseUrl.replace(/\\/+$/, ''),
+      supervisorStatus,
+    };
+  }
+
+  async #getManagedInferenceModelInventory() {
+    const endpoint = this.#getManagedInferenceEndpoint();
+    if (!endpoint) return null;
+
+    const discovery = await new OllamaModelDiscovery({
+      baseUrl: endpoint.baseUrl,
+      fetchImpl: this.managedInferenceFetch,
+    }).discover();
+
+    const configuredDefault = this.storage.getHouseSettings?.()?.default_model || '';
+    const normalizeReference = value => String(value || '').trim().replace(/^ollama\\//i, '');
+    const defaultModel = normalizeReference(configuredDefault);
+    const assignments = new Map();
+    if (typeof this.storage.listResidents === 'function') {
+      const firstPage = this.storage.listResidents({ page: 1, perPage: 200 });
+      const pagination = firstPage?.pagination || {};
+      const totalPages = Math.max(1, Number(pagination.total_pages) || 1);
+      for (let page = 1; page <= totalPages; page += 1) {
+        const result = page === 1 ? firstPage : this.storage.listResidents({ page, perPage: 200 });
+        for (const resident of Array.isArray(result?.data) ? result.data : []) {
+          const selected = normalizeReference(resident?.state?.configuration?.model);
+          if (!selected) continue;
+          const list = assignments.get(selected) || [];
+          list.push(resident.name || resident.id || 'Unnamed resident');
+          assignments.set(selected, list);
+        }
+      }
+    }
+
+    const models = discovery.models.map(model => {
+      const assignedResidents = assignments.get(normalizeReference(model.name)) || [];
+      const isDefault = defaultModel === normalizeReference(model.name);
+      const blockers = [];
+      if (model.loaded) blockers.push('Currently loaded in the inference daemon');
+      if (isDefault) blockers.push('Configured as the default model for new residents');
+      if (assignedResidents.length) blockers.push('Assigned to: ' + assignedResidents.join(', '));
+      return {
+        ...model,
+        is_default: isDefault,
+        assigned_residents: assignedResidents,
+        removal_blockers: blockers,
+        removable: blockers.length === 0,
+      };
+    });
+
+    return {
+      provider: 'house-ollama',
+      managed: true,
+      models_directory: endpoint.supervisorStatus?.models_directory || null,
+      discovered_at: discovery.discovered_at,
+      pull_in_progress: this.managedModelPullActive,
+      models,
+    };
+  }
+
   /**
    * Route request to appropriate handler
    */
@@ -1938,6 +2042,125 @@ export class HouseServer {
           const approvalId = path.slice(prefix.length, -suffix.length);
           const result = this.toolApprovalManager.decide(approvalId, body || {}, principal);
           return { statusCode: result.success ? 200 : 409, body: { ...result, timestamp: new Date().toISOString() } };
+        }
+      }
+
+
+      // Owner-only lifecycle management for the House-owned Ollama model store.
+      // These routes fail closed in external-Ollama mode; they never mutate a
+      // separately installed system Ollama service.
+      if (path === 'inference/managed/models' && method === 'GET') {
+        if (!this.#getManagedInferenceEndpoint()) {
+          return {
+            statusCode: 409,
+            body: { success: false, error: 'The House-managed Ollama daemon is not running. Model management is unavailable while House uses external Ollama.' },
+          };
+        }
+        try {
+          return {
+            statusCode: 200,
+            body: {
+              success: true,
+              data: await this.#getManagedInferenceModelInventory(),
+              timestamp: new Date().toISOString(),
+            },
+          };
+        } catch (error) {
+          return { statusCode: 502, body: { success: false, error: 'Could not inspect the House model store: ' + error.message } };
+        }
+      }
+
+      if (path === 'inference/managed/models/pull' && method === 'POST') {
+        const endpoint = this.#getManagedInferenceEndpoint();
+        if (!endpoint) {
+          return {
+            statusCode: 409,
+            body: { success: false, error: 'The House-managed Ollama daemon is not running. Pulling models is unavailable while House uses external Ollama.' },
+          };
+        }
+        const model = typeof body?.model === 'string' ? body.model.trim() : '';
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(model) || model.split('/').some(part => part === '..')) {
+          return { statusCode: 400, body: { success: false, error: 'Enter a valid Ollama model name, such as qwen3.5:4b or namespace/model:tag.' } };
+        }
+        if (this.managedModelPullActive) {
+          return { statusCode: 409, body: { success: false, error: 'A House model download is already in progress.' } };
+        }
+
+        const pullResponse = await this.managedInferenceFetch(endpoint.baseUrl + '/api/pull', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
+          body: JSON.stringify({ model, stream: true }),
+        });
+        if (!pullResponse.ok) {
+          const detail = await pullResponse.json().catch(() => ({}));
+          return {
+            statusCode: 502,
+            body: { success: false, error: detail.error || 'House Ollama rejected the model pull (HTTP ' + pullResponse.status + ').' },
+          };
+        }
+        if (!pullResponse.body) {
+          return { statusCode: 502, body: { success: false, error: 'House Ollama did not provide a model-download progress stream.' } };
+        }
+        this.managedModelPullActive = true;
+        let finished = false;
+        const finishPull = () => {
+          if (finished) return;
+          finished = true;
+          this.managedModelPullActive = false;
+        };
+        return {
+          statusCode: 200,
+          headers: {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Accel-Buffering': 'no',
+          },
+          stream: pullResponse.body,
+          onStreamComplete: finishPull,
+        };
+      }
+
+      if (path === 'inference/managed/models/delete' && method === 'POST') {
+        const endpoint = this.#getManagedInferenceEndpoint();
+        if (!endpoint) {
+          return {
+            statusCode: 409,
+            body: { success: false, error: 'The House-managed Ollama daemon is not running. Model removal is unavailable while House uses external Ollama.' },
+          };
+        }
+        const model = typeof body?.model === 'string' ? body.model.trim() : '';
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(model) || model.split('/').some(part => part === '..')) {
+          return { statusCode: 400, body: { success: false, error: 'A valid installed model name is required.' } };
+        }
+        if (this.managedModelPullActive) {
+          return { statusCode: 409, body: { success: false, error: 'Wait for the active model download to finish before removing a model.' } };
+        }
+        try {
+          const inventory = await this.#getManagedInferenceModelInventory();
+          const selected = inventory?.models?.find(item => item.name === model);
+          if (!selected) return { statusCode: 404, body: { success: false, error: 'That model is not installed in House Ollama.' } };
+          if (!selected.removable) {
+            return {
+              statusCode: 409,
+              body: { success: false, error: 'This model cannot be removed yet: ' + selected.removal_blockers.join('; '), data: selected },
+            };
+          }
+          const response = await this.managedInferenceFetch(endpoint.baseUrl + '/api/delete', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ model }),
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (!response.ok) {
+            const detail = await response.json().catch(() => ({}));
+            return { statusCode: 502, body: { success: false, error: detail.error || 'House Ollama could not remove the model (HTTP ' + response.status + ').' } };
+          }
+          return {
+            statusCode: 200,
+            body: { success: true, data: { model, removed: true }, timestamp: new Date().toISOString() },
+          };
+        } catch (error) {
+          return { statusCode: 502, body: { success: false, error: 'Model removal failed: ' + error.message } };
         }
       }
 
