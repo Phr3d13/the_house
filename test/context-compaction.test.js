@@ -230,15 +230,15 @@ test('workspace source reads compact to exact re-fetch references, never partial
   const digest = result.messages.find(message =>
     message.role === 'assistant' && message.content.includes('Historical workspace source-read reference'));
   assert.ok(digest, 'workspace read should become a typed source reference');
-  assert.ok(digest.content.includes('NO SOURCE TEXT IS PRESERVED'));
+  assert.ok(digest.content.includes('source text is omitted'));
   assert.ok(digest.content.includes('"path":"src/runtime/sample.js","offset_bytes":1024,"max_bytes":32768'));
-  assert.ok(digest.content.includes('file_size_bytes=12000'));
-  assert.ok(digest.content.includes('offset_bytes=1024'));
-  assert.ok(digest.content.includes('next_offset_bytes='));
-  assert.ok(digest.content.includes('decoded_line_breaks=182'));
-  assert.ok(digest.content.includes('literal_backslash_n_sequences=1'));
+  assert.ok(digest.content.includes('"file_size_bytes":12000'));
+  assert.ok(digest.content.includes('"offset_bytes":1024'));
+  assert.ok(digest.content.includes('"next_offset_bytes":'));
+  assert.ok(digest.content.includes('"decoded_line_breaks":182'));
+  assert.ok(digest.content.includes('"literal_backslash_n_sequences":1'));
   assert.match(digest.content, /SHA-256 of the returned decoded UTF-8 text chunk: [a-f0-9]{64}/);
-  assert.ok(digest.content.includes('represents an actual line-feed character'));
+  assert.ok(digest.content.includes('means an actual LF'));
   assert.equal(digest.content.includes("import { alpha }"), false);
   assert.equal(digest.content.includes("const value179"), false);
   assert.equal(digest.content.includes('REPEATED IMPORT'), false);
@@ -288,11 +288,12 @@ test('workspace search compaction preserves exact query, byte offsets, and label
     message.role === 'assistant' && message.content.includes('Historical workspace search reference'));
   assert.ok(digest);
   assert.ok(digest.content.includes('"query":"registerResident","path":"src","limit":50'));
-  assert.ok(digest.content.includes('offset_bytes=4096'));
-  assert.ok(digest.content.includes('search snippet (not full source)'));
-  assert.ok(digest.content.includes('truncated=true'));
+  assert.ok(digest.content.includes('"offset_bytes":4096'));
+  assert.ok(digest.content.includes('snippet_not_full_source'));
+  assert.ok(digest.content.includes('"truncated":true'));
   assert.ok(digest.content.includes('src/large.js'));
-  assert.ok(digest.content.includes('omitted from this digest: 15'));
+  assert.ok(digest.content.includes('"returned_matches":35'));
+  assert.ok(digest.content.includes('"retained_matches":10'));
   assert.equal(digest.content.includes('function registerResident34()'), false);
 });
 
