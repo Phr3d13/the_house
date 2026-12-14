@@ -99,6 +99,65 @@ export function listResidentUnresolvedProviderOutcomes(storage, residentId) {
 }
 
 /**
+ * List the resident-wide recovery backlog with exact identifiers for each
+ * unresolved provider request and capability call. This is read-only and
+ * intentionally returns the two identity types in separate collections.
+ */
+export function listResidentRecoveryOperations(storage, residentId, { limit = 50 } = {}) {
+  const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 50;
+  const capabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(storage, residentId);
+  const providerOutcomes = listResidentUnresolvedProviderOutcomes(storage, residentId);
+  const lifecycle = storage.getResidentAutonomySettings?.(residentId)?.lifecycle || {};
+  return {
+    resident_id: residentId,
+    owner_paused: lifecycle.owner_paused === true,
+    lifecycle_reason: lifecycle.reason || null,
+    capability_outcome_count: capabilityOutcomes.length,
+    provider_outcome_count: providerOutcomes.length,
+    total_unresolved_count: capabilityOutcomes.length + providerOutcomes.length,
+    capability_outcomes: capabilityOutcomes.slice(0, boundedLimit).map(outcome => ({
+      turn_id: outcome.turn_id,
+      conversation_id: outcome.conversation_id,
+      turn_status: outcome.turn_status,
+      call_id: outcome.call.call_id,
+      capability: outcome.call.capability,
+      status: outcome.call.status,
+      effect_class: outcome.call.effect_class,
+      arguments: boundedValue(outcome.call.arguments, 2500),
+      result: boundedValue(outcome.call.result, 2500),
+      error: typeof outcome.call.error === 'string' ? outcome.call.error.slice(0, 1500) : null,
+      latest_owner_review: outcome.call.latest_owner_review,
+      resolution_tool: 'house_resolve_recovery_operation',
+      resolution_arguments: {
+        turn_id: outcome.turn_id,
+        call_id: outcome.call.call_id,
+      },
+    })),
+    provider_outcomes: providerOutcomes.slice(0, boundedLimit).map(outcome => ({
+      turn_id: outcome.turn_id,
+      turn_status: outcome.turn_status,
+      dispatch_state: outcome.dispatch_state,
+      request_id: outcome.request_id,
+      provider_id: outcome.provider_id || null,
+      model_id: outcome.model_id || null,
+      status: outcome.status || 'uncertain',
+      error_code: outcome.error_code || null,
+      legacy_untracked_dispatch: outcome.legacy_untracked_dispatch === true,
+      latest_owner_review: outcome.latest_owner_review,
+      resolution_tool: 'house_resolve_provider_outcome',
+      request_id_instruction: outcome.legacy_untracked_dispatch
+        ? 'Omit request_id for this legacy untracked provider dispatch.'
+        : 'Pass this exact request_id; it is not a turn_id or capability call_id.',
+    })),
+    truncated: {
+      capability_outcomes: capabilityOutcomes.length > boundedLimit,
+      provider_outcomes: providerOutcomes.length > boundedLimit,
+    },
+    note: 'This list is read-only. Use the exact ID pairs shown: capability outcomes require (turn_id, call_id); provider outcomes require (turn_id, request_id). Never substitute one identifier type for another. Inspect individual operations before proposing resolution. Missing evidence is not proof that an operation did not happen.',
+  };
+}
+
+/**
  * Inspect one terminal resident turn, optionally narrowed to a single call.
  * Returned evidence is bounded and no method that writes House state is used.
  */
