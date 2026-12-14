@@ -91,6 +91,7 @@ export class TerminalHud {
     this.consoleTarget = options.consoleTarget || console;
     this.getMetrics = options.getMetrics || (async () => ({}));
     this.getStatus = options.getStatus || (() => ({}));
+    this.onLog = typeof options.onLog === 'function' ? options.onLog : null;
     this.setIntervalFn = options.setIntervalFn || setInterval;
     this.clearIntervalFn = options.clearIntervalFn || clearInterval;
     this.settings = { ...DEFAULT_TERMINAL_HUD_SETTINGS, ...(options.settings || {}) };
@@ -222,6 +223,7 @@ export class TerminalHud {
 
   addLog(channel, message, level = 'info') {
     if (!['server', 'inference'].includes(channel)) return false;
+    try { this.onLog?.({ channel, message: cleanTerminalText(message), level }); } catch {}
     const severity = LOG_LEVELS[level] ?? LOG_LEVELS.info;
     const threshold = LOG_LEVELS[this.settings.terminal_hud_log_level] ?? LOG_LEVELS.info;
     if (severity < threshold) return false;
@@ -496,7 +498,7 @@ export class TerminalHud {
       ...this.#paneRows('inference', inferenceContentRows, width),
       this.#border(width),
       this.#frameLine(this.#statusLine(), width, '33'),
-      this.#frameLine('TAB pane • PGUP/PGDN scroll • P pause • HOME/END oldest/newest • C clear • Q exit • Ctrl+C stop', width, '90'),
+      this.#frameLine('TAB pane • PGUP/PGDN scroll • P pause • HOME/END oldest/newest • C clear pane (files kept) • Q exit • Ctrl+C stop', width, '90'),
       this.#border(width, '└', '┘'),
     ];
     while (rows.length < height) rows.splice(rows.length - 2, 0, this.#frameLine('', width));
