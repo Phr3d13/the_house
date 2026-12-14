@@ -132,6 +132,47 @@ test('oversized native tool results are journaled as bounded previews without st
   }), /arguments exceed the 16KB limit/);
 });
 
+test('native tool journal records a conclusive pre-execution block after admission begins', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'not-executed-after-admission',
+    user_message: { id: 'not-executed-after-admission-user', content: 'Run a capability' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  const call = {
+    turn_id: created.turn.id,
+    call_id: 'revoked-during-admission-call',
+    capability: 'house_create_goal',
+    arguments: { title: 'Must not be created' },
+  };
+
+  storage.recordConversationTurnToolCall({ ...call, status: 'requested' });
+  storage.recordConversationTurnToolCall({ ...call, status: 'executing' });
+  const outcome = {
+    success: false,
+    error: 'Resident capability has been revoked: house_create_goal',
+    not_executed: true,
+  };
+  const recorded = storage.recordConversationTurnToolCall({
+    ...call,
+    status: 'not_executed',
+    result: outcome,
+    error: outcome.error,
+  });
+
+  assert.equal(recorded.status, 'not_executed');
+  assert.equal(recorded.result.not_executed, true);
+  assert.match(recorded.error, /revoked/);
+  assert.throws(() => storage.recordConversationTurnToolCall({
+    ...call,
+    status: 'not_executed',
+    result: outcome,
+    error: outcome.error,
+  }), /Invalid native tool journal transition/);
+});
+
 test('pending and running turns can be explicitly recovered as interrupted', async (t) => {
   const storage = await createFixture(t);
   const pending = storage.createConversationTurn({
