@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isLegacyProviderOutcomeUncertain } from '../src/inference/provider-outcome-classification.js';
+import { hasExplicitProviderOutcomeUncertainty, isLegacyProviderOutcomeUncertain } from '../src/inference/provider-outcome-classification.js';
+
+test('explicit provider uncertainty evidence is distinguishable from a live request', () => {
+  assert.equal(hasExplicitProviderOutcomeUncertainty({
+    status: 'running', dispatch_state: 'unknown', error: null,
+  }), false);
+  assert.equal(hasExplicitProviderOutcomeUncertainty({
+    status: 'running', dispatch_state: 'unknown',
+    error: 'Inference was interrupted, but backend cancellation could not be confirmed',
+  }), true);
+});
 
 test('legacy provider uncertainty does not mistake completed migration-default turns for active dispatches', () => {
   assert.equal(isLegacyProviderOutcomeUncertain({

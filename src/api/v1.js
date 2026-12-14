@@ -28,6 +28,7 @@ import { buildResidentExperienceTimeline } from '../agency/experience-timeline.j
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { inspectTurnRecoveryAttempts } from '../tool/recovery-coordinator.js';
+import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
 import {
   createAgencyActionLimitRejection,
   isMutatingResidentCapabilityInvocation,
@@ -1392,25 +1393,44 @@ export class HouseAPI {
       residentId, ['running','interrupted','completed','failed','cancelled'],
     )) {
       const recovery = inspectTurnRecoveryAttempts(this.storage, turn, { includeCapabilities: false });
-      const unresolved = recovery.unresolvedProviderAttempts.map((entry) => {
-        const attempt = entry.attempt;
-        return {
-          request_id: attempt.request_id,
-          provider_id: attempt.provider_id,
-          model_id: attempt.model_id,
-          status: attempt.status,
-          error_code: attempt.error_code || null,
-          started_at: attempt.started_at,
-          dispatched_at: attempt.dispatched_at,
-          finished_at: attempt.finished_at || null,
-          latest_owner_review: entry.latest_owner_review,
-        };
-      });
-      const unresolvedLegacy = recovery.legacyProviderUncertain;
-      const legacyReview = unresolvedLegacy ? recovery.legacyProviderReview : null;
-      if (!unresolved.length && !unresolvedLegacy) continue;
       const phase = this.turnCoordinator?.getTurnExecutionPhase?.(turn.id) || null;
       const runtimeActive = this.runtime?.activeTurns?.get?.(residentId)?.turnId === turn.id;
+      // A live House-owned turn is still executing, not an interrupted outcome
+      // awaiting recovery. Its in-flight provider request is expected to be
+      // running/dispatching until the current inference slice reaches its safe
+      // cooperative-yield boundary. Do not let that normal state reject the
+      // human message that is asking the autonomous turn to yield.
+      const coordinatorActive = this.turnCoordinator?.isTurnActive?.(turn.id) === true ||
+        ['admitted', 'dispatched'].includes(phase);
+      const activeHouseTurn = turn.status === 'running' && (coordinatorActive || runtimeActive);
+      const unresolved = recovery.unresolvedProviderAttempts
+        .filter(entry => {
+          const attempt = entry.attempt;
+          const isLiveAttempt = ['dispatching', 'running'].includes(attempt?.status);
+          // Do not hide an attempt that already carries an error code; that
+          // may be the only durable evidence of a failed cancellation path.
+          return !(activeHouseTurn && isLiveAttempt && !attempt.error_code);
+        })
+        .map((entry) => {
+          const attempt = entry.attempt;
+          return {
+            request_id: attempt.request_id,
+            provider_id: attempt.provider_id,
+            model_id: attempt.model_id,
+            status: attempt.status,
+            error_code: attempt.error_code || null,
+            started_at: attempt.started_at,
+            dispatched_at: attempt.dispatched_at,
+            finished_at: attempt.finished_at || null,
+            latest_owner_review: entry.latest_owner_review,
+          };
+        });
+      // Keep explicit unconfirmed-cancellation evidence as a hard barrier even
+      // if a turn is still winding down inside a live House execution.
+      const unresolvedLegacy = recovery.legacyProviderUncertain &&
+        !(activeHouseTurn && !hasExplicitProviderOutcomeUncertainty(turn));
+      const legacyReview = unresolvedLegacy ? recovery.legacyProviderReview : null;
+      if (!unresolved.length && !unresolvedLegacy) continue;
       const stats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
       const lifecycle = this.workStack?.list?.(residentId) || {};
       // A resident may submit this review from its own currently running
