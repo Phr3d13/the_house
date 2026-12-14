@@ -16,6 +16,17 @@ test('browser client subscribes to House normalized runtime events', () => {
   }
 });
 
+test('human user clients connect to the role-scoped House event stream', () => {
+  const streamStart = source.indexOf('function connectHouseEventStream()');
+  const streamEnd = source.indexOf('function init()', streamStart);
+  const stream = source.slice(streamStart, streamEnd);
+  assert.match(stream, /function connectHouseEventStream\(\) \{\s*if \(houseEventSource\) return;/);
+  assert.doesNotMatch(stream, /currentAccessRole === "user" \|\| houseEventSource/);
+  assert.match(stream, /if \(currentAccessRole !== "user"\) \{\s*void refreshResidentLifecycles\(\);/);
+  assert.match(stream, /if \(type === "turn\.completed"\)[\s\S]*?if \(currentAccessRole !== "user"\) void refreshResidentLifecycles\(\);/);
+  assert.match(source, /connectHouseEventStream\(\);\s*window\.setInterval\(syncConversationState/);
+});
+
 test('resident lifecycle changes update sidebar state live and reconcile after SSE reconnect', () => {
   assert.match(source, /addEventListener\("resident\.lifecycle\.changed"/);
   assert.match(source, /residentLifecycleStates\.set\(residentId, \{ \.\.\.previous, \.\.\.lifecycle \}\)/);
