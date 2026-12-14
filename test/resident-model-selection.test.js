@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveResidentModelSelection } from '../src/inference/resident-model-selection.js';
+import { resolveResidentModelSelection, resolveResidentModelSelectionDetails } from '../src/inference/resident-model-selection.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
@@ -127,4 +127,21 @@ test('rejected model handoff requests are recorded as not executed, not uncertai
   assert.equal(rejected.success, false);
   assert.equal(rejected.not_executed, true);
   assert.match(rejected.error, /No different installed model/);
+});
+
+test('resident model selection reports the authoritative source without weakening validation', () => {
+  assert.deepEqual(resolveResidentModelSelectionDetails({
+    state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } },
+    model: 'ollama/qwen3:4b',
+  }, 'ollama/qwen3:0.6b'), {
+    model: 'ollama/qwen3-coder-next:latest',
+    source: 'state.configuration.model',
+  });
+  assert.deepEqual(resolveResidentModelSelectionDetails({}, 'ollama/qwen3:0.6b'), {
+    model: 'ollama/qwen3:0.6b',
+    source: 'house_default',
+  });
+  assert.equal(resolveResidentModelSelectionDetails({
+    state: { configuration: { model: 'ollama/qwen3:4b\\u0000bad' } },
+  }, 'ollama/qwen3:0.6b').source, 'house_default');
 });
