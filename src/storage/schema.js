@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.29.0';
+export const SCHEMA_VERSION = '1.30.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1066,13 +1066,90 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_capability_effect_receipts;
     `,
   },
+  {
+    version: '1.30.0',
+    up: `
+      -- Human accounts are distinct from the House owner and AI residents.
+      -- API credentials are stored only as SHA-256 verifiers; the raw key is shown once.
+      CREATE TABLE house_users (
+        id TEXT PRIMARY KEY NOT NULL,
+        login_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        display_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE house_user_api_keys (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT 'Primary key',
+        key_hash TEXT NOT NULL UNIQUE,
+        key_prefix TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_used_at TEXT,
+        revoked_at TEXT,
+        FOREIGN KEY (user_id) REFERENCES house_users(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_user_api_keys_user ON house_user_api_keys(user_id, revoked_at);
+
+      -- Access is opt-in. An account with no rows has access to no residents.
+      CREATE TABLE house_user_resident_access (
+        user_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        granted_by TEXT NOT NULL DEFAULT 'owner',
+        PRIMARY KEY (user_id, resident_id),
+        FOREIGN KEY (user_id) REFERENCES house_users(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_user_resident_access_resident
+        ON house_user_resident_access(resident_id, user_id);
+
+      -- Typed membership supports human, resident, and mixed group conversations.
+      -- The resident_id column remains the primary runtime target for compatibility;
+      -- additional resident members may take turns independently in the same thread.
+      ALTER TABLE conversations ADD COLUMN created_by_user_id TEXT;
+      ALTER TABLE conversations ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
+      CREATE TABLE house_conversation_participants (
+        conversation_id TEXT NOT NULL,
+        participant_kind TEXT NOT NULL CHECK(participant_kind IN ('user','resident')),
+        participant_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),
+        joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_read_at TEXT,
+        PRIMARY KEY (conversation_id, participant_kind, participant_id),
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_conversation_participants_actor
+        ON house_conversation_participants(participant_kind, participant_id, conversation_id);
+      CREATE INDEX idx_house_conversation_participants_conversation
+        ON house_conversation_participants(conversation_id, joined_at);
+
+      -- Backfill the canonical resident participant for existing chat records.
+      INSERT OR IGNORE INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, role, joined_at)
+      SELECT id, 'resident', resident_id, 'member', COALESCE(created_at, CURRENT_TIMESTAMP)
+      FROM conversations WHERE kind = 'chat';
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_conversation_participants_conversation;
+      DROP INDEX IF EXISTS idx_house_conversation_participants_actor;
+      DROP TABLE IF EXISTS house_conversation_participants;
+      DROP INDEX IF EXISTS idx_house_user_resident_access_resident;
+      DROP TABLE IF EXISTS house_user_resident_access;
+      DROP INDEX IF EXISTS idx_house_user_api_keys_user;
+      DROP TABLE IF EXISTS house_user_api_keys;
+      DROP TABLE IF EXISTS house_users;
+      -- Conversation columns are intentionally retained for deployed databases.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.29.0',
+      version: '1.30.0',
     },
   },
 ];
