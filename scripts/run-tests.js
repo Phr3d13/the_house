@@ -39,7 +39,7 @@ const result = spawnSync(process.execPath, args, {
   killSignal: 'SIGTERM',
   // The test suite must never start or stop a developer's live inference daemon.
   // Supervisor behavior is covered with isolated child-process fakes.
-  env: { ...process.env, HOUSE_INFERENCE_MODE: 'external' },
+  env: { ...process.env, HOUSE_INFERENCE_MODE: 'external', HOUSE_TEST_RUN: '1' },
 });
 if (result.error?.code === 'ETIMEDOUT') {
   console.error(`Test suite exceeded its ${timeoutMs}ms safety timeout.`);
