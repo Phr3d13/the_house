@@ -969,6 +969,8 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   );
   assert.equal(repeated.success, true);
   assert.equal(repeated.data.duplicate, true);
+  assert.equal(repeated.data.run_once_authorized, true,
+    'an idempotent repeat must preserve the existing one-shot authorization');
   assert.equal(
     harness.workStack.list(harness.resident.id).items.filter(item =>
       item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length,
