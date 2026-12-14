@@ -10,6 +10,26 @@ const client = await readFile(path.join(root, 'src/ui/client.js'), 'utf8');
 const server = await readFile(path.join(root, 'src/server.js'), 'utf8');
 const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
 
+
+test('server sidebar keeps management actions behind a collapsed accessible menu', () => {
+  const sidebar = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('</aside>', html.indexOf('<aside class="sidebar">')));
+  assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"/);
+  assert.match(sidebar, /<nav class="sidebar-menu" id="sidebarMenu"[^>]*hidden>/);
+  for (const id of ['houseSettingsBtn', 'terminalConfiguratorBtn', 'toolProposalsBtn', 'manageUsersBtn',
+    'toolApprovalsBtn', 'editResidentBtn', 'memoryPalaceBtn']) {
+    assert.match(sidebar, new RegExp('id="' + id + '"'));
+    assert.ok(sidebar.indexOf('id="' + id + '"') > sidebar.indexOf('id="sidebarMenu"'),
+      id + ' should be inside the collapsed menu');
+  }
+  assert.ok(sidebar.indexOf('id="residentList"') > sidebar.indexOf('id="sidebarMenu"'),
+    'Residents should follow the collapsible menu and rise when it is hidden');
+  assert.match(html, /\.sidebar-menu\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(client, /const sidebarMenuToggle = document\.getElementById\("sidebarMenuToggle"\)/);
+  assert.match(client, /sidebarMenuToggle\?\.addEventListener\("click"/);
+  assert.match(client, /sidebarMenu\.hidden = expanded/);
+  assert.match(client, /"sidebarMenuToggle", "houseSettingsBtn"/);
+});
+
 test('server UI exposes owner-only account management with one-time key reveal', () => {
   assert.match(html, /id="manageUsersBtn"/);
   assert.match(html, /id="manageUsersModal"/);
