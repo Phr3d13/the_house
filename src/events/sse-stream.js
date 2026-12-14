@@ -1,9 +1,10 @@
 /** Bounded SSE transport with durable replay of the globally ordered event tail. */
-export function attachHouseEventStream({ req, res, eventBus, onClose = () => {}, heartbeatMs = 25_000, maxQueue = 128 } = {}) {
+export function attachHouseEventStream({ req, res, eventBus, onClose = () => {}, filterEvent = null, heartbeatMs = 25_000, maxQueue = 128 } = {}) {
   if (!req || !res || !eventBus || typeof eventBus.subscribe !== 'function') {
     throw new TypeError('House event stream requires request, response, and event bus');
   }
   if (!Number.isInteger(maxQueue) || maxQueue < 1) throw new TypeError('House event stream maxQueue must be a positive integer');
+  if (filterEvent !== null && typeof filterEvent !== 'function') throw new TypeError('House event stream filter must be a function');
   const rawCursor = req.headers?.['last-event-id'] || new URL(req.url || '/', 'http://localhost').searchParams.get('after');
   if (rawCursor !== null && rawCursor !== undefined && rawCursor !== '' && !/^(0|[1-9]\d*)$/.test(String(rawCursor))) {
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -50,8 +51,14 @@ export function attachHouseEventStream({ req, res, eventBus, onClose = () => {},
       if (event.stream_cursor <= lastQueuedCursor) return;
       lastQueuedCursor = event.stream_cursor;
     }
+    let visible = true;
+    if (filterEvent) {
+      try { visible = filterEvent(event) !== false; } catch { visible = false; }
+    }
+    if (!visible && !Number.isSafeInteger(event.stream_cursor)) return;
     if (queue.length >= maxQueue) { end(); return; }
-    queue.push(event); void pump();
+    queue.push(visible ? event : { cursor_only: true, stream_cursor: event.stream_cursor });
+    void pump();
   };
   const heartbeat = setInterval(() => {
     if (!closed && !writing && queue.length === 0 && !res.writableNeedDrain) void write(': keep-alive\n\n');
