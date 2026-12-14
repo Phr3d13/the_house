@@ -322,9 +322,8 @@ test('uncertain provider outcome detail stays inside the originating live turn b
   assert.ok(source.includes('detail.textContent = isLatest ? (stream.outcomeNotice || "") : ""'));
   assert.ok(source.includes('(stream.active || stream.text || stream.outcomeNotice)'));
   const uncertainStart = source.indexOf('source.addEventListener("turn.uncertain"');
-  const uncertainEnd = source.indexOf('for (const type of ["turn.completed"', uncertainStart);', uncertainStart);
+  const uncertainEnd = source.indexOf('for (const type of ["turn.completed"', uncertainStart);
   const uncertainHandler = source.slice(uncertainStart, uncertainEnd);
   assert.ok(uncertainHandler.includes('showUncertainTurnNotice'));
   assert.ok(!uncertainHandler.includes('showSystemMessage'));
 });
-
