@@ -116,6 +116,235 @@ let selectedResidentId = null;
 let inferenceUsageRevision = 0;
 let conversations = [];
 let activeConversationId = null;
+
+// Multi-thread and mixed group conversation controls. The selected thread is
+// explicit client state; background discovery never changes it just because a
+// newer conversation exists.
+let conversationToolbar = null;
+let conversationThreadSelect = null;
+let newConversationButton = null;
+let newGroupConversationButton = null;
+
+function ensureConversationToolbar() {
+    if (conversationToolbar || !chatContainer?.parentElement) return;
+    conversationToolbar = document.createElement("div");
+    conversationToolbar.className = "house-conversation-toolbar";
+    conversationToolbar.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--house-border);background:var(--house-surface);";
+    const label = document.createElement("label");
+    label.textContent = "Thread";
+    label.style.cssText = "font-size:12px;color:var(--house-muted);";
+    conversationThreadSelect = document.createElement("select");
+    conversationThreadSelect.setAttribute("aria-label", "Conversation thread");
+    conversationThreadSelect.style.cssText = "min-width:140px;max-width:360px;flex:1;min-height:34px;border:1px solid var(--house-border);border-radius:8px;padding:5px 8px;background:var(--house-bg);color:var(--house-text);";
+    conversationThreadSelect.addEventListener("change", () => {
+        if (conversationThreadSelect.value) void loadConversationHistory(conversationThreadSelect.value);
+    });
+    newConversationButton = document.createElement("button");
+    newConversationButton.type = "button";
+    newConversationButton.className = "btn btn-secondary";
+    newConversationButton.textContent = "New thread";
+    newConversationButton.addEventListener("click", () => void createConversationThread());
+    newGroupConversationButton = document.createElement("button");
+    newGroupConversationButton.type = "button";
+    newGroupConversationButton.className = "btn btn-secondary";
+    newGroupConversationButton.textContent = "New group";
+    newGroupConversationButton.addEventListener("click", () => void openNewGroupConversation());
+    label.htmlFor = "houseConversationThreadSelect";
+    conversationThreadSelect.id = "houseConversationThreadSelect";
+    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton);
+    chatContainer.parentElement.insertBefore(conversationToolbar, chatContainer);
+}
+
+function renderConversationToolbar() {
+    ensureConversationToolbar();
+    if (!conversationToolbar) return;
+    conversationToolbar.hidden = false;
+    conversationThreadSelect.replaceChildren();
+    if (!conversations.length) {
+        const empty = document.createElement("option");
+        empty.value = "";
+        empty.textContent = "No threads yet";
+        conversationThreadSelect.appendChild(empty);
+        conversationThreadSelect.disabled = true;
+    } else {
+        conversationThreadSelect.disabled = false;
+        for (const conversation of conversations) {
+            const option = document.createElement("option");
+            option.value = conversation.id;
+            const title = typeof conversation.summary === "string" && conversation.summary.trim()
+                ? conversation.summary.trim()
+                : "Conversation";
+            const date = conversation.updated_at || conversation.created_at;
+            option.textContent = date ? title + " · " + new Date(date).toLocaleDateString() : title;
+            conversationThreadSelect.appendChild(option);
+        }
+    }
+    conversationThreadSelect.value = activeConversationId || "";
+    newConversationButton.disabled = !selectedResidentId;
+    newGroupConversationButton.disabled = !selectedResidentId;
+}
+
+async function createConversationThread() {
+    if (!selectedResidentId) return;
+    const title = window.prompt("Name this conversation:", "New conversation");
+    if (title === null) return;
+    try {
+        const response = await apiFetch(API_BASE_URL + "/conversations", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ resident_id: selectedResidentId, summary: title.trim() || "New conversation" })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not create conversation");
+        const conversation = result.data;
+        conversations = [conversation, ...conversations.filter(item => item.id !== conversation.id)];
+        activeConversationId = conversation.id;
+        renderConversationToolbar();
+        await loadConversationHistory(conversation.id);
+    } catch (error) {
+        showSystemMessage("Could not create conversation: " + error.message);
+    }
+}
+
+async function openNewGroupConversation() {
+    if (!selectedResidentId) return;
+    let eligibleUsers = [];
+    const dialog = document.createElement("dialog");
+    dialog.className = "house-group-conversation-dialog";
+    dialog.style.cssText = "width:min(560px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
+    const form = document.createElement("form");
+    const heading = document.createElement("h2");
+    heading.textContent = "Create group conversation";
+    const titleLabel = document.createElement("label");
+    titleLabel.textContent = "Group name";
+    const titleInput = document.createElement("input");
+    titleInput.required = true;
+    titleInput.maxLength = 120;
+    titleInput.value = "Group conversation";
+    titleInput.style.cssText = "display:block;width:100%;margin:6px 0 16px;padding:9px;border:1px solid var(--house-border);border-radius:8px;background:var(--house-bg);color:var(--house-text);";
+    titleLabel.appendChild(titleInput);
+
+    const residentFieldset = document.createElement("fieldset");
+    residentFieldset.style.cssText = "border:1px solid var(--house-border);border-radius:10px;padding:10px;margin:0 0 14px;";
+    const residentLegend = document.createElement("legend");
+    residentLegend.textContent = "Additional residents";
+    residentFieldset.appendChild(residentLegend);
+    const residentChoices = new Map();
+    for (const resident of residents.filter(item => item.id !== selectedResidentId)) {
+        const label = document.createElement("label");
+        label.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 0;";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = resident.id;
+        checkbox.addEventListener("change", () => void refreshEligibleGroupUsers());
+        label.append(checkbox, document.createTextNode(resident.name));
+        residentFieldset.appendChild(label);
+        residentChoices.set(resident.id, checkbox);
+    }
+    if (!residentChoices.size) {
+        const note = document.createElement("p");
+        note.textContent = "No other residents are available to add.";
+        residentFieldset.appendChild(note);
+    }
+
+    const userFieldset = document.createElement("fieldset");
+    userFieldset.style.cssText = "border:1px solid var(--house-border);border-radius:10px;padding:10px;margin:0 0 16px;";
+    const userLegend = document.createElement("legend");
+    userLegend.textContent = "Invite other human users";
+    const userChoices = document.createElement("div");
+    userFieldset.append(userLegend, userChoices);
+
+    async function refreshEligibleGroupUsers() {
+        const residentIds = [selectedResidentId, ...Array.from(residentChoices.values()).filter(box => box.checked).map(box => box.value)];
+        userChoices.replaceChildren();
+        const loading = document.createElement("p");
+        loading.textContent = "Checking eligible users…";
+        userChoices.appendChild(loading);
+        try {
+            const url = API_BASE_URL + "/users/available?resident_ids=" + encodeURIComponent(residentIds.join(","));
+            const response = await apiFetch(url, { cache: "no-store" });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || "Could not load users");
+            eligibleUsers = Array.isArray(result.data) ? result.data : [];
+            userChoices.replaceChildren();
+            if (!eligibleUsers.length) {
+                const note = document.createElement("p");
+                note.textContent = "No other active users have access to every selected resident.";
+                userChoices.appendChild(note);
+                return;
+            }
+            for (const user of eligibleUsers) {
+                const label = document.createElement("label");
+                label.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 0;";
+                const checkbox = document.createElement("input");
+                checkbox.type = "checkbox";
+                checkbox.name = "group-user";
+                checkbox.value = user.id;
+                label.append(checkbox, document.createTextNode(user.display_name + " (" + user.login_name + ")"));
+                userChoices.appendChild(label);
+            }
+        } catch (error) {
+            userChoices.replaceChildren();
+            const note = document.createElement("p");
+            note.textContent = "Could not load eligible users: " + error.message;
+            userChoices.appendChild(note);
+        }
+    }
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;justify-content:flex-end;gap:8px;margin-top:14px;";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn btn-secondary";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => dialog.close());
+    const create = document.createElement("button");
+    create.type = "submit";
+    create.className = "btn btn-primary";
+    create.textContent = "Create group";
+    actions.append(cancel, create);
+    form.append(heading, titleLabel, residentFieldset, userFieldset, actions);
+    dialog.appendChild(form);
+    document.body.appendChild(dialog);
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        create.disabled = true;
+        try {
+            const residentIds = Array.from(residentChoices.values()).filter(box => box.checked).map(box => box.value);
+            const userIds = Array.from(userChoices.querySelectorAll('input[name="group-user"]:checked')).map(box => box.value);
+            const response = await apiFetch(API_BASE_URL + "/conversations", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    resident_id: selectedResidentId,
+                    resident_ids: residentIds,
+                    user_ids: userIds,
+                    participant_resident_ids: residentIds,
+                    participant_user_ids: userIds,
+                    summary: titleInput.value.trim() || "Group conversation"
+                })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || "Could not create group conversation");
+            const conversation = result.data;
+            conversations = [conversation, ...conversations.filter(item => item.id !== conversation.id)];
+            activeConversationId = conversation.id;
+            renderConversationToolbar();
+            dialog.close();
+            dialog.remove();
+            await loadConversationHistory(conversation.id);
+            showSystemMessage("Group created. Human invitees must accept before they can view or participate.");
+        } catch (error) {
+            showSystemMessage("Could not create group: " + error.message);
+        } finally {
+            create.disabled = false;
+        }
+    });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    await refreshEligibleGroupUsers();
+}
+
 let residentSelectionRevision = 0;
 // Loading and sending are tracked per resident. A slow selection/history request
 // for one resident must not leave another resident's composer globally disabled.
