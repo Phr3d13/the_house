@@ -45,7 +45,7 @@ import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
-import { HouseFileLogger } from './diagnostics/file-logger.js';
+import { HouseFileLogger, shouldEnableHouseFileLogging } from './diagnostics/file-logger.js';
 
 function isLoopbackBindHost(host) {
   const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
@@ -132,6 +132,9 @@ export class HouseServer {
     else if (options.debug !== undefined) houseDebug.configure(options.debug);
     houseDebug.log('server', 'constructed', { port: options.port ?? 8000, runtime_profile: options.runtimeProfile ?? 'house-text' });
     this.fileLogger = options.fileLogger || houseFileLogger;
+    this.fileLoggingEnabled = options.fileLoggingEnabled === undefined
+      ? shouldEnableHouseFileLogging()
+      : options.fileLoggingEnabled === true;
     this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.allowInsecureRemote = options.allowInsecureRemote ??
@@ -304,7 +307,9 @@ export class HouseServer {
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({
-      onLog: record => this.fileLogger.write(record.channel, record.message, record.level),
+      onLog: record => {
+        if (this.fileLoggingEnabled) this.fileLogger.write(record.channel, record.message, record.level);
+      },
       getMetrics: () => this.diagnostics?.systemResources?.() || Promise.resolve({}),
       getStatus: () => {
         const report = this.hostHealthMonitor?.getLatest?.();
@@ -590,9 +595,11 @@ export class HouseServer {
     }
 
     this.shutdownRequested = false;
-    this.fileLogger?.install?.();
-    const logPaths = this.fileLogger?.getPaths?.();
-    if (logPaths) console.info(`[House logging] Persistent logs: ${logPaths.server} and ${logPaths.inference}`);
+    if (this.fileLoggingEnabled) {
+      this.fileLogger?.install?.();
+      const logPaths = this.fileLogger?.getPaths?.();
+      if (logPaths) console.info(`[House logging] Persistent logs: ${logPaths.server} and ${logPaths.inference}`);
+    }
     this.#installSignalHandlers();
     const operation = this.#startServer();
     this.startPromise = operation;
