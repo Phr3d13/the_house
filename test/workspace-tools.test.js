@@ -78,8 +78,34 @@ test('workspace read returns UTF-8 text and rejects traversal, hidden, sensitive
     await assert.rejects(tools.read({ path: 'outside-link.txt' }), /Symbolic links/);
     await writeFile(path.join(root, 'binary.dat'), Buffer.from([0, 1, 2]));
     await assert.rejects(tools.read({ path: 'binary.dat' }), /Binary files/);
-    await writeFile(path.join(root, 'large.txt'), 'x'.repeat(128 * 1024 + 1));
-    await assert.rejects(tools.read({ path: 'large.txt' }), /exceeds the 131072-byte read limit/);
+    const largeText = 'a'.repeat(1023) + '😀' + 'b'.repeat(3500) + '\nend of large file\n';
+    await writeFile(path.join(root, 'large.txt'), largeText);
+    const pages = [];
+    let offset = 0;
+    let pageCount = 0;
+    while (true) {
+      const page = await tools.read({ path: 'large.txt', offset_bytes: offset, max_bytes: 1024 });
+      pages.push(page.content);
+      pageCount += 1;
+      assert.equal(page.offset_bytes, offset);
+      if (!page.has_more) {
+        assert.equal(page.next_offset_bytes, Buffer.byteLength(largeText, 'utf8'));
+        break;
+      }
+      assert.ok(page.next_offset_bytes > offset, 'every page must advance the byte cursor');
+      offset = page.next_offset_bytes;
+      assert.ok(pageCount < 20, 'large-file paging must remain bounded');
+    }
+    assert.ok(pageCount > 1, 'the large file should be returned in multiple chunks');
+    assert.equal(pages.join(''), largeText, 'paged reads must preserve every UTF-8 character');
+    await assert.rejects(
+      tools.read({ path: 'large.txt', offset_bytes: Buffer.byteLength(largeText, 'utf8') + 1 }),
+      /beyond the end of the file/,
+    );
+    await assert.rejects(
+      tools.read({ path: 'large.txt', max_bytes: 512 }),
+      /between 1024 and 131072/,
+    );
   });
 });
 
@@ -122,6 +148,29 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
   });
 });
 
+test('workspace search inspects larger text files and returns byte offsets for direct paging', async () => {
+  await withWorkspace(async ({ root, tools }) => {
+    const prefix = 'x'.repeat(600 * 1024);
+    const fileContent = prefix + '\nLarge file search marker\n';
+    await writeFile(path.join(root, 'large-search.txt'), fileContent);
+
+    const result = await tools.search({ query: 'Large file search marker' });
+    const match = result.matches.find(item => item.path === 'large-search.txt');
+    assert.ok(match, 'search should inspect files larger than the former 512 KiB per-file limit');
+    assert.equal(match.line, 2);
+    assert.equal(match.offset_bytes, Buffer.byteLength(prefix + '\n', 'utf8'));
+    assert.equal(result.truncated, false);
+
+    const page = await tools.read({
+      path: match.path,
+      offset_bytes: match.offset_bytes,
+      max_bytes: 1024,
+    });
+    assert.match(page.content, /^Large file search marker/);
+  });
+});
+
+
 test('workspace capabilities are resident-bound and separate read-only inspection from guarded writes', async () => {
   await withWorkspace(async ({ root }) => {
     let workspaceEnabled = true;
@@ -145,6 +194,13 @@ test('workspace capabilities are resident-bound and separate read-only inspectio
     assert.equal(recentPayload.success, true);
     assert.equal(recentPayload.data.read_only, true);
     const read = tools.find(tool => tool.name === 'house_workspace_read');
+    assert.equal(read.parameters.properties.offset_bytes.minimum, 0);
+    assert.equal(read.parameters.properties.max_bytes.maximum, 131072);
+    assert.equal(read.parameters.properties.max_bytes.default, 32768);
+    const nativeRead = executor.getNativeToolDefinitions('resident-workspace', ['house_workspace_read'])
+      .find(tool => tool.function.name === 'house_workspace_read');
+    assert.equal(nativeRead.function.parameters.properties.offset_bytes.minimum, 0);
+    assert.match(nativeRead.function.description, /next_offset_bytes/);
     const result = await read.execute('read-readme', { path: 'README.md' });
     const payload = JSON.parse(result.content[0].text);
     assert.equal(payload.success, true);
