@@ -70,6 +70,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -1663,6 +1664,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the per-tab human-interaction lease controller imported by the chat client.
+    if (method === 'GET' && pathname === '/src/ui/human-interaction-lease.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to load human interaction lease helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load human interaction lease helper' } };
+      }
+    }
+
     // Serve the shared host resource status formatter used by both browser clients.
     if (method === 'GET' && pathname === '/src/ui/host-resource-status.js') {
       try {
@@ -1686,7 +1702,8 @@ export class HouseServer {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
-          .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`);
+          .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
