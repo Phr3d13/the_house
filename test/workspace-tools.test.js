@@ -145,6 +145,7 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
     assert.equal(secretDirectory.matches.length, 0);
     const bounded = await tools.search({ query: 'phrase', limit: 1 });
     assert.ok(bounded.matches.length <= 1);
+    assert.equal(bounded.truncated, true, 'reaching the match cap must be reported as an incomplete search');
   });
 });
 
