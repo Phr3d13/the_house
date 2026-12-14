@@ -216,7 +216,12 @@ export class HouseServer {
       providerRecoveryInspector: (residentId, sourceTurnId) => this.api.getResidentRuntimeRecovery(
         residentId, { source_turn_id: sourceTurnId },
       ),
-      providerRecoveryResolver: (residentId, input) => this.api.reconcileResidentRuntimeRecovery(residentId, input),
+      providerRecoveryResolver: (residentId, input) => {
+        const { source_turn_id: sourceTurnId, ...review } = input;
+        return this.api.reconcileResidentRuntimeRecovery(
+          residentId, review, { sourceTurnId },
+        );
+      },
     });
     this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();
