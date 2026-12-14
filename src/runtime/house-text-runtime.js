@@ -781,7 +781,7 @@ export class HouseTextResidentRuntime {
       work_run_id: houseContext.work_run?.id || null,
       message_count: messages.length,
       history_message_count: houseContext.conversation_history.length,
-      active_intention_count: houseContext.active_intentions.length,
+      active_intention_count: Array.isArray(houseContext.active_intentions) ? houseContext.active_intentions.length : 0,
       active_intentions_truncated: houseContext.active_intentions_truncated === true,
       work_run_included: Boolean(houseContext.work_run),
       lifecycle_work_included: Boolean(houseContext.lifecycle_work),
