@@ -51,7 +51,7 @@ function summarizeToolTarget(value, maxLength = 120) {
 
 function parseHouseTurnTimestamp(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
-  const normalized = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(value)
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
     ? value.replace(' ', 'T') + 'Z'
     : value;
   const parsed = Date.parse(normalized);
