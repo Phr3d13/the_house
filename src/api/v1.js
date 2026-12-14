@@ -4441,21 +4441,35 @@ export class HouseAPI {
         const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
           ? this.storage.markConversationTurnUncertain(turn.id, uncertaintyReason)
           : this.storage.getConversationTurn(turn.id);
-        if (uncertainTurn && ['running', 'interrupted'].includes(uncertainTurn.status)) {
+        // The provider or capability operation has left the local execution
+        // path. Mark the House turn interrupted (not still running), but retain
+        // the uncertainty ledger and pause the resident until owner evidence
+        // resolves the external outcome.
+        const interruptedTurn = typeof this.storage.interruptConversationTurnForRecovery === 'function'
+          ? this.storage.interruptConversationTurnForRecovery(turn.id, uncertaintyReason)
+          : uncertainTurn;
+        const holdReason = runtimeError.houseRuntimeCapabilityOutcomeUncertain === true
+          ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
+        await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
+        const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
+        if (interruptedTurn && ['running', 'interrupted'].includes(interruptedTurn.status)) {
           await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
-            error: uncertainTurn.error || uncertaintyReason,
+            error: interruptedTurn.error || uncertaintyReason,
             outcome_uncertain: true,
           });
         }
         return ApiResponseSchema.parse({
           success: true,
           data: {
-            turn: uncertainTurn,
+            turn: interruptedTurn,
             user_message: userMessage,
             assistant_message: null,
-            status: uncertainTurn?.status || 'running',
-            error: uncertainTurn?.error || runtimeError.message,
+            status: interruptedTurn?.status || 'interrupted',
+            error: interruptedTurn?.error || runtimeError.message,
             outcome_uncertain: true,
+            provider_outcomes: outcomeHold.provider_outcomes.length,
+            capability_outcomes: outcomeHold.capability_outcomes.length,
+            resident_paused: true,
             dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
           },
           timestamp: new Date().toISOString(),
