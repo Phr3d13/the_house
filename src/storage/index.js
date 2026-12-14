@@ -1268,7 +1268,15 @@ export class DatabaseStorage {
     return this.db.prepare(`
       SELECT c.id, c.resident_id, c.room_id, c.summary,
         datetime(c.created_at) AS created_at,
-        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at
+        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
+        (SELECT COUNT(*) FROM conversation_messages m
+          WHERE m.conversation_id = c.id
+            AND datetime(m.created_at) > COALESCE(datetime(p.last_read_at), datetime(c.created_at))
+            AND NOT (
+              m.role = 'user' AND json_extract(m.metadata, '$.sender.kind') = 'user'
+              AND json_extract(m.metadata, '$.sender.id') = :user_id
+            )
+        ) AS unread_count
       FROM conversations c
       JOIN house_conversation_participants p
         ON p.conversation_id = c.id
@@ -1296,7 +1304,15 @@ export class DatabaseStorage {
     return this.db.prepare(`
       SELECT c.id, c.resident_id, c.room_id, c.summary,
         datetime(c.created_at) AS created_at,
-        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at
+        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
+        (SELECT COUNT(*) FROM conversation_messages m
+          WHERE m.conversation_id = c.id
+            AND datetime(m.created_at) > COALESCE(datetime(human.last_read_at), datetime(c.created_at))
+            AND NOT (
+              m.role = 'user' AND json_extract(m.metadata, '$.sender.kind') = 'user'
+              AND json_extract(m.metadata, '$.sender.id') = :user_id
+            )
+        ) AS unread_count
       FROM conversations c
       JOIN house_conversation_participants human
         ON human.conversation_id = c.id
