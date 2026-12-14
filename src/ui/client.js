@@ -4029,7 +4029,7 @@ function connectHouseEventStream() {
         // turn.started, so every connected client can place it before activity
         // even when its independent history refresh has not completed yet.
         if (payload.data?.user_message) {
-            registerPromptElapsedForMessage(payload.data.user_message);
+            registerPromptElapsedForMessage(payload.data?.user_message);
             renderMessage(payload.data.user_message);
         }
         liveResidentActivity.set(payload.resident_id, "thinking");
