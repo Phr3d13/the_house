@@ -13,7 +13,7 @@ const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
 
 test('server sidebar keeps management actions behind a collapsed accessible menu', () => {
   const sidebar = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('</aside>', html.indexOf('<aside class="sidebar">')));
-  assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"/);
+  assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"[^>]*hidden/);
   assert.match(sidebar, /<nav class="sidebar-menu" id="sidebarMenu"[^>]*hidden>/);
   for (const id of ['houseSettingsBtn', 'terminalConfiguratorBtn', 'toolProposalsBtn', 'manageUsersBtn',
     'toolApprovalsBtn', 'editResidentBtn', 'memoryPalaceBtn']) {
