@@ -463,7 +463,9 @@ function extractKnowYourMemeSections(text) {
   const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
   const navigationIndex = lines.findIndex(line => line.toLowerCase() === 'navigation');
   const aboutIndex = lines.findIndex(line => line.toLowerCase() === 'about');
-  const start = navigationIndex >= 0 ? navigationIndex + 1 : Math.max(0, aboutIndex);
+  // Avoid mistaking the entry's metadata "Origin" field for a body section
+  // when a page variant omits the navigation block.
+  const start = navigationIndex >= 0 ? navigationIndex + 1 : aboutIndex >= 0 ? aboutIndex : lines.length;
   const sections = [];
   let current = null;
   for (const line of lines.slice(start)) {
@@ -479,14 +481,25 @@ function extractKnowYourMemeSections(text) {
 
 function extractKnowYourMemeFacts(text) {
   const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
-  const findValue = labels => {
-    const index = lines.findIndex(line => labels.includes(line.toLowerCase().replace(/:$/, '')));
-    if (index < 0) return null;
-    const next = lines.slice(index + 1).find(line =>
-      line && !['meme status', 'site status', 'type', 'year', 'origin', 'tags',
-        'additional references', 'navigation'].includes(line.toLowerCase().replace(/:$/, ''))
-    );
-    return next ? next.slice(0, 1000) : null;
+  const labels = ['meme status', 'site status', 'type', 'year', 'origin', 'tags',
+    'additional references', 'navigation'];
+  const findValue = acceptedLabels => {
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const normalized = line.toLowerCase();
+      const label = acceptedLabels.find(candidate =>
+        normalized === candidate || normalized.startsWith(candidate + ':') ||
+        normalized.startsWith(candidate + ' '));
+      if (!label) continue;
+      const suffix = line.slice(label.length).replace(/^[:\s-]+/, '').trim();
+      if (suffix) return suffix.slice(0, 1000);
+      const next = lines.slice(index + 1).find(candidate =>
+        candidate && !labels.some(name =>
+          candidate.toLowerCase() === name || candidate.toLowerCase().startsWith(name + ':'))
+      );
+      return next ? next.slice(0, 1000) : null;
+    }
+    return null;
   };
   const status = findValue(['meme status', 'site status']);
   const typeValue = findValue(['type']);
