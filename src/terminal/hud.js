@@ -218,8 +218,9 @@ export class TerminalHud {
     const lines = cleanTerminalText(message).split('\n');
     for (const line of lines) {
       if (!line && lines.length === 1) continue;
+      const truncationSuffix = ' … [truncated]';
       const boundedLine = line.length > MAX_LOG_LINE_CHARS
-        ? line.slice(0, MAX_LOG_LINE_CHARS - 16) + ' … [truncated]'
+        ? line.slice(0, MAX_LOG_LINE_CHARS - truncationSuffix.length) + truncationSuffix
         : line;
       this.logs[channel].push({ at: new Date(), level, message: boundedLine });
     }
@@ -483,7 +484,7 @@ export class TerminalHud {
       ...this.#paneRows('inference', inferenceContentRows, width),
       this.#border(width),
       this.#frameLine(this.#statusLine(), width, '33'),
-      this.#frameLine('TAB switch  •  PGUP/PGDN scroll  •  P pause  •  HOME/END oldest/latest  •  C clear pane  •  Q hide  •  CTRL+C shutdown', width, '90'),
+      this.#frameLine('TAB pane • PGUP/PGDN scroll • P pause • HOME/END oldest/newest • C clear • Q exit • Ctrl+C stop', width, '90'),
       this.#border(width, '└', '┘'),
     ];
     while (rows.length < height) rows.splice(rows.length - 2, 0, this.#frameLine('', width));
@@ -518,7 +519,7 @@ export class TerminalHud {
       ...content,
       horizontal,
       this.#frameLine(this.#statusLine(), width, '33'),
-      this.#frameLine('TAB switch  •  PGUP/PGDN scroll  •  P pause display  •  HOME/END oldest/latest  •  C clear pane  •  Q hide  •  CTRL+C shutdown', width, '90'),
+      this.#frameLine('TAB pane • PGUP/PGDN scroll • P pause • HOME/END oldest/newest • C clear • Q exit • Ctrl+C stop', width, '90'),
       this.#border(width, '└', '┘'),
     ];
     while (rows.length < height) rows.splice(rows.length - 2, 0, this.#frameLine('', width));

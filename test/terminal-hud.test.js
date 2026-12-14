@@ -108,7 +108,7 @@ test('Terminal HUD captures server and inference output in separate stacked pane
   assert.match(stdout.output, /safe log  remains/);
   assert.doesNotMatch(stdout.output, /ATTACK_TITLE/);
   assert.match(stdout.output, /HOUSE HEALTHY/);
-  assert.match(stdout.output, /Q hide/i);
+  assert.match(stdout.output, /Q exit/i);
 
   assert.equal(hud.stop(), true);
   assert.equal(stdin.isRaw, false);
