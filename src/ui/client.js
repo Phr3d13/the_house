@@ -3141,6 +3141,47 @@ async function loadConversationAttachmentImage(image, attachmentUrl) {
     }
 }
 
+function renderMessageAttachments(messageDiv, message) {
+    const attachments = Array.isArray(message.attachments)
+        ? message.attachments.filter(item => item?.mime_type?.startsWith("image/") && typeof item.id === "string")
+        : [];
+    if (!attachments.length || !message.id || !message.conversation_id) return;
+
+    let gallery = messageDiv.querySelector(".message-attachments");
+    let attachmentLabel = messageDiv.querySelector(".message-attachment-label");
+    if (!gallery) {
+        attachmentLabel = document.createElement("div");
+        attachmentLabel.className = "message-origin-label message-attachment-label";
+        attachmentLabel.title = "Original image files are retained with this conversation.";
+        gallery = document.createElement("div");
+        gallery.className = "message-attachments";
+        messageDiv.append(attachmentLabel, gallery);
+    }
+    attachmentLabel.textContent = `📷 ${attachments.length} image${attachments.length === 1 ? "" : "s"} attached`;
+    const renderedIds = new Set([...gallery.querySelectorAll("img[data-attachment-id]")].map(image => image.dataset.attachmentId));
+    for (const attachment of attachments) {
+        if (renderedIds.has(attachment.id)) continue;
+        const image = document.createElement("img");
+        image.className = "message-attachment-image";
+        image.alt = "Image attached to this message";
+        image.loading = "lazy";
+        image.decoding = "async";
+        image.dataset.attachmentId = attachment.id;
+        image.style.maxWidth = "min(100%, 520px)";
+        image.style.maxHeight = "420px";
+        image.style.width = "auto";
+        image.style.height = "auto";
+        image.style.objectFit = "contain";
+        image.style.display = "block";
+        image.style.borderRadius = "6px";
+        const attachmentUrl = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+        image.title = "Open image in a new tab";
+        image.addEventListener("click", () => window.open(attachmentUrl, "_blank", "noopener"));
+        void loadConversationAttachmentImage(image, attachmentUrl);
+        gallery.appendChild(image);
+    }
+}
+
 /**
  * Render a message in the chat container
  */
@@ -3149,7 +3190,10 @@ function renderMessage(message) {
     if (message.id) {
         const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
             .find(element => element.dataset.messageId === message.id);
-        if (existing) return;
+        if (existing) {
+            renderMessageAttachments(existing, message);
+            return;
+        }
     }
     chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
@@ -3178,40 +3222,7 @@ function renderMessage(message) {
         speaker.textContent = message.role || "House";
     }
     messageDiv.appendChild(speaker);
-    const imageAttachments = Array.isArray(message.attachments)
-        ? message.attachments.filter(item => item?.mime_type?.startsWith("image/"))
-        : [];
-    if (imageAttachments.length) {
-        const attachmentLabel = document.createElement("div");
-        attachmentLabel.className = "message-origin-label";
-        attachmentLabel.textContent = `📷 ${imageAttachments.length} image${imageAttachments.length === 1 ? "" : "s"} attached`;
-        attachmentLabel.title = "Original image files are retained with this conversation.";
-        messageDiv.appendChild(attachmentLabel);
-        const gallery = document.createElement("div");
-        gallery.className = "message-attachments";
-        for (const attachment of imageAttachments) {
-            const image = document.createElement("img");
-            image.className = "message-attachment-image";
-            image.alt = "Image attached to this message";
-            image.loading = "lazy";
-            image.decoding = "async";
-            image.style.maxWidth = "min(100%, 520px)";
-            image.style.maxHeight = "420px";
-            image.style.width = "auto";
-            image.style.height = "auto";
-            image.style.objectFit = "contain";
-            image.style.display = "block";
-            image.style.borderRadius = "6px";
-            image.title = "Open image in a new tab";
-            image.dataset.attachmentUrl = `${API_BASE_URL}/conversations/${encodeURIComponent(message.conversation_id)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.id)}`;
-            image.addEventListener("click", () => {
-                if (image.dataset.attachmentUrl) window.open(image.dataset.attachmentUrl, "_blank", "noopener");
-            });
-            gallery.appendChild(image);
-            void loadConversationAttachmentImage(image, image.dataset.attachmentUrl);
-        }
-        messageDiv.appendChild(gallery);
-    }
+    renderMessageAttachments(messageDiv, message);
 
     if (message.role === "user" && messageSource === "house-autonomy-cycle") {
         const originLabel = document.createElement("div");
