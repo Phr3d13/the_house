@@ -4488,6 +4488,9 @@ function connectHouseEventStream() {
         if (!payload?.resident_id) return;
         applyHouseTurnTiming({
             ...(payload.data || {}),
+            // The event's status is its progress phase; the durable turn state
+            // is supplied separately by House as turn_status.
+            status: payload.data?.turn_status || payload.data?.status || "running",
             turn_id: payload.turn_id,
             resident_id: payload.resident_id,
             user_message_id: payload.user_message_id || null,
@@ -4511,6 +4514,11 @@ function connectHouseEventStream() {
             model_slot_acquired: "Model slot acquired · starting inference…",
             model_processing: "Model is processing…",
             model_thinking: "Model is thinking · private reasoning hidden…",
+            vision_model_handoff: "Selecting a vision-capable model…",
+            resident_model_handoff: "Handing work to a specialist model…",
+            resident_model_returned: "Returning to the assigned model…",
+            resident_model_handoff_failed: "Specialist unavailable · returning to the assigned model…",
+            vision_analysis_failed: "Image analysis unavailable · continuing…",
         };
         const label = labels[status];
         if (!label) return;
