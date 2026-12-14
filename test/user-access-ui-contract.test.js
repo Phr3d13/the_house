@@ -122,3 +122,19 @@ test('human prompts show House-owned elapsed timing that freezes when the turn e
   assert.ok(!client.includes('registerPromptElapsedTicker('), 'the browser must not own a prompt timer');
   assert.ok(!client.includes('updatePromptElapsedTicker('), 'the browser must not run a local elapsed interval');
 });
+
+test('live chat updates preserve DOM nodes and skip unchanged snapshot work', () => {
+  const renderStart = client.indexOf('function renderLiveStreamNow(stream)');
+  const renderEnd = client.indexOf('function renderActiveStreamsForResident', renderStart);
+  const liveRenderer = client.slice(renderStart, renderEnd);
+  assert.match(liveRenderer, /const renderMode = stream\\.active \\? "plain" : "markdown"/);
+  assert.match(liveRenderer, /textNode\\.data = item\\.text/);
+  assert.match(liveRenderer, /renderMarkdown\\(content, item\\.text\\)/);
+  assert.match(html, /\\.live-stream-message\\[data-render-mode="plain"\\] \\.message-content\\s*\\{\\s*white-space:\\s*pre-wrap/);
+  assert.match(client, /if \\(changedOnly && !stream\\.snapshotRenderPending\\) continue/);
+  assert.match(client, /renderActiveStreamsForResident\\(residentId, \\{ changedOnly: true \\}\\)/);
+  assert.match(client, /insertionAnchor\\.nextElementSibling !== notice/);
+  assert.match(client, /if \\(notice\\.textContent !== noticeText\\) notice\\.textContent = noticeText/);
+  assert.match(client, /threadSignature !== conversationThreadOptionsSignature/);
+  assert.match(client, /targetSignature !== conversationTargetOptionsSignature/);
+});
