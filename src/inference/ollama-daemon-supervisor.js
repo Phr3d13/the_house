@@ -27,7 +27,6 @@ export function defaultOllamaDaemonPath(platform = process.platform) {
     HOUSE_ROOT,
     'inference',
     'daemon',
-    'build',
     platform === 'win32' ? 'ollama.exe' : 'ollama',
   );
 }
@@ -177,7 +176,7 @@ export class OllamaDaemonSupervisor {
     }
   }
 
-  #childEnvironment() {
+  async #childEnvironment() {
     const childEnv = { ...this.env };
     childEnv.OLLAMA_HOST = '127.0.0.1:' + this.port;
     childEnv.OLLAMA_MODELS = this.modelsDirectory;
@@ -186,11 +185,11 @@ export class OllamaDaemonSupervisor {
       this.env.OLLAMA_NUM_PARALLEL ||
       '1';
 
-    const libraryRoot = resolve(this.daemonDirectory, 'lib', 'ollama');
-    const libraryDirectories = [
-      libraryRoot,
-      resolve(libraryRoot, 'cuda_v13'),
+    const libraryRoots = [
+      resolve(this.daemonDirectory, 'build', 'lib', 'ollama'),
+      resolve(this.daemonDirectory, 'lib', 'ollama'),
     ];
+    const libraryDirectories = libraryRoots.flatMap(root => [root, resolve(root, 'cuda_v13')]);
     const availableDirectories = [];
     for (const directory of libraryDirectories) {
       try {
@@ -317,7 +316,14 @@ export class OllamaDaemonSupervisor {
     this.stderrTail = '';
     try {
       const accessMode = this.platform === 'win32' ? constants.F_OK : constants.X_OK;
-      await this.accessImpl(this.binaryPath, accessMode);
+      try {
+        await this.accessImpl(this.binaryPath, accessMode);
+      } catch (error) {
+        throw new Error(
+          'House bundled inference daemon executable is missing or not executable: ' + this.binaryPath,
+          { cause: error },
+        );
+      }
       await this.mkdirImpl(this.modelsDirectory, { recursive: true });
 
       this.port = this.configuredPort || await this.selectPort();

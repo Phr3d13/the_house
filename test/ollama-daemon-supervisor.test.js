@@ -36,7 +36,7 @@ test('House daemon supervisor starts the bundled child and waits for its version
   const createdDirectories = [];
   const healthRequests = [];
   const supervisor = new OllamaDaemonSupervisor({
-    binaryPath: '/opt/the-house/inference/daemon/build/ollama',
+    binaryPath: '/opt/the-house/inference/daemon/ollama',
     dataDir: '/tmp/the-house-data',
     env: {
       HOUSE_INFERENCE_MODELS: '/tmp/house-owned-models',
@@ -70,9 +70,9 @@ test('House daemon supervisor starts the bundled child and waits for its version
   assert.equal(spawnCalls.length, 1);
 
   const [binary, args, options] = spawnCalls[0];
-  assert.equal(binary, '/opt/the-house/inference/daemon/build/ollama');
+  assert.equal(binary, '/opt/the-house/inference/daemon/ollama');
   assert.deepEqual(args, ['serve']);
-  assert.equal(options.cwd, '/opt/the-house/inference/daemon/build');
+  assert.equal(options.cwd, '/opt/the-house/inference/daemon');
   assert.equal(options.detached, false);
   assert.equal(options.env.OLLAMA_HOST, '127.0.0.1:41237');
   assert.equal(options.env.OLLAMA_MODELS, '/tmp/house-owned-models');

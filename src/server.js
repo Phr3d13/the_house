@@ -173,6 +173,7 @@ export class HouseServer {
     // A supplied adapter is not considered an owned runtime until its
     // House contract has been validated during initialize().
     this.runtime = null;
+    this.orphanedInferenceSupervisor = null;
     this.runtimeFactory = options.runtimeFactory || createDefaultRuntimeAdapter;
     this.runtimeProfile = options.runtimeProfile ?? 'house-text';
     // An explicit native-model override wins; otherwise the persisted House default model is authoritative.
@@ -192,6 +193,7 @@ export class HouseServer {
       this.inferenceIdleTimeoutMs = settings.inference_idle_timeout_ms;
     };
     this.ollamaDiscoveryOptions = options.ollama || {};
+    this.ollamaDiscoveryInjected = Boolean(options.ollamaDiscovery);
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(this.ollamaDiscoveryOptions);
     
     // Tool and action system integration
@@ -344,7 +346,7 @@ export class HouseServer {
       this.runtime = runtime;
       await this.runtime.initialize();
       assertRuntimeAdapter(this.runtime, { initialized: true });
-      if (!options.ollamaDiscovery && this.runtime.inferenceBaseUrl) {
+      if (!this.ollamaDiscoveryInjected && this.runtime.inferenceBaseUrl) {
         this.ollamaDiscovery = new OllamaModelDiscovery({
           ...this.ollamaDiscoveryOptions,
           baseUrl: this.runtime.inferenceBaseUrl,
@@ -412,7 +414,17 @@ export class HouseServer {
       // the error, so a failed startup cannot strand a live database lease.
       this.api.runtime = null;
       this.storage.setServerInstance(null);
-      let runtimeStopped = !this.runtime;
+      let runtimeStopped = !this.runtime && !error?.houseInferenceSupervisor;
+      if (!this.runtime && error?.houseInferenceSupervisor) {
+        this.orphanedInferenceSupervisor = error.houseInferenceSupervisor;
+        try {
+          await this.orphanedInferenceSupervisor.stop();
+          this.orphanedInferenceSupervisor = null;
+          runtimeStopped = true;
+        } catch (stopError) {
+          console.error('[House server] Inference daemon cleanup after startup failure failed:', stopError);
+        }
+      }
       if (this.runtime && typeof this.runtime.stop === 'function') {
         try {
           await this.runtime.stop();
@@ -1120,9 +1132,14 @@ export class HouseServer {
     this.listenerClosePromise = null;
 
     // Only after accepted requests and scheduled work have drained may the runtime be stopped.
-    let runtimeStopped = !this.runtime;
+    let runtimeStopped = !this.runtime && !this.orphanedInferenceSupervisor;
     if (this.runtime && typeof this.runtime.stop === 'function') {
       runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
+    } else if (this.orphanedInferenceSupervisor) {
+      runtimeStopped = await attempt('Inference daemon shutdown', async () => {
+        await this.orphanedInferenceSupervisor.stop();
+        this.orphanedInferenceSupervisor = null;
+      });
     }
 
     // The database lease and durable House state must remain available when
