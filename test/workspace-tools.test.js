@@ -63,7 +63,7 @@ test('workspace listing excludes hidden, dependency, sensitive, and symlink entr
   });
 });
 
-test('workspace read returns UTF-8 text and rejects traversal, hidden, sensitive, symlink, binary, and oversized files', async () => {
+test('workspace read returns UTF-8 text, rejects unsafe files, and pages through large files', async () => {
   await withWorkspace(async ({ root, tools }) => {
     const result = await tools.read({ path: 'README.md' });
     assert.match(result.content, /Workspace capability test phrase/);
