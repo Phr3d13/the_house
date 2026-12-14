@@ -10,6 +10,7 @@ import {
   inspectTurnRecoveryAttempts,
 } from './recovery-coordinator.js';
 import { getCapabilityExecutionPolicy } from './idempotency.js';
+import { listResidentUnresolvedCapabilityOutcomes } from './capability-recovery.js';
 
 const TERMINAL_TURN_STATUSES = ['completed', 'failed', 'interrupted', 'cancelled'];
 const PROVIDER_INSPECTION_TURN_STATUSES = ['running', ...TERMINAL_TURN_STATUSES];
@@ -225,4 +226,41 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
     truncated,
     note: 'This inspection is read-only. A model assessment is not an authoritative outcome; any recovery decision must use the owner-approved resolution capability.',
   };
+}
+
+
+/**
+ * Refresh only the resident-wide uncertainty hold after an owner-approved
+ * capability review. Provider uncertainty always takes precedence, and the
+ * owner's independent pause flag is never cleared here.
+ */
+export async function refreshResidentRecoveryHold(storage, workStack, residentId) {
+  const providers = listResidentUnresolvedProviderOutcomes(storage, residentId);
+  const capabilities = listResidentUnresolvedCapabilityOutcomes(storage, residentId);
+  const lifecycle = workStack?.list?.(residentId);
+  if (!lifecycle) return { provider_outcomes: providers, capability_outcomes: capabilities };
+
+  const targetReason = providers.length ? 'provider_outcome_uncertain'
+    : capabilities.length ? 'capability_outcome_uncertain' : null;
+  if (targetReason && lifecycle.reason !== targetReason) {
+    await workStack.setMode(residentId, 'asleep', targetReason, { allowPending: true });
+  } else if (!targetReason &&
+      ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
+    await workStack.setMode(residentId, 'asleep', 'owner_reconciled_interrupted_work', { allowPending: true });
+  }
+
+  const settings = storage.getResidentAutonomySettings?.(residentId) || {};
+  if (targetReason ||
+      ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
+    storage.updateResidentAutonomySettings?.(residentId, {
+      ...settings,
+      next_wake_at: null,
+      last_status: targetReason ? 'blocked_uncertain' : 'owner_reconciled_interrupted_work',
+      last_error: targetReason === 'provider_outcome_uncertain'
+        ? 'Provider idle confirmation is still required.'
+        : targetReason === 'capability_outcome_uncertain'
+          ? 'Interrupted capability outcomes still require owner evidence.' : null,
+    });
+  }
+  return { provider_outcomes: providers, capability_outcomes: capabilities, reason: targetReason };
 }
