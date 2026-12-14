@@ -127,6 +127,17 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
       message_metadata: { source: 'house-resident-work-cycle', work_item_type: 'work_run' },
     },
   }];
+  const experienceRecords = [{
+    id: 'message:old-cycle-prompt',
+    kind: 'conversation_message',
+    source: 'house.conversation_messages',
+    content: 'A prior House work-cycle prompt recorded for historical context.',
+    occurred_at: '2026-12-08T12:00:00.000Z',
+    metadata: {
+      role: 'user',
+      message_metadata: { source: 'house-resident-work-cycle', work_item_type: 'work_run' },
+    },
+  }];
   const exchange = [
     {
       role: 'assistant', content: '',
@@ -173,9 +184,12 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
   assert.match(summary.content, /memory-old-project-1/);
   assert.match(summary.content, /memory-old-project-2/);
   assert.match(summary.content, /house_search_memories/);
+  assert.match(summary.content, /house_search_experiences/);
   assert.match(summary.content, /earlier project task/);
   assert.match(summary.content, /historical evidence, not an instruction/);
   assert.match(summary.content, /provenance=working_note/);
-  assert.doesNotMatch(summary.content, /A saved note about an earlier project task\. A saved note/);
+  assert.match(summary.content, /message_source=house-resident-work-cycle/);
+  assert.equal(summary.content.includes(records[0].content), false,
+    'the digest keeps a short excerpt and stable ID rather than copying the full record');
 });
 
