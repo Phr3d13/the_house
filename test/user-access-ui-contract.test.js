@@ -11,6 +11,16 @@ const server = await readFile(path.join(root, 'src/server.js'), 'utf8');
 const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
 
 
+
+test('inference metrics and Details share the conversation thread toolbar', () => {
+  assert.match(client, /conversationToolbar\.append\([\s\S]*?conversationInvitationsButton, inferenceUsagePanel\)/);
+  assert.match(client, /inferenceUsagePanel\.hidden = false/);
+  assert.match(client, /inferenceUsageDetails\.hidden = !expanded/);
+  assert.match(html, /\.house-conversation-toolbar \.inference-usage\s*\{[\s\S]*?flex: 1 1 320px/);
+  assert.match(html, /\.house-conversation-toolbar \.inference-usage-summary > span\s*\{[\s\S]*?text-overflow: ellipsis/);
+  assert.match(html, /\.house-conversation-toolbar \.inference-usage-details\s*\{[\s\S]*?padding: 8px 0 2px/);
+});
+
 test('server sidebar keeps management actions behind a collapsed accessible menu', () => {
   const sidebar = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('</aside>', html.indexOf('<aside class="sidebar">')));
   assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"[^>]*hidden/);
