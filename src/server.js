@@ -2120,6 +2120,11 @@ export class HouseServer {
             offset: Math.max(parseInt(query.offset) || 0, 0),
           }) };
         }
+        match = path.match(/^residents\/([^/]+)\/checkpoints\/([^/]+)\/archive$/);
+        if (match && method === 'POST') {
+          const result = await this.api.archiveResidentWorkCheckpoint(match[1], match[2], body || {});
+          return { statusCode: result.success ? 200 : result.code === 'WORK_CHECKPOINT_NOT_ARCHIVABLE' ? 409 : 400, body: result };
+        }
         match = path.match(/^residents\/([^/]+)\/checkpoints\/([^/]+)\/continue$/);
         if (match && method === 'POST') {
           const result = await this.api.continueResidentWorkFromCheckpoint(match[1], match[2], body || {});
