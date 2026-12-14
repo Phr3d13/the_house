@@ -483,7 +483,7 @@ export class HouseAPI {
     }
     const allowed = [
       'default_model', 'owner_display_name',
-      'server_bind_address', 'server_port', 'server_https_enabled', 'server_tls_key_file', 'server_tls_cert_file',
+      'server_bind_address', 'server_port', 'server_https_enabled', 'server_secure_cookies', 'server_tls_key_file', 'server_tls_cert_file',
       'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
       'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
       'inference_num_parallel_requests', 'inference_model_store_directory',
@@ -539,6 +539,9 @@ export class HouseAPI {
     }
     if (body.server_https_enabled !== undefined && typeof body.server_https_enabled !== 'boolean') {
       return { success: false, error: 'server_https_enabled must be true or false', timestamp: new Date().toISOString() };
+    }
+    if (body.server_secure_cookies !== undefined && typeof body.server_secure_cookies !== 'boolean') {
+      return { success: false, error: 'server_secure_cookies must be true or false', timestamp: new Date().toISOString() };
     }
     for (const key of ['server_tls_key_file', 'server_tls_cert_file']) {
       if (body[key] !== undefined && (typeof body[key] !== 'string' || body[key].length > 4096 || /[\0\r\n]/.test(body[key]))) {
@@ -611,7 +614,7 @@ export class HouseAPI {
       this.inferenceScheduler.setMaxConcurrent(operational.max_concurrent_inference);
     }
     if (Object.keys(operational).length) this.onOperationalSettingsUpdated?.(operational, operationalUpdates);
-    const restartRequired = ['server_bind_address', 'server_port', 'server_https_enabled', 'server_tls_key_file', 'server_tls_cert_file']
+    const restartRequired = ['server_bind_address', 'server_port', 'server_https_enabled', 'server_secure_cookies', 'server_tls_key_file', 'server_tls_cert_file']
       .some(key => body[key] !== undefined);
     return { success: true, data: { ...data, ...operational }, restart_required: restartRequired, timestamp: new Date().toISOString() };
   }
