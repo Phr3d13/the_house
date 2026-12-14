@@ -148,6 +148,15 @@ test('admin interject queues guidance behind an ordinary active conversation tur
   assert.ok(handler.includes('idempotency_key: messageId'));
   assert.ok(handler.includes('source: "owner_interjection"'));
   assert.ok(handler.includes('pendingConversationInterjections.add(messageId)'));
+  assert.ok(client.includes('pendingConversationInterjections.delete(startedMessageId)'));
   assert.ok(client.includes('Owner · Interjection'));
   assert.ok(!handler.includes('/cancel'), 'normal interjections must queue rather than cancel the active turn');
+});
+
+test('resident palette reconciliation does not rewrite unchanged CSS variables', () => {
+  const start = client.indexOf('function applyResidentPalette(palette)');
+  const end = client.indexOf('\n}', start) + 2;
+  const applyPalette = client.slice(start, end);
+  assert.ok(applyPalette.includes('root.style.getPropertyValue(variable).trim().toLowerCase() !== value.toLowerCase()'));
+  assert.ok(applyPalette.includes('else if (root.style.getPropertyValue(variable))'));
 });
