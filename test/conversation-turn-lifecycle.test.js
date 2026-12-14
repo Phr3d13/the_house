@@ -1243,14 +1243,13 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
 
 test('an autonomy slice yields before inference if a human lease appears during runtime preparation', async t => {
   const storage = await createFixture(t);
-  let leaseActive = false;
+  let leaseActive = true;
   let providerCalls = 0;
   const runtime = {
     adapterId: 'test-adapter',
     activeSessions: {
       has(residentId) {
         assert.equal(residentId, 'resident-turn-test');
-        leaseActive = true;
         return true;
       },
       get() { return {}; },
@@ -1262,10 +1261,24 @@ test('an autonomy slice yields before inference if a human lease appears during 
   };
   const api = new HouseAPI(storage, {
     runtime,
+    turnCoordinator: {
+      requestCooperativeYield: () => false,
+      isCooperativeYieldRequested: () => false,
+    },
     humanInteractionRegistry: {
       hasActiveForResident: residentId => residentId === 'resident-turn-test' && leaseActive,
     },
   });
+  storage.updateResidentAutonomySettings('resident-turn-test', {
+    ...storage.getResidentAutonomySettings('resident-turn-test'),
+    enabled: true,
+  });
+  await api.workStack.enqueue('resident-turn-test', {
+    id: 'pre-dispatch-yield-work',
+    type: 'continuation',
+    payload: { next_action: 'Resume the same objective after the owner interaction.' },
+  });
+  const claimedWork = await api.workStack.claimNext('resident-turn-test');
 
   const result = await api.addConversationMessage('conversation-turn-test', {
     id: 'pre-dispatch-yield-user',
@@ -1275,11 +1288,7 @@ test('an autonomy slice yields before inference if a human lease appears during 
     idempotency_key: 'pre-dispatch-yield-turn',
     runtime_options: {
       agencyCycle: true,
-      lifecycleWorkItem: {
-        id: 'pre-dispatch-yield-work',
-        type: 'continuation',
-        payload: { next_action: 'Resume the same objective after the owner interaction.' },
-      },
+      lifecycleWorkItem: claimedWork,
     },
   });
 
@@ -1290,4 +1299,8 @@ test('an autonomy slice yields before inference if a human lease appears during 
     'Resume the same objective after the owner interaction.');
   assert.equal(providerCalls, 0, 'no new inference should start after the attention lease wins the race');
   assert.equal(storage.getConversationTurn(result.data.turn.id).status, 'completed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.items.find(item => item.id === claimedWork.id).status, 'claimed');
+  assert.equal(lifecycle.items.some(item => item.type === 'owner_message'), false,
+    'the original claimed work is parked; no duplicate synthetic follow-through is queued');
 });
