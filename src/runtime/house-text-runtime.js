@@ -2106,6 +2106,8 @@ export class HouseTextResidentRuntime {
           runtime: 'house-text',
           inference_provider: assignedModel.provider_id,
           model: assignedModel.model_id,
+          assigned_model: `${assignedModel.provider_id}/${assignedModel.model_id}`,
+          assigned_model_source: assignedModelSource,
           ...(modelHandoffHistory.length ? { model_handoffs: modelHandoffHistory.map(item => ({ ...item })) } : {}),
           ...(visionHandoff?.switched ? {
             vision_handoff: Object.freeze({
