@@ -1429,7 +1429,7 @@ export class DatabaseStorage {
           if (!this.getResident(memberResidentId)) throw new Error('Conversation resident participant was not found');
           addParticipant.run({
             ':conversation_id': conversationId, ':kind': 'resident', ':participant_id': memberResidentId,
-            ':role': 'member',
+            ':role': 'member', ':status': 'accepted', ':invited_by': created_by_user_id,
           });
         }
       }
