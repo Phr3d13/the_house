@@ -261,7 +261,7 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
   const fs = await import('node:fs/promises');
   const persisted = await fs.readFile(migrated.settingsPath, 'utf8');
   assert.match(persisted, /HOUSE_TLS_ENABLED=true/);
-  assert.match(persisted, /HOUSE_TLS_KEY_FILE="\\/home\\/test\\/My TLS\\/server key\\.pem"/);
+  assert.ok(persisted.includes('HOUSE_TLS_KEY_FILE="/home/test/My TLS/server key.pem"'));
 
   const restarted = loadHouseConfiguration({ env: {}, configPath });
   assert.equal(restarted.settings.server_https_enabled, true);
