@@ -35,20 +35,28 @@ function appendInferenceResumeTail(messages, partialText, reason) {
   }
   messages.push({
     role: 'system',
-    content: reason === 'length'
+    content: reason === 'length' && !partialText
       ? [
-          'HOUSE INFERENCE SEGMENT CONTINUATION:',
-          'The previous assistant message is a completed segment of your response, not the end of the owner’s request. House bounded that inference segment to keep the overall turn recoverable.',
-          'Continue from the exact point where the previous assistant segment ended. Do not restart, summarize, repeat, or rewrite material already present in that segment.',
-          'Continue the same task and use House tools when needed. Finish the overall request normally when it is actually complete.',
+          'HOUSE RESPONSE RECOVERY:',
+          'The previous bounded inference segment exhausted its output budget without producing assistant-visible text or invoking a House tool.',
+          'Any internal reasoning from that segment is intentionally not included in the conversation.',
+          'The original request is still pending. Do not restart the analysis or describe internal reasoning; produce the user-facing answer now, or invoke an appropriate available House tool if action is required.',
+          'Be direct and complete. Do not mention this recovery instruction.',
         ].join(' ')
-      : [
-          'HOUSE INFERENCE STREAM RESUMPTION:',
-          'The preceding provider inference stream ended unexpectedly before it completed. The preceding assistant text, if any, is the exact partial output House received.',
-          'Continue from the exact point reached. Do not restart, summarize, repeat, or rewrite material already present.',
-          'No tool call from the interrupted inference attempt was executed. Re-issue any House capability call that is still needed, using the current available tools and the existing completed tool results as context.',
-          'The owner’s original request remains active; continue it and finish normally.',
-        ].join(' '),
+      : reason === 'length'
+        ? [
+            'HOUSE INFERENCE SEGMENT CONTINUATION:',
+            'The previous assistant message is a completed segment of your response, not the end of the owner’s request. House bounded that inference segment to keep the overall turn recoverable.',
+            'Continue from the exact point where the previous assistant segment ended. Do not restart, summarize, repeat, or rewrite material already present in that segment.',
+            'Continue the same task and use House tools when needed. Finish the overall request normally when it is actually complete.',
+          ].join(' ')
+        : [
+            'HOUSE INFERENCE STREAM RESUMPTION:',
+            'The preceding provider inference stream ended unexpectedly before it completed. The preceding assistant text, if any, is the exact partial output House received.',
+            'Continue from the exact point reached. Do not restart, summarize, repeat, or rewrite material already present.',
+            'No tool call from the interrupted inference attempt was executed. Re-issue any House capability call that is still needed, using the current available tools and the existing completed tool results as context.',
+            'The owner’s original request remains active; continue it and finish normally.',
+          ].join(' '),
   });
 }
 
@@ -995,6 +1003,10 @@ export class HouseTextResidentRuntime {
       let workspaceImageCount = 0;
       let workspaceImageBytes = 0;
       let nextRequestId = turnId;
+      // Preserve the model's normal thinking behavior initially. Only switch
+      // to answer mode after a bounded segment exhausts its budget without
+      // producing visible text or a House tool call.
+      let continuationThinking;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
         const invocationCalls = [];
@@ -1281,6 +1293,7 @@ export class HouseTextResidentRuntime {
           model: effectiveModel,
           messages,
           options: inferenceOptions,
+          ...(continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
           tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : tools,
           deadline_at: deadlineAt,
           signal: turnSignal,
@@ -1424,6 +1437,9 @@ export class HouseTextResidentRuntime {
               delivery_truncated: invocationContent.join('').length > 16000,
             });
             if (activeModelHandoff.lease_id) this.broker.releaseResidencyLease(activeModelHandoff.lease_id, residentId);
+            // A new model gets its normal reasoning policy when the resident
+            // resumes work on its assigned model.
+            continuationThinking = undefined;
           modelHandoffHistory.push({ action: 'automatic_return', model: assignedModel.model_id, at: new Date().toISOString() });
             activeModelHandoff = null;
             await reportEvent('turn.progress', { status: 'resident_model_returned', phase: 'model_handoff', model: assignedModel.model_id });
@@ -1438,6 +1454,12 @@ export class HouseTextResidentRuntime {
             const reasoningOnlySegment = segmentText.length === 0 && invocationCalls.length === 0;
             consecutiveReasoningOnlySegments = reasoningOnlySegment
               ? consecutiveReasoningOnlySegments + 1 : 0;
+            if (reasoningOnlySegment) {
+              // The model had a full bounded segment to reason but produced no
+              // answer or action. Ask the next segment for the visible answer
+              // instead of letting it spend the same budget thinking again.
+              continuationThinking = false;
+            }
             if (consecutiveReasoningOnlySegments >= MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS) {
               throw new Error(
                 `House native runtime stopped after ${MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS} consecutive output-limited segments without visible text or a tool call; review the model's thinking settings or output budget.`,
@@ -1451,12 +1473,17 @@ export class HouseTextResidentRuntime {
               invocation: inferenceInvocations,
               continuation: true,
               reasoning_only: reasoningOnlySegment,
+              thinking_fallback: reasoningOnlySegment,
               consecutive_reasoning_only_segments: consecutiveReasoningOnlySegments,
             });
             continue;
           }
           break;
         }
+        // Thinking is useful again when the resident resumes after a real
+        // House tool call; the answer-mode override is only for recovering a
+        // response from a thinking-only segment.
+        if (invocationCalls.length > 0) continuationThinking = undefined;
         if (toolCalls.length + invocationCalls.length > maxCapabilityCalls) {
           throw new Error(`House native runtime reached its bounded limit of ${maxCapabilityCalls} capability calls in one turn`);
         }

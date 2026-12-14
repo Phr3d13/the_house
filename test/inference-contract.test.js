@@ -31,6 +31,13 @@ test('request is normalized and frozen without provider session or resident iden
   assert.equal(Object.hasOwn(normalized, 'agent_id'), false);
 });
 
+test('inference request preserves an optional per-invocation thinking policy', () => {
+  assert.equal(normalizeInferenceRequest(makeRequest({ thinking: false })).thinking, false);
+  assert.equal(normalizeInferenceRequest(makeRequest({ thinking: true })).thinking, true);
+  assert.equal(Object.hasOwn(normalizeInferenceRequest(makeRequest()), 'thinking'), false);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({ thinking: 'low' })), /thinking must be a boolean/);
+});
+
 test('inference request accepts the expanded House capability catalog but keeps a finite tool limit', () => {
   const definition = index => ({
     type: 'function',

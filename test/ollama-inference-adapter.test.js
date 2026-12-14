@@ -167,6 +167,28 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   await handle.close();
 });
 
+test('Ollama per-request thinking policy overrides the adapter default', async () => {
+  const requestedModes = [];
+  const adapter = new OllamaInferenceAdapter({
+    think: true,
+    fetchImpl: async (_url, options) => {
+      requestedModes.push(JSON.parse(options.body).think);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Visible answer.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  for (const override of [undefined, false, true]) {
+    const handle = await adapter.startInference(request(
+      override === undefined ? {} : { thinking: override },
+    ));
+    for await (const item of handle.events) assert.ok(item);
+    await handle.close();
+  }
+  assert.deepEqual(requestedModes, [true, false, true]);
+});
+
 test('Ollama adapter can explicitly disable thinking for bounded text turns', async () => {
   let body;
   const adapter = new OllamaInferenceAdapter({

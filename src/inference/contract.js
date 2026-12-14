@@ -87,6 +87,10 @@ export function normalizeInferenceRequest(request) {
   if (deadline !== null && (typeof deadline !== 'string' || !Number.isFinite(Date.parse(deadline)))) throw new TypeError('Inference deadline_at must be a valid ISO-8601 timestamp');
   const signal = request.signal ?? null;
   if (signal && (typeof signal.addEventListener !== 'function' || typeof signal.aborted !== 'boolean')) throw new TypeError('Inference signal must be an AbortSignal');
+  const thinking = request.thinking;
+  if (thinking !== undefined && typeof thinking !== 'boolean') {
+    throw new TypeError('Inference thinking must be a boolean when provided');
+  }
   const input = request.options ?? {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Inference options must be an object');
   const options = {};
@@ -119,6 +123,7 @@ export function normalizeInferenceRequest(request) {
     request_id: requestId, turn_id: turnId, resident_id: residentId,
     model: Object.freeze({ provider_id: providerId, model_id: modelId }),
     messages: Object.freeze(messages), tools: Object.freeze(normalizedTools), options: Object.freeze(options),
+    ...(thinking !== undefined ? { thinking } : {}),
     ...(responseFormat !== undefined ? { response_format: Object.freeze(structuredClone(responseFormat)) } : {}),
     deadline_at: deadline, signal,
   });

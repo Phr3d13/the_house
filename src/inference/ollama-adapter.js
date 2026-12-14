@@ -289,7 +289,8 @@ export class OllamaInferenceAdapter {
     };
     if (request.tools?.length) body.tools = request.tools;
     if (request.response_format !== undefined) body.format = request.response_format;
-    if (this.think !== undefined) body.think = this.think;
+    const thinking = request.thinking ?? this.think;
+    if (thinking !== undefined) body.think = thinking;
     reportLifecycle('request_started', { keep_alive: request.options.keep_alive ?? null });
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',

@@ -2139,8 +2139,9 @@ test('native runtime continues after a thinking-only segment reaches its output 
       }
 
       assert.equal(request.request_id, 'turn-thinking-segment:continuation:1');
+      assert.equal(request.thinking, false, 'answer recovery should not spend the next segment budget thinking again');
       assert.ok(request.messages.some(message =>
-        message.role === 'system' && message.content.includes('HOUSE INFERENCE SEGMENT CONTINUATION')
+        message.role === 'system' && message.content.includes('HOUSE RESPONSE RECOVERY')
       ));
       assert.equal(request.messages.some(message =>
         message.role === 'assistant' && message.content === ''
@@ -2167,10 +2168,64 @@ test('native runtime continues after a thinking-only segment reaches its output 
   });
 
   assert.equal(calls.length, 2);
+  assert.equal(calls[0].thinking, undefined, 'the initial request should retain the model default');
+  assert.equal(calls[1].thinking, false);
   assert.equal(result.content, 'The visible answer after continued reasoning.');
   assert.ok(reported.some(item =>
-    item.data?.status === 'inference_segment_completed' && item.data.reasoning_only === true
+    item.data?.status === 'inference_segment_completed' &&
+    item.data.reasoning_only === true && item.data.thinking_fallback === true
   ));
+  await runtime.stop();
+});
+
+test('native runtime restores the model thinking default after answer recovery invokes a House tool', async () => {
+  const calls = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      options.onDispatch?.();
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'activity', occurred_at: new Date().toISOString(),
+          data: { kind: 'thinking' },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'length' } } };
+      }
+      if (calls.length === 2) {
+        assert.equal(request.thinking, false);
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'call-after-thinking', name: 'house_datetime', arguments: {} },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      assert.equal(request.thinking, undefined, 'normal thinking should resume after the tool result');
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: 'The tool-backed answer is ready.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-thinking-tool-reset' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-thinking-tool-reset',
+    resident_id: 'resident-thinking-tool-reset',
+    conversation_id: 'conversation-thinking-tool-reset',
+    house_context: houseContext('resident-thinking-tool-reset', 'conversation-thinking-tool-reset'),
+    input: { role: 'user', content: 'Think this through, check the clock, and answer.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => ({ success: true, data: '12:00 PM' }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(calls.length, 3);
+  assert.equal(result.content, 'The tool-backed answer is ready.');
   await runtime.stop();
 });
 
