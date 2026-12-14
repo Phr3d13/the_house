@@ -3233,3 +3233,81 @@ test('a thirty-minute autonomy slice fits inside a fresh sixty-minute session bu
   await scheduler.stop();
   assert.deepEqual(dispatched, [1800000]);
 });
+
+test('owner-approved recovery runs exactly one bounded slice while general autonomy remains paused', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-owner-recovery-once-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const residentId = 'resident-recovery-once';
+  storage.createResident({
+    id: residentId,
+    name: 'Recovery Once',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  storage.updateResidentAutonomySettings(residentId, {
+    ...storage.getResidentAutonomySettings(residentId),
+    enabled: false,
+    next_wake_at: null,
+  });
+
+  const clock = fakeClock('2026-12-14T15:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue(residentId, {
+    id: 'approved-recovery-once',
+    type: 'continuation',
+    payload: {
+      title: 'Continue one reviewed checkpoint',
+      next_action: 'Take one bounded step.',
+      recovery_checkpoint_id: 'checkpoint-recovery-once',
+    },
+  });
+  await stack.enqueue(residentId, {
+    id: 'unrelated-pending-work',
+    type: 'self_directed',
+    payload: { next_action: 'Do unrelated autonomous work.' },
+  });
+  await stack.setOwnerPaused(residentId, true, 'owner_review');
+
+  const settings = storage.getResidentAutonomySettings(residentId);
+  storage.updateResidentAutonomySettings(residentId, {
+    ...settings,
+    lifecycle: {
+      ...settings.lifecycle,
+      owner_approved_work_item_id: 'approved-recovery-once',
+    },
+  });
+
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    setIntervalFn: () => ({ unref() {} }),
+    clearIntervalFn: () => {},
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options.work_item.id);
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list(residentId);
+  assert.deepEqual(dispatched, ['approved-recovery-once']);
+  assert.equal(lifecycle.owner_paused, true,
+    'the owner pause remains active after the explicitly approved slice');
+  assert.equal(lifecycle.owner_approved_work_item_id, null,
+    'the one-shot authorization is consumed when the slice settles');
+  assert.equal(lifecycle.items.find(item => item.id === 'approved-recovery-once').status, 'completed');
+  assert.equal(lifecycle.items.find(item => item.id === 'unrelated-pending-work').status, 'pending',
+    'unrelated resident work remains untouched');
+});

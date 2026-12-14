@@ -18,7 +18,7 @@ import {
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
-import { proposeResidentPalette } from '../identity/resident-visual-identity.js';
+import { proposeResidentPalette, validateResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 import {
   createAgencyActionLimitRejection,
@@ -595,6 +595,10 @@ export class ToolExecutor {
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
       if (signal?.aborted) throw new Error('Tool execution cancelled');
+      // Palette shape and contrast validation is pure and runs before the
+      // durable execution boundary. A rejected palette cannot have changed
+      // resident state, so journal it as not_executed rather than uncertain.
+      if (capability === 'house_propose_color_palette') validateResidentPalette(args);
       await provenance.onExecutionStarting?.();
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       // The journal/approval transition above is asynchronous. Re-check the

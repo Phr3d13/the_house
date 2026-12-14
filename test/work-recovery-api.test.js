@@ -925,11 +925,13 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   assert.equal(continued.success, true);
   assert.equal(continued.data.original_turn_replayed, false);
   assert.equal(continued.data.owner_paused, true);
+  assert.equal(continued.data.run_once_authorized, true);
   assert.equal(continued.data.work_item.type, 'continuation');
   assert.equal(continued.data.work_item.payload.recovery_checkpoint_id, interrupted.checkpoint.id);
   assert.equal(continued.data.work_item.payload.recovery_from_turn_id, interrupted.turn.id);
   assert.equal(harness.storage.getConversationTurn(interrupted.turn.id).status, 'failed');
   assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
+  assert.equal(harness.workStack.list(harness.resident.id).owner_approved_work_item_id, continued.data.work_item.id);
   assert.equal(harness.workStack.list(harness.resident.id).items.find(item =>
     item.id === continued.data.work_item.id).status, 'pending');
   const recoveredCheckpoint = harness.storage.getWorkCheckpoint(interrupted.checkpoint.id);
@@ -967,11 +969,139 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   );
   assert.equal(repeated.success, true);
   assert.equal(repeated.data.duplicate, true);
+  assert.equal(repeated.data.run_once_authorized, true,
+    'an idempotent repeat must preserve the existing one-shot authorization');
   assert.equal(
     harness.workStack.list(harness.resident.id).items.filter(item =>
       item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length,
     1,
   );
+});
+
+test('owner can one-shot authorize an existing pending recovery continuation without duplicating it', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, { suffix: 'legacy-pending-continuation' });
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+  const continuationId = `owner-recovery:${interrupted.checkpoint.id}`;
+  const queued = await harness.workStack.enqueue(harness.resident.id, {
+    id: continuationId,
+    type: 'continuation',
+    source_id: continuationId,
+    payload: {
+      title: 'Legacy pending recovery continuation',
+      next_action: 'Continue from the saved checkpoint.',
+      recovery_checkpoint_id: interrupted.checkpoint.id,
+      recovery_from_work_item_id: interrupted.item.id,
+      recovery_from_turn_id: interrupted.turn.id,
+      recovery_from_attempt_key: interrupted.item.active_attempt_key,
+    },
+  });
+  assert.equal(queued.duplicate, false);
+  harness.storage.markWorkCheckpointRecovered(
+    harness.resident.id, interrupted.checkpoint.id, continuationId,
+  );
+  assert.equal(harness.workStack.list(harness.resident.id).owner_approved_work_item_id, null);
+
+  const authorized = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'Authorize the already queued continuation exactly once.' },
+  );
+
+  assert.equal(authorized.success, true);
+  assert.equal(authorized.data.duplicate, true);
+  assert.equal(authorized.data.run_once_authorized, true);
+  const lifecycle = harness.workStack.list(harness.resident.id);
+  assert.equal(lifecycle.owner_approved_work_item_id, continuationId);
+  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(lifecycle.items.filter(item =>
+    item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length, 1);
+});
+
+test('owner can archive a settled interrupted checkpoint without inference and preserve its audit record', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness);
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.equal(listed.data.items.length, 1);
+  assert.equal(listed.data.items[0].safe_to_archive, true);
+  assert.deepEqual(listed.data.items[0].archive_blockers, []);
+
+  const archived = await harness.api.archiveResidentWorkCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'This is a historical follow-through record. The useful result is preserved and no further attempt is needed.' },
+  );
+  assert.equal(archived.success, true);
+  assert.equal(archived.data.archived_count, 1);
+  assert.equal(archived.data.original_turn_replayed, false);
+  assert.equal(archived.data.owner_paused, true);
+
+  const persisted = harness.storage.getWorkCheckpoint(interrupted.checkpoint.id);
+  assert.equal(persisted.status, 'abandoned');
+  assert.equal(persisted.next_action, null);
+  assert.ok(persisted.completed_steps.some(step => step.includes('This is a historical follow-through record')));
+  assert.equal(harness.api.listResidentWorkRecovery(harness.resident.id).data.items.length, 0);
+  assert.equal(harness.storage.getConversationTurn(interrupted.turn.id).status, 'failed');
+  assert.equal(harness.workStack.list(harness.resident.id).owner_paused, true);
+  const activity = harness.storage.listAgencyActivity(harness.resident.id, { limit: 10 })
+    .find(item => item.summary === 'Owner closed an interrupted work checkpoint after review');
+  assert.ok(activity);
+});
+
+test('checkpoint archival refuses unresolved provider or capability outcomes', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, {
+    suffix: 'archive-blocked',
+    withUncertainCall: true,
+  });
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
+  const record = listed.data.items.find(item => item.checkpoint.id === interrupted.checkpoint.id);
+  assert.equal(record.safe_to_archive, false);
+  assert.match(record.archive_blockers.join(' '), /capability outcomes still need owner review/i);
+
+  const archived = await harness.api.archiveResidentWorkCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'Do not close this while the operation is uncertain.' },
+  );
+  assert.equal(archived.success, false);
+  assert.equal(archived.code, 'WORK_CHECKPOINT_NOT_ARCHIVABLE');
+  assert.equal(harness.storage.getWorkCheckpoint(interrupted.checkpoint.id).status, 'interrupted');
+  assert.equal(harness.api.listResidentWorkRecovery(harness.resident.id).data.items.length, 1);
+});
+
+test('checkpoint archival refuses an unresolved provider outcome', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, {
+    suffix: 'archive-provider-blocked',
+    providerOutcomeUncertain: true,
+  });
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const record = harness.api.listResidentWorkRecovery(harness.resident.id).data.items
+    .find(item => item.checkpoint.id === interrupted.checkpoint.id);
+  assert.equal(record.safe_to_archive, false);
+  assert.match(record.archive_blockers.join(' '), /provider outcome still needs reconciliation/i);
+
+  const archived = await harness.api.archiveResidentWorkCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'The provider has not been verified idle; keep this checkpoint open.' },
+  );
+  assert.equal(archived.success, false);
+  assert.equal(archived.code, 'WORK_CHECKPOINT_NOT_ARCHIVABLE');
+  assert.equal(harness.storage.getWorkCheckpoint(interrupted.checkpoint.id).status, 'interrupted');
+  assert.equal(harness.workStack.list(harness.resident.id).reason, 'provider_outcome_uncertain');
 });
 
 test('provider outcome uncertainty blocks checkpoint continuation even when the resident is owner-paused', async t => {

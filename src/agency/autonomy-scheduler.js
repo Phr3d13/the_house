@@ -790,7 +790,9 @@ export class AutonomyScheduler {
         return run && ['queued', 'running'].includes(run.status);
       });
       const autonomyEnabled = settings?.enabled === true;
-      if (!autonomyEnabled && !hasRunnableWorkRun) {
+      const queuedOwnerRecoveryId = typeof settings?.lifecycle?.owner_approved_work_item_id === 'string'
+        ? settings.lifecycle.owner_approved_work_item_id : null;
+      if (!autonomyEnabled && !hasRunnableWorkRun && !queuedOwnerRecoveryId) {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
         continue;
@@ -820,7 +822,10 @@ export class AutonomyScheduler {
       let lifecycle = this.workStack.list(resident.id);
       // Owner pause is a durable administrative admission gate. It is
       // independent of resident-chosen rest and preserves all queued work.
-      if (lifecycle.owner_paused === true) {
+      const ownerApprovedRecoveryId = lifecycle.owner_paused === true &&
+        typeof lifecycle.owner_approved_work_item_id === 'string'
+        ? lifecycle.owner_approved_work_item_id : null;
+      if (lifecycle.owner_paused === true && !ownerApprovedRecoveryId) {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
@@ -829,7 +834,8 @@ export class AutonomyScheduler {
       // may interrupt rest according to its work-stack admission policy.
       if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
         const restUntil = Date.parse(lifecycle.rest_until);
-        if (Number.isFinite(restUntil) && restUntil > nowMs && !hasRunnableWorkRun) {
+        if (Number.isFinite(restUntil) && restUntil > nowMs &&
+            !hasRunnableWorkRun && !ownerApprovedRecoveryId) {
           await this.#releaseResidentModel(resident.id);
           continue;
         }
@@ -837,6 +843,9 @@ export class AutonomyScheduler {
           await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
           lifecycle = this.workStack.list(resident.id);
         }
+        // An explicitly owner-approved recovery continuation may interrupt a
+        // timed session rest at its safe boundary. The resident-choice rest
+        // guard below remains authoritative and is never bypassed.
       }
       // A resident's explicit rest is open-ended. Pending work and routine
       // dreaming cannot override it; only a new external House event wakes them.
@@ -885,6 +894,10 @@ export class AutonomyScheduler {
         return !Number.isFinite(availableAt) || availableAt <= nowMs;
       };
       const isRunnableWorkItem = item => {
+        if (ownerApprovedRecoveryId && item.id === ownerApprovedRecoveryId) {
+          return item.type === 'continuation' &&
+            typeof item.payload?.recovery_checkpoint_id === 'string';
+        }
         if (!isWorkRunWorkItem(item)) return autonomyEnabled;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
         return run && ['queued', 'running'].includes(run.status);
@@ -892,6 +905,7 @@ export class AutonomyScheduler {
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
         .filter(isRunnableWorkItem)
+        .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId)
         .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       // Session-resting residents do not receive routine autonomy turns;
       // they may receive a due dreaming pass that creates a new desire. The
@@ -913,6 +927,7 @@ export class AutonomyScheduler {
         pendingWork = lifecycle.items
           .filter(isRecoverable)
           .filter(isRunnableWorkItem)
+          .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
         if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && !dreamingDeferred) {
           await this.workStack.setPhase(resident.id, 'asleep', { reason: 'dreaming_complete_no_desire' });
@@ -930,25 +945,29 @@ export class AutonomyScheduler {
           continue;
         }
         if (ownerTurn?.status === 'completed') {
-          await this.workStack.enqueue(resident.id, {
-            id: `continuation:owner-turn:${ownerTurn.id}`,
-            type: 'continuation',
-            source_id: `owner-turn:${ownerTurn.id}`,
-            payload: {
-              reason: 'owner_turn_completed',
-              conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
-              turn_id: ownerTurn.id,
-              message_id: pendingOwner.payload.message_id || null,
-              assistant_message_id: ownerTurn.assistant_message_id || null,
-              owner_message: pendingOwner.payload.content || null,
-              assistant_response: ownerTurn.assistant_message_id
-                ? (this.storage.getConversationMessage?.(ownerTurn.assistant_message_id)?.content || null)
-                : null,
-              has_images: pendingOwner.payload.has_images === true,
-              interrupted_work_item_id: pendingOwner.payload.interrupted_work_item_id || null,
-              interrupted_work_attempt_key: pendingOwner.payload.interrupted_work_attempt_key || null,
-            },
-          });
+          if (pendingOwner.payload?.interrupted_work_item_id) {
+            await this.workStack.enqueue(resident.id, {
+              id: `continuation:owner-turn:${ownerTurn.id}`,
+              type: 'continuation',
+              source_id: `owner-turn:${ownerTurn.id}`,
+              payload: {
+                reason: 'owner_turn_completed',
+                title: 'Continue interrupted work after owner interaction',
+                next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
+                conversation_id: pendingOwner.payload.conversation_id || ownerTurn.conversation_id,
+                turn_id: ownerTurn.id,
+                message_id: pendingOwner.payload.message_id || null,
+                assistant_message_id: ownerTurn.assistant_message_id || null,
+                owner_message: pendingOwner.payload.content || null,
+                assistant_response: ownerTurn.assistant_message_id
+                  ? (this.storage.getConversationMessage?.(ownerTurn.assistant_message_id)?.content || null)
+                  : null,
+                has_images: pendingOwner.payload.has_images === true,
+                interrupted_work_item_id: pendingOwner.payload.interrupted_work_item_id || null,
+                interrupted_work_attempt_key: pendingOwner.payload.interrupted_work_attempt_key || null,
+              },
+            });
+          }
           await this.workStack.settlePending(resident.id, pendingOwner.id, 'completed', {
             turn_id: ownerTurn.id,
             recovered_after_restart: true,
@@ -962,6 +981,7 @@ export class AutonomyScheduler {
         pendingWork = lifecycle.items
           .filter(isRecoverable)
           .filter(isRunnableWorkItem)
+          .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
       }
       // A crash can occur after the work item receives its retry timestamp but
@@ -1010,7 +1030,7 @@ export class AutonomyScheduler {
       }
       const futureWorkAt = lifecycle.items
         .filter(item => item.status === 'pending' && typeof item.available_at === 'string' &&
-          (autonomyEnabled || isWorkRunWorkItem(item)))
+          (autonomyEnabled || isWorkRunWorkItem(item) || item.id === ownerApprovedRecoveryId))
         .map(item => Date.parse(item.available_at))
         .filter(timestamp => Number.isFinite(timestamp) && timestamp > nowMs)
         .sort((a, b) => a - b)[0] ?? null;
@@ -1047,6 +1067,7 @@ export class AutonomyScheduler {
         pendingWork = lifecycle.items
           .filter(isRecoverable)
           .filter(isRunnableWorkItem)
+          .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId)
           .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
         hasPendingWork = pendingWork.length > 0;
       }
@@ -1116,6 +1137,8 @@ export class AutonomyScheduler {
       const workItem = await this.workStack.claimNext(resident.id, {
         leaseMs: workLeaseMs,
         ...(selectedItem ? { workItemId: selectedItem.id } : {}),
+        ...(ownerApprovedRecoveryId && selectedItem?.id === ownerApprovedRecoveryId
+          ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
       const claimedRunId = workRunIdFor(workItem);
@@ -1164,7 +1187,8 @@ export class AutonomyScheduler {
         ? Math.max(1000, Math.min(workRun.slice_timeout_ms, claimedRunRemainingMs))
         : defaultSliceTimeoutMs;
 
-      if (this.workStack.list(resident.id).owner_paused === true) {
+      if (this.workStack.list(resident.id).owner_paused === true &&
+          this.workStack.list(resident.id).owner_approved_work_item_id !== workItem.id) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
           reason: 'owner_paused_before_dispatch',
         });
