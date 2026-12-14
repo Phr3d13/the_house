@@ -417,6 +417,21 @@
             letter-spacing: .02em;
         }
 
+        .live-message-detail {
+            order: 3;
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px solid var(--house-border, #555);
+            color: var(--house-muted, #aeb8c4);
+            font-size: .78rem;
+            line-height: 1.45;
+            white-space: pre-wrap;
+        }
+
+        .live-message-detail[hidden] {
+            display: none;
+        }
+
         .live-stream-message .message-content {
             order: 1;
         }

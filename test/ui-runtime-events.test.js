@@ -307,3 +307,24 @@ test('browser shows each tool call from request through its terminal outcome', (
     assert.ok(source.includes(`${status}:`), `expected a visible label for ${status}`);
   }
 });
+
+test('uncertain provider outcome detail stays inside the originating live turn bubble', () => {
+  assert.ok(source.includes('function turnOutcomeNotice(turn)'));
+  assert.ok(source.includes('function showUncertainTurnNotice(turn)'));
+  const noticeStart = source.indexOf('function showUncertainTurnNotice(turn)');
+  const noticeEnd = source.indexOf('\\n/**', noticeStart);
+  const notice = source.slice(noticeStart, noticeEnd);
+  assert.ok(notice.includes('restoreDurableTurnStream'));
+  assert.ok(notice.includes('renderLiveStream(stream)'));
+  assert.ok(!notice.includes('showSystemMessage'));
+  assert.ok(source.includes('stream.outcomeNotice = turnOutcomeNotice(turn)'));
+  assert.ok(source.includes('detail.className = "live-message-detail"'));
+  assert.ok(source.includes('detail.textContent = isLatest ? (stream.outcomeNotice || "") : ""'));
+  assert.ok(source.includes('(stream.active || stream.text || stream.outcomeNotice)'));
+  const uncertainStart = source.indexOf('source.addEventListener("turn.uncertain"');
+  const uncertainEnd = source.indexOf('\\n    });', uncertainStart);
+  const uncertainHandler = source.slice(uncertainStart, uncertainEnd);
+  assert.ok(uncertainHandler.includes('showUncertainTurnNotice'));
+  assert.ok(!uncertainHandler.includes('showSystemMessage'));
+});
+
