@@ -3154,15 +3154,6 @@ function renderMessage(message) {
     messageDiv.appendChild(contentDiv);
     const completedTurnTiming = message.role === "assistant"
         ? getHouseTurnTimingForAssistantMessage(message.id) : null;
-    if (completedTurnTiming?.finished_at) {
-        const duration = document.createElement("div");
-        duration.className = "message-turn-duration";
-        duration.dataset.userMessageId = completedTurnTiming.user_message_id;
-        duration.setAttribute("aria-label", "House-recorded turn duration");
-        duration.textContent = `Elapsed ${formatPromptElapsedDuration(completedTurnTiming.elapsed_ms)}`;
-        duration.title = "Final elapsed duration recorded by The House.";
-        messageDiv.appendChild(duration);
-    }
     // A canonical user message can replace its optimistic bubble after the
     // turn's live placeholder already exists. Insert it before that placeholder.
     const followingStream = message.id
@@ -3175,6 +3166,7 @@ function renderMessage(message) {
             if (stream.userMessageId === message.id) renderLiveStream(stream);
         }
     }
+    if (completedTurnTiming?.finished_at) pinHouseTurnElapsed(completedTurnTiming);
     if (message.id) updateTurnElapsedDisplay(message.id);
     scrollToBottom();
 }
