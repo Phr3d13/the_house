@@ -2686,8 +2686,7 @@ async function loadResidentPaletteProposals(residentId = selectedResidentId, rev
         if (residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
         applyResidentPalette(result.data?.active_palette || null);
 
-        const pending = currentAccessRole === "user" ? []
-            : (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
+        const pending = (result.data?.proposals || []).filter(proposal => proposal.status === "pending");
         const pendingIds = new Set(pending.map(proposal => proposal.id));
         for (const card of chatContainer.querySelectorAll(".resident-palette-review")) {
             if (!pendingIds.has(card.dataset.proposalId)) card.remove();
@@ -2751,9 +2750,11 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
             );
             const result = await response.json().catch(() => ({}));
             if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
-            status.textContent = decision === "approved" ? "Palette approved." : "Palette declined.";
+            status.textContent = decision === "approved" ? "Palette approved and applied." : "Palette declined.";
             card.classList.add("is-reviewed");
-            if (currentAccessRole !== "user") await loadResidentPaletteProposals(residentId, revision);
+            if (decision === "approved" && residentId === selectedResidentId && revision === residentSelectionRevision) {
+                applyResidentPalette(result.data?.active_palette || null);
+            }
             window.setTimeout(() => card.remove(), 2500);
         } catch (error) {
             status.textContent = `Could not save decision: ${error.message}`;
