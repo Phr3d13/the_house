@@ -128,13 +128,14 @@ test('deactivated residents cannot receive new messages from the browser compose
   assert.match(source, /!isResidentActive\(selectedResidentId\)/);
 });
 
-test('uncertain running turns show Stop requested without offering a duplicate cancellation', () => {
+test('uncertain turns route Review required to provider recovery without issuing duplicate cancellation', () => {
   assert.match(source, /let activeTurnOutcomeUncertain = false/);
   assert.match(source, /const unresolvedTurn = Boolean\(activeTurnId && activeTurnOutcomeUncertain\)/);
-  assert.match(source, /stopBtn\.disabled = isCancellingTurn \|\| recoveryCancelling \|\| unresolvedTurn/);
-  assert.match(source, /stopBtn\.textContent = unresolvedTurn[\s\S]*?"Stop requested"/);
-  assert.match(source, /provider has not confirmed that backend generation stopped/);
-  assert.match(source, /Do not resend the message/);
+  assert.match(source, /stopBtn\.disabled = isCancellingTurn \|\| recoveryCancelling \|\| \(!activeTurnId && !recoveryPending\)/);
+  assert.match(source, /stopBtn\.textContent = unresolvedTurn[\s\S]*?"Review required"/);
+  assert.match(source, /if \(activeTurnId && activeTurnOutcomeUncertain\) \{\s*await openStoppedTurnRecovery\(\);\s*return;/);
+  assert.match(source, /provider did not confirm that generation stopped/);
+  assert.match(source, /Do not send another prompt/);
 });
 
 test('remote clients receive failure and cancellation status without false terminal claims', () => {
@@ -189,7 +190,9 @@ test('running turns do not show a premature no-reply notice while live content i
 test('canonical active-turn snapshots rebuild live placeholders after missed SSE start events', () => {
   assert.match(source, /Rebuild a visible placeholder from canonical active-turn state/);
   assert.match(source, /restoreDurableTurnStream\(activeTurn, residentId, activeConversationId\)/);
-  assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\);[\s\S]*?renderActiveStreamsForResident\(residentId\)/);
+  assert.match(source, /reconcileResidentRuntimeStatus\(residentId, activeTurn\)/);
+  assert.match(source, /restoreConversationStreamCheckpoints\(state, residentId\)/);
+  assert.match(source, /function restoreConversationStreamCheckpoints\(state, residentId\)[\s\S]*?renderActiveStreamsForResident\(residentId, \{ changedOnly: true \}\)/);
 });
 
 
@@ -244,7 +247,7 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.match(source, /function renderToolCallNotice\(call\)/);
   assert.match(source, /dataset\.toolCallId = call\.call_id/);
   assert.ok(source.includes("Jarvis used ${capability}."));
-  assert.match(source, /userMessage\.after\(notice\)/);
+  assert.match(source, /insertionAnchor\.after\(notice\)/);
   assert.match(source, /tool-use-notice/);
 });
 
@@ -317,7 +320,8 @@ test('uncertain provider outcome detail stays inside the originating live turn b
   assert.ok(!notice.includes('showSystemMessage'));
   assert.ok(source.includes('stream.outcomeNotice = turnOutcomeNotice(turn)'));
   assert.ok(source.includes('detail.className = "live-message-detail"'));
-  assert.ok(source.includes('detail.textContent = isLatest ? (stream.outcomeNotice || "") : ""'));
+  assert.ok(source.includes('const detailText = isLatest ? (stream.outcomeNotice || "") : ""'));
+  assert.ok(source.includes('if (detail.textContent !== detailText) detail.textContent = detailText;'));
   assert.ok(source.includes('(stream.active || stream.text || stream.outcomeNotice)'));
   const uncertainStart = source.indexOf('source.addEventListener("turn.uncertain"');
   const uncertainEnd = source.indexOf('for (const type of ["turn.completed"', uncertainStart);
@@ -338,7 +342,8 @@ test('turn duration is owned by House and pinned beneath the final assistant mes
   assert.match(source, /finished_at/);
   assert.match(source, /message-turn-duration/);
   assert.match(source, /element\._houseRenderedText \|\| element\.querySelector\("\.message-content"\)\?\.textContent \|\| ""/);
-  assert.match(source, /status\.dataset\.userMessageId = stream\.userMessageId/);
+  assert.ok(source.includes('const userMessageId = stream.userMessageId || ""'));
+  assert.ok(source.includes('if (status.dataset.userMessageId !== userMessageId) status.dataset.userMessageId = userMessageId;'));
   assert.match(source, /resident-thinking-elapsed/);
   assert.match(source, /live-message-elapsed/);
   assert.doesNotMatch(source, /promptElapsedTimers|activePromptByResident|registerPromptElapsedTicker|finishPromptElapsedTicker|registerPromptElapsedForMessage|setInterval\(tickPromptElapsedTimers/);
