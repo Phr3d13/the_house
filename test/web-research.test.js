@@ -266,3 +266,22 @@ test('public web search supports a validated hostname filter for focused source 
   assert.equal(result.results[0].url, 'https://knowyourmeme.com/memes/example-meme');
   await assert.rejects(searchPublicWeb('test meme', { site: 'knowyourmeme.com/path' }), /hostname only/);
 });
+
+
+test('Know Your Meme metadata parser handles compact inline labels and pages without navigation text', async () => {
+  const html = '<html><head><title>Compact Meme | Know Your Meme</title></head><body><main>' +
+    '<h1>Compact Meme</h1><p>Meme Status: Confirmed</p><p>Type: Image Macro, Catchphrase</p>' +
+    '<p>Year: 2020</p><p>Origin: Tumblr</p>' +
+    '<h2>About</h2><p>A compact explanation.</p><h2>Origin</h2>' +
+    '<p>The meme appeared on Tumblr.</p><h2>Spread</h2><p>It spread elsewhere.</p>' +
+    '</main></body></html>';
+  const fetchImpl = async () => new Response(html, {
+    status: 200, headers: { 'content-type': 'text/html' },
+  });
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/compact-meme', { fetchImpl });
+  assert.equal(page.knowyourmeme.status, 'Confirmed');
+  assert.deepEqual(page.knowyourmeme.types, ['Image Macro', 'Catchphrase']);
+  assert.equal(page.knowyourmeme.year, '2020');
+  assert.equal(page.knowyourmeme.origin, 'Tumblr');
+  assert.deepEqual(page.knowyourmeme.sections, ['About', 'Origin', 'Spread']);
+});
