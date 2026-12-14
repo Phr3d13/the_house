@@ -27,6 +27,10 @@ import { buildResidentExperienceTimeline } from '../agency/experience-timeline.j
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { inspectTurnRecoveryAttempts } from '../tool/recovery-coordinator.js';
+import {
+  createAgencyActionLimitRejection,
+  isMutatingResidentCapabilityInvocation,
+} from '../tool/action-limit.js';
 import { parseOwnerChatDebugCommand, OWNER_CHAT_DEBUG_HELP } from '../diagnostics/chat-commands.js';
 import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
 import {
@@ -3591,7 +3595,6 @@ export class HouseAPI {
                 typeof this.toolExecutor?.dreamingCoordinator?.runManual === 'function') &&
               !(runtimeOptions.agencyCycle === true && capability === 'house_dream')
             );
-            const mutatingCapabilities = new Set(RESIDENT_MUTATING_CAPABILITIES);
             const mutationLimit = Number.isInteger(runtimeOptions.maxToolMutations)
               ? Math.max(0, runtimeOptions.maxToolMutations) : Infinity;
             let mutationAttempts = 0;
@@ -3605,12 +3608,10 @@ export class HouseAPI {
                 if (turnSignal?.aborted) {
                   return { success: false, error: 'Turn cancelled before capability execution' };
                 }
-                const isMutation = mutatingCapabilities.has(capability) &&
-                  !(capability === 'house_manage_intention' && args.action === 'list') &&
-                  !(capability === 'house_manage_desire' && args.action === 'list');
+                const isMutation = isMutatingResidentCapabilityInvocation(capability, args);
                 if (runtimeOptions.agencyCycle === true && isMutation) {
                   if (mutationAttempts >= mutationLimit) {
-                    return { success: false, error: 'This agency cycle has reached its permitted action limit.' };
+                    return createAgencyActionLimitRejection();
                   }
                   // Count every mutating attempt before execution, including
                   // an attempt that later fails or is denied by the capability.
