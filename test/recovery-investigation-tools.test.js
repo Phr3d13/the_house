@@ -1,0 +1,242 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
+import {
+  RESIDENT_CAPABILITIES,
+  RESIDENT_MUTATING_CAPABILITIES,
+} from '../src/security/resident-capabilities.js';
+import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
+
+function createHarness({ approval = true, providerUncertain = false } = {}) {
+  const residentId = 'resident-recovery-investigator';
+  const turn = {
+    id: 'turn-recovery-source',
+    resident_id: residentId,
+    conversation_id: 'conversation-recovery',
+    user_message_id: 'message-owner',
+    assistant_message_id: 'message-assistant',
+    status: 'interrupted',
+    dispatch_state: 'settled',
+    created_at: '2026-12-13T10:00:00.000Z',
+    error: 'The resident turn ended before the capability result was recorded.',
+  };
+  const call = {
+    turn_id: turn.id,
+    call_id: 'call-uncertain-update',
+    capability: 'house_manage_intention',
+    arguments: { action: 'update', intention_id: 'intention-1', next_action: 'Inspect durable evidence' },
+    status: 'uncertain',
+    awaiting_approval: false,
+    result: null,
+    error: 'Execution outcome was not durably recorded',
+  };
+  const reviews = [];
+  const activities = [];
+  const settings = {
+    enabled: true,
+    lifecycle: {
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'capability_outcome_uncertain',
+      owner_paused: true,
+      current_intention_id: 'intention-1',
+      recovered_checkpoint_ids: [],
+      intentions: [{
+        id: 'intention-1',
+        title: 'Investigate recovery',
+        status: 'active',
+        decisions: [],
+      }],
+      items: [{
+        id: 'work-item-1',
+        type: 'intention',
+        status: 'failed',
+        payload: { intention_id: 'intention-1' },
+        result: { turn_id: turn.id },
+      }],
+    },
+  };
+  const checkpoint = {
+    id: 'checkpoint-1',
+    resident_id: residentId,
+    work_item_id: 'work-item-1',
+    source_turn_id: turn.id,
+    source_event_ids: [turn.id],
+    status: 'interrupted',
+    intent: 'Investigate recovery',
+    next_action: 'Inspect durable evidence',
+  };
+  const messageById = {
+    'message-owner': { id: 'message-owner', role: 'user', content: 'Please investigate the old recovery backlog.' },
+    'message-assistant': { id: 'message-assistant', role: 'assistant', content: 'I will inspect the interrupted operation.' },
+  };
+  const storage = {
+    getResident: id => id === residentId ? { id, name: 'Jarvis II', status: 'active' } : null,
+    isResidentCapabilityEnabled: () => true,
+    addAgencyActivity: activity => activities.push(activity),
+    getConversationTurn: id => id === turn.id ? structuredClone(turn) : null,
+    getConversationMessage: id => structuredClone(messageById[id] || null),
+    listResidentConversationTurns: (id, { statuses, limit = 1000, offset = 0 } = {}) =>
+      id === residentId && (!statuses || statuses.includes(turn.status))
+        ? [structuredClone(turn)].slice(offset, offset + limit) : [],
+    listConversationTurnToolCalls: id => id === turn.id ? [structuredClone(call)] : [],
+    getConversationTurnToolCall: (turnId, callId) =>
+      turnId === turn.id && callId === call.call_id ? structuredClone(call) : null,
+    listConversationTurnToolCallReviews: (turnId, callId) =>
+      turnId === turn.id && callId === call.call_id ? structuredClone(reviews) : [],
+    recordConversationTurnToolCallReview(input) {
+      const review = {
+        id: `review-${reviews.length + 1}`,
+        ...structuredClone(input),
+        reviewed_by: 'owner',
+        created_at: new Date().toISOString(),
+      };
+      reviews.push(review);
+      return structuredClone(review);
+    },
+    listWorkCheckpoints: id => id === residentId ? [structuredClone(checkpoint)] : [],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      Object.assign(settings, structuredClone(value));
+      return structuredClone(settings);
+    },
+    listProviderAttempts: ({ turn_id } = {}) =>
+      turn_id === turn.id && providerUncertain
+        ? [{ turn_id: turn.id, request_id: 'request-uncertain', provider_id: 'ollama', model_id: 'qwen3-coder-next:latest', status: 'uncertain' }]
+        : [],
+    listProviderRecoveryReviews: () => [],
+  };
+  const workStack = {
+    list: () => structuredClone(settings.lifecycle),
+    async setMode(_id, mode, reason) {
+      settings.lifecycle.mode = mode;
+      settings.lifecycle.phase = mode === 'asleep' ? 'asleep' : 'considering';
+      settings.lifecycle.reason = reason;
+      return structuredClone(settings.lifecycle);
+    },
+  };
+  const approvalRequests = [];
+  const approvalManager = {
+    async request(input) {
+      approvalRequests.push(structuredClone(input));
+      return { approved: approval };
+    },
+  };
+  const executor = new ToolExecutor({ storage, workStack, approvalManager });
+  return {
+    residentId, turn, call, storage, workStack, executor,
+    reviews, activities, settings, approvalRequests,
+  };
+}
+
+test('recovery investigation tools are registered with read-only and mutation policies', () => {
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_inspect_recovery_operation'));
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_resolve_recovery_operation'));
+  assert.ok(RESIDENT_MUTATING_CAPABILITIES.includes('house_resolve_recovery_operation'));
+  assert.equal(RESIDENT_MUTATING_CAPABILITIES.includes('house_inspect_recovery_operation'), false);
+  assert.equal(getCapabilityExecutionPolicy('house_inspect_recovery_operation')?.effect_class, 'read_only');
+  assert.equal(getCapabilityExecutionPolicy('house_resolve_recovery_operation')?.effect_class, 'house_mutation');
+
+  const harness = createHarness();
+  const definitions = harness.executor.getNativeToolDefinitions(harness.residentId, [
+    'house_inspect_recovery_operation', 'house_resolve_recovery_operation',
+  ]);
+  assert.deepEqual(definitions.map(item => item.function.name), [
+    'house_inspect_recovery_operation', 'house_resolve_recovery_operation',
+  ]);
+});
+
+test('read-only recovery inspection returns turn, call, conversation, checkpoint, and lifecycle evidence without approval', async () => {
+  const harness = createHarness();
+  const before = structuredClone(harness.settings);
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_inspect_recovery_operation',
+    { turn_id: harness.turn.id, call_id: harness.call.call_id },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.turn.id, harness.turn.id);
+  assert.equal(result.data.capability_calls[0].call_id, harness.call.call_id);
+  assert.equal(result.data.capability_calls[0].recovery_classification, 'unknown');
+  assert.equal(result.data.conversation.owner_message.content, 'Please investigate the old recovery backlog.');
+  assert.equal(result.data.related_checkpoints[0].id, 'checkpoint-1');
+  assert.equal(result.data.related_intentions[0].id, 'intention-1');
+  assert.equal(result.data.lifecycle_state.owner_paused, true);
+  assert.equal(harness.approvalRequests.length, 0);
+  assert.deepEqual(harness.reviews, []);
+  assert.deepEqual(harness.settings, before);
+});
+
+test('recovery resolution writes nothing when the owner denies the approval request', async () => {
+  const harness = createHarness({ approval: false });
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_resolve_recovery_operation',
+    {
+      turn_id: harness.turn.id,
+      call_id: harness.call.call_id,
+      decision: 'confirmed_not_applied',
+      evidence_note: 'Inspection found no matching intention decision record.',
+    },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(harness.approvalRequests[0].toolName, 'house_resolve_recovery_operation');
+  assert.match(harness.approvalRequests[0].description, /owner-approved recovery decision/i);
+  assert.deepEqual(harness.reviews, []);
+  assert.equal(harness.settings.lifecycle.reason, 'capability_outcome_uncertain');
+});
+
+test('approved recovery resolution records an owner review, refreshes only the capability hold, and preserves owner pause', async () => {
+  const harness = createHarness({ approval: true });
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_resolve_recovery_operation',
+    {
+      turn_id: harness.turn.id,
+      call_id: harness.call.call_id,
+      decision: 'confirmed_applied',
+      evidence_note: 'The exact intention contains the durable resident decision for this turn.',
+      external_reference: 'inspection:turn-recovery-source/call-uncertain-update',
+    },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(harness.reviews.length, 1);
+  assert.equal(harness.reviews[0].reviewed_by, 'owner');
+  assert.equal(harness.reviews[0].decision, 'confirmed_applied');
+  assert.equal(result.data.journal_status_unchanged, true);
+  assert.equal(result.data.retry_authorized, false);
+  assert.equal(result.data.capability_outcomes_remaining, 0);
+  assert.equal(harness.settings.lifecycle.reason, 'owner_reconciled_interrupted_work');
+  assert.equal(harness.settings.lifecycle.owner_paused, true);
+});
+
+test('recovery resolution cannot bypass a separate unresolved provider outcome', async () => {
+  const harness = createHarness({ approval: true, providerUncertain: true });
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_resolve_recovery_operation',
+    {
+      turn_id: harness.turn.id,
+      call_id: harness.call.call_id,
+      decision: 'confirmed_applied',
+      evidence_note: 'The capability record is being reviewed independently.',
+    },
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /provider-outcome uncertainty/i);
+  assert.deepEqual(harness.reviews, []);
+});
