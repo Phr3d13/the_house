@@ -328,3 +328,21 @@ test('uncertain provider outcome detail stays inside the originating live turn b
   assert.ok(uncertainHandler.includes('status: "running"'));
   assert.ok(!uncertainHandler.includes('showSystemMessage'));
 });
+
+
+test('elapsed duration is displayed in the resident status rather than beneath the human prompt', () => {
+  assert.match(source, /const activePromptByResident = new Map\(\)/);
+  assert.match(source, /resident-thinking-elapsed/);
+  assert.match(source, /live-message-elapsed/);
+  assert.match(source, /status\.dataset\.userMessageId = stream\.userMessageId/);
+  assert.match(source, /registerPromptElapsedTicker\(optimisticMessage\.id, promptStartedAt, targetResidentId\)/);
+  assert.match(source, /registerPromptElapsedForMessage\(payload\.data\?\.user_message, payload\.resident_id\)/);
+  assert.doesNotMatch(source, /className = "prompt-elapsed"/);
+});
+
+test('live response rendering batches updates and preserves unchanged message nodes', () => {
+  assert.match(source, /stream\.renderFrame = window\.requestAnimationFrame\(\(\) => \{[\s\S]*?renderLiveStreamNow\(stream\)/);
+  assert.match(source, /message\._houseRenderedText !== item\.text/);
+  assert.match(source, /const alreadyInOrder = stream\.elements\.every/);
+  assert.match(source, /window\.cancelAnimationFrame\(stream\.renderFrame\)/);
+});
