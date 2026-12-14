@@ -627,7 +627,7 @@ test('health and authentication-status endpoints expose only their intended publ
 
   const session = await fetch(`${baseUrl}/api/auth/session`);
   assert.equal(session.status, 200);
-  assert.deepEqual((await session.json()).data, { authenticated: false });
+  assert.deepEqual((await session.json()).data, { authenticated: false, role: null });
 });
 
 
