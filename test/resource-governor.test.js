@@ -333,24 +333,24 @@ test('pressure holds survive missing evidence and require recovery margins', () 
 
   report.checks.memory.pressure = {
     status: 'available',
-    some: { avg60: 25 },
-    full: { avg60: 0.8 },
+    some: { avg60: 35 },
+    full: { avg60: 5 },
   };
   assert.equal(governor.getDecision().mode, 'critical',
-    'a critical PSI hold remains until both memory pressure metrics clear the critical recovery margin');
+    'a critical PSI hold remains until both memory pressure metrics clear the relaxed critical recovery margin');
+
+  report.checks.memory.pressure = {
+    status: 'available',
+    some: { avg60: 20 },
+    full: { avg60: 1 },
+  };
+  assert.equal(governor.getDecision().mode, 'constrained',
+    'after critical recovery, sustained moderate pressure may step down to constrained');
 
   report.checks.memory.pressure = {
     status: 'available',
     some: { avg60: 8 },
     full: { avg60: 0.5 },
-  };
-  assert.equal(governor.getDecision().mode, 'constrained',
-    'recovery from critical pressure may step down to constrained');
-
-  report.checks.memory.pressure = {
-    status: 'available',
-    some: { avg60: 4 },
-    full: { avg60: 0.1 },
   };
   assert.equal(governor.getDecision().mode, 'normal');
 });
