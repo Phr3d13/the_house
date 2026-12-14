@@ -1,0 +1,413 @@
+/**
+ * House-owned lifecycle supervision for the bundled Ollama-derived daemon.
+ *
+ * Only the child process spawned by this instance is ever signalled. The
+ * daemon binds to loopback, receives a House-owned model directory, and must
+ * answer its local version endpoint before House routes inference to it.
+ */
+import { constants } from 'node:fs';
+import { access, mkdir } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createServer as createNetServer } from 'node:net';
+import { delimiter, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_STARTUP_TIMEOUT_MS = 45_000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
+const DEFAULT_FORCE_SHUTDOWN_TIMEOUT_MS = 3_000;
+const DEFAULT_POLL_INTERVAL_MS = 250;
+const DEFAULT_REQUEST_TIMEOUT_MS = 1_500;
+const MAX_CAPTURED_STDERR_CHARS = 8_000;
+
+const INFERENCE_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
+const HOUSE_ROOT = resolve(INFERENCE_SOURCE_DIR, '../..');
+
+export function defaultOllamaDaemonPath(platform = process.platform) {
+  return resolve(
+    HOUSE_ROOT,
+    'inference',
+    'daemon',
+    'build',
+    platform === 'win32' ? 'ollama.exe' : 'ollama',
+  );
+}
+
+export async function isExecutableOllamaDaemon(binaryPath = defaultOllamaDaemonPath()) {
+  try {
+    await access(binaryPath, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizePort(value) {
+  if (value === undefined || value === null || value === '') return 0;
+  const port = Number(value);
+  if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
+    throw new TypeError('HOUSE_INFERENCE_PORT must be an integer between 0 and 65535');
+  }
+  return port;
+}
+
+function delay(ms) {
+  return new Promise(resolveDelay => setTimeout(resolveDelay, ms));
+}
+
+async function reserveLoopbackPort() {
+  const server = createNetServer();
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(0, '127.0.0.1', resolveListen);
+  });
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : null;
+  await new Promise((resolveClose, rejectClose) => {
+    server.close(error => error ? rejectClose(error) : resolveClose());
+  });
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error('Operating system did not assign a valid loopback port for the House inference daemon');
+  }
+  return port;
+}
+
+function appendLibraryEnvironment(env, platform, directories) {
+  const existing = platform === 'win32'
+    ? env.PATH
+    : platform === 'darwin'
+      ? env.DYLD_LIBRARY_PATH
+      : env.LD_LIBRARY_PATH;
+  const values = [...directories, ...(typeof existing === 'string' ? existing.split(delimiter) : [])]
+    .filter(Boolean);
+  const unique = [...new Set(values)];
+  if (platform === 'win32') env.PATH = unique.join(delimiter);
+  else if (platform === 'darwin') env.DYLD_LIBRARY_PATH = unique.join(delimiter);
+  else env.LD_LIBRARY_PATH = unique.join(delimiter);
+}
+
+export class OllamaDaemonSupervisor {
+  constructor(options = {}) {
+    this.platform = options.platform || process.platform;
+    this.env = options.env || process.env;
+    this.binaryPath = resolve(
+      options.binaryPath || this.env.HOUSE_INFERENCE_DAEMON_PATH || defaultOllamaDaemonPath(this.platform),
+    );
+    this.daemonDirectory = dirname(this.binaryPath);
+    this.dataDir = resolve(options.dataDir || './data');
+    this.modelsDirectory = resolve(
+      options.modelsDirectory ||
+      this.env.HOUSE_INFERENCE_MODELS ||
+      resolve(this.dataDir, 'inference', 'models'),
+    );
+    this.configuredPort = normalizePort(options.port ?? this.env.HOUSE_INFERENCE_PORT);
+    this.port = null;
+    this.baseUrl = null;
+    this.version = null;
+    this.state = 'stopped';
+    this.child = null;
+    this.exitPromise = null;
+    this.exitResult = null;
+    this.spawnError = null;
+    this.stderrTail = '';
+    this.startPromise = null;
+    this.stopPromise = null;
+
+    this.spawnImpl = options.spawnImpl || spawn;
+    this.fetchImpl = options.fetchImpl || globalThis.fetch;
+    this.accessImpl = options.accessImpl || access;
+    this.mkdirImpl = options.mkdirImpl || mkdir;
+    this.selectPort = options.selectPort || reserveLoopbackPort;
+    this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+    this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+    this.forceShutdownTimeoutMs = options.forceShutdownTimeoutMs ?? DEFAULT_FORCE_SHUTDOWN_TIMEOUT_MS;
+    this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+
+    for (const [name, value] of Object.entries({
+      startupTimeoutMs: this.startupTimeoutMs,
+      shutdownTimeoutMs: this.shutdownTimeoutMs,
+      forceShutdownTimeoutMs: this.forceShutdownTimeoutMs,
+      pollIntervalMs: this.pollIntervalMs,
+      requestTimeoutMs: this.requestTimeoutMs,
+    })) {
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw new TypeError(name + ' must be a positive safe integer');
+      }
+    }
+    if (typeof this.fetchImpl !== 'function') {
+      throw new TypeError('House inference daemon supervision requires fetch');
+    }
+  }
+
+  getStatus() {
+    return Object.freeze({
+      managed: true,
+      state: this.state,
+      pid: Number.isInteger(this.child?.pid) ? this.child.pid : null,
+      base_url: this.baseUrl,
+      version: this.version,
+      models_directory: this.modelsDirectory,
+      last_exit: this.exitResult ? { ...this.exitResult } : null,
+    });
+  }
+
+  start() {
+    if (this.state === 'running') return Promise.resolve(this.getStatus());
+    if (this.startPromise) return this.startPromise;
+    const operation = this.#start();
+    this.startPromise = operation;
+    return operation.finally(() => {
+      if (this.startPromise === operation) this.startPromise = null;
+    });
+  }
+
+  async #portHasListener(baseUrl) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(this.requestTimeoutMs, 500));
+    try {
+      const response = await this.fetchImpl(baseUrl + '/api/version', { signal: controller.signal });
+      try { await response.body?.cancel?.(); } catch { /* the response body is intentionally unused */ }
+      return true;
+    } catch (error) {
+      // A timeout is ambiguous: a service may be listening but not responding.
+      // Treat ambiguity as occupied instead of risking adoption of another daemon.
+      return error?.name === 'AbortError' || error?.name === 'TimeoutError';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #childEnvironment() {
+    const childEnv = { ...this.env };
+    childEnv.OLLAMA_HOST = '127.0.0.1:' + this.port;
+    childEnv.OLLAMA_MODELS = this.modelsDirectory;
+    childEnv.OLLAMA_NUM_PARALLEL =
+      this.env.HOUSE_INFERENCE_NUM_PARALLEL ||
+      this.env.OLLAMA_NUM_PARALLEL ||
+      '1';
+
+    const libraryRoot = resolve(this.daemonDirectory, 'lib', 'ollama');
+    const libraryDirectories = [
+      libraryRoot,
+      resolve(libraryRoot, 'cuda_v13'),
+    ];
+    const availableDirectories = [];
+    for (const directory of libraryDirectories) {
+      try {
+        await this.accessImpl(directory, constants.F_OK);
+        availableDirectories.push(directory);
+      } catch {
+        // A CPU-only build or a platform-specific layout may omit these paths.
+      }
+    }
+    appendLibraryEnvironment(childEnv, this.platform, availableDirectories);
+    return childEnv;
+  }
+
+  #captureOutput(stream, label) {
+    if (!stream || typeof stream.on !== 'function') return;
+    let pending = '';
+    stream.on('data', chunk => {
+      pending += String(chunk);
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() || '';
+      for (const line of lines) this.#writeDaemonLine(label, line);
+    });
+    stream.on('end', () => {
+      if (pending) this.#writeDaemonLine(label, pending);
+      pending = '';
+    });
+  }
+
+  #writeDaemonLine(label, rawLine) {
+    const line = String(rawLine).trim();
+    if (!line) return;
+    if (label === 'stderr') {
+      this.stderrTail = (this.stderrTail + line + '\n').slice(-MAX_CAPTURED_STDERR_CHARS);
+      console.warn('[House inference daemon] ' + line);
+    } else {
+      console.log('[House inference daemon] ' + line);
+    }
+  }
+
+  #attachChild(child) {
+    this.child = child;
+    this.exitResult = null;
+    this.spawnError = null;
+    this.#captureOutput(child.stdout, 'stdout');
+    this.#captureOutput(child.stderr, 'stderr');
+    this.exitPromise = new Promise(resolveExit => {
+      child.once('error', error => {
+        this.spawnError = error;
+        resolveExit({ error });
+      });
+      child.once('exit', (code, signal) => {
+        this.exitResult = { code, signal };
+        if (this.state !== 'stopping') this.state = 'failed';
+        resolveExit(this.exitResult);
+      });
+    });
+  }
+
+  #formatEarlyExit() {
+    if (this.spawnError) {
+      return new Error('Could not start the House inference daemon: ' + this.spawnError.message);
+    }
+    const code = this.exitResult?.code;
+    const signal = this.exitResult?.signal;
+    const details = this.stderrTail ? '\nDaemon stderr:\n' + this.stderrTail : '';
+    return new Error(
+      'The House inference daemon exited before its health endpoint became ready ' +
+      '(exit code ' + String(code) + ', signal ' + String(signal) + ').' + details,
+    );
+  }
+
+  async #waitUntilReady() {
+    const deadline = Date.now() + this.startupTimeoutMs;
+    let lastFailure = 'health endpoint did not respond';
+    while (Date.now() < deadline) {
+      if (this.spawnError || this.exitResult) throw this.#formatEarlyExit();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+      try {
+        const response = await this.fetchImpl(this.baseUrl + '/api/version', {
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const payload = await response.json();
+          if (payload && typeof payload.version === 'string' && payload.version.trim()) {
+            this.version = payload.version.trim();
+            return;
+          }
+          lastFailure = 'version endpoint returned an invalid payload';
+        } else {
+          lastFailure = 'version endpoint returned HTTP ' + response.status;
+        }
+      } catch (error) {
+        lastFailure = error?.name === 'AbortError'
+          ? 'version endpoint request timed out'
+          : String(error?.message || error);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (Date.now() >= deadline) break;
+      await Promise.race([
+        delay(Math.min(this.pollIntervalMs, Math.max(1, deadline - Date.now()))),
+        this.exitPromise,
+      ]);
+    }
+    throw new Error(
+      'The House inference daemon did not become healthy within ' +
+      this.startupTimeoutMs + 'ms (' + lastFailure + ').',
+    );
+  }
+
+  async #waitForExit(timeoutMs) {
+    if (this.exitResult) return this.exitResult;
+    if (this.spawnError) return { error: this.spawnError };
+    if (!this.exitPromise) return null;
+    return Promise.race([
+      this.exitPromise,
+      delay(timeoutMs).then(() => null),
+    ]);
+  }
+
+  async #start() {
+    this.state = 'starting';
+    this.stderrTail = '';
+    try {
+      const accessMode = this.platform === 'win32' ? constants.F_OK : constants.X_OK;
+      await this.accessImpl(this.binaryPath, accessMode);
+      await this.mkdirImpl(this.modelsDirectory, { recursive: true });
+
+      this.port = this.configuredPort || await this.selectPort();
+      if (!Number.isInteger(this.port) || this.port < 1 || this.port > 65_535) {
+        throw new Error('House inference daemon port allocation returned an invalid port');
+      }
+      this.baseUrl = 'http://127.0.0.1:' + this.port;
+
+      if (this.configuredPort && await this.#portHasListener(this.baseUrl)) {
+        throw new Error(
+          'House cannot start its inference daemon because port ' + this.port +
+          ' already has a service. Refusing to attach to or stop a daemon House did not launch.',
+        );
+      }
+
+      const env = await this.#childEnvironment();
+      const child = this.spawnImpl(this.binaryPath, ['serve'], {
+        cwd: this.daemonDirectory,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        detached: false,
+      });
+      this.#attachChild(child);
+
+      await this.#waitUntilReady();
+      this.state = 'running';
+      console.log(
+        '[House inference] Managed daemon ready at ' + this.baseUrl +
+        ' (version ' + this.version + ', pid ' + String(child.pid ?? 'unknown') + ')',
+      );
+      return this.getStatus();
+    } catch (error) {
+      let cleanupError = null;
+      try {
+        await this.stop();
+      } catch (stopError) {
+        cleanupError = stopError;
+      }
+      this.state = cleanupError ? 'failed' : 'stopped';
+      if (cleanupError) {
+        const combined = new AggregateError(
+          [error, cleanupError],
+          'House inference daemon startup failed and its child process could not be confirmed stopped',
+        );
+        combined.houseInferenceSupervisor = this;
+        throw combined;
+      }
+      throw error;
+    }
+  }
+
+  stop() {
+    if (this.stopPromise) return this.stopPromise;
+    const operation = this.#stop();
+    this.stopPromise = operation;
+    return operation.finally(() => {
+      if (this.stopPromise === operation) this.stopPromise = null;
+    });
+  }
+
+  async #stop() {
+    const child = this.child;
+    if (!child) {
+      this.state = 'stopped';
+      return this.getStatus();
+    }
+    this.state = 'stopping';
+
+    if (!this.exitResult && !this.spawnError) {
+      try { child.kill('SIGTERM'); } catch { /* wait for the owned child and escalate below if needed */ }
+      let outcome = await this.#waitForExit(this.shutdownTimeoutMs);
+      if (!outcome) {
+        console.warn('[House inference] Daemon did not exit after SIGTERM; terminating only the child process House launched.');
+        try { child.kill('SIGKILL'); } catch { /* retain ownership if exit cannot be confirmed */ }
+        outcome = await this.#waitForExit(this.forceShutdownTimeoutMs);
+      }
+      if (!outcome) {
+        this.state = 'failed';
+        throw new Error(
+          'House could not confirm that its inference daemon process stopped. ' +
+          'The process handle is retained; retry House shutdown rather than starting another daemon.',
+        );
+      }
+    }
+
+    this.child = null;
+    this.exitPromise = null;
+    this.state = 'stopped';
+    console.log('[House inference] Managed daemon stopped.');
+    return this.getStatus();
+  }
+}

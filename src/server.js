@@ -191,7 +191,8 @@ export class HouseServer {
       this.maxConcurrentInference = settings.max_concurrent_inference;
       this.inferenceIdleTimeoutMs = settings.inference_idle_timeout_ms;
     };
-    this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(options.ollama || {});
+    this.ollamaDiscoveryOptions = options.ollama || {};
+    this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(this.ollamaDiscoveryOptions);
     
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
@@ -202,6 +203,7 @@ export class HouseServer {
     this.diagnostics = createDiagnosticTools({
       dataDir: this.dataDir,
       ollamaBaseUrl: process.env.HOUSE_OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
+      getOllamaBaseUrl: () => this.runtime?.inferenceBaseUrl || process.env.HOUSE_OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
       getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
       getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
     });
@@ -342,6 +344,12 @@ export class HouseServer {
       this.runtime = runtime;
       await this.runtime.initialize();
       assertRuntimeAdapter(this.runtime, { initialized: true });
+      if (!options.ollamaDiscovery && this.runtime.inferenceBaseUrl) {
+        this.ollamaDiscovery = new OllamaModelDiscovery({
+          ...this.ollamaDiscoveryOptions,
+          baseUrl: this.runtime.inferenceBaseUrl,
+        });
+      }
       houseDebug.log('server', 'runtime_initialized', { runtime_profile: this.runtimeProfile, runtime_type: this.runtime.constructor?.name || 'unknown' });
 
       // Only reconcile durable pending/running turns after this House has

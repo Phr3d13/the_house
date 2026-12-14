@@ -1,0 +1,152 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import {
+  OllamaDaemonSupervisor,
+} from '../src/inference/ollama-daemon-supervisor.js';
+
+function response(body, ok = true, status = 200) {
+  return {
+    ok,
+    status,
+    async json() { return body; },
+    body: null,
+  };
+}
+
+function makeChild({ exitOnTerm = true, exitOnKill = true } = {}) {
+  const child = new EventEmitter();
+  child.pid = 4242;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.signals = [];
+  child.kill = signal => {
+    child.signals.push(signal);
+    if ((signal === 'SIGTERM' && exitOnTerm) || (signal === 'SIGKILL' && exitOnKill)) {
+      queueMicrotask(() => child.emit('exit', 0, signal));
+    }
+    return true;
+  };
+  return child;
+}
+
+test('House daemon supervisor starts the bundled child and waits for its version endpoint', async () => {
+  const child = makeChild();
+  const spawnCalls = [];
+  const createdDirectories = [];
+  const healthRequests = [];
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/inference/daemon/build/ollama',
+    dataDir: '/tmp/the-house-data',
+    env: {
+      HOUSE_INFERENCE_MODELS: '/tmp/house-owned-models',
+      HOUSE_INFERENCE_PORT: '0',
+      OLLAMA_NUM_PARALLEL: '4',
+      LD_LIBRARY_PATH: '/existing/libraries',
+    },
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async (directory, options) => createdDirectories.push({ directory, options }),
+    selectPort: async () => 41237,
+    spawnImpl: (...args) => {
+      spawnCalls.push(args);
+      return child;
+    },
+    fetchImpl: async (url, options) => {
+      healthRequests.push({ url, options });
+      return response({ version: '0.40.22' });
+    },
+  });
+
+  const started = await supervisor.start();
+  assert.equal(started.state, 'running');
+  assert.equal(started.managed, true);
+  assert.equal(started.pid, 4242);
+  assert.equal(started.version, '0.40.22');
+  assert.equal(started.base_url, 'http://127.0.0.1:41237');
+  assert.equal(started.models_directory, '/tmp/house-owned-models');
+  assert.equal(createdDirectories.length, 1);
+  assert.equal(createdDirectories[0].directory, '/tmp/house-owned-models');
+  assert.equal(spawnCalls.length, 1);
+
+  const [binary, args, options] = spawnCalls[0];
+  assert.equal(binary, '/opt/the-house/inference/daemon/build/ollama');
+  assert.deepEqual(args, ['serve']);
+  assert.equal(options.cwd, '/opt/the-house/inference/daemon/build');
+  assert.equal(options.detached, false);
+  assert.equal(options.env.OLLAMA_HOST, '127.0.0.1:41237');
+  assert.equal(options.env.OLLAMA_MODELS, '/tmp/house-owned-models');
+  assert.equal(options.env.OLLAMA_NUM_PARALLEL, '4');
+  assert.match(options.env.LD_LIBRARY_PATH, /build\/lib\/ollama/);
+  assert.match(options.env.LD_LIBRARY_PATH, /cuda_v13/);
+  assert.equal(healthRequests[0].url, 'http://127.0.0.1:41237/api/version');
+
+  await supervisor.stop();
+  assert.deepEqual(child.signals, ['SIGTERM']);
+  assert.equal(supervisor.getStatus().state, 'stopped');
+});
+
+test('House daemon supervisor escalates only against its owned child after graceful shutdown times out', async () => {
+  const child = makeChild({ exitOnTerm: false, exitOnKill: true });
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: {},
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    selectPort: async () => 41238,
+    spawnImpl: () => child,
+    fetchImpl: async () => response({ version: '0.40.22' }),
+    shutdownTimeoutMs: 5,
+    forceShutdownTimeoutMs: 100,
+    pollIntervalMs: 1,
+  });
+
+  await supervisor.start();
+  await supervisor.stop();
+  assert.deepEqual(child.signals, ['SIGTERM', 'SIGKILL']);
+  assert.equal(supervisor.getStatus().state, 'stopped');
+});
+
+test('House daemon supervisor refuses a fixed port already serving a local service', async () => {
+  let spawnCalls = 0;
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: { HOUSE_INFERENCE_PORT: '11435' },
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    spawnImpl: () => { spawnCalls += 1; return makeChild(); },
+    fetchImpl: async () => response({ version: '0.40.19' }),
+  });
+
+  await assert.rejects(supervisor.start(), /already has a service/);
+  assert.equal(spawnCalls, 0);
+  assert.equal(supervisor.getStatus().state, 'stopped');
+});
+
+test('House daemon supervisor cleans up its child when the daemon exits before readiness', async () => {
+  const child = makeChild();
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: {},
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    selectPort: async () => 41239,
+    spawnImpl: () => {
+      setTimeout(() => child.emit('exit', 1, null), 5);
+      return child;
+    },
+    fetchImpl: async () => response({ error: 'starting' }, false, 503),
+    startupTimeoutMs: 500,
+    pollIntervalMs: 1,
+  });
+
+  await assert.rejects(supervisor.start(), /exited before its health endpoint became ready/);
+  assert.equal(supervisor.getStatus().state, 'stopped');
+  assert.deepEqual(child.signals, []);
+});

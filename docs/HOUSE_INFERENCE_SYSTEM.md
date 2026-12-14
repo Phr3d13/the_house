@@ -66,6 +66,32 @@ The helper `scripts/import-ollama-subtree.sh` retains its historical filename bu
 
 Initially retain Ollama's Go module path and source layout. Do not mechanically rename its module or packages during the import: that would obscure whether the upstream baseline builds. House-owned Go packages and patches can be introduced after the baseline is reproducible.
 
+## Initial daemon process supervision
+
+House can supervise the imported daemon as a child of the House server process.
+In `HOUSE_INFERENCE_MODE=auto` (the default), House uses the bundled daemon when
+its build executable is present and no explicit `HOUSE_OLLAMA_BASE_URL` is
+configured. Otherwise it preserves the external-Ollama adapter. Set
+`HOUSE_INFERENCE_MODE=managed` to require the bundled daemon, or
+`HOUSE_INFERENCE_MODE=external` to opt out.
+
+Managed mode binds only to `127.0.0.1), chooses an unused local port by default,
+and waits for the daemon version endpoint before making it the inference
+adapter. A fixed port can be selected with `HOUSE_INFERENCE_PORT`; House refuses
+to attach to a service already listening there. The daemon receives a separate
+model directory under the House data directory by default
+(`data/inference/models`), or an explicit `HOUSE_INFERENCE_MODELS` path. Do
+not point two daemons at the same writable model store.
+
+House starts the daemon during runtime initialization and stops only the exact
+child process it created, after active House turns have drained. It first sends
+a graceful termination signal and escalates only against that same child
+process if it does not exit. It never searches for or kills a system Ollama
+process. Bundled runtime library paths are added to the child environment so
+the user does not need to export native library paths manually. An unexpected
+daemon exit is surfaced; automatic restart and the versioned daemon control API
+remain later work.
+
 ## Engine strategy
 
 The imported Ollama source initially retains its pinned llama.cpp source revision and existing build integration. llama.cpp is not yet copied into this repository. This keeps the first import bounded while recording the exact execution-engine revision.
