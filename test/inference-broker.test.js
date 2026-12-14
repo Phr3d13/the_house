@@ -680,3 +680,78 @@ test('broker reconciles only idle unleased resident holds and refuses new leases
     'a delayed constrained keep-alive update cannot overwrite a newer critical unload');
 });
 
+
+
+test('resident model handoff selects a different model and honors excluded capabilities', async () => {
+  const adapter = {
+    providerId: 'ollama',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async listModels() {
+      return [
+        {
+          provider_id: 'ollama', model_id: 'qwen3-coder-next:latest',
+          capabilities: ['completion', 'tools', 'thinking'], loaded: true, size_bytes: 8_000,
+        },
+        {
+          provider_id: 'ollama', model_id: 'gemma3:4b',
+          capabilities: ['completion', 'vision'], loaded: true, size_bytes: 4_000,
+        },
+        {
+          provider_id: 'ollama', model_id: 'qwen3:0.6b',
+          capabilities: ['completion', 'tools', 'thinking'], loaded: false, size_bytes: 750,
+        },
+      ];
+    },
+    async startInference() {
+      throw new Error('This test exercises model selection only.');
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  const result = await broker.prepareResidentModelHandoff({
+    residentId: 'jarvis',
+    fromModel: 'ollama/qwen3-coder-next:latest',
+    requiredCapabilities: ['completion'],
+    excludedCapabilities: ['vision'],
+    reason: 'Test a different non-vision text model.',
+  });
+
+  assert.equal(result.switched, true);
+  assert.equal(result.selected_model.model_id, 'qwen3:0.6b');
+  assert.deepEqual(result.selected_capabilities, ['completion', 'tools', 'thinking']);
+  assert.deepEqual(result.excluded_capabilities, ['vision']);
+  assert.notEqual(result.selected_model.model_id, 'qwen3-coder-next:latest');
+});
+
+test('resident model handoff rejects an explicitly selected model with an excluded capability', async () => {
+  const adapter = {
+    providerId: 'ollama',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async listModels() {
+      return [{
+        provider_id: 'ollama', model_id: 'gemma3:4b',
+        capabilities: ['completion', 'vision'], loaded: true, size_bytes: 4_000,
+      }];
+    },
+    async startInference() {
+      throw new Error('This test exercises model selection only.');
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await assert.rejects(
+    broker.prepareResidentModelHandoff({
+      residentId: 'jarvis',
+      fromModel: 'ollama/qwen3-coder-next:latest',
+      model: 'ollama/gemma3:4b',
+      excludedCapabilities: ['vision'],
+    }),
+    /Selected model declares excluded capabilities: vision/,
+  );
+});
