@@ -327,7 +327,8 @@ test('uncertain provider outcome detail stays inside the originating live turn b
   const uncertainEnd = source.indexOf('for (const type of ["turn.completed"', uncertainStart);
   const uncertainHandler = source.slice(uncertainStart, uncertainEnd);
   assert.ok(uncertainHandler.includes('showUncertainTurnNotice'));
-  assert.ok(uncertainHandler.includes('status: "running"'));
+  assert.ok(uncertainHandler.includes('status: "interrupted"'));
+  assert.ok(uncertainHandler.includes('outcome_uncertain: true'));
   assert.ok(!uncertainHandler.includes('showSystemMessage'));
 });
 
