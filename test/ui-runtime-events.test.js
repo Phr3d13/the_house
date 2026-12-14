@@ -229,6 +229,14 @@ test('browser retains partial output after failed, cancelled, or uncertain turns
 });
 
 
+test('interjection-yield checkpoint messages and partial response bubbles stay hidden', () => {
+  const renderer = source.match(/function renderMessage\(message\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(renderer, /metadata\.source === "house_cooperative_yield"/);
+  assert.match(renderer, /metadata\.yielded_for_interjection === true/);
+  assert.match(renderer, /existing\?\.remove\(\)/);
+  assert.match(source, /type === "turn\\.completed" && payload\.data\?\.yielded_for_interjection === true[\\s\\S]*?removeLiveStream\(payload\.turn_id\)/);
+});
+
 test('a live-state refresh requested during another refresh is not dropped', () => {
   assert.match(source, /let conversationSyncRequested = false/);
   assert.match(source, /if \(conversationSyncInFlight\) \{\s*conversationSyncRequested = true;\s*return;/);
