@@ -834,7 +834,8 @@ export class AutonomyScheduler {
       // may interrupt rest according to its work-stack admission policy.
       if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
         const restUntil = Date.parse(lifecycle.rest_until);
-        if (Number.isFinite(restUntil) && restUntil > nowMs && !hasRunnableWorkRun) {
+        if (Number.isFinite(restUntil) && restUntil > nowMs &&
+            !hasRunnableWorkRun && !ownerApprovedRecoveryId) {
           await this.#releaseResidentModel(resident.id);
           continue;
         }
@@ -842,6 +843,9 @@ export class AutonomyScheduler {
           await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
           lifecycle = this.workStack.list(resident.id);
         }
+        // An explicitly owner-approved recovery continuation may interrupt a
+        // timed session rest at its safe boundary. The resident-choice rest
+        // guard below remains authoritative and is never bypassed.
       }
       // A resident's explicit rest is open-ended. Pending work and routine
       // dreaming cannot override it; only a new external House event wakes them.
