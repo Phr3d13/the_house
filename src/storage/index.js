@@ -1122,6 +1122,40 @@ export class DatabaseStorage {
     return this.getConversationParticipants(conversationId);
   }
 
+  acceptConversationInvitation(conversationId, userId) {
+    const result = this.db.prepare(`
+      UPDATE house_conversation_participants
+      SET status = 'accepted', joined_at = CURRENT_TIMESTAMP
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = 'user' AND participant_id = :user_id
+        AND status = 'pending'
+    `).run({ ':conversation_id': conversationId, ':user_id': userId });
+    return Number(result.changes) === 1 ? this.getConversationParticipants(conversationId) : null;
+  }
+
+  declineConversationInvitation(conversationId, userId) {
+    const result = this.db.prepare(`
+      UPDATE house_conversation_participants SET status = 'declined'
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = 'user' AND participant_id = :user_id
+        AND status = 'pending'
+    `).run({ ':conversation_id': conversationId, ':user_id': userId });
+    return Number(result.changes) === 1;
+  }
+
+  listPendingConversationInvitations(userId) {
+    return this.db.prepare(`
+      SELECT c.id AS conversation_id, c.resident_id, c.summary,
+        datetime(c.created_at) AS created_at, inviter.display_name AS invited_by_name
+      FROM house_conversation_participants p
+      JOIN conversations c ON c.id = p.conversation_id
+      LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
+      WHERE p.participant_kind = 'user' AND p.participant_id = :user_id
+        AND p.status = 'pending' AND c.kind = 'chat'
+      ORDER BY c.created_at DESC
+    `).all({ ':user_id': userId });
+  }
+
   removeConversationParticipant(conversationId, participantKind, participantId) {
     if (!['user', 'resident'].includes(participantKind)) return false;
     const result = this.db.prepare(`
@@ -1140,6 +1174,7 @@ export class DatabaseStorage {
       SELECT 1 FROM house_conversation_participants
       WHERE conversation_id = :conversation_id
         AND participant_kind = :kind AND participant_id = :participant_id
+        AND status = 'accepted'
     `).get({
       ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
     });
@@ -1153,7 +1188,7 @@ export class DatabaseStorage {
 
   getConversationParticipants(conversationId) {
     return this.db.prepare(`
-      SELECT p.participant_kind, p.participant_id, p.role,
+      SELECT p.participant_kind, p.participant_id, p.role, p.status,
         datetime(p.joined_at) AS joined_at,
         CASE WHEN p.last_read_at IS NULL THEN NULL ELSE datetime(p.last_read_at) END AS last_read_at,
         CASE
@@ -1178,6 +1213,7 @@ export class DatabaseStorage {
         ON p.conversation_id = c.id
        AND p.participant_kind = 'user'
        AND p.participant_id = :user_id
+       AND p.status = 'accepted'
       WHERE c.kind = 'chat'
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC
       LIMIT :limit OFFSET :offset
@@ -1197,10 +1233,12 @@ export class DatabaseStorage {
         ON human.conversation_id = c.id
        AND human.participant_kind = 'user'
        AND human.participant_id = :user_id
+       AND human.status = 'accepted'
       JOIN house_conversation_participants resident
         ON resident.conversation_id = c.id
        AND resident.participant_kind = 'resident'
        AND resident.participant_id = :resident_id
+       AND resident.status = 'accepted'
       WHERE c.kind = 'chat'
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC
       LIMIT :limit OFFSET :offset
@@ -1215,6 +1253,7 @@ export class DatabaseStorage {
         ON human.conversation_id = c.id
        AND human.participant_kind = 'user'
        AND human.participant_id = :user_id
+       AND human.status = 'accepted'
       WHERE c.id = :conversation_id
         AND c.kind = 'chat'
         AND NOT EXISTS (
@@ -1280,14 +1319,17 @@ export class DatabaseStorage {
       if (kind === 'chat') {
         const addParticipant = this.db.prepare(`
           INSERT INTO house_conversation_participants
-            (conversation_id, participant_kind, participant_id, role)
-          VALUES (:conversation_id, :kind, :participant_id, :role)
+            (conversation_id, participant_kind, participant_id, role, status, invited_by_user_id)
+          VALUES (:conversation_id, :kind, :participant_id, :role, :status, :invited_by)
         `);
         for (const userId of userIds) {
-          if (!this.getHouseUser(userId)) throw new Error('Conversation user participant was not found');
+          const user = this.getHouseUser(userId);
+          if (!user || user.status !== 'active') throw new Error('Conversation user participant was not found or is disabled');
           addParticipant.run({
             ':conversation_id': conversationId, ':kind': 'user', ':participant_id': userId,
             ':role': userId === created_by_user_id ? 'owner' : 'member',
+            ':status': userId === created_by_user_id ? 'accepted' : 'pending',
+            ':invited_by': userId === created_by_user_id ? null : created_by_user_id,
           });
         }
         for (const memberResidentId of residentIds) {
