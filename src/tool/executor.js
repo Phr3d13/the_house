@@ -1438,16 +1438,31 @@ export class ToolExecutor {
           result.granted ? 'House granted a temporary warm lease for the assigned model' : 'House declined a temporary warm lease for the assigned model',
           { model: assignedModel, reason: args.reason, lease_id: result.lease?.id || null, denial_reason: result.reason || null });
       } else if (capability === 'house_request_model_handoff') {
-        if (provenance.house_native_runtime !== true || !this.residencyBroker?.prepareResidentModelHandoff) throw new Error('Resident-initiated model handoff is available only in the House-native runtime');
+        if (provenance.house_native_runtime !== true || !this.residencyBroker?.prepareResidentModelHandoff) {
+          throw markNotExecuted(new Error('Resident-initiated model handoff is available only in the House-native runtime'));
+        }
         const assignedModel = resolveResidentModelSelection(resident);
-        if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) throw new Error('Resident has no resolvable assigned model to return to');
-        if (args.model && args.required_capabilities?.length) throw new Error('Specify a target model or required_capabilities, not both');
-        const result = await this.residencyBroker.prepareResidentModelHandoff({
-          residentId, fromModel: assignedModel, model: args.model || null,
-          requiredCapabilities: args.required_capabilities || [],
-          excludedCapabilities: args.excluded_capabilities || [],
-          reason: args.reason, expectedReturnMs: args.expected_return_ms,
-        });
+        if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) {
+          throw markNotExecuted(new Error('Resident has no resolvable assigned model to return to'));
+        }
+        if (args.model && args.required_capabilities?.length) {
+          throw markNotExecuted(new Error('Specify a target model or required_capabilities, not both'));
+        }
+        // The broker releases any temporary lease when retention fails, and
+        // performs no handoff until this method returns successfully. A broker
+        // selection/validation failure therefore proves the handoff did not
+        // occur and must not be journaled as a possible House mutation.
+        let result;
+        try {
+          result = await this.residencyBroker.prepareResidentModelHandoff({
+            residentId, fromModel: assignedModel, model: args.model || null,
+            requiredCapabilities: args.required_capabilities || [],
+            excludedCapabilities: args.excluded_capabilities || [],
+            reason: args.reason, expectedReturnMs: args.expected_return_ms,
+          });
+        } catch (error) {
+          throw markNotExecuted(error);
+        }
         data = { operation: 'resident_model_handoff', ...result, assigned_model: assignedModel,
           model_switch_performed: result.switched === true, model_load_requested: false,
           meaning: result.switched
