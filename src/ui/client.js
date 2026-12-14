@@ -2350,7 +2350,7 @@ async function selectResident(residentId) {
                 Boolean(activeTurnId || liveResidentActivity.has(residentId)),
                 liveResidentActivity.get(residentId) || "thinking"
             );
-            await syncRuntimeRecovery(residentId);
+            if (currentAccessRole !== "user") await syncRuntimeRecovery(residentId);
         }
     } finally {
         endResidentLoad(residentId);
@@ -2456,7 +2456,7 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
             if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
             status.textContent = decision === "approved" ? "Palette approved." : "Palette declined.";
             card.classList.add("is-reviewed");
-            await loadResidentPaletteProposals(residentId, revision);
+            if (currentAccessRole !== "user") await loadResidentPaletteProposals(residentId, revision);
             window.setTimeout(() => card.remove(), 2500);
         } catch (error) {
             status.textContent = `Could not save decision: ${error.message}`;
@@ -2496,8 +2496,10 @@ async function loadConversations(residentId, revision = residentSelectionRevisio
             await loadConversationHistory(conversations[0].id, revision);
         } else {
             activeConversationId = null;
+            renderConversationToolbar();
             showEmptyState("No conversation yet. Send a message to start one.");
         }
+        renderConversationToolbar();
         console.info("[House UI timing] Resident selection", {
             conversationCount: conversations.length,
             discoveryFetchMs: Math.round(discoveryFetchMs),
@@ -2521,6 +2523,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     // is asynchronous, so do not rely on an undeclared/global residentId.
     const residentId = selectedResidentId;
     activeConversationId = conversationId;
+    renderConversationToolbar();
     chatFollowingLatest = true;
     updateChatLatestButton();
     chatContainer.innerHTML = "";
@@ -2598,31 +2601,35 @@ async function syncConversationState() {
         if (!conversationsResponse.ok) throw new Error(`Conversation discovery failed: ${conversationsResponse.status}`);
         const conversationsResult = await conversationsResponse.json();
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
-        const latestConversation = (conversationsResult.data || [])[0];
-        if (!latestConversation) {
+        conversations = conversationsResult.data || [];
+        const activeConversation = conversations.find(item => item.id === activeConversationId) || null;
+        const selectedConversation = activeConversation || conversations[0] || null;
+        renderConversationToolbar();
+        if (!selectedConversation) {
             reconcileResidentRuntimeStatus(residentId, null);
             updateTurnControls();
             if (activeConversationId) {
                 activeConversationId = null;
-                chatFollowingLatest = true;
-                updateChatLatestButton();
+                renderConversationToolbar();
+                chatFollowingLatest = true; updateChatLatestButton();
                 chatContainer.innerHTML = "";
                 showEmptyState("No conversation yet. Send a message to start one.");
             }
             setResidentThinking(false);
             return;
         }
-        if (activeConversationId !== latestConversation.id) {
-            activeConversationId = latestConversation.id;
+        if (activeConversationId !== selectedConversation.id) {
+            activeConversationId = selectedConversation.id;
+            renderConversationToolbar();
             chatFollowingLatest = true;
             updateChatLatestButton();
             chatContainer.innerHTML = "";
         }
-        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${latestConversation.id}/state?limit=100`, { cache: "no-store" });
+        const stateResponse = await apiFetch(`${API_BASE_URL}/conversations/${selectedConversation.id}/state?limit=100`, { cache: "no-store" });
         if (!stateResponse.ok) throw new Error(`Conversation state refresh failed: ${stateResponse.status}`);
         const stateResult = await stateResponse.json();
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId ||
-            activeConversationId !== latestConversation.id) return;
+            activeConversationId !== selectedConversation.id) return;
         const state = stateResult.data || {};
         renderConversationMessages(state.messages || [], state.tool_calls || []);
         await loadResidentPaletteProposals(residentId, revision);
