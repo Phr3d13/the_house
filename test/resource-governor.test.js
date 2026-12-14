@@ -354,3 +354,45 @@ test('pressure holds survive missing evidence and require recovery margins', () 
   };
   assert.equal(governor.getDecision().mode, 'normal');
 });
+
+
+test('I/O pressure tolerates localized stalls and recovers cleanly from a critical hold', () => {
+  let report = makeReport();
+  report.observations = {
+    io_pressure: {
+      status: 'available',
+      some: { avg60: 80 },
+      full: { avg60: 20 },
+    },
+  };
+  const governor = makeGovernor(report);
+  const critical = governor.getDecision();
+  assert.equal(critical.mode, 'critical');
+  assert.ok(critical.reasons.includes('io_pressure_critical'));
+
+  // A sustained but non-critical level must release the critical hold using
+  // the relaxed recovery margin, rather than waiting for near-zero I/O stalls.
+  report.observations.io_pressure.some.avg60 = 40;
+  report.observations.io_pressure.full.avg60 = 5;
+  const steppedDown = governor.getDecision();
+  assert.equal(steppedDown.mode, 'constrained');
+  assert.equal(steppedDown.resources.pressure.io.level, 'constrained');
+  assert.ok(steppedDown.reasons.includes('io_pressure_constrained'));
+  assert.ok(!steppedDown.reasons.includes('io_pressure_critical_recovery_hysteresis'));
+
+  // The constrained state still has a smaller recovery margin to prevent
+  // rapid mode flapping around its admission threshold.
+  report.observations.io_pressure.some.avg60 = 25;
+  report.observations.io_pressure.full.avg60 = 2;
+  const recovering = governor.getDecision();
+  assert.equal(recovering.mode, 'constrained');
+  assert.ok(recovering.reasons.includes('io_pressure_constrained_recovery_hysteresis'));
+
+  report.observations.io_pressure.some.avg60 = 20;
+  report.observations.io_pressure.full.avg60 = 1;
+  const recovered = governor.getDecision();
+  assert.equal(recovered.mode, 'normal');
+  assert.equal(recovered.resources.pressure.io.level, 'normal');
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), false);
+  assert.equal(governor.shouldDeferDreaming(), false);
+});
