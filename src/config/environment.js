@@ -433,20 +433,39 @@ export function loadHouseConfiguration(options = {}) {
   // means a user can replace old long startup commands with plain npm start
   // without silently losing HTTPS on the next restart.
   const storedSettings = parseEnvironmentFile(readFileSync(paths.settingsPath, 'utf8'), paths.settingsPath);
+  const legacyUpdates = {};
+  const migrationCandidates = [
+    ['HOUSE_HOST', 'server_bind_address', value => String(value)],
+    ['HOUSE_PORT', 'server_port', value => Number(value)],
+    ['HOUSE_TLS_KEY_FILE', 'server_tls_key_file', value => String(value)],
+    ['HOUSE_TLS_CERT_FILE', 'server_tls_cert_file', value => String(value)],
+  ];
+  for (const [environmentKey, settingKey, normalize] of migrationCandidates) {
+    const environmentValue = env[environmentKey];
+    if (environmentValue === undefined || environmentValue === '') continue;
+    const storedValue = storedSettings[environmentKey] ?? String(HOUSE_OPERATIONAL_DEFAULTS[environmentKey]);
+    if (String(storedValue) === String(HOUSE_OPERATIONAL_DEFAULTS[environmentKey])) {
+      legacyUpdates[settingKey] = normalize(environmentValue);
+    }
+  }
   const legacyTlsEnabled = env.HOUSE_TLS_ENABLED === 'true' ||
     (env.HOUSE_TLS_ENABLED === undefined && env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE);
-  const legacyUpdates = {};
-  if (legacyTlsEnabled && env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE &&
-      !storedSettings.HOUSE_TLS_KEY_FILE && !storedSettings.HOUSE_TLS_CERT_FILE) {
-    legacyUpdates.server_https_enabled = true;
-    legacyUpdates.server_tls_key_file = env.HOUSE_TLS_KEY_FILE;
-    legacyUpdates.server_tls_cert_file = env.HOUSE_TLS_CERT_FILE;
+  if (env.HOUSE_TLS_ENABLED !== undefined && env.HOUSE_TLS_ENABLED !== '') {
+    const storedTlsEnabled = storedSettings.HOUSE_TLS_ENABLED ?? String(HOUSE_OPERATIONAL_DEFAULTS.HOUSE_TLS_ENABLED);
+    if (String(storedTlsEnabled).toLowerCase() === String(HOUSE_OPERATIONAL_DEFAULTS.HOUSE_TLS_ENABLED)) {
+      legacyUpdates.server_https_enabled = parseBooleanSetting(env.HOUSE_TLS_ENABLED, 'HOUSE_TLS_ENABLED');
+    }
+  } else if (legacyTlsEnabled) {
+    const storedTlsEnabled = storedSettings.HOUSE_TLS_ENABLED ?? String(HOUSE_OPERATIONAL_DEFAULTS.HOUSE_TLS_ENABLED);
+    if (String(storedTlsEnabled).toLowerCase() === String(HOUSE_OPERATIONAL_DEFAULTS.HOUSE_TLS_ENABLED)) {
+      legacyUpdates.server_https_enabled = true;
+    }
   }
-  // Preserve a secure-cookie override that was previously supplied by the
-  // launch environment (for example, behind an HTTPS-terminating proxy).
-  if (env.HOUSE_COOKIE_SECURE !== undefined &&
-      String(storedSettings.HOUSE_COOKIE_SECURE ?? '').toLowerCase() !== String(env.HOUSE_COOKIE_SECURE).toLowerCase()) {
-    legacyUpdates.server_secure_cookies = ['true', '1', 'yes', 'on'].includes(String(env.HOUSE_COOKIE_SECURE).toLowerCase());
+  if (env.HOUSE_COOKIE_SECURE !== undefined && env.HOUSE_COOKIE_SECURE !== '') {
+    const storedSecureCookies = storedSettings.HOUSE_COOKIE_SECURE ?? String(HOUSE_OPERATIONAL_DEFAULTS.HOUSE_COOKIE_SECURE);
+    if (String(storedSecureCookies).toLowerCase() === String(HOUSE_OPERATIONAL_DEFAULTS.HOUSE_COOKIE_SECURE)) {
+      legacyUpdates.server_secure_cookies = parseBooleanSetting(env.HOUSE_COOKIE_SECURE, 'HOUSE_COOKIE_SECURE');
+    }
   }
   if (Object.keys(legacyUpdates).length) settingsStore.update(legacyUpdates);
   const settings = settingsStore.get();
