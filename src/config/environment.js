@@ -177,7 +177,7 @@ function validateOperationalSettings(values) {
     throw new TypeError('HOUSE_INFERENCE_KV_CACHE_TYPE must be f16, q8_0, or q4_0');
   if (!Number.isSafeInteger(parallel) || parallel < 1 || parallel > 16)
     throw new TypeError('HOUSE_INFERENCE_NUM_PARALLEL must be an integer between 1 and 16');
-  if (typeof modelsDirectory !== 'string' || modelsDirectory.length > 4096 || modelsDirectory.includes('\\0'))
+  if (typeof modelsDirectory !== 'string' || modelsDirectory.length > 4096 || /[\0\r\n]/.test(modelsDirectory))
     throw new TypeError('HOUSE_INFERENCE_MODELS must be a directory path no longer than 4096 characters');
   return values;
 }

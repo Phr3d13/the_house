@@ -429,7 +429,7 @@ export class HouseAPI {
       return { success: false, error: 'inference_kv_cache_type must be f16, q8_0, or q4_0', timestamp: new Date().toISOString() };
     }
     if (body.inference_model_store_directory !== undefined &&
-        (typeof body.inference_model_store_directory !== 'string' || body.inference_model_store_directory.length > 4096 || body.inference_model_store_directory.includes('\\0'))) {
+        (typeof body.inference_model_store_directory !== 'string' || body.inference_model_store_directory.length > 4096 || /[\0\r\n]/.test(body.inference_model_store_directory))) {
       return { success: false, error: 'inference_model_store_directory must be a directory path no longer than 4096 characters', timestamp: new Date().toISOString() };
     }
     const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
