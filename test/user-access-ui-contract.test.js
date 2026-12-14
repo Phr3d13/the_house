@@ -187,3 +187,21 @@ test('uncertain stop ends the active chat turn and opens provider recovery', () 
   assert.ok(send.includes('result.code === "PROVIDER_OUTCOME_UNCERTAIN"'));
   assert.ok(send.includes('optimisticElement?.remove()'));
 });
+
+test('optimistic message bubbles hydrate persisted image attachments', () => {
+  const renderStart = client.indexOf('function renderMessage(message)');
+  const renderEnd = client.indexOf('function renderConversationMessages', renderStart);
+  const renderer = client.slice(renderStart, renderEnd);
+  assert.ok(renderer.includes('renderMessageAttachments(existing, message)'),
+    'a canonical message must hydrate an already-rendered optimistic bubble');
+  assert.ok(renderer.includes('renderMessageAttachments(messageDiv, message)'));
+  const helperStart = client.indexOf('function renderMessageAttachments(messageDiv, message)');
+  const helperEnd = client.indexOf('\n}', helperStart) + 2;
+  const helper = client.slice(helperStart, helperEnd);
+  assert.ok(helper.includes('message.attachments'));
+  assert.ok(helper.includes('image.dataset.attachmentId = attachment.id'));
+  assert.ok(helper.includes('renderedIds.has(attachment.id)'), 'repeated snapshots must not duplicate images');
+  assert.ok(helper.includes('loadConversationAttachmentImage(image, attachmentUrl)'));
+  assert.ok(html.includes('.message-attachments {'));
+  assert.ok(html.includes('.message-attachment-image {'));
+});
