@@ -177,11 +177,18 @@ export class HouseTurnCoordinator {
 
   requestCooperativeYield(residentId, reason = 'human_interaction') {
     if (typeof residentId !== 'string' || !residentId) return false;
-    const turnId = this.activeByResident.get(residentId);
-    const request = turnId ? this.requests.get(turnId) : null;
-    if (!request || request.cooperativeYieldable !== true) return false;
-    request.cooperativeYieldRequested = true;
-    request.cooperativeYieldReason = String(reason || 'human_interaction').slice(0, 120);
+    // Mark the active and already-queued autonomous requests. A cycle may be
+    // waiting for its resident FIFO slot while the owner message is submitted;
+    // it must still yield before starting a fresh provider request.
+    const targets = [...this.requests.values()].filter(request =>
+      request.residentId === residentId && request.cooperativeYieldable === true,
+    );
+    if (!targets.length) return false;
+    const normalizedReason = String(reason || 'human_interaction').slice(0, 120);
+    for (const request of targets) {
+      request.cooperativeYieldRequested = true;
+      request.cooperativeYieldReason = normalizedReason;
+    }
     return true;
   }
 
