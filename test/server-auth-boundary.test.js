@@ -1067,6 +1067,14 @@ test('granted human users can read active resident palettes without proposal or 
   assert.deepEqual(visibleResult.data.proposals, [],
     'human users receive the active palette, not owner-only pending proposals');
 
+  const ownerView = await fetch(baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerView.status, 200);
+  const ownerResult = await ownerView.json();
+  assert.equal(ownerResult.data.proposals.length, 2,
+    'the owner retains visibility into approved and pending proposal history');
+
   const otherResident = server.storage.createResident({
     id: 'palette-hidden-resident',
     name: 'Unshared Resident',
