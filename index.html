@@ -1238,6 +1238,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 <button class="btn btn-secondary" id="houseSettingsBtn" style="width:100%;margin-top:12px">House Settings</button>
                 <button class="btn btn-secondary" id="terminalConfiguratorBtn" style="width:100%;margin-top:8px">Terminal Configurator</button>
                 <button class="btn btn-secondary" id="toolProposalsBtn" style="width:100%;margin-top:8px">Tool Proposals</button>
+                <button class="btn btn-secondary" id="manageUsersBtn" style="width:100%;margin-top:8px">Manage Users</button>
                 <button class="btn btn-secondary" id="toolApprovalsBtn" style="width:100%;margin-top:8px">Tool Approvals</button>
                 <button class="btn btn-secondary" id="editResidentBtn" style="width:100%;margin-top:8px" disabled>Edit Selected Resident</button>
                 <button class="btn btn-secondary" id="memoryPalaceBtn" style="width:100%;margin-top:8px" disabled>Memory Palace</button>
@@ -1330,11 +1331,11 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 <h2 class="modal-title" id="ownerLoginTitle">Unlock The House</h2>
             </div>
             <p style="color:#aaa;font-size:.9rem;line-height:1.5;margin-bottom:16px">
-                Enter the House owner API key. It will be exchanged for a secure browser session and will not be stored by this page.
+                Enter your House access key. Owner keys open the administration workspace; user keys open only the residents assigned to that account. The key is exchanged for a secure browser session and is not stored by this page.
             </p>
             <form id="ownerLoginForm" method="post" action="/api/auth/login" autocomplete="on">
                 <div class="form-group">
-                    <label class="form-label" for="ownerApiKey">House owner key</label>
+                    <label class="form-label" for="ownerApiKey">House access key</label>
                     <input class="form-input" type="password" id="ownerApiKey" name="password"
                         autocomplete="current-password" required />
                 </div>
@@ -1624,6 +1625,32 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             </div>
         </div>
     </div>
+
+    <div class="modal hidden" id="manageUsersModal" role="dialog" aria-modal="true" aria-labelledby="manageUsersTitle">
+        <div class="modal-content" style="max-width:900px;max-height:90vh;overflow:auto">
+            <div class="modal-header">
+                <h2 class="modal-title" id="manageUsersTitle">Human User Access</h2>
+                <button class="close-btn" id="closeManageUsersBtn" type="button" aria-label="Close user management">&times;</button>
+            </div>
+            <p style="color:var(--house-muted);line-height:1.5">Create independent user accounts, grant access to individual residents, and revoke credentials. New accounts receive no resident access until you assign it.</p>
+            <form id="createHouseUserForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;padding:14px;border:1px solid var(--house-border);border-radius:10px;margin:14px 0">
+                <div class="form-group"><label class="form-label" for="houseUserLoginName">Login name</label><input class="form-input" id="houseUserLoginName" autocomplete="off" minlength="2" maxlength="40" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,39}" placeholder="e.g. alex"></div>
+                <div class="form-group"><label class="form-label" for="houseUserDisplayName">Display name</label><input class="form-input" id="houseUserDisplayName" autocomplete="off" maxlength="80" required placeholder="e.g. Alex"></div>
+                <div class="form-group"><label class="form-label" for="houseUserKeyLabel">Key label</label><input class="form-input" id="houseUserKeyLabel" maxlength="60" value="Primary key"></div>
+                <button class="btn btn-primary" id="createHouseUserBtn" type="submit">Create account</button>
+            </form>
+            <section id="houseUserKeyReveal" hidden style="border:1px solid var(--house-accent);border-radius:10px;padding:14px;margin:12px 0">
+                <strong>Copy this key now — it will only be shown once.</strong>
+                <p id="houseUserKeyRevealNote" style="color:var(--house-muted);font-size:.9rem">The database stores only a verifier, not this key.</p>
+                <textarea id="houseUserKeyValue" class="form-input" rows="3" readonly spellcheck="false" style="width:100%;font-family:monospace;overflow-wrap:anywhere"></textarea>
+                <div class="form-actions"><button class="btn btn-secondary" id="copyHouseUserKeyBtn" type="button">Copy key</button><button class="btn btn-secondary" id="dismissHouseUserKeyBtn" type="button">I saved it</button></div>
+            </section>
+            <div id="houseUsersStatus" role="status" aria-live="polite" style="min-height:1.4em;color:var(--house-muted);margin:8px 0"></div>
+            <div id="houseUsersList" style="display:grid;gap:12px"></div>
+            <div class="form-actions" style="margin-top:16px"><button class="btn btn-secondary" id="refreshHouseUsersBtn" type="button">Refresh</button><button class="btn btn-secondary" id="closeManageUsersFooterBtn" type="button">Close</button></div>
+        </div>
+    </div>
+
     <script type="module" src="/src/ui/client.js"></script>
 </body>
 </html>
