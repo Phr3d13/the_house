@@ -1387,6 +1387,7 @@ test('House can stop residual turn timers without dropping terminal events', asy
     }
     assert.equal(activeIntervals.size, 1, 'turn.started should establish one elapsed pulse');
     assert.equal(typeof finishRuntime, 'function', 'the admitted runtime turn should reach its controlled wait');
+    const scheduledTick = [...activeIntervals][0];
     assert.equal(api.stopTurnEventTimers(), 1);
     assert.equal(activeIntervals.size, 0);
     assert.equal(api.turnEventEmitters.size, 1,
@@ -1397,6 +1398,10 @@ test('House can stop residual turn timers without dropping terminal events', asy
     assert.equal(result.data.status, 'completed');
     assert.ok(events.some(event => event.type === 'turn.completed'));
     assert.equal(api.turnEventEmitters.size, 0);
+
+    await storage.close();
+    assert.doesNotThrow(() => scheduledTick.callback(),
+      'even a stale callback must not query SQLite after its connection closes');
   } finally {
     globalThis.setInterval = originalSetInterval;
     globalThis.clearInterval = originalClearInterval;
