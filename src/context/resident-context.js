@@ -193,7 +193,7 @@ export function buildHouseResidentContext({
         ? item.id === requestedIntentionId
         : selfDirectedReview
   ));
-  const activeIntentionsTruncated = selfDirectedReview && scopedActiveIntentions.length > 12;
+  const activeIntentionsTruncated = scopedActiveIntentions.length > 12;
   const activeIntentions = scopedActiveIntentions
     .slice(-12)
     .map(item => ({

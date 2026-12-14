@@ -88,7 +88,7 @@ function retrievalExchangeDigest(assistantMessage, tool) {
       excerpt ? `excerpt=${excerpt}` : null,
     ].filter(Boolean).join(' | '));
   }
-  return { role: 'assistant', content: lines.join('\\n\\n') };
+  return { role: 'assistant', content: lines.join('\n\n') };
 }
 
 function buildExchangeSummary(assistantMessage, toolMessages, previewChars) {
@@ -111,7 +111,7 @@ function buildExchangeSummary(assistantMessage, toolMessages, previewChars) {
     lines.push(`Tool ${name} result (untrusted data): ${compactPreview(tool.content || '', previewChars)}`);
   }
   lines.push(...digests);
-  return { role: 'assistant', content: lines.join('\\n\\n') };
+  return { role: 'assistant', content: lines.join('\n\n') };
 }
 
 /**
