@@ -116,6 +116,23 @@ test('Terminal HUD captures server and inference output in separate stacked pane
   assert.match(stdout.output, /\u001b\[\?1049l/);
 });
 
+test('Terminal HUD formats structured model selections as provider/model identifiers', () => {
+  const { hud, stdout } = createHud({
+    getStatus: () => ({
+      health: 'healthy',
+      inference: 'ready',
+      resident: 'Jarvis',
+      model: { provider_id: 'ollama', model_id: 'qwen3-coder-next:latest' },
+      runtime: 'house-text',
+      uptime_seconds: 10,
+    }),
+  });
+  assert.equal(hud.start(), true);
+  assert.match(stdout.output, /MODEL ollama\\/qwen3-coder-next:latest/);
+  assert.doesNotMatch(stdout.output, /\\[object Object\\]/);
+  hud.stop();
+});
+
 test('Terminal HUD honors side-by-side layout, log levels, and bounded scrollback', () => {
   const { hud, stdout, timers } = createHud({
     settings: {
