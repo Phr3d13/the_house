@@ -4252,21 +4252,22 @@ export class HouseAPI {
             try {
               await this.workStack.enqueue(residentId, {
                 id: `continuation:owner-turn:${turn.id}`,
-              type: 'continuation',
-              source_id: `owner-turn:${turn.id}`,
-              payload: {
-                reason: 'owner_turn_completed',
-                title: 'Continue interrupted work after owner interaction',
-                next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
-                conversation_id, turn_id: turn.id,
-                message_id: userMessage.id,
-                assistant_message_id: completed.assistant_message?.id || null,
-                owner_message: String(content || '').slice(0, 6000),
-                assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
-                has_images: Boolean(images?.length),
-                interrupted_work_item_id: ownerWorkItem.payload?.interrupted_work_item_id || null,
-                interrupted_work_attempt_key: ownerWorkItem.payload?.interrupted_work_attempt_key || null,
-              },
+                type: 'continuation',
+                source_id: `owner-turn:${turn.id}`,
+                payload: {
+                  reason: 'owner_turn_completed',
+                  title: 'Continue interrupted work after owner interaction',
+                  next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
+                  conversation_id,
+                  turn_id: turn.id,
+                  message_id: userMessage.id,
+                  assistant_message_id: completed.assistant_message?.id || null,
+                  owner_message: String(content || '').slice(0, 6000),
+                  assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
+                  has_images: Boolean(images?.length),
+                  interrupted_work_item_id: ownerWorkItem.payload?.interrupted_work_item_id || null,
+                  interrupted_work_attempt_key: ownerWorkItem.payload?.interrupted_work_attempt_key || null,
+                },
               });
             } catch (error) {
               console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
