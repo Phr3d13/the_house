@@ -36,22 +36,13 @@ function isSegmentLengthFinish(result) {
  */
 function findNarratedToolCall(content, toolNames) {
   if (typeof content !== 'string' || !content.trim() || !toolNames?.size) return null;
-  for (const name of [...toolNames].sort((a, b) => b.length - a.length)) {
-    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\function isSegmentLengthFinish(result) {
-  const reason = result?.terminal?.data?.finish_reason;
-  return typeof reason === 'string' &&
-    RETRYABLE_SEGMENT_FINISH_REASONS.has(reason.trim().toLowerCase());
-}
-');
-    const pattern = new RegExp(
-      "\\\\b(?:i(?:['’]ll|\\\\s+will)|let\\\\s+me|allow\\\\s+me\\\\s+to)\\\\s+(?:now\\\\s+)?(?:call|invoke|use|run|execute)\\\\s+(?:(?:the|a)\\\\s+)?(?:house\\\\s+)?(?:tool\\\\s+)?(?:\\\\x60|[\\\"'])?" + escapedName + "(?![a-z0-9_])",
-      'i',
-    );
-    if (pattern.test(content)) return name;
+  const intent = /\b(?:i(?:['’]ll|\s+will)|let\s+me|allow\s+me\s+to)\s+(?:now\s+)?(?:call|invoke|use|run|execute)\s+(?:(?:the|a)\s+)?(?:house\s+)?(?:tool\s+)?(?:`|["'])?(house_[a-z0-9_]+)/gi;
+  let match;
+  while ((match = intent.exec(content)) !== null) {
+    if (toolNames.has(match[1])) return match[1];
   }
   return null;
 }
-
 function appendInferenceResumeTail(messages, partialText, reason) {
   if (typeof partialText === 'string' && partialText.length) {
     messages.push({ role: 'assistant', content: partialText });
