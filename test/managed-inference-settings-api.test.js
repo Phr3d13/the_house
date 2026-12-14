@@ -139,6 +139,7 @@ test('House Settings exposes and persists network listener changes as restart-re
     server_bind_address: '127.0.0.1',
     server_port: 8000,
     server_https_enabled: false,
+    server_secure_cookies: false,
     server_tls_key_file: '',
     server_tls_cert_file: '',
   };
@@ -156,11 +157,13 @@ test('House Settings exposes and persists network listener changes as restart-re
   assert.equal(initial.data.server_bind_address, '127.0.0.1');
   assert.equal(initial.data.server_port, 8000);
   assert.equal(initial.data.server_https_enabled, false);
+  assert.equal(initial.data.server_secure_cookies, false);
 
   const updated = api.updateHouseSettings({
     server_bind_address: '0.0.0.0',
     server_port: 8443,
     server_https_enabled: true,
+    server_secure_cookies: true,
     server_tls_key_file: '/home/test/tls/server-key.pem',
     server_tls_cert_file: '/home/test/tls/server-cert.pem',
   });
@@ -169,12 +172,14 @@ test('House Settings exposes and persists network listener changes as restart-re
   assert.equal(updated.data.server_bind_address, '0.0.0.0');
   assert.equal(updated.data.server_port, 8443);
   assert.equal(updated.data.server_https_enabled, true);
+  assert.equal(updated.data.server_secure_cookies, true);
   assert.equal(updated.data.server_tls_key_file, '/home/test/tls/server-key.pem');
   assert.equal(updated.data.server_tls_cert_file, '/home/test/tls/server-cert.pem');
 
   assert.equal(api.updateHouseSettings({ server_port: 0 }).success, false);
   assert.equal(api.updateHouseSettings({ server_bind_address: 'bad host' }).success, false);
   assert.equal(api.updateHouseSettings({ server_https_enabled: 'true' }).success, false);
+  assert.equal(api.updateHouseSettings({ server_secure_cookies: 'true' }).success, false);
   assert.equal(api.updateHouseSettings({ server_tls_key_file: '/key.pem' + String.fromCharCode(10) }).success, false);
   const nonListenerUpdate = api.updateHouseSettings({ owner_display_name: 'Caretaker' });
   assert.equal(nonListenerUpdate.success, true);
