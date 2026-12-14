@@ -273,6 +273,29 @@ test('broker requires a terminal event and propagates normalized backend failure
   assert.equal(scheduler.getStats().active, 0);
 });
 
+test('broker awaits adapter cleanup and retries adapters that fail to close', async () => {
+  let closeCalls = 0;
+  let shouldFail = true;
+  const adapter = fakeAdapter();
+  adapter.close = async () => {
+    closeCalls += 1;
+    if (shouldFail) throw new Error('dispatcher close failed');
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await assert.rejects(broker.close(), /One or more inference adapters failed to close/);
+  assert.equal(broker.closed, true);
+  assert.equal(broker.getStats().registered_providers, 1);
+
+  shouldFail = false;
+  assert.equal(await broker.close(), true);
+  assert.equal(closeCalls, 2);
+  assert.equal(broker.getStats().registered_providers, 0);
+});
+
 test('broker rejects unknown providers, duplicate adapters and registration after close', () => {
   const scheduler = new InferenceScheduler();
   const adapter = fakeAdapter();
