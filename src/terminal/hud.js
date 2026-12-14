@@ -60,6 +60,17 @@ function formatUptime(seconds) {
     : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
+function formatModelLabel(value) {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (value && typeof value === 'object') {
+    const providerId = typeof value.provider_id === 'string' ? value.provider_id.trim() : '';
+    const modelId = typeof value.model_id === 'string' ? value.model_id.trim() : '';
+    if (providerId && modelId) return providerId + '/' + modelId;
+    if (modelId) return modelId;
+  }
+  return 'unknown';
+}
+
 function sumCpuTimes(cpus) {
   return cpus.reduce((result, cpu) => {
     for (const value of Object.values(cpu.times || {})) result.total += value;
@@ -462,7 +473,7 @@ export class TerminalHud {
     if (this.settings.terminal_hud_show_health) values.push('HOUSE ' + String(status.health || 'UNKNOWN').toUpperCase());
     if (this.settings.terminal_hud_show_inference) values.push('INFERENCE ' + String(status.inference || 'UNKNOWN').toUpperCase());
     if (this.settings.terminal_hud_show_resident) values.push('RESIDENT ' + (status.resident || 'none'));
-    if (this.settings.terminal_hud_show_model) values.push('MODEL ' + (status.model || 'unknown'));
+    if (this.settings.terminal_hud_show_model) values.push('MODEL ' + formatModelLabel(status.model));
     if (this.settings.terminal_hud_show_runtime) values.push('RUNTIME ' + (status.runtime || 'unknown'));
     if (this.settings.terminal_hud_show_uptime) values.push('UP ' + formatUptime(status.uptime_seconds));
     return values.join('  │  ') || 'Status fields hidden in Terminal Configurator';
