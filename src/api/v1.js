@@ -4285,6 +4285,7 @@ export class HouseAPI {
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
             inferenceLane: inferenceLane || 'interactive',
+            cooperativeYieldable: runtimeOptions.agencyCycle === true,
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
