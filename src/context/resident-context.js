@@ -1,4 +1,4 @@
-import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+import { resolveResidentModelSelectionDetails } from '../inference/resident-model-selection.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
 /**
@@ -61,6 +61,7 @@ export function buildHouseResidentContext({
 
   const resident = storage.getResident(residentId);
   if (!resident) throw new Error('Cannot assemble context for a missing House resident');
+  const modelSelection = resolveResidentModelSelectionDetails(resident);
   const conversation = storage.getConversation(conversationId);
   if (!conversation || conversation.resident_id !== residentId) {
     throw new Error('Cannot assemble context from a conversation not owned by this resident');
@@ -290,9 +291,10 @@ export function buildHouseResidentContext({
       id: resident.id,
       name: boundedText(resident.name, 200),
       system_prompt: boundedText(resident.system_prompt, 12000),
-      ...(resolveResidentModelSelection(resident)
-        ? { model: boundedText(resolveResidentModelSelection(resident), 256) }
-        : {}),
+      ...(modelSelection ? {
+        model: boundedText(modelSelection.model, 256),
+        model_source: modelSelection.source,
+      } : {}),
     }),
     conversation: Object.freeze({
       id: conversation.id,
