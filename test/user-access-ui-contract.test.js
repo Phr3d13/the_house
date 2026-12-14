@@ -129,6 +129,9 @@ test('live chat updates preserve DOM nodes and skip unchanged snapshot work', ()
   const liveRenderer = client.slice(renderStart, renderEnd);
   assert.ok(liveRenderer.includes('const renderMode = stream.active ? "plain" : "markdown"'));
   assert.ok(liveRenderer.includes('textNode.data = item.text'));
+  assert.ok(liveRenderer.includes('if (elapsedLabel.textContent !== elapsedText) elapsedLabel.textContent = elapsedText;'));
+  assert.ok(liveRenderer.includes('if (detail.textContent !== detailText) detail.textContent = detailText;'));
+  assert.ok(liveRenderer.includes('if (message.title !== messageTitle) message.title = messageTitle;'));
   assert.ok(liveRenderer.includes('renderMarkdown(content, item.text)'));
   assert.ok(html.includes('.live-stream-message[data-render-mode="plain"] .message-content { white-space: pre-wrap; }'));
   assert.ok(client.includes('if (changedOnly && !stream.snapshotRenderPending) continue;'));
