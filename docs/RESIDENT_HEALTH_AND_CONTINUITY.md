@@ -265,4 +265,10 @@ Residents now have a bounded, resident-scoped recovery investigation capability.
 
 The existing `house_manage_interrupted_work:resume` action is also owner-approval-gated; its `list` action remains read-only and does not prompt. A resume creates a new continuation and never replays the interrupted turn.
 
-Capability review is blocked while any provider outcome for the resident remains uncertain. Refreshing the capability hold never clears an independent owner pause. Provider-idle confirmation remains a separate owner action requiring independent evidence from the provider side.
+Capability review is blocked while any provider outcome for the resident remains uncertain. Residents now have a separate `house_resolve_provider_outcome` capability for that provider barrier; it is not interchangeable with capability-call resolution.
+
+The provider resolver is request-scoped. For a journaled attempt, the resident must supply the exact `turn_id` and `request_id` returned by inspection. A legacy untracked dispatch has no request ID, so the argument is omitted only when inspection explicitly identifies that legacy case. Reviewing one provider request never clears another unresolved request on the same turn. Existing owner-facing bulk reconciliation remains available separately.
+
+Every resident provider review requires the existing one-shot owner approval wall. `confirmed_provider_idle` additionally requires the explicit `I_VERIFIED_PROVIDER_IDLE` attestation; approval means the owner is independently affirming that the provider is no longer processing the exact request. A warm-lease expiry, missing response, later successful turn, or model-generated assertion is not proof of provider idle. `unable_to_determine` and `deferred` record the owner's review but leave the provider safety hold active.
+
+Provider recovery never clears capability-call reviews, never unpauses the resident, and never authorizes replay. Refreshing the capability hold never clears an independent owner pause. After the provider barrier is removed, each unresolved capability still requires its own evidence-based owner review.
