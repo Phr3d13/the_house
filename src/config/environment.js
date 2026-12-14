@@ -9,6 +9,7 @@ export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
   HOUSE_HOST: '127.0.0.1',
   HOUSE_PORT: 8000,
   HOUSE_TLS_ENABLED: false,
+  HOUSE_COOKIE_SECURE: false,
   HOUSE_TLS_KEY_FILE: '',
   HOUSE_TLS_CERT_FILE: '',
   HOUSE_CONVERSATION_TURN_TIMEOUT_MS: 0,
@@ -47,6 +48,7 @@ export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
 const SETTINGS_KEYS = Object.keys(HOUSE_OPERATIONAL_DEFAULTS);
 const BOOLEAN_SETTING_KEYS = new Set([
   'HOUSE_TLS_ENABLED',
+  'HOUSE_COOKIE_SECURE',
   'HOUSE_INFERENCE_FLASH_ATTENTION',
   'HOUSE_TERMINAL_HUD_ENABLED',
   'HOUSE_TERMINAL_HUD_SHOW_CPU',
@@ -242,6 +244,8 @@ function validateOperationalSettings(values, env = process.env) {
     throw new TypeError('HOUSE_PORT must be an integer between 1 and 65535');
   if (typeof values.HOUSE_TLS_ENABLED !== 'boolean')
     throw new TypeError('HOUSE_TLS_ENABLED must be true or false');
+  if (typeof values.HOUSE_COOKIE_SECURE !== 'boolean')
+    throw new TypeError('HOUSE_COOKIE_SECURE must be true or false');
   for (const key of ['HOUSE_TLS_KEY_FILE', 'HOUSE_TLS_CERT_FILE']) {
     if (typeof values[key] !== 'string' || values[key].length > 4096 || /[\0\r\n]/.test(values[key]))
       throw new TypeError('TLS file paths must be text no longer than 4096 characters');
@@ -336,6 +340,7 @@ export function createHouseSettingsStore(options = {}) {
       server_bind_address: settings.HOUSE_HOST,
       server_port: settings.HOUSE_PORT,
       server_https_enabled: settings.HOUSE_TLS_ENABLED,
+      server_secure_cookies: settings.HOUSE_COOKIE_SECURE,
       server_tls_key_file: settings.HOUSE_TLS_KEY_FILE,
       server_tls_cert_file: settings.HOUSE_TLS_CERT_FILE,
       conversation_turn_timeout_ms: settings.HOUSE_CONVERSATION_TURN_TIMEOUT_MS,
@@ -373,6 +378,7 @@ export function createHouseSettingsStore(options = {}) {
     if (updates.server_bind_address !== undefined) mapped.HOUSE_HOST = String(updates.server_bind_address).trim();
     if (updates.server_port !== undefined) mapped.HOUSE_PORT = updates.server_port;
     if (updates.server_https_enabled !== undefined) mapped.HOUSE_TLS_ENABLED = updates.server_https_enabled;
+    if (updates.server_secure_cookies !== undefined) mapped.HOUSE_COOKIE_SECURE = updates.server_secure_cookies;
     if (updates.server_tls_key_file !== undefined) mapped.HOUSE_TLS_KEY_FILE = String(updates.server_tls_key_file).trim();
     if (updates.server_tls_cert_file !== undefined) mapped.HOUSE_TLS_CERT_FILE = String(updates.server_tls_cert_file).trim();
     if (updates.conversation_turn_timeout_ms !== undefined) mapped.HOUSE_CONVERSATION_TURN_TIMEOUT_MS = updates.conversation_turn_timeout_ms;
@@ -443,6 +449,7 @@ export function loadHouseConfiguration(options = {}) {
     HOUSE_HOST: settings.server_bind_address,
     HOUSE_PORT: settings.server_port,
     HOUSE_TLS_ENABLED: settings.server_https_enabled,
+    HOUSE_COOKIE_SECURE: settings.server_secure_cookies,
     HOUSE_TLS_KEY_FILE: settings.server_tls_key_file,
     HOUSE_TLS_CERT_FILE: settings.server_tls_cert_file,
     HOUSE_CONVERSATION_TURN_TIMEOUT_MS: settings.conversation_turn_timeout_ms,
