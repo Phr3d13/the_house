@@ -937,3 +937,147 @@ test('a new retry checkpoint never inherits the previous attempt turn ID', async
     'the exact attempt key must resolve to the second turn, not the first attempt stored on the work item',
   );
 });
+
+
+test('checkpoint schema migration preserves work-run links and adds the yielded status', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-yielded-checkpoint-migration-'));
+  const databasePath = join(directory, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const resident = storage.createResident({
+    id: 'yielded-migration-resident',
+    name: 'Yielded Migration Resident',
+    system_prompt: 'Test checkpoint schema migration',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'yielded-migration-conversation',
+    resident_id: resident.id,
+  });
+  const run = storage.createWorkRun({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    title: 'Preserve the linked run',
+    objective: 'Keep this run linked to its checkpoint through the table rebuild.',
+    max_duration_ms: 60 * 60 * 1000,
+  });
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    work_run_id: run.id,
+    intent: 'Preserve a checkpoint from the pre-yielded schema',
+    next_action: 'Continue after the schema migration.',
+    status: 'interrupted',
+  });
+  storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
+
+  // Recreate the 1.31 checkpoint constraint and rewind only the migration
+  // marker. This exercises the actual forward migration on the next startup.
+  storage.db.exec(\`
+    PRAGMA foreign_keys = OFF;
+    BEGIN IMMEDIATE;
+    CREATE TABLE house_work_checkpoints_legacy (
+      id TEXT PRIMARY KEY NOT NULL,
+      resident_id TEXT NOT NULL,
+      goal_id TEXT,
+      task_id TEXT,
+      conversation_id TEXT,
+      intent TEXT NOT NULL,
+      completed_steps TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(completed_steps)),
+      findings TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(findings)),
+      unresolved_questions TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(unresolved_questions)),
+      next_action TEXT,
+      status TEXT NOT NULL DEFAULT 'active'
+        CHECK(status IN ('active','interrupted','completed','abandoned')),
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      work_item_id TEXT,
+      active_attempt_key TEXT,
+      session_id TEXT,
+      attempt_number INTEGER,
+      checkpoint_version INTEGER NOT NULL DEFAULT 1 CHECK(checkpoint_version >= 1),
+      source_event_ids TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(source_event_ids)),
+      work_run_id TEXT,
+      origin TEXT NOT NULL DEFAULT 'resident_tool'
+        CHECK(origin IN ('house_work_stack','resident_tool','owner_api','recovery')),
+      created_by TEXT NOT NULL DEFAULT 'resident'
+        CHECK(created_by IN ('house','resident','owner')),
+      source_turn_id TEXT,
+      associated_attempt_key TEXT,
+      recovery_continuation_id TEXT,
+      recovered_at TEXT,
+      FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+      FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+      FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+      FOREIGN KEY (work_run_id) REFERENCES house_work_runs(id) ON DELETE SET NULL
+    );
+    INSERT INTO house_work_checkpoints_legacy (
+      id, resident_id, goal_id, task_id, conversation_id, intent,
+      completed_steps, findings, unresolved_questions, next_action, status,
+      created_at, updated_at, work_item_id, active_attempt_key, session_id,
+      attempt_number, checkpoint_version, source_event_ids, work_run_id,
+      origin, created_by, source_turn_id, associated_attempt_key,
+      recovery_continuation_id, recovered_at
+    )
+    SELECT
+      id, resident_id, goal_id, task_id, conversation_id, intent,
+      completed_steps, findings, unresolved_questions, next_action, status,
+      created_at, updated_at, work_item_id, active_attempt_key, session_id,
+      attempt_number, checkpoint_version, source_event_ids, work_run_id,
+      origin, created_by, source_turn_id, associated_attempt_key,
+      recovery_continuation_id, recovered_at
+    FROM house_work_checkpoints;
+    DROP TABLE house_work_checkpoints;
+    ALTER TABLE house_work_checkpoints_legacy RENAME TO house_work_checkpoints;
+    CREATE INDEX idx_house_checkpoints_resident_status
+      ON house_work_checkpoints(resident_id, status);
+    CREATE UNIQUE INDEX idx_house_checkpoint_work_attempt
+      ON house_work_checkpoints(resident_id, work_item_id, active_attempt_key)
+      WHERE work_item_id IS NOT NULL AND active_attempt_key IS NOT NULL;
+    CREATE INDEX idx_house_checkpoint_work_item
+      ON house_work_checkpoints(resident_id, work_item_id, updated_at);
+    CREATE INDEX idx_house_checkpoint_work_run
+      ON house_work_checkpoints(resident_id, work_run_id, updated_at);
+    CREATE INDEX idx_house_checkpoints_source_turn
+      ON house_work_checkpoints(resident_id, source_turn_id);
+    CREATE INDEX idx_house_checkpoints_associated_attempt
+      ON house_work_checkpoints(resident_id, work_item_id, associated_attempt_key);
+    CREATE INDEX idx_house_checkpoints_recovery_queue
+      ON house_work_checkpoints(
+        resident_id, status, recovery_continuation_id, work_run_id, updated_at
+      );
+    DELETE FROM schema_version WHERE version = '1.32.0';
+    COMMIT;
+    PRAGMA foreign_keys = ON;
+  \`);
+
+  await storage.close();
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
+  assert.equal(storage.getWorkRun(run.id).last_checkpoint_id, checkpoint.id);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).work_run_id, run.id);
+  assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
+
+  const yielded = storage.updateWorkCheckpoint(checkpoint.id, {
+    status: 'yielded',
+    next_action: 'Resume from the saved work checkpoint.',
+    completed_steps: ['Completed a safely settled capability call.'],
+  });
+  assert.equal(yielded.status, 'yielded');
+  assert.equal(yielded.next_action, 'Resume from the saved work checkpoint.');
+  assert.deepEqual(yielded.completed_steps, ['Completed a safely settled capability call.']);
+  assert.ok(
+    storage.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'house_work_checkpoints'",
+    ).get(),
+  );
+  assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
+});
