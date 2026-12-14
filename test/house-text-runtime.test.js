@@ -865,7 +865,7 @@ test('native runtime corrects a narrated House tool call and executes the real f
   assert.equal(requests[1].request_id, 'turn-narrated-tool:tool-call-recovery:1');
   assert.equal(requests[2].request_id, 'turn-narrated-tool:continuation:2');
   assert.deepEqual(executed, [{ name: 'house_list_memories', args: { limit: 10 } }]);
-  assert.match(result.content, /I’ll now call house_list_memories/);
+  assert.match(result.content, /I’ll now call `house_list_memories`/);
   assert.match(result.content, /I reviewed the saved memory records/);
   assert.doesNotMatch(result.content, /I have not inspected those records/);
   assert.deepEqual(result.adapter_metadata.tool_calls, ['house_list_memories']);
