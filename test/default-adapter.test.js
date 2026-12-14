@@ -14,6 +14,21 @@ test('native runtime factory passes House storage to the inference broker for du
   assert.equal(runtime.broker.storage, storage);
 });
 
+test('native runtime awaits inference adapter cleanup before stopping', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const runtime = await createDefaultRuntimeAdapter({ inferenceScheduler: scheduler });
+  const adapter = runtime.broker.adapters.get('ollama');
+  let closeCalls = 0;
+  adapter.close = async () => { closeCalls += 1; return true; };
+
+  await runtime.stop();
+
+  assert.equal(closeCalls, 1);
+  assert.equal(runtime.broker.closed, true);
+  assert.equal(runtime.broker.getStats().registered_providers, 0);
+  scheduler.close();
+});
+
 test('defaults to the House-native runtime when no profile is configured', async (t) => {
   const previousRuntime = process.env.HOUSE_RUNTIME;
   const previousNativeModel = process.env.HOUSE_NATIVE_MODEL;
