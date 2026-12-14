@@ -89,6 +89,19 @@ A desire becoming a work item is not proof that the resident chose to pursue it.
 - Missing or malformed lease-expiry data cannot be treated as a live lease; it must be recoverable without changing the active attempt idempotency key.
 - Replay is diagnostic unless the action is known to be safe; do not replay arbitrary tool calls just to reproduce a conversation.
 
+### Human interaction, cooperative yield, and model-independent continuity
+
+The first human-interaction yield implementation adds a separate attention state without overloading resident rest or owner pause:
+
+- Each focused chat tab holds its own authenticated, expiring lease for one resident/conversation. House aggregates leases across tabs and devices; switching conversations, hiding or blurring the page, and explicit release end a tab's lease. Expiry handles disconnected or crashed clients.
+- Human attention and `owner_paused` are different controls. Attention temporarily defers new autonomy admission; owner pause remains an administrative gate, and resident-chosen rest remains authoritative.
+- A human message requests cooperative yield for active and already-queued agency-cycle turns. It does not abort an in-flight provider call. The runtime yields after the current inference and its emitted capability batch settle, before another inference is admitted.
+- A yielded work item stays pending under a fresh attempt key. Its `yielded` checkpoint status is distinct from `interrupted`: no provider outcome is uncertain and no owner recovery attestation is implied. The same durable work item resumes after the final attention lease is released or expires.
+- A yield records House-owned progress, completed capability identifiers, the next action, and visible assistant progress in the internal autonomy conversation. It never serializes private reasoning or capability arguments. External side effects are not replayed simply to recreate the prior model turn.
+- Resumption is a new bounded model invocation rebuilt from House-owned history and checkpoints. It is **not** restoration of an exact live decoder/KV-cache state. Full model fluidity still requires a model-independent working-state contract, while resident identity, authority, relationships, and durable commitments remain owned by House rather than any one model.
+
+Provider cancellation is a separate safety path. Ollama's local transport-drain wait is bounded so House can settle its local turn and release admission even when the stream reader fails to unwind. A drained socket is not proof that backend generation stopped: the provider attempt remains uncertain and the resident stays paused until owner review.
+
 ### Permissions and privacy
 
 - Capability availability, owner grant, task-level authorization, and environment-level enforcement are separate checks.
