@@ -18,7 +18,7 @@ function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
     const ownerOnlyIds = [
-        "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
+        "sidebarMenuToggle", "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus"
@@ -27,7 +27,27 @@ function setAccessRole(role) {
         const element = document.getElementById(id);
         if (element) element.hidden = currentAccessRole !== "owner";
     }
+    if (currentAccessRole !== "owner") {
+        const menu = document.getElementById("sidebarMenu");
+        if (menu) menu.hidden = true;
+        const toggle = document.getElementById("sidebarMenuToggle");
+        toggle?.setAttribute("aria-expanded", "false");
+        toggle?.setAttribute("aria-label", "Open navigation menu");
+        if (toggle) toggle.title = "Open navigation menu";
+    }
 }
+
+const sidebarMenuToggle = document.getElementById("sidebarMenuToggle");
+const sidebarMenu = document.getElementById("sidebarMenu");
+sidebarMenuToggle?.addEventListener("click", () => {
+    if (!sidebarMenu || currentAccessRole !== "owner") return;
+    const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
+    sidebarMenu.hidden = expanded;
+    sidebarMenuToggle.setAttribute("aria-expanded", String(!expanded));
+    const label = expanded ? "Open navigation menu" : "Close navigation menu";
+    sidebarMenuToggle.setAttribute("aria-label", label);
+    sidebarMenuToggle.title = label;
+});
 
 const ownerLoginModal = document.getElementById("ownerLoginModal");
 const ownerLoginForm = document.getElementById("ownerLoginForm");
