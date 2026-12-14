@@ -35,10 +35,10 @@ test('broker reports the effective per-invocation thinking override in lifecycle
     adapters: [fakeAdapter()],
   });
 
-  for (const [requestId, override, expectedMode] of [
-    ['req-thinking-default', undefined, 'model_default'],
-    ['req-thinking-disabled', false, 'disabled'],
-    ['req-thinking-enabled', true, 'enabled'],
+  for (const [requestId, override] of [
+    ['req-thinking-default', undefined],
+    ['req-thinking-disabled', false],
+    ['req-thinking-enabled', true],
   ]) {
     const overrides = override === undefined ? {} : { thinking: override };
     await broker.execute(request({ request_id: requestId, ...overrides }), {
