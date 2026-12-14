@@ -257,7 +257,7 @@ test('tool results stay in the canonical journal instead of multiplying autonomy
     'a normal owner conversation records tool results in the canonical journal without creating autonomy work items');
   assert.equal(queued.some(item => item.type === 'tool_result'), false);
   assert.equal(wakeCount, 1,
-    'the completed-turn continuation requests the wake after the direct owner turn settles');
+    'direct owner turn completion still reaches the scheduler without queuing follow-through work');
   assert.equal(wakeRequests[0][1].sourceTurnId, result.data.turn.id);
   assert.equal(wakeRequests[0][1].turnCompleted, true,
     'the continuation wake is also the completed-turn rest/model-release boundary');
