@@ -259,10 +259,10 @@ export class HouseAPI {
       },
     });
 
-    return async (type, data = {}) => {
+    return async (type, data = {}, eventOptions = {}) => {
       const terminal = ['turn.completed', 'turn.failed', 'turn.cancelled'].includes(type);
       if (terminal) stopElapsedPulse();
-      const event = await emitRuntimeEvent(type, data);
+      const event = await emitRuntimeEvent(type, data, eventOptions);
       if (type === 'turn.started' && this.eventBus && !elapsedPulse) {
         // House emits its own elapsed-time heartbeat. Browser clients only
         // render the authoritative value; they never run the turn clock.
