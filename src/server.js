@@ -142,7 +142,9 @@ export class HouseServer {
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.tlsKeyFile = options.tlsKeyFile || process.env.HOUSE_TLS_KEY_FILE || null;
     this.tlsCertFile = options.tlsCertFile || process.env.HOUSE_TLS_CERT_FILE || null;
-    this.tlsEnabled = process.env.HOUSE_TLS_ENABLED === 'true';
+    // Explicit constructor options let isolated tests and embedded callers
+    // opt out of environment-level TLS without mutating process.env.
+    this.tlsEnabled = options.tlsEnabled ?? (process.env.HOUSE_TLS_ENABLED === 'true');
     if (this.tlsEnabled && (!this.tlsKeyFile || !this.tlsCertFile)) {
       throw new Error('HTTPS requires both HOUSE_TLS_KEY_FILE and HOUSE_TLS_CERT_FILE.');
     }
