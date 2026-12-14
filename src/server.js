@@ -1001,7 +1001,8 @@ export class HouseServer {
             'turn.uncertain',
           ]);
           const filterEvent = principal?.kind === 'user'
-            ? event => userVisibleEventTypes.has(event.type) &&
+            ? event => this.storage.getHouseUser(principal.subjectId)?.status === 'active' &&
+              userVisibleEventTypes.has(event.type) &&
               typeof event.conversation_id === 'string' &&
               this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id)
             : null;
