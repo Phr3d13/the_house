@@ -4728,7 +4728,7 @@ function connectHouseEventStream() {
                 // The turn's durable completion also closes lifecycle controls
                 // such as house_rest. Refresh the canonical resident state now
                 // instead of waiting for the periodic lifecycle poll.
-                void refreshResidentLifecycles();
+                if (currentAccessRole !== "user") void refreshResidentLifecycles();
             }
             if (type === "turn.completed" && stream) {
                 setTimeout(() => {
