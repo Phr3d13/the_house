@@ -59,12 +59,13 @@ test('user conversation sync does not call owner-only runtime recovery APIs', ()
   assert.match(client, /if \(currentAccessRole !== "user"\) await syncRuntimeRecovery\(residentId\)/);
   assert.match(client, /if \(currentAccessRole === "owner"\) \{[\s\S]*?refreshHostResourceStatus/);
 });
+
 test('human prompts show a live elapsed ticker that freezes when the turn ends', () => {
-  assert.match(client, /function registerPromptElapsedTicker\\(/);
-  assert.match(client, /function updatePromptElapsedTicker\\(/);
-  assert.match(client, /function finishPromptElapsedTicker\\(/);
-  assert.match(client, /registerPromptElapsedTicker\\(optimisticMessage\\.id, promptStartedAt\\)/);
-  assert.match(client, /registerPromptElapsedForMessage\\(payload\\.data\\?\\.user_message\\)/);
-  assert.match(client, /turn\\.user_message_id/);
-  assert.match(client, /finishPromptElapsedTicker\\(stream\\?\\.userMessageId/);
+  assert.ok(client.includes('function registerPromptElapsedTicker('));
+  assert.ok(client.includes('function updatePromptElapsedTicker('));
+  assert.ok(client.includes('function finishPromptElapsedTicker('));
+  assert.ok(client.includes('registerPromptElapsedTicker(optimisticMessage.id, promptStartedAt)'));
+  assert.ok(client.includes('registerPromptElapsedForMessage(payload.data?.user_message)'));
+  assert.ok(client.includes('turn.user_message_id'));
+  assert.ok(client.includes('finishPromptElapsedTicker(stream?.userMessageId'));
 });
