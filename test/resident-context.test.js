@@ -65,6 +65,7 @@ test('House context includes conversation and resident-owned work context withou
   assert.equal(context.version, 1);
   assert.equal(context.resident.system_prompt, 'Be thoughtful.');
   assert.equal(context.resident.model, 'ollama/qwen3-coder-next:latest');
+  assert.equal(context.resident.model_source, 'state.configuration.model');
   assert.equal(context.conversation.summary, 'A private conversation summary.');
   assert.deepEqual(context.conversation_history.map(message => [message.role, message.content]), [
     ['user', 'Earlier question'],
