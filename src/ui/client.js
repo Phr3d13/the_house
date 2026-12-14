@@ -153,7 +153,7 @@ function ensureConversationToolbar() {
     if (conversationToolbar || !chatContainer?.parentElement) return;
     conversationToolbar = document.createElement("div");
     conversationToolbar.className = "house-conversation-toolbar";
-    conversationToolbar.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--house-border);background:var(--house-surface);";
+    conversationToolbar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--house-border);background:var(--house-surface);";
     const label = document.createElement("label");
     label.textContent = "Thread";
     label.style.cssText = "font-size:12px;color:var(--house-muted);";
@@ -184,7 +184,7 @@ function ensureConversationToolbar() {
     conversationInvitationsButton.addEventListener("click", () => void openConversationInvitations());
     label.htmlFor = "houseConversationThreadSelect";
     conversationThreadSelect.id = "houseConversationThreadSelect";
-    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, conversationInvitationsButton);
+    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, conversationInvitationsButton, inferenceUsagePanel);
     chatContainer.parentElement.insertBefore(conversationToolbar, chatContainer);
 }
 
