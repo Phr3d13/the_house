@@ -960,6 +960,7 @@ export class HouseServer {
               (path === 'events' && req.method === 'GET') ||
               (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
+              /^residents\/[^/]+\/visual-identity\/proposals\/[^/]+\/decision$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -2007,16 +2008,14 @@ export class HouseServer {
         }
       }
 
-      // Resident-authored visual identity is House-owned. Reads expose the active
-      // palette and pending proposals; only the authenticated owner can review.
+      // Resident-authored visual identity is House-owned. Owners retain full
+      // proposal history; human users can review pending proposals only for
+      // residents explicitly granted to their account.
       {
         const match = path.match(/^residents\/([^/]+)\/visual-identity$/);
         if (match && method === 'GET') {
           const residentId = match[1];
           if (principal?.kind === 'user') {
-            // A user may see the active palette only for residents explicitly
-            // granted to that account. Pending proposals and review metadata
-            // remain owner-only.
             if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
               return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
             }
@@ -2026,7 +2025,10 @@ export class HouseServer {
               statusCode: 200,
               body: {
                 ...identity,
-                data: { active_palette: identity.data.active_palette || null, proposals: [] },
+                data: {
+                  active_palette: identity.data.active_palette || null,
+                  proposals: (identity.data.proposals || []).filter(item => item.status === 'pending'),
+                },
               },
             };
           }
@@ -2034,7 +2036,18 @@ export class HouseServer {
         }
         const proposalMatch = path.match(/^residents\/([^/]+)\/visual-identity\/proposals\/([^/]+)\/decision$/);
         if (proposalMatch && method === 'POST') {
-          return { statusCode: 200, body: this.api.reviewResidentVisualPalette(proposalMatch[1], proposalMatch[2], body || {}) };
+          const residentId = proposalMatch[1];
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          }
+          if (principal?.kind !== 'owner' && principal?.kind !== 'user') {
+            return { statusCode: 403, body: { success: false, error: 'Palette review is not permitted' } };
+          }
+          return {
+            statusCode: 200,
+            body: this.api.reviewResidentVisualPalette(residentId, proposalMatch[2], body || {}, principal),
+          };
         }
       }
 
