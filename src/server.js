@@ -1735,7 +1735,6 @@ export class HouseServer {
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
-      const principal = req.housePrincipal || null;
 
       // A per-tab lease tells House that a human is actively engaged with a
       // resident. It is scoped to the authenticated principal and exact
