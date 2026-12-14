@@ -14,7 +14,8 @@ fail() {
 }
 
 command -v git >/dev/null 2>&1 || fail "git is required."
-git subtree -h >/dev/null 2>&1 || fail "git subtree is required. Install/enable the git-subtree command and retry."
+subtree_help="$(git subtree -h 2>&1 || true)"
+[[ "$subtree_help" == *"usage: git subtree"* ]] || fail "git subtree is required. Install/enable the git-subtree command and retry."
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail "Run this script from inside a House Git checkout."
 cd "$root"
