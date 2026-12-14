@@ -978,6 +978,46 @@ test('work recovery is owner-paused, checkpoint-bound, and never replays the ori
   );
 });
 
+test('owner can one-shot authorize an existing pending recovery continuation without duplicating it', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, { suffix: 'legacy-pending-continuation' });
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+  const continuationId = `owner-recovery:${interrupted.checkpoint.id}`;
+  const queued = await harness.workStack.enqueue(harness.resident.id, {
+    id: continuationId,
+    type: 'continuation',
+    source_id: continuationId,
+    payload: {
+      title: 'Legacy pending recovery continuation',
+      next_action: 'Continue from the saved checkpoint.',
+      recovery_checkpoint_id: interrupted.checkpoint.id,
+      recovery_from_work_item_id: interrupted.item.id,
+      recovery_from_turn_id: interrupted.turn.id,
+      recovery_from_attempt_key: interrupted.item.active_attempt_key,
+    },
+  });
+  assert.equal(queued.duplicate, false);
+  harness.storage.markWorkCheckpointRecovered(
+    harness.resident.id, interrupted.checkpoint.id, continuationId,
+  );
+  assert.equal(harness.workStack.list(harness.resident.id).owner_approved_work_item_id, null);
+
+  const authorized = await harness.api.continueResidentWorkFromCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'Authorize the already queued continuation exactly once.' },
+  );
+
+  assert.equal(authorized.success, true);
+  assert.equal(authorized.data.duplicate, true);
+  assert.equal(authorized.data.run_once_authorized, true);
+  const lifecycle = harness.workStack.list(harness.resident.id);
+  assert.equal(lifecycle.owner_approved_work_item_id, continuationId);
+  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(lifecycle.items.filter(item =>
+    item.payload?.recovery_checkpoint_id === interrupted.checkpoint.id).length, 1);
+});
+
 test('owner can archive a settled interrupted checkpoint without inference and preserve its audit record', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness);
