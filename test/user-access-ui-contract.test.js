@@ -163,3 +163,27 @@ test('resident palette reconciliation does not rewrite unchanged CSS variables',
   assert.ok(applyPalette.includes('root.style.getPropertyValue(variable).trim().toLowerCase() !== value.toLowerCase()'));
   assert.ok(applyPalette.includes('else if (root.style.getPropertyValue(variable))'));
 });
+test('uncertain stop ends the active chat turn and opens provider recovery', () => {
+  const controlsStart = client.indexOf('function updateTurnControls()');
+  const controlsEnd = client.indexOf('async function syncRuntimeRecovery', controlsStart);
+  const controls = client.slice(controlsStart, controlsEnd);
+  assert.ok(controls.includes('"Review required"'));
+  assert.ok(controls.includes('openStoppedTurnRecovery'));
+  assert.ok(!controls.includes('"Stop requested"'));
+  const cancelStart = client.indexOf('async function cancelActiveTurn()');
+  const cancelEnd = client.indexOf('\n/**\n * Create a new resident', cancelStart);
+  const cancel = client.slice(cancelStart, cancelEnd);
+  assert.ok(cancel.includes('await openStoppedTurnRecovery()'));
+  assert.ok(cancel.includes('House stopped the local response.'));
+  assert.ok(cancel.includes('residentWorkRecoveryOpen.add(selectedResidentId)'));
+  const recoveryStart = client.indexOf('async function openStoppedTurnRecovery()');
+  const recoveryEnd = client.indexOf('async function syncRuntimeRecovery', recoveryStart);
+  const recovery = client.slice(recoveryStart, recoveryEnd);
+  assert.ok(recovery.includes('controlResidentLifecycle(residentId, "pause")'));
+  assert.ok(recovery.includes('refreshResidentWorkRecovery(residentId)'));
+  const sendStart = client.indexOf('async function sendMessage()');
+  const sendEnd = client.indexOf('async function cancelActiveTurn()', sendStart);
+  const send = client.slice(sendStart, sendEnd);
+  assert.ok(send.includes('result.code === "PROVIDER_OUTCOME_UNCERTAIN"'));
+  assert.ok(send.includes('optimisticElement?.remove()'));
+});
