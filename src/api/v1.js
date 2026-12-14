@@ -1400,7 +1400,9 @@ export class HouseAPI {
       // running/dispatching until the current inference slice reaches its safe
       // cooperative-yield boundary. Do not let that normal state reject the
       // human message that is asking the autonomous turn to yield.
-      const activeHouseTurn = turn.status === 'running' && (phase === 'active' || runtimeActive);
+      const coordinatorActive = this.turnCoordinator?.isTurnActive?.(turn.id) === true ||
+        ['admitted', 'dispatched'].includes(phase);
+      const activeHouseTurn = turn.status === 'running' && (coordinatorActive || runtimeActive);
       const unresolved = recovery.unresolvedProviderAttempts
         .filter(entry => {
           const attempt = entry.attempt;
