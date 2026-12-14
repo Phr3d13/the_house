@@ -435,14 +435,20 @@ export function loadHouseConfiguration(options = {}) {
   const storedSettings = parseEnvironmentFile(readFileSync(paths.settingsPath, 'utf8'), paths.settingsPath);
   const legacyTlsEnabled = env.HOUSE_TLS_ENABLED === 'true' ||
     (env.HOUSE_TLS_ENABLED === undefined && env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE);
+  const legacyUpdates = {};
   if (legacyTlsEnabled && env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE &&
       !storedSettings.HOUSE_TLS_KEY_FILE && !storedSettings.HOUSE_TLS_CERT_FILE) {
-    settingsStore.update({
-      server_https_enabled: true,
-      server_tls_key_file: env.HOUSE_TLS_KEY_FILE,
-      server_tls_cert_file: env.HOUSE_TLS_CERT_FILE,
-    });
+    legacyUpdates.server_https_enabled = true;
+    legacyUpdates.server_tls_key_file = env.HOUSE_TLS_KEY_FILE;
+    legacyUpdates.server_tls_cert_file = env.HOUSE_TLS_CERT_FILE;
   }
+  // Preserve a secure-cookie override that was previously supplied by the
+  // launch environment (for example, behind an HTTPS-terminating proxy).
+  if (env.HOUSE_COOKIE_SECURE !== undefined &&
+      String(storedSettings.HOUSE_COOKIE_SECURE ?? '').toLowerCase() !== String(env.HOUSE_COOKIE_SECURE).toLowerCase()) {
+    legacyUpdates.server_secure_cookies = ['true', '1', 'yes', 'on'].includes(String(env.HOUSE_COOKIE_SECURE).toLowerCase());
+  }
+  if (Object.keys(legacyUpdates).length) settingsStore.update(legacyUpdates);
   const settings = settingsStore.get();
   // Populate process.env only when no explicit deployment override was supplied.
   for (const [key, value] of Object.entries({
