@@ -118,8 +118,25 @@ export class OllamaInferenceAdapter {
     this.fetch = fetchImpl;
     this.headersTimeoutMs = normalizeTimeout(headersTimeoutMs);
     this.cancelDrainTimeoutMs = normalizeCancelDrainTimeout(cancelDrainTimeoutMs);
+    this.ownsDispatcher = !dispatcher;
     this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
+    this.dispatcherClosePromise = null;
     this.visionCapabilityCache = new Map();
+  }
+
+  // Close only the connection pool created by this adapter. A dispatcher
+  // supplied by an embedding caller remains under that caller's ownership.
+  async close() {
+    if (!this.ownsDispatcher || typeof this.dispatcher?.close !== 'function') return false;
+    if (this.dispatcherClosePromise) return this.dispatcherClosePromise;
+    const operation = Promise.resolve()
+      .then(() => this.dispatcher.close())
+      .then(() => true);
+    this.dispatcherClosePromise = operation.catch(error => {
+      this.dispatcherClosePromise = null;
+      throw error;
+    });
+    return this.dispatcherClosePromise;
   }
 
   async #assertVisionCapable(modelId) {
