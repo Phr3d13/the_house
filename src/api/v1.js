@@ -3418,7 +3418,22 @@ export class HouseAPI {
       });
     }
 
-    const conversationResident = this.storage.getResident(conversation.resident_id);
+    const actor = options.actor || null;
+    if (actor?.kind === 'user' && role !== 'user') {
+      return ApiResponseSchema.parse({ success: false, error: 'Human users may only add their own messages', timestamp });
+    }
+    if (actor?.kind === 'user' &&
+        !this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Conversation access is not available to this user', timestamp });
+    }
+    const residentId = options.targetResidentId || body.target_resident_id || conversation.resident_id;
+    if (!this.storage.isConversationParticipant(conversation_id, 'resident', residentId)) {
+      return ApiResponseSchema.parse({ success: false, error: 'The selected resident is not a participant in this conversation', timestamp });
+    }
+    if (actor?.kind === 'user' && !this.storage.isHouseUserGrantedResident(actor.subjectId, residentId)) {
+      return ApiResponseSchema.parse({ success: false, error: 'You do not have access to this resident', timestamp });
+    }
+    const conversationResident = this.storage.getResident(residentId);
     if (!conversationResident) {
       return ApiResponseSchema.parse({
         success: false,
@@ -3435,7 +3450,7 @@ export class HouseAPI {
     }
 
     // Owner diagnostics are intercepted before persistence or inference.
-    if (role === 'user' && options.internalDebugTrace !== true) {
+    if (role === 'user' && options.internalDebugTrace !== true && actor?.kind !== 'user') {
       const command = parseOwnerChatDebugCommand(content);
       if (command) {
         const debugMessage = (textContent, extra = {}) => ({
@@ -3540,7 +3555,6 @@ export class HouseAPI {
       });
     }
 
-    const residentId = conversation.resident_id;
     const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
       return ApiResponseSchema.parse({
@@ -3574,7 +3588,10 @@ export class HouseAPI {
               byte_size: attachment.data.length,
               delivery: 'persistent',
             })) } : {}),
-            source: metadata?.source || 'house_api',
+            source: actor?.kind === 'user' ? 'human_user' : (metadata?.source || 'house_api'),
+            ...(actor?.kind === 'user' ? {
+              sender: { kind: 'user', id: actor.subjectId, display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User' },
+            } : {}),
             created_at: timestamp,
           },
         },
@@ -3604,7 +3621,7 @@ export class HouseAPI {
     // The normal conversation turn remains the immediate response path; this
     // durable event is also the priority boundary for later autonomous work.
     let ownerWorkItem = null;
-    if (this.workStack && options.runtime_options?.agencyCycle !== true &&
+    if (this.workStack && actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
         this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
       try {
         const queued = await this.workStack.enqueue(residentId, {
