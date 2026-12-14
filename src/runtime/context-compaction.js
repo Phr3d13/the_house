@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
  */
 
 export const DEFAULT_CONTEXT_COMPACTION_THRESHOLD_CHARS = 80_000;
-export const DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES = 24;
+export const DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES = 10;
 
 function messageChars(message) {
   if (!message || typeof message !== 'object') return 0;
