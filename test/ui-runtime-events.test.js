@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
+const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const apiSource = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
 
 test('browser client subscribes to House normalized runtime events', () => {
@@ -369,4 +370,10 @@ test('live response rendering batches updates and preserves unchanged message no
   assert.match(source, /message\._houseRenderedText !== item\.text/);
   assert.match(source, /const alreadyInOrder = stream\.elements\.every/);
   assert.match(source, /window\.cancelAnimationFrame\(stream\.renderFrame\)/);
+});
+
+
+test('live responses are static and already-placed stream bubbles are never moved per delta', () => {
+  assert.doesNotMatch(html, /@keyframes\\s+house-soft-arrive|animation\\s*:/);
+  assert.match(source, /while \\(cursor && cursor !== nextUserMessage && cursor !== element\\) \\{\\s*cursor = cursor\\.nextElementSibling;\\s*\\}/);
 });
