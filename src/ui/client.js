@@ -188,7 +188,9 @@ function renderConversationToolbar() {
                 ? conversation.summary.trim()
                 : "Conversation";
             const date = conversation.updated_at || conversation.created_at;
-            option.textContent = date ? title + " · " + new Date(date).toLocaleDateString() : title;
+            const unread = Math.max(0, Number(conversation.unread_count) || 0);
+            option.textContent = (date ? title + " · " + new Date(date).toLocaleDateString() : title) +
+                (unread ? " · " + unread + " unread" : "");
             conversationThreadSelect.appendChild(option);
         }
     }
@@ -294,7 +296,11 @@ async function openConversationInvitations() {
                         if (!action.ok || !actionResult.success) throw new Error(actionResult.error || "Could not update invitation");
                         card.remove();
                         status.textContent = decision === "accept" ? "Invitation accepted." : "Invitation declined.";
-                        if (decision === "accept" && selectedResidentId) await loadConversations(selectedResidentId);
+                        if (decision === "accept") {
+                            await selectResident(invitation.resident_id);
+                            const accepted = conversations.find(item => item.id === invitation.conversation_id);
+                            if (accepted) await loadConversationHistory(accepted.id);
+                        }
                     } catch (error) {
                         status.textContent = error.message;
                         button.disabled = false;
@@ -2431,6 +2437,9 @@ async function selectResident(residentId) {
     applyResidentPalette(null);
     selectedResidentId = residentId;
     activeConversationId = null;
+    conversationParticipants = [];
+    groupTargetResidentId = null;
+    renderConversationToolbar();
     activeTurnId = null;
     activeTurnOutcomeUncertain = false;
     isCancellingTurn = false;
@@ -2595,8 +2604,13 @@ async function loadConversations(residentId, revision = residentSelectionRevisio
         discoveryParseMs = performance.now() - discoveryParseStartedAt;
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
         conversations = result.data || [];
-        if (conversations.length > 0) {
-            await loadConversationHistory(conversations[0].id, revision);
+        let preferredConversationId = activeConversationId;
+        try {
+            preferredConversationId = sessionStorage.getItem("house.activeConversation." + currentAccessRole + "." + residentId) || preferredConversationId;
+        } catch {}
+        const preferredConversation = conversations.find(item => item.id === preferredConversationId) || conversations[0] || null;
+        if (preferredConversation) {
+            await loadConversationHistory(preferredConversation.id, revision);
         } else {
             activeConversationId = null;
             renderConversationToolbar();
@@ -2626,6 +2640,7 @@ async function loadConversationHistory(conversationId, revision = residentSelect
     // is asynchronous, so do not rely on an undeclared/global residentId.
     const residentId = selectedResidentId;
     activeConversationId = conversationId;
+    try { sessionStorage.setItem("house.activeConversation." + currentAccessRole + "." + selectedResidentId, conversationId); } catch {}
     renderConversationToolbar();
     chatFollowingLatest = true;
     updateChatLatestButton();
@@ -3224,6 +3239,7 @@ async function sendMessage() {
     // Freeze the recipient and conversation for this turn. Changing residents
     // while the request is in flight must never retarget or misrender the reply.
     const targetResidentId = conversationTargetSelect?.value || selectedResidentId;
+    if (!isResidentActive(targetResidentId) || isResidentLoading(targetResidentId) || sendingResidentIds.has(targetResidentId)) return;
     let imageDataUrls = [];
     try {
         if (selectedFiles.length > 4) throw new Error("Attach no more than four images per message.");
