@@ -37,7 +37,7 @@ function sanitizeLogText(value) {
     .replace(/\b(house_(?:owner|user)_session=)[^;\s]+/gi, '$1[REDACTED]')
     .replace(/\b(Authorization\s*:\s*Bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
     .replace(/(["']?(?:api[_-]?key|password|secret|access[_-]?token|refresh[_-]?token)["']?\s*:\s*["'])[^"']*(["'])/gi, '$1[REDACTED]$2')
-    .replace(/\b((?:api[_-]?key|password|secret|access[_-]?token|refresh[_-]?token)\s*=\s*)[^\s,;]+/gi, '$1[REDACTED]');
+    .replace(/\b((?:HOUSE_(?:OWNER|USER)_API_KEY|api[_-]?key|password|secret|access[_-]?token|refresh[_-]?token)\s*=\s*)[^\s,;]+/gi, '$1[REDACTED]');
 }
 
 function safeFormat(args) {
