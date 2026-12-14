@@ -176,9 +176,11 @@ The Node test suite remains important for House integration, but it does not rep
 
 The owner-facing House Settings panel persists managed-daemon tuning in the private
 `settings.env` file alongside House's other non-secret settings. The supported
-controls are context length (`OLLAMA_CONTEXT_LENGTH`), flash attention
-(`OLLAMA_FLASH_ATTENTION`), KV-cache quantization (`OLLAMA_KV_CACHE_TYPE`),
-and parallel requests (`OLLAMA_NUM_PARALLEL`). Defaults are 65,536 tokens,
+controls are the model store directory (`HOUSE_INFERENCE_MODELS`), context
+length (`OLLAMA_CONTEXT_LENGTH`), flash attention (`OLLAMA_FLASH_ATTENTION`),
+KV-cache quantization (`OLLAMA_KV_CACHE_TYPE`), and parallel requests
+(`OLLAMA_NUM_PARALLEL`). A blank model-store path uses House's
+`data/inference/models` directory. Defaults are 65,536 tokens,
 enabled, `q8_0`, and 4 respectively.
 
 These settings are loaded before the House runtime is constructed and copied into

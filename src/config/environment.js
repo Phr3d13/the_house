@@ -12,6 +12,8 @@ export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
   HOUSE_INFERENCE_FLASH_ATTENTION: true,
   HOUSE_INFERENCE_KV_CACHE_TYPE: 'q8_0',
   HOUSE_INFERENCE_NUM_PARALLEL: 4,
+  // Empty means use House's default data/inference/models directory.
+  HOUSE_INFERENCE_MODELS: '',
 });
 
 const SETTINGS_KEYS = Object.keys(HOUSE_OPERATIONAL_DEFAULTS);
@@ -142,6 +144,8 @@ function readOperationalSettings(env, settingsPath) {
       values[key] = parseBooleanSetting(raw, key);
     } else if (key === 'HOUSE_INFERENCE_KV_CACHE_TYPE') {
       values[key] = String(raw).trim().toLowerCase();
+    } else if (key === 'HOUSE_INFERENCE_MODELS') {
+      values[key] = String(raw).trim();
     } else {
       const value = Number(raw);
       if (!Number.isSafeInteger(value)) throw new Error(`Invalid integer for ${key} in House settings`);
@@ -158,6 +162,7 @@ function validateOperationalSettings(values) {
   const concurrent = values.HOUSE_MAX_CONCURRENT_INFERENCE;
   const contextLength = values.HOUSE_INFERENCE_CONTEXT_LENGTH;
   const parallel = values.HOUSE_INFERENCE_NUM_PARALLEL;
+  const modelsDirectory = values.HOUSE_INFERENCE_MODELS;
   if (!Number.isSafeInteger(turn) || (turn !== 0 && turn < 1000) || turn > 24 * 60 * 60 * 1000)
     throw new TypeError('HOUSE_CONVERSATION_TURN_TIMEOUT_MS must be 0 (disabled) or between 1000 and 86400000');
   if (!Number.isSafeInteger(idle) || idle < 1000 || idle > 24 * 60 * 60 * 1000)
@@ -172,6 +177,8 @@ function validateOperationalSettings(values) {
     throw new TypeError('HOUSE_INFERENCE_KV_CACHE_TYPE must be f16, q8_0, or q4_0');
   if (!Number.isSafeInteger(parallel) || parallel < 1 || parallel > 16)
     throw new TypeError('HOUSE_INFERENCE_NUM_PARALLEL must be an integer between 1 and 16');
+  if (typeof modelsDirectory !== 'string' || modelsDirectory.length > 4096 || modelsDirectory.includes('\\0'))
+    throw new TypeError('HOUSE_INFERENCE_MODELS must be a directory path no longer than 4096 characters');
   return values;
 }
 
@@ -217,6 +224,7 @@ export function createHouseSettingsStore(options = {}) {
       inference_flash_attention: settings.HOUSE_INFERENCE_FLASH_ATTENTION,
       inference_kv_cache_type: settings.HOUSE_INFERENCE_KV_CACHE_TYPE,
       inference_num_parallel_requests: settings.HOUSE_INFERENCE_NUM_PARALLEL,
+      inference_model_store_directory: settings.HOUSE_INFERENCE_MODELS,
     };
   };
   const update = updates => {
@@ -228,6 +236,7 @@ export function createHouseSettingsStore(options = {}) {
     if (updates.inference_flash_attention !== undefined) mapped.HOUSE_INFERENCE_FLASH_ATTENTION = updates.inference_flash_attention;
     if (updates.inference_kv_cache_type !== undefined) mapped.HOUSE_INFERENCE_KV_CACHE_TYPE = updates.inference_kv_cache_type;
     if (updates.inference_num_parallel_requests !== undefined) mapped.HOUSE_INFERENCE_NUM_PARALLEL = updates.inference_num_parallel_requests;
+    if (updates.inference_model_store_directory !== undefined) mapped.HOUSE_INFERENCE_MODELS = String(updates.inference_model_store_directory).trim();
     const current = readOperationalSettings(env, paths.settingsPath);
     validateOperationalSettings({ ...current, ...mapped });
     if (Object.keys(mapped).length) writeOperationalSettings(paths.settingsPath, mapped);
@@ -253,6 +262,7 @@ export function loadHouseConfiguration(options = {}) {
     HOUSE_INFERENCE_FLASH_ATTENTION: settings.inference_flash_attention,
     HOUSE_INFERENCE_KV_CACHE_TYPE: settings.inference_kv_cache_type,
     HOUSE_INFERENCE_NUM_PARALLEL: settings.inference_num_parallel_requests,
+    HOUSE_INFERENCE_MODELS: settings.inference_model_store_directory,
   })) if (env[key] === undefined || env[key] === '') env[key] = String(value);
   return { ...paths, server, settings, settingsStore };
 }

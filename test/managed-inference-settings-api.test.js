@@ -11,6 +11,7 @@ test('House Settings exposes and persists managed inference tuning with restart-
     inference_flash_attention: true,
     inference_kv_cache_type: 'q8_0',
     inference_num_parallel_requests: 4,
+    inference_model_store_directory: '/mnt/ext4_1/ollama',
   };
   const operationalSettings = {
     get: () => ({ ...values }),
@@ -29,22 +30,26 @@ test('House Settings exposes and persists managed inference tuning with restart-
   assert.equal(initial.data.inference_flash_attention, true);
   assert.equal(initial.data.inference_kv_cache_type, 'q8_0');
   assert.equal(initial.data.inference_num_parallel_requests, 4);
+  assert.equal(initial.data.inference_model_store_directory, '/mnt/ext4_1/ollama');
 
   const updated = api.updateHouseSettings({
     inference_context_length: 32_768,
     inference_flash_attention: false,
     inference_kv_cache_type: 'f16',
     inference_num_parallel_requests: 2,
+    inference_model_store_directory: '/models/house',
   });
   assert.equal(updated.success, true);
   assert.equal(updated.data.inference_context_length, 32_768);
   assert.equal(updated.data.inference_flash_attention, false);
   assert.equal(updated.data.inference_kv_cache_type, 'f16');
   assert.equal(updated.data.inference_num_parallel_requests, 2);
+  assert.equal(updated.data.inference_model_store_directory, '/models/house');
   assert.equal(api.getHouseSettings().data.inference_context_length, 32_768);
 
   assert.equal(api.updateHouseSettings({ inference_context_length: 1024 }).success, false);
   assert.equal(api.updateHouseSettings({ inference_flash_attention: 'true' }).success, false);
   assert.equal(api.updateHouseSettings({ inference_kv_cache_type: 'q2_k' }).success, false);
   assert.equal(api.updateHouseSettings({ inference_num_parallel_requests: 17 }).success, false);
+  assert.equal(api.updateHouseSettings({ inference_model_store_directory: 'x'.repeat(4097) }).success, false);
 });

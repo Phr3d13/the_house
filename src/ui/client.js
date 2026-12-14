@@ -268,6 +268,7 @@ const inferenceContextLengthInput = document.getElementById("inferenceContextLen
 const inferenceFlashAttentionCheckbox = document.getElementById("inferenceFlashAttention");
 const inferenceKvCacheTypeSelect = document.getElementById("inferenceKvCacheType");
 const inferenceParallelRequestsInput = document.getElementById("inferenceParallelRequests");
+const inferenceModelStoreDirectoryInput = document.getElementById("inferenceModelStoreDirectory");
 const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
@@ -360,6 +361,7 @@ async function openSettings() {
     inferenceFlashAttentionCheckbox.checked = result.data.inference_flash_attention !== false;
     inferenceKvCacheTypeSelect.value = result.data.inference_kv_cache_type || "q8_0";
     inferenceParallelRequestsInput.value = result.data.inference_num_parallel_requests ?? 4;
+    inferenceModelStoreDirectoryInput.value = result.data.inference_model_store_directory || "";
     houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Managed-daemon tuning below takes effect only after restarting House; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
@@ -687,7 +689,8 @@ async function saveSettings() {
             inference_context_length: contextLength,
             inference_flash_attention: inferenceFlashAttentionCheckbox.checked,
             inference_kv_cache_type: inferenceKvCacheTypeSelect.value,
-            inference_num_parallel_requests: parallelRequests
+            inference_num_parallel_requests: parallelRequests,
+            inference_model_store_directory: inferenceModelStoreDirectoryInput.value.trim()
         })
     });
     const result = await response.json();

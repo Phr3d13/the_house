@@ -397,7 +397,7 @@ export class HouseAPI {
       'default_model', 'owner_display_name',
       'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
       'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
-      'inference_num_parallel_requests',
+      'inference_num_parallel_requests', 'inference_model_store_directory',
     ];
     const unknown = Object.keys(body).filter(key => !allowed.includes(key));
     if (unknown.length) return { success: false, error: `Unsupported House setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
@@ -427,6 +427,10 @@ export class HouseAPI {
     }
     if (body.inference_kv_cache_type !== undefined && !['f16', 'q8_0', 'q4_0'].includes(body.inference_kv_cache_type)) {
       return { success: false, error: 'inference_kv_cache_type must be f16, q8_0, or q4_0', timestamp: new Date().toISOString() };
+    }
+    if (body.inference_model_store_directory !== undefined &&
+        (typeof body.inference_model_store_directory !== 'string' || body.inference_model_store_directory.length > 4096 || body.inference_model_store_directory.includes('\\0'))) {
+      return { success: false, error: 'inference_model_store_directory must be a directory path no longer than 4096 characters', timestamp: new Date().toISOString() };
     }
     const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
     let operational;

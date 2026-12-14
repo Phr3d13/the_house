@@ -11,6 +11,7 @@ test('House Settings exposes managed daemon tuning and explains restart behavior
     'inferenceFlashAttention',
     'inferenceKvCacheType',
     'inferenceParallelRequests',
+    'inferenceModelStoreDirectory',
   ]) assert.ok(html.includes(`id="${id}"`), `missing settings control ${id}`);
   assert.match(html, /Managed inference daemon/);
   assert.match(html, /restart House to apply them/);
@@ -26,5 +27,6 @@ test('House Settings loads, validates, and submits managed inference settings', 
   assert.match(client, /inference_flash_attention: inferenceFlashAttentionCheckbox\.checked/);
   assert.match(client, /inference_kv_cache_type: inferenceKvCacheTypeSelect\.value/);
   assert.match(client, /inference_num_parallel_requests: parallelRequests/);
+  assert.match(client, /inference_model_store_directory/);
   assert.match(client, /managed inference tuning will take effect after you restart House/);
 });

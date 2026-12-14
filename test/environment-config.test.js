@@ -75,6 +75,7 @@ test('creates separate private server and settings files once and preserves them
   assert.match(settingsBefore, /HOUSE_INFERENCE_FLASH_ATTENTION=true/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_KV_CACHE_TYPE=q8_0/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_NUM_PARALLEL=4/);
+  assert.match(settingsBefore, /HOUSE_INFERENCE_MODELS=\n/);
   assert.doesNotMatch(settingsBefore, /HOUSE_OWNER_API_KEY/);
   assert.equal(first.settings.inference_context_length, 65536);
   assert.equal(first.settings.inference_flash_attention, true);
@@ -107,6 +108,7 @@ test('persists allowlisted operational settings without touching the owner key',
     inference_flash_attention: true,
     inference_kv_cache_type: 'q8_0',
     inference_num_parallel_requests: 4,
+    inference_model_store_directory: '/mnt/ext4_1/ollama',
   });
   assert.equal(updated.conversation_turn_timeout_ms, 7200000);
   assert.equal(updated.inference_idle_timeout_ms, 3600000);
@@ -115,6 +117,8 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.equal(updated.inference_flash_attention, true);
   assert.equal(updated.inference_kv_cache_type, 'q8_0');
   assert.equal(updated.inference_num_parallel_requests, 4);
+  assert.equal(updated.inference_model_store_directory, '/mnt/ext4_1/ollama');
+  assert.equal(env.HOUSE_INFERENCE_MODELS, '/mnt/ext4_1/ollama');
   assert.equal(env.HOUSE_INFERENCE_CONTEXT_LENGTH, '65536');
   assert.equal(env.HOUSE_INFERENCE_FLASH_ATTENTION, 'true');
   assert.equal(env.HOUSE_INFERENCE_KV_CACHE_TYPE, 'q8_0');
@@ -126,6 +130,8 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.equal(reloaded.inference_flash_attention, true);
   assert.equal(reloaded.inference_kv_cache_type, 'q8_0');
   assert.equal(reloaded.inference_num_parallel_requests, 4);
+  assert.equal(reloaded.inference_model_store_directory, '/mnt/ext4_1/ollama');
+  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: 'x'.repeat(4097) }), /HOUSE_INFERENCE_MODELS/);
   assert.throws(() => configuration.settingsStore.update({ inference_context_length: 1024 }), /HOUSE_INFERENCE_CONTEXT_LENGTH/);
   assert.throws(() => configuration.settingsStore.update({ inference_kv_cache_type: 'q2_k' }), /HOUSE_INFERENCE_KV_CACHE_TYPE/);
   const unlimited = configuration.settingsStore.update({ conversation_turn_timeout_ms: 0 });
