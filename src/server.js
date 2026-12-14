@@ -1639,7 +1639,10 @@ export class HouseServer {
 
     const configuredDefault = this.storage.getHouseSettings?.()?.default_model || '';
     const normalizeReference = value => String(value || '').trim().replace(/^ollama\//i, '');
-    const defaultModel = normalizeReference(configuredDefault);
+    const defaultModels = new Set([
+      normalizeReference(configuredDefault),
+      normalizeReference(this.runtime?.model),
+    ].filter(Boolean));
     const assignments = new Map();
     if (typeof this.storage.listResidents === 'function') {
       const firstPage = this.storage.listResidents({ page: 1, perPage: 200 });
@@ -1659,7 +1662,7 @@ export class HouseServer {
 
     const models = discovery.models.map(model => {
       const assignedResidents = assignments.get(normalizeReference(model.name)) || [];
-      const isDefault = defaultModel === normalizeReference(model.name);
+      const isDefault = defaultModels.has(normalizeReference(model.name));
       const blockers = [];
       if (model.loaded) blockers.push('Currently loaded in the inference daemon');
       if (isDefault) blockers.push('Configured as the default model for new residents');
@@ -1678,6 +1681,7 @@ export class HouseServer {
       managed: true,
       models_directory: endpoint.supervisorStatus?.models_directory || null,
       discovered_at: discovery.discovered_at,
+      running_models_error: discovery.running_models_error || null,
       pull_in_progress: this.managedModelPullActive,
       models,
     };
@@ -2145,6 +2149,9 @@ export class HouseServer {
         }
         try {
           const inventory = await this.#getManagedInferenceModelInventory();
+          if (inventory?.running_models_error) {
+            return { statusCode: 503, body: { success: false, error: 'House Ollama could not confirm which models are loaded. Removal is blocked until that inventory is available.' } };
+          }
           const selected = inventory?.models?.find(item => item.name === model);
           if (!selected) return { statusCode: 404, body: { success: false, error: 'That model is not installed in House Ollama.' } };
           if (!selected.removable) {
