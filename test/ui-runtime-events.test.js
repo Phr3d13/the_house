@@ -311,9 +311,7 @@ test('browser shows each tool call from request through its terminal outcome', (
 test('uncertain provider outcome detail stays inside the originating live turn bubble', () => {
   assert.ok(source.includes('function turnOutcomeNotice(turn)'));
   assert.ok(source.includes('function showUncertainTurnNotice(turn)'));
-  const noticeStart = source.indexOf('function showUncertainTurnNotice(turn)');
-  const noticeEnd = source.indexOf("async function sendMessage()", noticeStart);
-  const notice = source.slice(noticeStart, noticeEnd);
+  const notice = source.match(/function showUncertainTurnNotice\\(turn\\) \\{[\\s\\S]*?\\n\\}/)?.[0] || '';
   assert.ok(notice.includes('restoreDurableTurnStream'));
   assert.ok(notice.includes('renderLiveStream(stream)'));
   assert.ok(!notice.includes('showSystemMessage'));
