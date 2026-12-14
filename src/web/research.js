@@ -421,10 +421,16 @@ function extractJsonLdArticle(html) {
   }
 
   const articleTypes = new Set(['article', 'newsarticle', 'blogposting', 'report', 'socialmediaposting']);
-  const selected = objects.find(value => {
+  const isArticle = value => {
     const types = Array.isArray(value['@type']) ? value['@type'] : [value['@type']];
     return types.some(type => articleTypes.has(String(type || '').toLowerCase()));
-  }) || objects.find(value => typeof value.articleBody === 'string') || null;
+  };
+  // Sites can emit a WebPage object before the actual Article. Prefer the
+  // Article that carries articleBody, not merely the first matching @type.
+  const selected = objects.find(value => isArticle(value) && typeof value.articleBody === 'string')
+    || objects.find(isArticle)
+    || objects.find(value => typeof value.articleBody === 'string')
+    || null;
   if (!selected) return null;
 
   const authorValue = selected.author;
