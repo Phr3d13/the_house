@@ -3855,11 +3855,13 @@ export class HouseAPI {
       interruptedWorkItem?.id || null;
     const interruptedWorkAttemptKey = interruptedWorkItem?.payload?.interrupted_work_attempt_key ||
       interruptedWorkItem?.active_attempt_key || interruptedWorkItem?.last_attempt_key || null;
-    // Persist owner input in the resident-owned work stack before dispatch.
-    // The normal conversation turn remains the immediate response path; this
-    // durable event is also the priority boundary for later autonomous work.
+    // Persist owner input as lifecycle work only when it actually interrupted
+    // a claimed resident slice. The ordinary conversation turn below is already
+    // the durable owner interaction; manufacturing a follow-through job for an
+    // otherwise idle resident creates a redundant inference cycle.
     let ownerWorkItem = null;
-    if (this.workStack && actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
+    if (this.workStack && interruptedWorkItemId &&
+        actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
         this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
       try {
         const queued = await this.workStack.enqueue(residentId, {
