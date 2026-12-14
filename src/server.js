@@ -1055,7 +1055,12 @@ export class HouseServer {
               const { done, value } = await reader.read();
               if (done) break;
               if (!res.write(Buffer.from(value))) {
+                if (res.destroyed) break;
                 await new Promise(resolveDrain => {
+                  if (res.destroyed) {
+                    resolveDrain();
+                    return;
+                  }
                   const finish = () => {
                     res.off('drain', finish);
                     res.off('close', finish);
@@ -1063,6 +1068,9 @@ export class HouseServer {
                   };
                   res.once('drain', finish);
                   res.once('close', finish);
+                  // Close can race event-listener registration. Recheck after
+                  // subscribing so a dropped client cannot strand the handler.
+                  if (res.destroyed) finish();
                 });
               }
             }
