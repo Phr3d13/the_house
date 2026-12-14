@@ -61,7 +61,10 @@ test('House file logger rotates bounded logs and keeps recent entries', async t 
   t.after(() => rm(root, { recursive: true, force: true }));
   const logger = new HouseFileLogger({
     directoryPath: root,
-    maxFileBytes: 100,
+    // Timestamped records are about 43–44 bytes each. Keep the limit
+    // below two records so every write rotates and the newest record is
+    // asserted in the first rotated file.
+    maxFileBytes: 80,
     rotatedFiles: 2,
   });
 
