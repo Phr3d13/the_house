@@ -65,6 +65,7 @@ function createHud(options = {}) {
     stdout,
     stdin,
     consoleTarget,
+    onInterrupt: options.onInterrupt,
     settings: { ...DEFAULT_TERMINAL_HUD_SETTINGS, terminal_hud_enabled: true, ...options.settings },
     getMetrics: options.getMetrics || (async () => ({
       memory: { total_bytes: 16 * 1024 ** 3, used_bytes: 8 * 1024 ** 3 },
@@ -236,4 +237,26 @@ test('Terminal HUD bounds retained log line length', () => {
   hud.addLog('server', 'x'.repeat(5000));
   assert.equal(hud.logs.server[0].message.length, 4096);
   assert.match(hud.logs.server[0].message, /\[truncated\]$/);
+});
+
+
+test('Terminal HUD restores cooked TTY mode before directly invoking House shutdown on Ctrl+C', () => {
+  let interruptCalls = 0;
+  let terminalWasRestoredAtInterrupt = false;
+  const { hud, stdin, consoleTarget, originalLog } = createHud({
+    onInterrupt: () => {
+      interruptCalls += 1;
+      terminalWasRestoredAtInterrupt = !hud.active && stdin.isRaw === false &&
+        consoleTarget.log === originalLog && stdin.listenerCount('data') === 0;
+    },
+  });
+
+  assert.equal(hud.start(), true);
+  assert.equal(stdin.isRaw, true);
+  stdin.emit('data', '\u0003');
+
+  assert.equal(interruptCalls, 1);
+  assert.equal(terminalWasRestoredAtInterrupt, true);
+  assert.equal(hud.active, false);
+  assert.equal(stdin.isRaw, false);
 });
