@@ -142,6 +142,6 @@ test('resident model selection reports the authoritative source without weakenin
     source: 'house_default',
   });
   assert.equal(resolveResidentModelSelectionDetails({
-    state: { configuration: { model: 'ollama/qwen3:4b\\u0000bad' } },
+    state: { configuration: { model: 'ollama/qwen3:4b' + String.fromCharCode(0) + 'bad' } },
   }, 'ollama/qwen3:0.6b').source, 'house_default');
 });
