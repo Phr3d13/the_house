@@ -457,13 +457,14 @@ export class TerminalHud {
     let status = {};
     try { status = this.getStatus() || {}; } catch {}
     const values = [];
+    // Keep the pause state visible even when a long status line would clip its tail.
+    if (this.paused) values.push('DISPLAY PAUSED');
     if (this.settings.terminal_hud_show_health) values.push('HOUSE ' + String(status.health || 'UNKNOWN').toUpperCase());
     if (this.settings.terminal_hud_show_inference) values.push('INFERENCE ' + String(status.inference || 'UNKNOWN').toUpperCase());
     if (this.settings.terminal_hud_show_resident) values.push('RESIDENT ' + (status.resident || 'none'));
     if (this.settings.terminal_hud_show_model) values.push('MODEL ' + (status.model || 'unknown'));
     if (this.settings.terminal_hud_show_runtime) values.push('RUNTIME ' + (status.runtime || 'unknown'));
     if (this.settings.terminal_hud_show_uptime) values.push('UP ' + formatUptime(status.uptime_seconds));
-    if (this.paused) values.push('DISPLAY PAUSED');
     return values.join('  │  ') || 'Status fields hidden in Terminal Configurator';
   }
 
