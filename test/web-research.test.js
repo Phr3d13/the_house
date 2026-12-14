@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { parseDuckDuckGo, parseBing, readPublicWeb } from '../src/web/research.js';
+import { parseDuckDuckGo, parseBing, searchPublicWeb, readPublicWeb } from '../src/web/research.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
@@ -178,4 +178,66 @@ test('web reader cancels an oversized response stream instead of leaving it drai
     /2 MiB safety limit/,
   );
   assert.equal(cancelled, true);
+});
+
+
+test('Know Your Meme reader extracts entry facts and named research sections from the full page when the first article wrapper is sparse', async () => {
+  const html = '<html><head><title>Example Meme | Know Your Meme</title>' +
+    '<meta name="description" content="A meme entry for testing."></head><body>' +
+    '<article><h1>Advertisement</h1></article>' +
+    '<main><h1>Example Meme</h1>' +
+    '<p>Meme Status</p><p>Confirmed</p><p>Type:</p><p>Image Macro, Viral Video</p>' +
+    '<p>Year</p><p>2023</p><p>Origin</p><p>Reddit</p>' +
+    '<p>Navigation</p><p>About • Origin • Spread • Various Examples • Search Interest • External References</p>' +
+    '<h2>About</h2><p>What the meme means and how people use it.</p>' +
+    '<h2>Origin</h2><p>It first appeared on Reddit in 2023.</p>' +
+    '<h2>Spread</h2><p>It later spread to other platforms.</p>' +
+    '<h2>Various Examples</h2><p>Example posts and variants.</p></main>' +
+    '</body></html>';
+  const fetchImpl = async () => new Response(html, {
+    status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
+  });
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/example-meme', { fetchImpl });
+  assert.match(page.content, /It first appeared on Reddit in 2023/);
+  assert.deepEqual(page.knowyourmeme.types, ['Image Macro', 'Viral Video']);
+  assert.equal(page.knowyourmeme.status, 'Confirmed');
+  assert.equal(page.knowyourmeme.year, '2023');
+  assert.equal(page.knowyourmeme.origin, 'Reddit');
+  assert.deepEqual(page.knowyourmeme.sections, ['About', 'Origin', 'Spread', 'Various Examples']);
+  assert.equal(page.knowyourmeme.page_type, 'meme_entry');
+});
+
+test('Know Your Meme reader can fall back to Article JSON-LD when the HTML page shell has no readable text', async () => {
+  const html = '<html><head><title>Structured Meme</title>' +
+    '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article",' +
+    '"headline":"Structured Meme","description":"A structured description",' +
+    '"articleBody":"About\\\\nA meme explained.\\\\nOrigin\\\\nIt began on a public forum."}</script>' +
+    '</head><body><main></main></body></html>';
+  const fetchImpl = async () => new Response(html, {
+    status: 200, headers: { 'content-type': 'text/html' },
+  });
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/structured-meme', { fetchImpl });
+  assert.equal(page.knowyourmeme.structured_body_used, true);
+  assert.match(page.content, /It began on a public forum/);
+  assert.equal(page.description, 'A structured description');
+});
+
+test('public web search supports a validated hostname filter for focused source research', async () => {
+  let requestedUrl = null;
+  const searchHtml = '<a class="result__a" href="https://knowyourmeme.com/memes/example-meme">Example Meme</a>';
+  const fetchImpl = async url => {
+    requestedUrl = String(url);
+    return new Response(searchHtml, {
+      status: 200, headers: { 'content-type': 'text/html' },
+    });
+  };
+  const result = await searchPublicWeb('Example Meme origin spread', {
+    site: 'knowyourmeme.com',
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  assert.equal(new URL(requestedUrl).searchParams.get('q'), 'site:knowyourmeme.com Example Meme origin spread');
+  assert.equal(result.site, 'knowyourmeme.com');
+  assert.equal(result.results[0].url, 'https://knowyourmeme.com/memes/example-meme');
+  await assert.rejects(searchPublicWeb('test meme', { site: 'knowyourmeme.com/path' }), /hostname only/);
 });
