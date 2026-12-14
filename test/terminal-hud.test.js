@@ -128,8 +128,8 @@ test('Terminal HUD formats structured model selections as provider/model identif
     }),
   });
   assert.equal(hud.start(), true);
-  assert.match(stdout.output, /MODEL ollama\\/qwen3-coder-next:latest/);
-  assert.doesNotMatch(stdout.output, /\\[object Object\\]/);
+  assert.ok(stdout.output.includes('MODEL ollama/qwen3-coder-next:latest'));
+  assert.ok(!stdout.output.includes('[object Object]'));
   hud.stop();
 });
 
