@@ -857,8 +857,9 @@ export class ResidentWorkStack {
           ? null : intention?.status === 'active' ? intention.id : null;
       }
       this.#write(residentId, settings, state);
-      const checkpointStatus = outcome === 'completed' ? 'completed'
-        : outcome === 'pending' && item.active_attempt_key ? 'active' : 'interrupted';
+      const checkpointStatus = details?.checkpoint_status === 'yielded' ? 'yielded'
+        : outcome === 'completed' ? 'completed'
+          : outcome === 'pending' && item.active_attempt_key ? 'active' : 'interrupted';
       const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
       if (checkpoint && item.checkpoint_id !== checkpoint.id) {
         item.checkpoint_id = checkpoint.id;
