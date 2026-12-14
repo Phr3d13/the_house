@@ -580,10 +580,11 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_request_model_handoff',
-      description: 'Choose a different installed model for a separate task in this turn. Specify model as provider/model or required_capabilities such as ["vision"], ["tools"], or ["thinking"]. House verifies provider-declared capabilities and preserves your assigned model with a bounded warm lease when it is loaded. This is a resident-initiated temporary handoff, not a change to your assigned model or identity. The target loads on the next inference request. Current-turn image attachments are inspected automatically first, but House retains their original bytes ephemerally for the duration of this turn. If you need a second opinion or a different vision model, you may request a vision handoff; House will attach the same image payload to that specialist. The image cache is cleared when the turn ends. When finished, call house_return_to_assigned_model.',
+      description: 'Choose a different installed model for a separate task in this turn. Specify either model as provider/model or required_capabilities using exact provider-reported names such as ["completion"], ["tools"], or ["vision"]. You may combine either selection method with excluded_capabilities, such as ["vision"] to guarantee that the selected model is not vision-capable. Capability-based selection always excludes your currently assigned model; if no different model matches, House reports that instead of silently selecting your current model. House verifies the selected profile and preserves your assigned model with a bounded warm lease when it is loaded. This is a resident-initiated temporary model handoff, not a change to your assigned model or identity. The target loads on the next inference request. When finished, call house_return_to_assigned_model.',
       parameters: Object.freeze({ type: 'object', properties: Object.freeze({
         model: Object.freeze({ type: 'string', minLength: 3, maxLength: 300 }),
         required_capabilities: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string', minLength: 1, maxLength: 40 }), minItems: 1, maxItems: 12 }),
+        excluded_capabilities: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string', minLength: 1, maxLength: 40 }), minItems: 1, maxItems: 12 }),
         reason: Object.freeze({ type: 'string', minLength: 1, maxLength: 500 }),
         expected_return_ms: Object.freeze({ type: 'integer', minimum: 1000, maximum: 90000 }),
       }), additionalProperties: false }),
@@ -893,7 +894,7 @@ export class HouseTextResidentRuntime {
           residentVisionRouting
             ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
             : 'House automatically inspects current-turn image attachments before your assigned model responds. The original image bytes are retained only in a bounded, turn-local ephemeral cache; they are not added to chat history, tool results, or the journal. You may request another vision-capable model for a second opinion, and House will attach the same image bytes to that handoff. If inspection failed, you may retry with a different vision model. The cache is destroyed when the turn finishes or is cancelled. Workspace images are different and use house_workspace_read_image.',
-          'When you judge that another model would materially improve a task, inspect house_model_inventory if available, reason about the required capabilities, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
+          'When you judge that another model would materially improve a task, inspect house_model_inventory if available, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. Use excluded_capabilities for requirements such as “not a vision model” (pass ["vision"]); provider capability names are exact, such as “completion” and “tools”. Capability-based selection will choose a different model from your assignment. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
           'You remain on the selected model until you call house_return_to_assigned_model or the turn ends. Return when specialist work is complete and your assigned model is suitable for continuing. A handoff does not change your identity, memories, conversation, or assigned model.',
           'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
           'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
@@ -1516,7 +1517,72 @@ export class HouseTextResidentRuntime {
             invocationError.houseRuntimeOutcomeUncertain !== true &&
             consecutiveStreamResumeAttempts < MAX_STREAM_RESUME_ATTEMPTS &&
             inferenceInvocations < maxInferenceInvocations;
-          if (!mayResume) throw invocationError;
+          if (!mayResume) {
+            // Models without native tool calling are used as one-shot
+            // specialists. A provider can complete such a request without
+            // assistant content (for example Ollama's ollama_empty_response).
+            // That is a failed specialist result, not a reason to lose the
+            // entire resident turn: return to the assigned model and let it
+            // continue with an explicit failure note. Never do this after
+            // cancellation or an unconfirmed/uncertain provider outcome.
+            const canReturnFromFailedSpecialist = activeModelHandoff?.autoReturnAfterInvocation === true &&
+              !turnSignal.aborted &&
+              invocationError.code !== 'inference_cancellation_unconfirmed' &&
+              invocationError.cancellationConfirmed !== false &&
+              invocationError.houseRuntimeOutcomeUncertain !== true &&
+              inferenceInvocations < maxInferenceInvocations;
+            if (canReturnFromFailedSpecialist) {
+              const failedSpecialist = activeModelHandoff;
+              const specialistKey = failedSpecialist.model.provider_id + '/' + failedSpecialist.model.model_id;
+              const failureCode = typeof invocationError.code === 'string'
+                ? invocationError.code : 'specialist_inference_failed';
+              const failureMessage = typeof invocationError.message === 'string'
+                ? invocationError.message.slice(0, 500) : 'The specialist model failed before producing a usable result.';
+              for (const message of messages) delete message.images;
+              messages.push({
+                role: 'system',
+                content: [
+                  'HOUSE MODEL HANDOFF RECOVERY:',
+                  'The temporary specialist model ' + specialistKey + ' failed before producing a usable result.',
+                  'Failure: ' + failureCode + ' — ' + failureMessage,
+                  'House has returned you to your assigned model ' + assignedModel.provider_id + '/' + assignedModel.model_id + '.',
+                  'The specialist did not complete the requested task and supplied no usable result. Do not claim that it did. Continue the original task yourself using your assigned model.',
+                ].join(' '),
+              });
+              if (failedSpecialist.lease_id) {
+                this.broker.releaseResidencyLease(failedSpecialist.lease_id, residentId);
+              }
+              activeModelHandoff = null;
+              continuationThinking = undefined;
+              modelHandoffHistory.push({
+                action: 'failed_return',
+                from_model: failedSpecialist.model.model_id,
+                model: assignedModel.model_id,
+                reason: failureCode,
+                at: new Date().toISOString(),
+              });
+              houseDebug.log('runtime', 'model_handoff_specialist_failed_returned', {
+                turn_id: turnId, resident_id: residentId, specialist_model: specialistKey,
+                assigned_model: assignedModel.provider_id + '/' + assignedModel.model_id,
+                error_code: failureCode,
+              });
+              await reportEvent('turn.progress', {
+                status: 'resident_model_handoff_failed',
+                phase: 'model_handoff',
+                model: failedSpecialist.model.model_id,
+                returning_to: assignedModel.model_id,
+                reason: failureCode,
+              });
+              await reportEvent('turn.progress', {
+                status: 'resident_model_returned',
+                phase: 'model_handoff',
+                model: assignedModel.model_id,
+              });
+              nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
+              continue;
+            }
+            throw invocationError;
+          }
 
           consecutiveStreamResumeAttempts += 1;
           const partialText = invocationContent.join('');
