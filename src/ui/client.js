@@ -2928,9 +2928,13 @@ function renderMessage(message) {
     const speaker = document.createElement("div");
     speaker.className = "message-speaker";
     if (message.role === "assistant") {
-        speaker.textContent = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
+        speaker.textContent = residents.find(item => item.id === message.resident_id)?.name ||
+            residents.find(item => item.id === selectedResidentId)?.name || "Resident";
     } else if (message.role === "user" && (messageSource === "house-autonomy-cycle" || messageSource === "house-agency-cycle")) {
         speaker.textContent = "House";
+    } else if (message.role === "user" && metadata.sender?.kind === "user") {
+        speaker.classList.add("human-user-speaker");
+        speaker.textContent = metadata.sender.display_name || "User";
     } else if (message.role === "user") {
         speaker.classList.add("owner-speaker");
         speaker.textContent = ownerDisplayName;
@@ -3270,7 +3274,7 @@ async function sendMessage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     resident_id: targetResidentId,
-                    title: (text || "Image conversation").substring(0, 50)
+                    summary: (text || "Image conversation").substring(0, 50)
                 })
             });
             const convResult = await convResponse.json();
@@ -4536,7 +4540,6 @@ async function init() {
     terminalHudModal?.addEventListener("click", event => {
         if (event.target === terminalHudModal) terminalHudModal.classList.add("hidden");
     });
-    manageUsersBtn?.addEventListener("click", openHouseUserManagement);
     toolProposalsBtn.addEventListener("click", openToolProposals);
     document.getElementById("closeToolProposalsBtn").addEventListener("click", () => toolProposalsModal.classList.add("hidden"));
     toolProposalsModal.addEventListener("click", (event) => {
