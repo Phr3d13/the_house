@@ -270,6 +270,12 @@ export class HouseAPI {
           const current = this.storage.getConversationTurn?.(turnId);
           if (!current || !['pending', 'running'].includes(current.status)) {
             stopElapsedPulse();
+            if (current) {
+              void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
+                console.warn(`[House turn timer] Could not publish final elapsed update for ${turnId}:`, error.message);
+              });
+            }
+            this.turnEventEmitters.delete(turnId);
             return;
           }
           void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
