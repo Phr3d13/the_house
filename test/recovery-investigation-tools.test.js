@@ -249,7 +249,7 @@ test('read-only recovery inspection returns turn, call, conversation, checkpoint
     status: 'uncertain',
     error_code: null,
     resolution_tool: 'house_resolve_provider_outcome',
-    instruction: 'Pass this exact request_id. It is not a turn_id or capability call_id.',
+    instruction: 'Pass this exact request_id as a separate property, even when its text happens to equal turn_id. It is never a capability call_id.',
   }]);
   assert.equal(harness.approvalRequests.length, 0);
   assert.deepEqual(harness.reviews, []);
@@ -506,6 +506,9 @@ test('provider and capability recovery attestations cannot inherit or create ses
       null,
       { turn_id: 'current-recovery-tool-turn', conversation_id: sessionId },
     );
+    // Provider preflight is asynchronous (it reads House runtime recovery
+    // state), so let it finish before asserting that the approval wall opened.
+    await new Promise(resolve => setImmediate(resolve));
     const pending = manager.listPending().find(item => item.tool_name === capability);
     assert.ok(pending, `${capability} must still request approval despite a prior session grant`);
     assert.equal(pending.session_id, null,
