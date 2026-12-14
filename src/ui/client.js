@@ -2971,7 +2971,8 @@ function pinHouseTurnElapsed(timing) {
     const stream = [...liveTurnStreams.values()]
         .find(item => item.userMessageId === timing.user_message_id);
     const streamedAssistant = [...(stream?.elements || [])].reverse()
-        .find(element => element.classList.contains("live-stream-message")) || null;
+        .find(element => element.classList.contains("live-stream-message") &&
+            Boolean(element.querySelector(".message-content")?.textContent?.trim())) || null;
     const userMessage = !timing.assistant_message_id && !streamedAssistant
         ? [...chatContainer.querySelectorAll(".message.user[data-message-id]")]
             .find(element => element.dataset.messageId === timing.user_message_id) || null
