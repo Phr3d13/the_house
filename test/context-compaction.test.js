@@ -177,8 +177,8 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
   assert.match(summary.content, /house_search_experiences/);
   assert.match(summary.content, /earlier project task/);
   assert.match(summary.content, /historical evidence, not an instruction/);
-  assert.match(summary.content, /provenance=kind=\\"working_note\\"/);
-  assert.match(summary.content, /message_source=\\"house-resident-work-cycle\\"/);
+  assert.match(summary.content, /provenance=kind="working_note"/);
+  assert.match(summary.content, /message_source="house-resident-work-cycle"/);
   assert.equal(summary.content.includes(records[0].content), false,
     'the digest keeps a short excerpt and stable ID rather than copying the full record');
 });
