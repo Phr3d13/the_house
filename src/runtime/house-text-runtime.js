@@ -29,6 +29,29 @@ function isSegmentLengthFinish(result) {
     RETRYABLE_SEGMENT_FINISH_REASONS.has(reason.trim().toLowerCase());
 }
 
+/**
+ * Detect a direct promise to invoke an available House capability when the
+ * model emitted only prose. Require explicit intent language so ordinary
+ * discussion or quotation of a tool name does not trigger another inference.
+ */
+function findNarratedToolCall(content, toolNames) {
+  if (typeof content !== 'string' || !content.trim() || !toolNames?.size) return null;
+  for (const name of [...toolNames].sort((a, b) => b.length - a.length)) {
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\function isSegmentLengthFinish(result) {
+  const reason = result?.terminal?.data?.finish_reason;
+  return typeof reason === 'string' &&
+    RETRYABLE_SEGMENT_FINISH_REASONS.has(reason.trim().toLowerCase());
+}
+');
+    const pattern = new RegExp(
+      "\\\\b(?:i(?:['’]ll|\\\\s+will)|let\\\\s+me|allow\\\\s+me\\\\s+to)\\\\s+(?:now\\\\s+)?(?:call|invoke|use|run|execute)\\\\s+(?:(?:the|a)\\\\s+)?(?:house\\\\s+)?(?:tool\\\\s+)?(?:\\\\x60|[\\\"'])?" + escapedName + "(?![a-z0-9_])",
+      'i',
+    );
+    if (pattern.test(content)) return name;
+  }
+  return null;
+}
+
 function appendInferenceResumeTail(messages, partialText, reason) {
   if (typeof partialText === 'string' && partialText.length) {
     messages.push({ role: 'assistant', content: partialText });
@@ -1120,6 +1143,7 @@ export class HouseTextResidentRuntime {
       let continuationThinking;
       let responseRecoverySourceRequestId = null;
       let responseRecoveryAttemptCount = 0;
+      let pendingNarratedToolCallRecovery = null;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
         const responseRecoveryAttempt = responseRecoverySourceRequestId !== null && continuationThinking === false
@@ -1559,6 +1583,7 @@ export class HouseTextResidentRuntime {
         }
 
         finalInvocationContentLength = invocationContent.join('').length;
+        if (invocationCalls.length > 0) pendingNarratedToolCallRecovery = null;
         if (invocationCalls.length === 0) {
           if (activeModelHandoff?.autoReturnAfterInvocation) {
             // A one-shot specialist has finished consuming its image payload.
@@ -1637,6 +1662,62 @@ export class HouseTextResidentRuntime {
               consecutive_reasoning_only_segments: consecutiveReasoningOnlySegments,
             });
             continue;
+          }
+
+          // A model can narrate a function call in user-facing prose and then
+          // finish normally without emitting an actual tool.call event. Give it
+          // one bounded correction instead of treating the announcement as a
+          // completed action. If the correction also fails, explicitly disclose
+          // that the capability was never executed.
+          const currentInvocationText = invocationContent.join('');
+          const currentlyExposedTools = activeModelHandoff && !activeModelHandoff.supportsTools
+            ? new Set() : exposedToolNames;
+          if (pendingNarratedToolCallRecovery) {
+            const capability = pendingNarratedToolCallRecovery;
+            const correction = '\n\nI said I would call ' + capability +
+              ', but I did not actually issue its function call. House did not execute it, so I have not inspected those records. Please retry that part of the assessment.';
+            content += correction;
+            await reportEvent('assistant.content.delta', { text: correction });
+            houseDebug.log('runtime', 'narrated_tool_call_recovery_exhausted', {
+              turn_id: turnId, resident_id: residentId, capability,
+              inference_invocations: inferenceInvocations,
+            });
+            pendingNarratedToolCallRecovery = null;
+            break;
+          }
+
+          const announcedCapability = findNarratedToolCall(
+            currentInvocationText, currentlyExposedTools,
+          );
+          if (announcedCapability) {
+            if (inferenceInvocations < maxInferenceInvocations &&
+                toolCalls.length < maxCapabilityCalls && !turnSignal.aborted) {
+              pendingNarratedToolCallRecovery = announcedCapability;
+              messages.push({ role: 'assistant', content: currentInvocationText });
+              messages.push({
+                role: 'system',
+                content: 'HOUSE TOOL INVOCATION CORRECTION: Your preceding assistant message explicitly promised to call ' +
+                  announcedCapability + ', but this inference ended without issuing a function call. No House capability was executed. ' +
+                  'Now invoke the exact ' + announcedCapability + ' function directly, using valid arguments. ' +
+                  'Do not repeat the announcement or claim that records were inspected until you receive and inspect a successful tool result. ' +
+                  'If you cannot invoke it, say plainly that the lookup was not performed.',
+              });
+              houseDebug.log('runtime', 'narrated_tool_call_recovery_requested', {
+                turn_id: turnId, resident_id: residentId, capability: announcedCapability,
+                inference_invocations: inferenceInvocations,
+              });
+              nextRequestId = turnId + ':tool-call-recovery:' + inferenceInvocations;
+              continue;
+            }
+
+            const correction = '\n\nI said I would call ' + announcedCapability +
+              ', but House could not run that function in this turn. No records were retrieved, so I cannot report findings from it.';
+            content += correction;
+            await reportEvent('assistant.content.delta', { text: correction });
+            houseDebug.log('runtime', 'narrated_tool_call_recovery_unavailable', {
+              turn_id: turnId, resident_id: residentId, capability: announcedCapability,
+              inference_invocations: inferenceInvocations,
+            });
           }
           break;
         }
