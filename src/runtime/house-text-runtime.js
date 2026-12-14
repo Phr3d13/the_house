@@ -785,7 +785,7 @@ export class HouseTextResidentRuntime {
       active_intentions_truncated: houseContext.active_intentions_truncated === true,
       work_run_included: Boolean(houseContext.work_run),
       lifecycle_work_included: Boolean(houseContext.lifecycle_work),
-      checkpoint_count: houseContext.recent_checkpoints.length,
+      checkpoint_count: Array.isArray(houseContext.recent_checkpoints) ? houseContext.recent_checkpoints.length : 0,
       total_message_characters: handoffMessageCharacters,
       system_prompt_characters: messages[0].content.length,
       house_context_characters: messages[1].content.length,
