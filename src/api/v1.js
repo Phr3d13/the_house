@@ -2350,14 +2350,20 @@ export class HouseAPI {
     // still be generating; the owner must explicitly reconcile the prior outcome.
     if (role === 'user') {
       const unresolvedProviderOutcomes = this.#listResidentProviderRecovery(residentId);
-      if (unresolvedProviderOutcomes.length) {
+      const unresolvedCapabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
+      if (unresolvedProviderOutcomes.length || unresolvedCapabilityOutcomes.length) {
         return {
           success: false,
           code: 'PROVIDER_OUTCOME_UNCERTAIN',
-          error: 'This resident has an interrupted provider request whose backend stop is unconfirmed. Review the provider outcome in the resident Recovery panel before sending another message.',
+          error: 'This resident has an interrupted provider or capability operation whose outcome is unresolved. Review it in the resident Recovery panel before sending another message.',
           data: {
             resident_id: residentId,
-            unresolved_turn_ids: [...new Set(unresolvedProviderOutcomes.map(item => item.turn_id))],
+            unresolved_turn_ids: [...new Set([
+              ...unresolvedProviderOutcomes.map(item => item.turn_id),
+              ...unresolvedCapabilityOutcomes.map(item => item.turn_id),
+            ])],
+            provider_outcomes: unresolvedProviderOutcomes.length,
+            capability_outcomes: unresolvedCapabilityOutcomes.length,
           },
           timestamp: new Date().toISOString(),
         };
