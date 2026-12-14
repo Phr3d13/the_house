@@ -1239,3 +1239,55 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
   assert.equal(nextMessage.success, false);
   assert.equal(nextMessage.code, 'PROVIDER_OUTCOME_UNCERTAIN');
 });
+
+
+test('an autonomy slice yields before inference if a human lease appears during runtime preparation', async t => {
+  const storage = await createFixture(t);
+  let leaseActive = false;
+  let providerCalls = 0;
+  const runtime = {
+    adapterId: 'test-adapter',
+    activeSessions: {
+      has(residentId) {
+        assert.equal(residentId, 'resident-turn-test');
+        leaseActive = true;
+        return true;
+      },
+      get() { return {}; },
+    },
+    async executeTurn() {
+      providerCalls += 1;
+      return { content: 'This provider call should never happen.' };
+    },
+  };
+  const api = new HouseAPI(storage, {
+    runtime,
+    humanInteractionRegistry: {
+      hasActiveForResident: residentId => residentId === 'resident-turn-test' && leaseActive,
+    },
+  });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    id: 'pre-dispatch-yield-user',
+    role: 'user',
+    content: 'This is a House-owned autonomy slice.',
+  }, {
+    idempotency_key: 'pre-dispatch-yield-turn',
+    runtime_options: {
+      agencyCycle: true,
+      lifecycleWorkItem: {
+        id: 'pre-dispatch-yield-work',
+        type: 'continuation',
+        payload: { next_action: 'Resume the same objective after the owner interaction.' },
+      },
+    },
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'yielded');
+  assert.equal(result.data.yielded, true);
+  assert.equal(result.data.yield_checkpoint.next_action,
+    'Resume the same objective after the owner interaction.');
+  assert.equal(providerCalls, 0, 'no new inference should start after the attention lease wins the race');
+  assert.equal(storage.getConversationTurn(result.data.turn.id).status, 'completed');
+});
