@@ -634,13 +634,26 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     DROP INDEX IF EXISTS idx_house_checkpoints_recovery_queue;
     DROP INDEX IF EXISTS idx_house_capability_effect_receipts_resident;
     DROP TABLE IF EXISTS house_capability_effect_receipts;
+    -- Rewind the human-user and typed-conversation migrations too. Keep the
+    -- simulated schema at 1.18 so initialization replays 1.19 in version order.
+    DROP INDEX IF EXISTS idx_house_conversation_participants_status;
+    DROP INDEX IF EXISTS idx_house_conversation_participants_conversation;
+    DROP INDEX IF EXISTS idx_house_conversation_participants_actor;
+    DROP TABLE IF EXISTS house_conversation_participants;
+    DROP INDEX IF EXISTS idx_house_user_resident_access_resident;
+    DROP TABLE IF EXISTS house_user_resident_access;
+    DROP INDEX IF EXISTS idx_house_user_api_keys_user;
+    DROP TABLE IF EXISTS house_user_api_keys;
+    DROP TABLE IF EXISTS house_users;
+    ALTER TABLE conversations DROP COLUMN updated_at;
+    ALTER TABLE conversations DROP COLUMN created_by_user_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN recovered_at;
     ALTER TABLE house_work_checkpoints DROP COLUMN recovery_continuation_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN associated_attempt_key;
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
