@@ -1034,6 +1034,36 @@ test('checkpoint archival refuses unresolved provider or capability outcomes', a
   assert.equal(harness.api.listResidentWorkRecovery(harness.resident.id).data.items.length, 1);
 });
 
+test('checkpoint archival refuses an unresolved provider outcome', async t => {
+  const harness = await createHarness(t);
+  const interrupted = await createInterruptedWork(harness, {
+    suffix: 'archive-provider-blocked',
+    providerOutcomeUncertain: true,
+  });
+  await harness.workStack.setMode(
+    harness.resident.id,
+    'asleep',
+    'provider_outcome_uncertain',
+    { allowPending: true },
+  );
+  await harness.workStack.setOwnerPaused(harness.resident.id, true, 'owner_review');
+
+  const record = harness.api.listResidentWorkRecovery(harness.resident.id).data.items
+    .find(item => item.checkpoint.id === interrupted.checkpoint.id);
+  assert.equal(record.safe_to_archive, false);
+  assert.match(record.archive_blockers.join(' '), /provider outcome still needs reconciliation/i);
+
+  const archived = await harness.api.archiveResidentWorkCheckpoint(
+    harness.resident.id,
+    interrupted.checkpoint.id,
+    { owner_note: 'The provider has not been verified idle; keep this checkpoint open.' },
+  );
+  assert.equal(archived.success, false);
+  assert.equal(archived.code, 'WORK_CHECKPOINT_NOT_ARCHIVABLE');
+  assert.equal(harness.storage.getWorkCheckpoint(interrupted.checkpoint.id).status, 'interrupted');
+  assert.equal(harness.workStack.list(harness.resident.id).reason, 'provider_outcome_uncertain');
+});
+
 test('provider outcome uncertainty blocks checkpoint continuation even when the resident is owner-paused', async t => {
   const harness = await createHarness(t);
   const interrupted = await createInterruptedWork(harness);
