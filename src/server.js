@@ -1625,6 +1625,12 @@ export class HouseServer {
           return { statusCode: user ? 200 : 404, body: { success: Boolean(user), data: user, timestamp: new Date().toISOString() } };
         }
         match = path.match(/^users\/([^/]+)\/api-keys$/);
+        if (match && method === 'GET') {
+          return {
+            statusCode: 200,
+            body: { success: true, data: this.storage.listHouseUserApiKeys(match[1]), timestamp: new Date().toISOString() },
+          };
+        }
         if (match && method === 'POST') {
           const user = this.storage.getHouseUser(match[1]);
           if (!user || user.status !== 'active') return { statusCode: 404, body: { success: false, error: 'Active user not found' } };
