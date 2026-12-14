@@ -163,6 +163,7 @@ export class HouseAPI {
     this.eventBus = options.eventBus || null;
     this.turnCoordinator = options.turnCoordinator || null;
     this.autonomyScheduler = options.autonomyScheduler || null;
+    this.humanInteractionRegistry = options.humanInteractionRegistry || null;
     this.toolExecutor = options.toolExecutor || null;
     this.turnEventEmitters = new Map();
     this.runtimeProvisioning = new Map();
