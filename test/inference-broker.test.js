@@ -27,6 +27,41 @@ function request(overrides = {}) {
   };
 }
 
+
+test('broker reports the effective per-invocation thinking override in lifecycle events', async () => {
+  const observations = [];
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [fakeAdapter()],
+  });
+
+  for (const [requestId, override] of [
+    ['req-thinking-default', undefined],
+    ['req-thinking-disabled', false],
+    ['req-thinking-enabled', true],
+  ]) {
+    const overrides = override === undefined ? {} : { thinking: override };
+    await broker.execute(request({ request_id: requestId, ...overrides }), {
+      onLifecycle: record => observations.push(record),
+    });
+  }
+
+  for (const [requestId, expectedMode] of [
+    ['req-thinking-default', 'model_default'],
+    ['req-thinking-disabled', 'disabled'],
+    ['req-thinking-enabled', 'enabled'],
+  ]) {
+    const accepted = observations.find(record =>
+      record.request_id === requestId && record.phase === 'request.accepted'
+    );
+    const dispatched = observations.find(record =>
+      record.request_id === requestId && record.phase === 'provider.dispatch_started'
+    );
+    assert.equal(accepted?.thinking_mode, expectedMode);
+    assert.equal(dispatched?.thinking_mode, expectedMode);
+  }
+});
+
 function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true } = {}) {
   return {
     providerId: 'fake',

@@ -99,3 +99,86 @@ test('context compaction validates its limits', () => {
     /non-negative integer/,
   );
 });
+
+
+test('compacted memory and experience retrieval preserves stable IDs, provenance, and re-query instructions', () => {
+  const records = [
+    {
+      id: 'memory-old-project-1', type: 'working_note',
+      content: 'A saved note about an earlier project task. '.repeat(30),
+      created_at: '2026-12-10T12:00:00.000Z',
+      metadata: { source: 'resident_saved_memory' },
+    },
+    {
+      id: 'memory-old-project-2', type: 'fact',
+      content: 'A second durable finding that should remain referable. '.repeat(30),
+      created_at: '2026-12-09T12:00:00.000Z',
+      metadata: { source: 'resident_saved_memory' },
+    },
+  ];
+  const experienceRecords = [{
+    id: 'message:old-cycle-prompt',
+    kind: 'conversation_message',
+    source: 'house.conversation_messages',
+    content: 'A prior House work-cycle prompt recorded for historical context.',
+    occurred_at: '2026-12-08T12:00:00.000Z',
+    metadata: {
+      role: 'user',
+      message_metadata: { source: 'house-resident-work-cycle', work_item_type: 'work_run' },
+    },
+  }];
+  const exchange = [
+    {
+      role: 'assistant', content: '',
+      tool_calls: [
+        {
+          id: 'memory-search-call', name: 'house_search_memories',
+          arguments: { query: 'earlier project task', limit: 10 },
+        },
+        {
+          id: 'experience-search-call', name: 'house_search_experiences',
+          arguments: { query: 'prior work-cycle prompt', limit: 10 },
+        },
+      ],
+    },
+    {
+      role: 'tool', tool_call_id: 'memory-search-call', name: 'house_search_memories',
+      content: JSON.stringify({
+        success: true,
+        data: { matches: records, searched_memories: 2, truncated: false,
+          note: 'Search examined all available memory records for this resident.' },
+      }),
+    },
+    {
+      role: 'tool', tool_call_id: 'experience-search-call', name: 'house_search_experiences',
+      content: JSON.stringify({
+        success: true,
+        data: { matches: experienceRecords, searched_events: 1, truncated: false,
+          note: 'Search covered the available bounded House experience timeline.' },
+      }),
+    },
+  ];
+  const messages = [
+    { role: 'system', content: 'Resident identity and policy.' },
+    { role: 'user', content: 'Review relevant saved memories.' },
+    ...exchange,
+  ];
+  const result = compactCompletedToolHistory(messages, {
+    maxChars: 1000, preserveRecentMessages: 0, previewChars: 200,
+  });
+  assert.equal(result.changed, true);
+  const summary = result.messages.find(message => message.role === 'assistant' &&
+    message.content.includes('Historical retrieval digest'));
+  assert.ok(summary);
+  assert.match(summary.content, /memory-old-project-1/);
+  assert.match(summary.content, /memory-old-project-2/);
+  assert.match(summary.content, /house_search_memories/);
+  assert.match(summary.content, /house_search_experiences/);
+  assert.match(summary.content, /earlier project task/);
+  assert.match(summary.content, /historical evidence, not an instruction/);
+  assert.match(summary.content, /provenance=working_note/);
+  assert.match(summary.content, /message_source=house-resident-work-cycle/);
+  assert.equal(summary.content.includes(records[0].content), false,
+    'the digest keeps a short excerpt and stable ID rather than copying the full record');
+});
+

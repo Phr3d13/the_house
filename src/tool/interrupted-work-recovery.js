@@ -182,3 +182,50 @@ export function resolveCheckpointSourceTurn(storage, residentId, checkpoint, ite
   return sourceTurnCandidates.length === 1 ? sourceTurnCandidates[0] : null;
 }
 
+
+
+/**
+ * Whether a specific interrupted checkpoint is temporarily superseded by the
+ * owner's in-flight message and its post-message autonomy continuation.
+ *
+ * The owner message captures the exact claimed work item and attempt it
+ * arrived during. Only that checkpoint is deferred, and only while the
+ * matching owner_message or owner_turn_completed continuation is pending.
+ * Failed owner turns and failed continuations do not suppress recovery.
+ */
+export function isCheckpointAwaitingOwnerFollowThrough(storage, lifecycle, checkpoint) {
+  if (!storage || !checkpoint || typeof checkpoint.work_item_id !== 'string') return false;
+  const items = Array.isArray(lifecycle?.items) ? lifecycle.items : [];
+  const sourceItem = items.find(item => item?.id === checkpoint.work_item_id) || null;
+
+  return items.some(item => {
+    if (!['pending', 'claimed'].includes(item?.status)) return false;
+    const payload = item.payload || {};
+    if (payload.interrupted_work_item_id !== checkpoint.work_item_id) return false;
+
+    const expectedAttemptKey = payload.interrupted_work_attempt_key || null;
+    if (expectedAttemptKey) {
+      const checkpointAttemptKey = checkpoint.associated_attempt_key ||
+        checkpoint.active_attempt_key || sourceItem?.active_attempt_key ||
+        sourceItem?.last_attempt_key || null;
+      if (!checkpointAttemptKey || checkpointAttemptKey !== expectedAttemptKey) return false;
+    }
+
+    const turnId = typeof payload.turn_id === 'string' && payload.turn_id
+      ? payload.turn_id
+      : item.type === 'owner_message' ? item.source_id : null;
+    if (!turnId) return false;
+    const turn = storage.getConversationTurn?.(turnId) || null;
+    if (!turn) return false;
+
+    if (item.type === 'owner_message') {
+      // The durable owner turn may still be queued/running, or may have
+      // completed just before startup reconciliation creates its continuation.
+      return ['pending', 'queued', 'running', 'completed'].includes(turn.status);
+    }
+
+    return item.type === 'continuation' &&
+      payload.reason === 'owner_turn_completed' &&
+      turn.status === 'completed';
+  });
+}

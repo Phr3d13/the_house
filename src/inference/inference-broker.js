@@ -517,6 +517,7 @@ export class HouseInferenceBroker {
     const debugStartedAt = Date.now();
     const invocationStartedAt = new Date(debugStartedAt).toISOString();
     const initial = normalizeInferenceRequest(request);
+    const thinkingMode = initial.thinking === undefined ? 'model_default' : initial.thinking ? 'enabled' : 'disabled';
     const modelLabel = `${initial.model.provider_id}/${initial.model.model_id}`;
     const reportLifecycle = (phase, details = {}) => {
       const record = Object.freeze({
@@ -537,8 +538,8 @@ export class HouseInferenceBroker {
         if (observed && typeof observed.catch === 'function') observed.catch(() => {});
       } catch { /* diagnostics must never change inference outcomes */ }
     };
-    reportLifecycle('request.accepted', { message_count: initial.messages.length, tool_count: initial.tools.length });
-    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: modelLabel, inference_lane: inferenceLane, message_count: initial.messages.length, tool_count: initial.tools.length });
+    reportLifecycle('request.accepted', { message_count: initial.messages.length, tool_count: initial.tools.length, thinking_mode: thinkingMode });
+    houseDebug.log('inference', 'request_accepted', { request_id: initial.request_id, turn_id: initial.turn_id, resident_id: initial.resident_id, model: modelLabel, inference_lane: inferenceLane, message_count: initial.messages.length, tool_count: initial.tools.length, thinking_mode: thinkingMode });
     const modelKey = `${initial.model.provider_id}/${initial.model.model_id}`;
     this.#syncResourceMode();
     const normalized = normalizeInferenceRequest({
@@ -642,8 +643,8 @@ export class HouseInferenceBroker {
       }
       await onDispatch?.();
       dispatched = true;
-      reportLifecycle('provider.dispatch_started');
-      houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey });
+      reportLifecycle('provider.dispatch_started', { thinking_mode: thinkingMode });
+      houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, thinking_mode: thinkingMode });
       this.knownUnloadedModels.delete(modelKey);
       handle = assertInferenceExecutionHandle(await adapter.startInference(adapterRequest, {
         onLifecycle: (phase, details = {}) => reportLifecycle(`transport.${phase}`, details),
@@ -690,6 +691,7 @@ export class HouseInferenceBroker {
       reportLifecycle('provider.terminal', {
         terminal_type: terminal.type,
         sequence: terminal.sequence,
+        finish_reason: terminal.type === 'completed' ? terminal.data.finish_reason : null,
       });
       houseDebug.log('inference', 'provider_terminal', { request_id: normalized.request_id, model: modelKey, terminal_type: terminal.type, sequence: terminal.sequence, elapsed_ms: Date.now() - debugStartedAt });
       if (terminal.type === 'failed') {

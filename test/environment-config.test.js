@@ -71,7 +71,16 @@ test('creates separate private server and settings files once and preserves them
   const settingsBefore = await (await import('node:fs/promises')).readFile(first.settingsPath, 'utf8');
   assert.match(settingsBefore, /HOUSE_CONVERSATION_TURN_TIMEOUT_MS=0/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000/);
+  assert.match(settingsBefore, /HOUSE_INFERENCE_CONTEXT_LENGTH=65536/);
+  assert.match(settingsBefore, /HOUSE_INFERENCE_FLASH_ATTENTION=true/);
+  assert.match(settingsBefore, /HOUSE_INFERENCE_KV_CACHE_TYPE=q8_0/);
+  assert.match(settingsBefore, /HOUSE_INFERENCE_NUM_PARALLEL=4/);
+  assert.match(settingsBefore, /HOUSE_INFERENCE_MODELS=\n/);
   assert.doesNotMatch(settingsBefore, /HOUSE_OWNER_API_KEY/);
+  assert.equal(first.settings.inference_context_length, 65536);
+  assert.equal(first.settings.inference_flash_attention, true);
+  assert.equal(first.settings.inference_kv_cache_type, 'q8_0');
+  assert.equal(first.settings.inference_num_parallel_requests, 4);
   const secondEnv = {};
   const second = loadHouseConfiguration({ env: secondEnv, configPath });
   assert.equal(secondEnv.HOUSE_OWNER_API_KEY, key);
@@ -95,12 +104,40 @@ test('persists allowlisted operational settings without touching the owner key',
     conversation_turn_timeout_ms: 7200000,
     inference_idle_timeout_ms: 3600000,
     max_concurrent_inference: 2,
+    inference_context_length: 65536,
+    inference_flash_attention: true,
+    inference_kv_cache_type: 'q8_0',
+    inference_num_parallel_requests: 4,
+    inference_model_store_directory: '/mnt/ext4_1/ollama',
   });
   assert.equal(updated.conversation_turn_timeout_ms, 7200000);
   assert.equal(updated.inference_idle_timeout_ms, 3600000);
   assert.equal(updated.max_concurrent_inference, 2);
+  assert.equal(updated.inference_context_length, 65536);
+  assert.equal(updated.inference_flash_attention, true);
+  assert.equal(updated.inference_kv_cache_type, 'q8_0');
+  assert.equal(updated.inference_num_parallel_requests, 4);
+  assert.equal(updated.inference_model_store_directory, '/mnt/ext4_1/ollama');
+  assert.equal(env.HOUSE_INFERENCE_MODELS, '/mnt/ext4_1/ollama');
+  assert.equal(env.HOUSE_INFERENCE_CONTEXT_LENGTH, '65536');
+  assert.equal(env.HOUSE_INFERENCE_FLASH_ATTENTION, 'true');
+  assert.equal(env.HOUSE_INFERENCE_KV_CACHE_TYPE, 'q8_0');
+  assert.equal(env.HOUSE_INFERENCE_NUM_PARALLEL, '4');
   assert.equal(env.HOUSE_OWNER_API_KEY, key);
-  assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.conversation_turn_timeout_ms, 7200000);
+  const reloaded = loadHouseConfiguration({ env: {}, configPath }).settings;
+  assert.equal(reloaded.conversation_turn_timeout_ms, 7200000);
+  assert.equal(reloaded.inference_context_length, 65536);
+  assert.equal(reloaded.inference_flash_attention, true);
+  assert.equal(reloaded.inference_kv_cache_type, 'q8_0');
+  assert.equal(reloaded.inference_num_parallel_requests, 4);
+  assert.equal(reloaded.inference_model_store_directory, '/mnt/ext4_1/ollama');
+  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: 'x'.repeat(4097) }), /HOUSE_INFERENCE_MODELS/);
+  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models' + String.fromCharCode(10) + 'corrupt' }), /HOUSE_INFERENCE_MODELS/);
+  assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models' + String.fromCharCode(0) + 'bad' }), /HOUSE_INFERENCE_MODELS/);
+  configuration.settingsStore.update({ inference_model_store_directory: '/mnt/My Models/#archive' });
+  assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.inference_model_store_directory, '/mnt/My Models/#archive');
+  assert.throws(() => configuration.settingsStore.update({ inference_context_length: 1024 }), /HOUSE_INFERENCE_CONTEXT_LENGTH/);
+  assert.throws(() => configuration.settingsStore.update({ inference_kv_cache_type: 'q2_k' }), /HOUSE_INFERENCE_KV_CACHE_TYPE/);
   const unlimited = configuration.settingsStore.update({ conversation_turn_timeout_ms: 0 });
   assert.equal(unlimited.conversation_turn_timeout_ms, 0);
   assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.conversation_turn_timeout_ms, 0);

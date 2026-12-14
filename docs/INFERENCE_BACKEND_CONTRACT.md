@@ -14,6 +14,8 @@ Adapters implement `startInference(request, { onLifecycle })` and return an exec
 
 The second `startInference` argument is optional. Existing adapters that ignore it remain compatible. An adapter should use the observer for operational lifecycle phases, not model output.
 
+A request may carry an optional boolean `thinking` hint. When omitted, the provider/model default applies. House uses `thinking: false` only for a targeted response-recovery continuation after a bounded segment exhausts its output budget without visible assistant content or a House tool call. The initial inference request retains the model's default reasoning behavior. After a real House tool call or a return from a temporary model handoff, the override is cleared so subsequent work can use the model's normal reasoning behavior. Providers that do not support a thinking control may ignore the hint.
+
 ## Lifecycle telemetry
 
 The broker emits provider-neutral lifecycle records through its optional `onLifecycle` observer and the opt-in `HOUSE_DEBUG=1` logger. Records carry request/turn/resident/provider/model IDs, a wall-clock timestamp, and elapsed milliseconds.

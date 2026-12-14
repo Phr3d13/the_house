@@ -945,6 +945,8 @@ export class AutonomyScheduler {
                 ? (this.storage.getConversationMessage?.(ownerTurn.assistant_message_id)?.content || null)
                 : null,
               has_images: pendingOwner.payload.has_images === true,
+              interrupted_work_item_id: pendingOwner.payload.interrupted_work_item_id || null,
+              interrupted_work_attempt_key: pendingOwner.payload.interrupted_work_attempt_key || null,
             },
           });
           await this.workStack.settlePending(resident.id, pendingOwner.id, 'completed', {

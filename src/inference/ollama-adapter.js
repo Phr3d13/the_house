@@ -289,8 +289,13 @@ export class OllamaInferenceAdapter {
     };
     if (request.tools?.length) body.tools = request.tools;
     if (request.response_format !== undefined) body.format = request.response_format;
-    if (this.think !== undefined) body.think = this.think;
-    reportLifecycle('request_started', { keep_alive: request.options.keep_alive ?? null });
+    const thinking = request.thinking ?? this.think;
+    if (thinking !== undefined) body.think = thinking;
+    const thinkingMode = thinking === undefined ? 'model_default' : thinking ? 'enabled' : 'disabled';
+    reportLifecycle('request_started', {
+      keep_alive: request.options.keep_alive ?? null,
+      thinking_mode: thinkingMode,
+    });
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },

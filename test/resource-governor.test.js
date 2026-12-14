@@ -57,6 +57,20 @@ test('resource governor admits optional work when capacity is healthy', () => {
   assert.equal(governor.shouldDeferDreaming(), false);
 });
 
+test('large RAM and multi-terabyte volumes do not enter limited mode at modest free percentages', () => {
+  const governor = makeGovernor(makeReport({
+    memoryTotal: 128 * GIB,
+    memoryAvailable: 8 * GIB,
+    storageTotal: 4 * 1024 * GIB,
+    storageAvailable: 100 * GIB,
+  }));
+
+  const decision = governor.getDecision();
+  assert.equal(decision.mode, 'normal');
+  assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), false);
+  assert.equal(governor.shouldDeferDreaming(), false);
+});
+
 test('constrained memory or storage defers resident-initiated work and dreaming', () => {
   const memoryPressure = makeGovernor(makeReport({ memoryAvailable: 1500 * MIB }));
   const memoryDecision = memoryPressure.getDecision();
@@ -144,11 +158,11 @@ test('resource pressure uses hysteresis before returning to normal', () => {
   });
 
   assert.equal(governor.getDecision().mode, 'constrained');
-  report = makeReport({ memoryAvailable: 2500 * MIB });
+  report = makeReport({ memoryAvailable: 5 * GIB });
   assert.equal(governor.getDecision().mode, 'constrained');
   assert.ok(governor.getDecision().reasons.includes('constrained_recovery_hysteresis'));
 
-  report = makeReport({ memoryAvailable: 4 * GIB });
+  report = makeReport({ memoryAvailable: 8 * GIB });
   assert.equal(governor.getDecision().mode, 'normal');
 });
 
@@ -241,7 +255,7 @@ test('CPU, memory, and I/O PSI pressure constrains optional admission', () => {
     cpu: { pressure: { status: 'available', some: { avg60: 35 } } },
     io_pressure: {
       status: 'available',
-      some: { avg60: 14 },
+      some: { avg60: 16 },
       full: { avg60: 0.2 },
     },
   };
@@ -258,7 +272,7 @@ test('CPU, memory, and I/O PSI pressure constrains optional admission', () => {
     'missing swap evidence stays unknown and does not masquerade as zero use');
   assert.equal(governor.shouldDeferWorkItem({ type: 'self_directed' }), true);
 
-  report.checks.memory.pressure.full.avg60 = 6;
+  report.checks.memory.pressure.full.avg60 = 10;
   const critical = governor.getDecision();
   assert.equal(critical.mode, 'critical');
   assert.ok(critical.reasons.includes('memory_pressure_critical'));
@@ -280,6 +294,10 @@ test('GPU admission pressure combines VRAM headroom with activity and temperatur
     'a loaded model may reserve VRAM while the GPU is otherwise idle');
 
   device.utilization_percent = 90;
+  assert.equal(governor.getDecision().mode, 'normal',
+    'a busy GPU with modest VRAM headroom should not alone constrain resident work');
+
+  device.memory_free_mib = 512;
   const constrained = governor.getDecision();
   assert.equal(constrained.mode, 'constrained');
   assert.ok(constrained.reasons.includes('gpu_vram_pressure_constrained'));
@@ -302,8 +320,8 @@ test('pressure holds survive missing evidence and require recovery margins', () 
   let report = makeReport();
   report.checks.memory.pressure = {
     status: 'available',
-    some: { avg60: 40 },
-    full: { avg60: 6 },
+    some: { avg60: 55 },
+    full: { avg60: 10 },
   };
   const governor = makeGovernor(report);
   assert.equal(governor.getDecision().mode, 'critical');
@@ -315,24 +333,24 @@ test('pressure holds survive missing evidence and require recovery margins', () 
 
   report.checks.memory.pressure = {
     status: 'available',
-    some: { avg60: 25 },
-    full: { avg60: 0.8 },
+    some: { avg60: 35 },
+    full: { avg60: 5 },
   };
   assert.equal(governor.getDecision().mode, 'critical',
-    'a critical PSI hold remains until both memory pressure metrics clear the critical recovery margin');
+    'a critical PSI hold remains until both memory pressure metrics clear the relaxed critical recovery margin');
 
   report.checks.memory.pressure = {
     status: 'available',
-    some: { avg60: 15 },
-    full: { avg60: 0.5 },
+    some: { avg60: 20 },
+    full: { avg60: 1 },
   };
   assert.equal(governor.getDecision().mode, 'constrained',
-    'recovery from critical pressure may step down to constrained');
+    'after critical recovery, sustained moderate pressure may step down to constrained');
 
   report.checks.memory.pressure = {
     status: 'available',
-    some: { avg60: 4 },
-    full: { avg60: 0.1 },
+    some: { avg60: 8 },
+    full: { avg60: 0.5 },
   };
   assert.equal(governor.getDecision().mode, 'normal');
 });

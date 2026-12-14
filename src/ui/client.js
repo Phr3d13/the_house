@@ -123,7 +123,6 @@ let activeTurnId = null;
 let activeTurnOutcomeUncertain = false;
 let isCancellingTurn = false;
 let runtimeRecoveryStatus = 'none';
-const reportedUncertainTurnErrors = new Set();
 
 // Browser/client lifecycle: compare this page's embedded source fingerprint
 // with the server's current fingerprint and reload only when no resident turn
@@ -265,6 +264,11 @@ const defaultModelSelect = document.getElementById("defaultModel");
 const conversationTurnTimeoutInput = document.getElementById("conversationTurnTimeoutMinutes");
 const inferenceIdleTimeoutInput = document.getElementById("inferenceIdleTimeoutMinutes");
 const maxConcurrentInferenceInput = document.getElementById("maxConcurrentInference");
+const inferenceContextLengthInput = document.getElementById("inferenceContextLength");
+const inferenceFlashAttentionCheckbox = document.getElementById("inferenceFlashAttention");
+const inferenceKvCacheTypeSelect = document.getElementById("inferenceKvCacheType");
+const inferenceParallelRequestsInput = document.getElementById("inferenceParallelRequests");
+const inferenceModelStoreDirectoryInput = document.getElementById("inferenceModelStoreDirectory");
 const ownerDisplayNameInput = document.getElementById("ownerDisplayName");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
@@ -353,7 +357,12 @@ async function openSettings() {
     conversationTurnTimeoutInput.value = Math.round((result.data.conversation_turn_timeout_ms ?? 0) / 60000);
     inferenceIdleTimeoutInput.value = Math.round((result.data.inference_idle_timeout_ms || 1800000) / 60000);
     maxConcurrentInferenceInput.value = result.data.max_concurrent_inference || 1;
-    houseSettingsStatus.textContent = "Operational settings are stored separately from the owner key in settings.env.";
+    inferenceContextLengthInput.value = result.data.inference_context_length ?? 65536;
+    inferenceFlashAttentionCheckbox.checked = result.data.inference_flash_attention !== false;
+    inferenceKvCacheTypeSelect.value = result.data.inference_kv_cache_type || "q8_0";
+    inferenceParallelRequestsInput.value = result.data.inference_num_parallel_requests ?? 4;
+    inferenceModelStoreDirectoryInput.value = result.data.inference_model_store_directory || "";
+    houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Managed-daemon tuning below takes effect only after restarting House; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
 const capabilityDescriptions = {
@@ -661,9 +670,13 @@ async function saveSettings() {
     const turnMinutes = Number(conversationTurnTimeoutInput.value);
     const idleMinutes = Number(inferenceIdleTimeoutInput.value);
     const concurrency = Number(maxConcurrentInferenceInput.value);
+    const contextLength = Number(inferenceContextLengthInput.value);
+    const parallelRequests = Number(inferenceParallelRequestsInput.value);
     if (!Number.isInteger(turnMinutes) || turnMinutes < 0 || turnMinutes > 1440) throw new Error("Conversation turn duration must be 0 (no overall deadline) or between 1 and 1440 minutes.");
     if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) throw new Error("Inference idle timeout must be between 1 and 1440 minutes.");
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Concurrent resident turns must be between 1 and 16.");
+    if (!Number.isInteger(contextLength) || contextLength < 2048 || contextLength > 1048576) throw new Error("Model context length must be between 2,048 and 1,048,576 tokens.");
+    if (!Number.isInteger(parallelRequests) || parallelRequests < 1 || parallelRequests > 16) throw new Error("Parallel model requests must be between 1 and 16.");
     const response = await apiFetch(`${API_BASE_URL}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -672,7 +685,12 @@ async function saveSettings() {
             owner_display_name: ownerDisplayNameInput.value.trim(),
             conversation_turn_timeout_ms: turnMinutes * 60000,
             inference_idle_timeout_ms: idleMinutes * 60000,
-            max_concurrent_inference: concurrency
+            max_concurrent_inference: concurrency,
+            inference_context_length: contextLength,
+            inference_flash_attention: inferenceFlashAttentionCheckbox.checked,
+            inference_kv_cache_type: inferenceKvCacheTypeSelect.value,
+            inference_num_parallel_requests: parallelRequests,
+            inference_model_store_directory: inferenceModelStoreDirectoryInput.value.trim()
         })
     });
     const result = await response.json();
@@ -682,7 +700,7 @@ async function saveSettings() {
         message.textContent = ownerDisplayName;
     }
     settingsModal.classList.add("hidden");
-    showSystemMessage("House settings saved. Operational settings were applied; existing residents keep their assigned models.");
+    showSystemMessage("House settings saved. Operational settings were applied; managed inference tuning will take effect after you restart House. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident = residents.find(item => item.id === selectedResidentId);
@@ -1210,11 +1228,12 @@ function classifyResidentRecoveryRecord(record) {
 
 function appendResidentWorkRecoveryControls(residentItem, resident) {
     const recovery = residentWorkRecoveryStates.get(resident.id);
-    const records = recovery?.items || [];
+    const allRecords = recovery?.items || [];
+    const records = allRecords.filter(record => record.defer_display_until_owner_work_settles !== true);
     const capabilityOutcomes = recovery?.capability_outcomes || [];
     const providerOutcomes = recovery?.provider_outcomes || [];
-    const standaloneProviderOutcomes = getStandaloneProviderOutcomes(records, providerOutcomes);
-    const standaloneCapabilityOutcomes = getStandaloneCapabilityOutcomes(records, capabilityOutcomes);
+    const standaloneProviderOutcomes = getStandaloneProviderOutcomes(allRecords, providerOutcomes);
+    const standaloneCapabilityOutcomes = getStandaloneCapabilityOutcomes(allRecords, capabilityOutcomes);
     const itemCount = records.length + standaloneProviderOutcomes.length + standaloneCapabilityOutcomes.length;
     if (!itemCount) {
         residentWorkRecoveryOpen.delete(resident.id);
@@ -2599,16 +2618,26 @@ function showSystemMessage(text) {
  * The durable House turn remains running until backend completion/cancellation
  * is confirmed, so the owner must not blindly resend the same request.
  */
-function showUncertainTurnNotice(turn) {
-    if (!turn || !["running", "interrupted"].includes(turn.status) || !turn.error) return;
-    const key = `${turn.id || turn.user_message_id || "unknown"}:${turn.error}`;
-    if (reportedUncertainTurnErrors.has(key)) return;
-    reportedUncertainTurnErrors.add(key);
+function turnOutcomeNotice(turn) {
     const detail = turn.status === "interrupted"
         ? "House has stopped processing this turn, but the inference provider did not confirm backend cancellation. Treat the provider outcome as uncertain; review the interrupted work before continuing."
         : "The resident's turn is unresolved. The runtime may still be working; do not resend this message until the turn is checked.";
-    showSystemMessage(`${detail} Runtime detail: ${turn.error}`);
+    return `${detail} Runtime detail: ${turn.error}`;
 }
+
+function showUncertainTurnNotice(turn) {
+    if (!turn || !["running", "interrupted"].includes(turn.status) || !turn.error) return;
+    const stream = restoreDurableTurnStream(
+        turn,
+        turn.resident_id || selectedResidentId,
+        turn.conversation_id || activeConversationId,
+    );
+    if (!stream) return;
+    stream.error = turn.error;
+    stream.outcomeNotice = turnOutcomeNotice(turn);
+    renderLiveStream(stream);
+}
+
 
 /**
  * Send a message to the selected resident
@@ -2795,9 +2824,9 @@ async function cancelActiveTurn() {
         }
         activeTurnId = null;
         if (result.data?.outcome_uncertain) {
+            // The canonical snapshot below restores the notice inside the
+            // originating partial-turn bubble rather than at feed bottom.
             activeTurnOutcomeUncertain = true;
-            showSystemMessage(result.data.message ||
-                "House stopped processing this turn, but the inference provider did not confirm backend cancellation. Its resource usage may continue; the turn remains marked uncertain.");
         } else {
             activeTurnOutcomeUncertain = false;
             showSystemMessage("The resident's response was stopped.");
@@ -2972,7 +3001,9 @@ function renderLiveStream(stream) {
         content.className = "message-content";
         const status = document.createElement("div");
         status.className = "live-message-status";
-        message.append(speaker, content, status);
+        const detail = document.createElement("div");
+        detail.className = "live-message-detail";
+        message.append(speaker, content, status, detail);
         stream.elements.push(message);
     }
 
@@ -2993,6 +3024,7 @@ function renderLiveStream(stream) {
         }
         const content = message.querySelector(".message-content");
         const status = message.querySelector(".live-message-status");
+        const detail = message.querySelector(".live-message-detail");
         if (item.kind === "tool") {
             const capability = String(item.notice.capability || "unknown capability");
             const labels = {
@@ -3008,12 +3040,20 @@ function renderLiveStream(stream) {
             const target = typeof item.notice.displayTarget === "string" ? item.notice.displayTarget : "";
             if (content) content.textContent = target ? `${label} · ${target}` : label;
             if (status) status.hidden = true;
+            if (detail) {
+                detail.textContent = "";
+                detail.hidden = true;
+            }
         } else {
             if (content) renderMarkdown(content, item.text);
+            const isLatest = item.index === stream.segments.length - 1;
             if (status) {
-                const isLatest = item.index === stream.segments.length - 1;
                 status.textContent = isLatest ? stream.statusLabel : "";
                 status.hidden = !isLatest;
+            }
+            if (detail) {
+                detail.textContent = isLatest ? (stream.outcomeNotice || "") : "";
+                detail.hidden = !isLatest || !stream.outcomeNotice;
             }
         }
     });
@@ -3047,7 +3087,7 @@ function renderActiveStreamsForResident(residentId) {
     for (const stream of liveTurnStreams.values()) {
         if (stream.residentId === residentId &&
             stream.conversationId === activeConversationId &&
-            (stream.active || stream.text)) renderLiveStream(stream);
+            (stream.active || stream.text || stream.outcomeNotice)) renderLiveStream(stream);
     }
 }
 
@@ -3111,7 +3151,13 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
             cancelled: "Response stopped · partial output preserved",
         })[turn.status] || "Partial response preserved";
     }
-    if (turn.error) stream.error = turn.error;
+    if (turn.error && ["running", "interrupted"].includes(turn.status)) {
+        stream.error = turn.error;
+        stream.outcomeNotice = turnOutcomeNotice(turn);
+    } else {
+        stream.outcomeNotice = "";
+        if (!turn.error) stream.error = null;
+    }
     return stream;
 }
 
@@ -3419,23 +3465,21 @@ function connectHouseEventStream() {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         updateResidentLiveActivity(payload.resident_id, "outcome_uncertain");
-        const stream = liveTurnStreams.get(payload.turn_id);
-        if (stream?.text) {
-            stream.active = false;
-            stream.terminalStatus = "uncertain";
-            stream.statusLabel = "Turn outcome uncertain · partial output preserved";
-            stream.error = payload.data?.error || null;
-            renderLiveStream(stream);
-        } else {
-            removeLiveStream(payload.turn_id);
-        }
+        showUncertainTurnNotice({
+            id: payload.turn_id,
+            resident_id: payload.resident_id,
+            conversation_id: payload.conversation_id,
+            user_message_id: payload.user_message_id || null,
+            status: "running",
+            outcome_uncertain: true,
+            error: payload.data?.error ||
+                "The inference provider did not confirm backend cancellation.",
+        });
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
         liveResidentActivity.delete(payload.resident_id);
         activeTurnOutcomeUncertain = true;
         setResidentThinking(false);
-        showSystemMessage(payload.data?.error ||
-            "House stopped processing this turn, but the inference provider did not confirm backend cancellation. The turn remains marked uncertain.");
         updateTurnControls();
         void syncConversationState();
     });

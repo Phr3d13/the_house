@@ -163,7 +163,7 @@ test('the WebUI creates a live message placeholder with content and status regio
   assert.match(source, /message\.className = "message assistant live-stream-message"/);
   assert.match(source, /content\.className = "message-content"/);
   assert.match(source, /status\.className = "live-message-status"/);
-  assert.match(source, /message\.append\(speaker, content, status\)/);
+  assert.match(source, /message\.append\(speaker, content, status, detail\)/);
   assert.match(source, /function renderLiveStream\(stream\)/);
   assert.match(source, /const stream = getOrCreateLiveStream\(payload\);[\s\S]*?renderLiveStream\(stream\)/);
 });
@@ -306,4 +306,25 @@ test('browser shows each tool call from request through its terminal outcome', (
   for (const status of ['requested', 'awaiting_approval', 'executing', 'succeeded', 'failed', 'not_executed', 'uncertain']) {
     assert.ok(source.includes(`${status}:`), `expected a visible label for ${status}`);
   }
+});
+
+test('uncertain provider outcome detail stays inside the originating live turn bubble', () => {
+  assert.ok(source.includes('function turnOutcomeNotice(turn)'));
+  assert.ok(source.includes('function showUncertainTurnNotice(turn)'));
+  const noticeStart = source.indexOf('function showUncertainTurnNotice(turn)');
+  const noticeEnd = source.indexOf("async function sendMessage()", noticeStart);
+  const notice = source.slice(noticeStart, noticeEnd);
+  assert.ok(notice.includes('restoreDurableTurnStream'));
+  assert.ok(notice.includes('renderLiveStream(stream)'));
+  assert.ok(!notice.includes('showSystemMessage'));
+  assert.ok(source.includes('stream.outcomeNotice = turnOutcomeNotice(turn)'));
+  assert.ok(source.includes('detail.className = "live-message-detail"'));
+  assert.ok(source.includes('detail.textContent = isLatest ? (stream.outcomeNotice || "") : ""'));
+  assert.ok(source.includes('(stream.active || stream.text || stream.outcomeNotice)'));
+  const uncertainStart = source.indexOf('source.addEventListener("turn.uncertain"');
+  const uncertainEnd = source.indexOf('for (const type of ["turn.completed"', uncertainStart);
+  const uncertainHandler = source.slice(uncertainStart, uncertainEnd);
+  assert.ok(uncertainHandler.includes('showUncertainTurnNotice'));
+  assert.ok(uncertainHandler.includes('status: "running"'));
+  assert.ok(!uncertainHandler.includes('showSystemMessage'));
 });

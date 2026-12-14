@@ -417,6 +417,21 @@
             letter-spacing: .02em;
         }
 
+        .live-message-detail {
+            order: 3;
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px solid var(--house-border, #555);
+            color: var(--house-muted, #aeb8c4);
+            font-size: .78rem;
+            line-height: 1.45;
+            white-space: pre-wrap;
+        }
+
+        .live-message-detail[hidden] {
+            display: none;
+        }
+
         .live-stream-message .message-content {
             order: 1;
         }
@@ -1022,6 +1037,15 @@
         <div class="form-group"><label class="form-label" for="conversationTurnTimeoutMinutes">Optional maximum conversation turn duration (minutes)</label><input class="form-input" id="conversationTurnTimeoutMinutes" type="number" min="0" max="1440" step="1"><small style="color:#888">Set to 0 for no overall turn deadline. Provider-header and inference-idle safeguards remain active. Maximum optional deadline: 24 hours. Applies to new turns.</small></div>
         <div class="form-group"><label class="form-label" for="inferenceIdleTimeoutMinutes">Inference meaningful-progress timeout (minutes)</label><input class="form-input" id="inferenceIdleTimeoutMinutes" type="number" min="1" max="1440" step="1"><small style="color:#888">How long House waits for response content or a tool call. Private model-thinking activity does not reset this timer.</small></div>
         <div class="form-group"><label class="form-label" for="maxConcurrentInference">Maximum concurrent resident turns</label><input class="form-input" id="maxConcurrentInference" type="number" min="1" max="16" step="1"><small style="color:#888">Default: 1. Increasing this allows more residents to use inference simultaneously and may increase hardware load.</small></div>
+        </section>
+        <section class="capability-section" aria-labelledby="managedInferenceHeading">
+        <h3 class="form-label" id="managedInferenceHeading">Managed inference daemon</h3>
+        <p style="color:#888;font-size:.84rem;line-height:1.5;margin:0 0 14px">These settings configure the bundled, House-managed Ollama daemon. They are read at startup, not changed live. Save your changes and restart House to apply them. They do not configure an external Ollama service.</p>
+        <div class="form-group"><label class="form-label" for="inferenceModelStoreDirectory">Model store directory</label><input class="form-input" id="inferenceModelStoreDirectory" type="text" maxlength="4096" placeholder="Leave blank to use House data/inference/models"><small style="color:#888">Path to the directory containing your Ollama models. Use an absolute path for an existing external model store, such as /mnt/ext4_1/ollama. Leave blank to use House's own model directory.</small></div>
+        <div class="form-group"><label class="form-label" for="inferenceContextLength">Model context length (tokens)</label><input class="form-input" id="inferenceContextLength" type="number" min="2048" max="1048576" step="1024"><small style="color:#888">Maximum conversation context allocated to each loaded model. Larger contexts use more memory. Default: 65,536.</small></div>
+        <div class="form-group"><label class="form-label" for="inferenceFlashAttention"><input id="inferenceFlashAttention" type="checkbox" style="margin-right:8px;accent-color:var(--house-link,#4a90d9)">Enable flash attention</label><small style="color:#888">Enables the backend's flash-attention implementation where supported.</small></div>
+        <div class="form-group"><label class="form-label" for="inferenceKvCacheType">KV cache quantization</label><select class="form-input" id="inferenceKvCacheType"><option value="f16">f16 (full precision)</option><option value="q8_0">q8_0 (8-bit)</option><option value="q4_0">q4_0 (4-bit)</option></select><small style="color:#888">Lower-bit caches use less memory, with possible quality/performance trade-offs.</small></div>
+        <div class="form-group"><label class="form-label" for="inferenceParallelRequests">Parallel model requests</label><input class="form-input" id="inferenceParallelRequests" type="number" min="1" max="16" step="1"><small style="color:#888">How many inference requests the managed daemon may process concurrently. Higher values can increase memory use.</small></div>
         </section>
         <div class="capability-status" id="houseSettingsStatus" role="status" aria-live="polite"></div>
         <div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>

@@ -170,7 +170,11 @@ async function gpuSnapshot() {
 
 export function createDiagnosticTools(options = {}) {
   const dataDirectory = path.resolve(options.dataDir || './data');
-  const ollamaBase = localOllamaBase(options.ollamaBaseUrl || process.env.OLLAMA_HOST);
+  const resolveOllamaBase = () => localOllamaBase(
+    typeof options.getOllamaBaseUrl === 'function'
+      ? options.getOllamaBaseUrl()
+      : options.ollamaBaseUrl || process.env.OLLAMA_HOST,
+  );
 
   return {
     async systemResources() {
@@ -198,6 +202,7 @@ export function createDiagnosticTools(options = {}) {
     },
 
     async modelInventory() {
+      const ollamaBase = resolveOllamaBase();
       if (!ollamaBase) return { available: false, reason: 'ollama_endpoint_not_allowed' };
       const [tags, running] = await Promise.all([
         ollamaGet(ollamaBase, '/api/tags'),
@@ -238,6 +243,7 @@ export function createDiagnosticTools(options = {}) {
     },
 
     async providerStatus() {
+      const ollamaBase = resolveOllamaBase();
       if (!ollamaBase) return { available: false, reason: 'ollama_endpoint_not_allowed' };
       // A cheap read-only health probe: do not issue /api/show calls or load models.
       const [tags, running] = await Promise.all([

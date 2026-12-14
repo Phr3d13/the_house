@@ -167,8 +167,34 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   await handle.close();
 });
 
+test('Ollama per-request thinking policy overrides the adapter default', async () => {
+  const requestedModes = [];
+  const adapter = new OllamaInferenceAdapter({
+    think: true,
+    fetchImpl: async (_url, options) => {
+      requestedModes.push(JSON.parse(options.body).think);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Visible answer.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  for (const override of [undefined, false, true]) {
+    const result = await broker.execute(request(
+      override === undefined ? {} : { thinking: override },
+    ));
+    assert.equal(result.status, 'completed');
+  }
+  assert.deepEqual(requestedModes, [true, false, true]);
+});
+
 test('Ollama adapter can explicitly disable thinking for bounded text turns', async () => {
   let body;
+  const lifecycle = [];
   const adapter = new OllamaInferenceAdapter({
     think: false,
     fetchImpl: async (_url, options) => {
@@ -179,10 +205,13 @@ test('Ollama adapter can explicitly disable thinking for bounded text turns', as
       ]);
     },
   });
-  const handle = await adapter.startInference(request());
+  const handle = await adapter.startInference(request(), {
+    onLifecycle: (phase, details) => lifecycle.push({ phase, details }),
+  });
   const events = [];
   for await (const item of handle.events) events.push(item);
   assert.equal(body.think, false);
+  assert.equal(lifecycle.find(item => item.phase === 'request_started')?.details.thinking_mode, 'disabled');
   assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
   await handle.close();
 });
