@@ -564,7 +564,11 @@ export class ToolExecutor {
         // event prompts the WebUI to refresh its approval queue.
         const approvalPromise = this.approvalManager.request({
           residentId, residentName: resident.name, toolName: capability,
-          sessionId: provenance.conversation_id,
+          // Recovery decisions are owner attestations about one exact
+          // provider/capability operation. Do not inherit or create a
+          // conversation-scoped session grant for these tools.
+          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability)
+            ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
             ? 'Modify files inside the configured workspace. Review the operation, target path, and proposed content carefully. This approval applies to this one invocation only.'
             : ({
