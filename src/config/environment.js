@@ -226,14 +226,14 @@ function validateOperationalSettings(values) {
   const parallel = values.HOUSE_INFERENCE_NUM_PARALLEL;
   const modelsDirectory = values.HOUSE_INFERENCE_MODELS;
   if (typeof values.HOUSE_HOST !== 'string' || !values.HOUSE_HOST.trim() ||
-      values.HOUSE_HOST.length > 255 || /[\\s/\\\\\0\r\n]/.test(values.HOUSE_HOST))
+      values.HOUSE_HOST.length > 255 || values.HOUSE_HOST.includes('/') || values.HOUSE_HOST.includes('\\') || /\s/.test(values.HOUSE_HOST) || /[\0\r\n]/.test(values.HOUSE_HOST))
     throw new TypeError('HOUSE_HOST must be a hostname or IP address without spaces or path separators');
   if (!Number.isSafeInteger(values.HOUSE_PORT) || values.HOUSE_PORT < 1 || values.HOUSE_PORT > 65535)
     throw new TypeError('HOUSE_PORT must be an integer between 1 and 65535');
   if (typeof values.HOUSE_TLS_ENABLED !== 'boolean')
     throw new TypeError('HOUSE_TLS_ENABLED must be true or false');
   for (const key of ['HOUSE_TLS_KEY_FILE', 'HOUSE_TLS_CERT_FILE']) {
-    if (typeof values[key] !== 'string' || values[key].length > 4096 || /[\\0\r\n]/.test(values[key]))
+    if (typeof values[key] !== 'string' || values[key].length > 4096 || /[\0\r\n]/.test(values[key]))
       throw new TypeError('TLS file paths must be text no longer than 4096 characters');
   }
   if (values.HOUSE_TLS_ENABLED && (!values.HOUSE_TLS_KEY_FILE.trim() || !values.HOUSE_TLS_CERT_FILE.trim()))
