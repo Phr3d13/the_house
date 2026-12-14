@@ -70,6 +70,8 @@ export class HouseTurnCoordinator {
       phase: 'resident_queue',
       admitted: false,
       inferenceLane: lane,
+      cooperativeYieldRequested: false,
+      cooperativeYieldReason: null,
     };
     this.requests.set(turnId, request);
 
@@ -100,6 +102,10 @@ export class HouseTurnCoordinator {
       const executionContext = Object.freeze({
         ...lease.context,
         inferenceAdmission,
+        shouldYield: () => request.cooperativeYieldRequested === true,
+        getYieldRequest: () => request.cooperativeYieldRequested
+          ? Object.freeze({ reason: request.cooperativeYieldReason || 'human_interaction' })
+          : null,
       });
       withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase, inference_lane: lane }));
       try {
@@ -163,6 +169,20 @@ export class HouseTurnCoordinator {
         },
       );
     });
+  }
+
+  requestCooperativeYield(residentId, reason = 'human_interaction') {
+    if (typeof residentId !== 'string' || !residentId) return false;
+    const turnId = this.activeByResident.get(residentId);
+    const request = turnId ? this.requests.get(turnId) : null;
+    if (!request || !['autonomy', 'background'].includes(request.inferenceLane)) return false;
+    request.cooperativeYieldRequested = true;
+    request.cooperativeYieldReason = String(reason || 'human_interaction').slice(0, 120);
+    return true;
+  }
+
+  isCooperativeYieldRequested(turnId) {
+    return this.requests.get(turnId)?.cooperativeYieldRequested === true;
   }
 
   cancelQueuedTurn(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {
