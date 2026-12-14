@@ -137,20 +137,16 @@ const humanInteractionLeaseController = new HumanInteractionLeaseController({
     },
 });
 
-function syncHumanInteractionTarget() {
-    const residentId = conversationTargetSelect?.value || selectedResidentId;
-    void humanInteractionLeaseController.setTarget({
-        residentId,
-        conversationId: activeConversationId,
-    });
+function syncHumanInteractionTarget(residentId = conversationTargetSelect?.value || selectedResidentId, conversationId = activeConversationId) {
+    return humanInteractionLeaseController.setTarget({ residentId, conversationId });
 }
 
 function setHumanInteractionEngaged(engaged) {
-    void humanInteractionLeaseController.setEngaged(engaged);
+    return humanInteractionLeaseController.setEngaged(engaged);
 }
 
 function setHumanInteractionPageActive() {
-    void humanInteractionLeaseController.setPageActive(
+    return humanInteractionLeaseController.setPageActive(
         document.visibilityState === "visible" && document.hasFocus(),
     );
 }
@@ -3834,13 +3830,15 @@ async function sendMessage() {
             if (selectionRevision === residentSelectionRevision) activeConversationId = targetConversationId;
         }
 
-        syncHumanInteractionTarget();
-        setHumanInteractionEngaged(true);
-        setHumanInteractionPageActive();
+        // Complete the lease acquisition before the owner message enters
+        // House's resident FIFO, so the scheduler sees human attention first.
+        await syncHumanInteractionTarget(targetResidentId, targetConversationId);
+        await setHumanInteractionEngaged(true);
+        await setHumanInteractionPageActive();
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", target_resident_id: conversationTargetSelect?.value || selectedResidentId, ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
+            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", target_resident_id: targetResidentId, ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
