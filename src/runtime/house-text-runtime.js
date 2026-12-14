@@ -994,10 +994,17 @@ export class HouseTextResidentRuntime {
       }
     };
     const createCooperativeYieldError = () => {
-      const error = new Error('House safely yielded this autonomy slice for an active human interaction');
+      const yieldReason = executionContext.getYieldRequest?.()?.reason || 'human_interaction';
+      const isInterjection = yieldReason === 'human_interjection';
+      const error = new Error(isInterjection
+        ? 'House parked this response at a safe inference boundary for a human interjection'
+        : 'House safely yielded this autonomy slice for an active human interaction');
       error.houseCooperativeYield = true;
+      error.houseCooperativeYieldReason = yieldReason;
       error.houseCooperativeYieldCheckpoint = Object.freeze({
-        next_action: 'Resume this objective from the House work checkpoint and the durable autonomy conversation. Inspect completed tool results before taking another action.',
+        next_action: isInterjection
+          ? 'Continue from this conversation and the visible partial response, taking the new human interjection into account. Do not repeat completed actions.'
+          : 'Resume this objective from the House work checkpoint and the durable autonomy conversation. Inspect completed tool results before taking another action.',
         completed_steps: executedCapabilities
           .filter(item => item.status === 'succeeded')
           .map(item => `House capability completed: ${item.name} (call ${item.call_id})`)
@@ -1174,7 +1181,7 @@ export class HouseTextResidentRuntime {
       let pendingNarratedToolCallRecovery = null;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
-        if (autonomousTurn && executionContext.shouldYield?.()) {
+        if (executionContext.shouldYield?.()) {
           throw createCooperativeYieldError();
         }
         const responseRecoveryAttempt = responseRecoverySourceRequestId !== null && continuationThinking === false
@@ -1682,6 +1689,9 @@ export class HouseTextResidentRuntime {
 
         finalInvocationContentLength = invocationContent.join('').length;
         if (invocationCalls.length > 0) pendingNarratedToolCallRecovery = null;
+        if (invocationCalls.length === 0 && executionContext.shouldYield?.()) {
+          throw createCooperativeYieldError();
+        }
         if (invocationCalls.length === 0) {
           if (activeModelHandoff?.autoReturnAfterInvocation) {
             // A one-shot specialist has finished consuming its image payload.
@@ -2124,7 +2134,7 @@ export class HouseTextResidentRuntime {
         // A yield is cooperative, not cancellation: allow the current
         // provider request and every tool in its emitted batch to settle, then
         // park before dispatching the next continuation.
-        if (autonomousTurn && executionContext.shouldYield?.()) {
+        if (executionContext.shouldYield?.()) {
           throw createCooperativeYieldError();
         }
         if (turnSignal.aborted) {
