@@ -475,6 +475,10 @@ export class AutonomyScheduler {
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     const lifecycle = this.workStack.list(residentId);
     if (lifecycle.owner_paused === true) return false;
+    if (this.humanInteractionRegistry?.hasActiveForResident?.(residentId)) {
+      this.deferredResidents.add(residentId);
+      return false;
+    }
     if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
       houseDebug.log('autonomy', 'resident_wake_blocked_uncertain', {
         resident_id: residentId,
