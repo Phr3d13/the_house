@@ -423,6 +423,20 @@ export function loadHouseConfiguration(options = {}) {
   const server = loadHouseEnvironment({ ...options, configPath: paths.serverPath });
   const env = options.env ?? process.env;
   const settingsStore = createHouseSettingsStore({ ...options, settingsPath: paths.settingsPath });
+  // Migrate legacy environment-provided TLS paths into settings.env once. This
+  // means a user can replace old long startup commands with plain npm start
+  // without silently losing HTTPS on the next restart.
+  const storedSettings = parseEnvironmentFile(readFileSync(paths.settingsPath, 'utf8'), paths.settingsPath);
+  const legacyTlsEnabled = env.HOUSE_TLS_ENABLED === 'true' ||
+    (env.HOUSE_TLS_ENABLED === undefined && env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE);
+  if (legacyTlsEnabled && env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE &&
+      !storedSettings.HOUSE_TLS_KEY_FILE && !storedSettings.HOUSE_TLS_CERT_FILE) {
+    settingsStore.update({
+      server_https_enabled: true,
+      server_tls_key_file: env.HOUSE_TLS_KEY_FILE,
+      server_tls_cert_file: env.HOUSE_TLS_CERT_FILE,
+    });
+  }
   const settings = settingsStore.get();
   // Populate process.env only when no explicit deployment override was supplied.
   for (const [key, value] of Object.entries({
