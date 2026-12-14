@@ -178,7 +178,7 @@ export class HouseAPI {
     const emit = this.turnEventEmitters.get(turnId);
     if (!emit) return false;
     await emit(type, data);
-    if (['turn.completed', 'turn.failed', 'turn.cancelled'].includes(type)) {
+    if (['turn.completed', 'turn.failed', 'turn.cancelled', 'turn.uncertain'].includes(type)) {
       this.turnEventEmitters.delete(turnId);
     }
     return true;
@@ -2899,6 +2899,10 @@ export class HouseAPI {
         ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
       await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
       const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
+        error: interruptedTurn?.error || reason,
+        outcome_uncertain: true,
+      });
       return {
         success: false,
         code: 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED',
