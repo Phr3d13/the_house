@@ -236,7 +236,7 @@ test('Know Your Meme reader can fall back to Article JSON-LD when the HTML page 
     '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"shell"}</script>' +
     '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article",' +
     '"headline":"Structured Meme","description":"A structured description",' +
-    '"articleBody":"About\\\\nA meme explained.\\\\nOrigin\\\\nIt began on a public forum."}</script>' +
+    '"articleBody":"About\\nA meme explained.\\nOrigin\\nIt began on a public forum."}</script>' +
     '</head><body><main></main></body></html>';
   const fetchImpl = async () => new Response(html, {
     status: 200, headers: { 'content-type': 'text/html' },
@@ -244,6 +244,7 @@ test('Know Your Meme reader can fall back to Article JSON-LD when the HTML page 
   const page = await readPublicWeb('https://knowyourmeme.com/memes/structured-meme', { fetchImpl });
   assert.equal(page.knowyourmeme.structured_body_used, true);
   assert.match(page.content, /It began on a public forum/);
+  assert.deepEqual(page.knowyourmeme.sections, ['About', 'Origin']);
   assert.equal(page.description, 'A structured description');
 });
 
