@@ -3939,16 +3939,19 @@ function renderLiveStreamNow(stream) {
 
     items.forEach((item, itemIndex) => {
         const message = stream.elements[itemIndex];
-        if (stream.userMessageId) message.dataset.streamUserMessageId = stream.userMessageId;
-        message.title = stream.error || "";
+        if (stream.userMessageId && message.dataset.streamUserMessageId !== stream.userMessageId) {
+            message.dataset.streamUserMessageId = stream.userMessageId;
+        }
+        const messageTitle = stream.error || "";
+        if (message.title !== messageTitle) message.title = messageTitle;
         const nextClassName = item.kind === "tool"
             ? "message system tool-use-notice live-tool-notice"
             : "message assistant live-stream-message";
         if (message.className !== nextClassName) message.className = nextClassName;
-        message.dataset.streamTurnId = stream.turnId;
+        if (message.dataset.streamTurnId !== stream.turnId) message.dataset.streamTurnId = stream.turnId;
         if (item.kind === "tool") {
-            message.dataset.toolCallId = item.notice.callId;
-            message.dataset.toolTurnId = stream.turnId;
+            if (message.dataset.toolCallId !== item.notice.callId) message.dataset.toolCallId = item.notice.callId;
+            if (message.dataset.toolTurnId !== stream.turnId) message.dataset.toolTurnId = stream.turnId;
         } else {
             delete message.dataset.toolCallId;
             delete message.dataset.toolTurnId;
@@ -3971,10 +3974,10 @@ function renderLiveStreamNow(stream) {
             const target = typeof item.notice.displayTarget === "string" ? item.notice.displayTarget : "";
             const toolText = target ? `${label} · ${target}` : label;
             if (content && content.textContent !== toolText) content.textContent = toolText;
-            if (status) status.hidden = true;
+            if (status && !status.hidden) status.hidden = true;
             if (detail) {
-                detail.textContent = "";
-                detail.hidden = true;
+                if (detail.textContent) detail.textContent = "";
+                if (!detail.hidden) detail.hidden = true;
             }
         } else {
             if (content) {
@@ -4006,21 +4009,27 @@ function renderLiveStreamNow(stream) {
                 if (statusLabel && statusLabel.textContent !== (isLatest ? stream.statusLabel : "")) {
                     statusLabel.textContent = isLatest ? stream.statusLabel : "";
                 }
-                status.dataset.userMessageId = stream.userMessageId || "";
+                const userMessageId = stream.userMessageId || "";
+                if (status.dataset.userMessageId !== userMessageId) status.dataset.userMessageId = userMessageId;
                 const timerState = stream.userMessageId
                     ? turnTimingsByUserMessage.get(stream.userMessageId) : null;
                 if (elapsedLabel) {
-                    elapsedLabel.textContent = timerState
+                    const elapsedText = timerState
                         ? `Elapsed ${formatPromptElapsedDuration(timerState.elapsed_ms)}`
                         : "";
-                    elapsedLabel.hidden = !isLatest || !timerState || Boolean(timerState.finished_at);
+                    if (elapsedLabel.textContent !== elapsedText) elapsedLabel.textContent = elapsedText;
+                    const elapsedHidden = !isLatest || !timerState || Boolean(timerState.finished_at);
+                    if (elapsedLabel.hidden !== elapsedHidden) elapsedLabel.hidden = elapsedHidden;
                 }
-                status.hidden = !isLatest;
+                const statusHidden = !isLatest;
+                if (status.hidden !== statusHidden) status.hidden = statusHidden;
                 if (timerState?.finished_at) pinHouseTurnElapsed(timerState);
             }
             if (detail) {
-                detail.textContent = isLatest ? (stream.outcomeNotice || "") : "";
-                detail.hidden = !isLatest || !stream.outcomeNotice;
+                const detailText = isLatest ? (stream.outcomeNotice || "") : "";
+                if (detail.textContent !== detailText) detail.textContent = detailText;
+                const detailHidden = !isLatest || !stream.outcomeNotice;
+                if (detail.hidden !== detailHidden) detail.hidden = detailHidden;
             }
         }
     });
