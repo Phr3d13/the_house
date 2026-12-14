@@ -141,6 +141,8 @@ let activeConversationId = null;
 // explicit client state; background discovery never changes it just because a
 // newer conversation exists.
 let conversationToolbar = null;
+let conversationThreadOptionsSignature = null;
+let conversationTargetOptionsSignature = null;
 let conversationThreadSelect = null;
 let newConversationButton = null;
 let newGroupConversationButton = null;
@@ -192,49 +194,66 @@ function renderConversationToolbar() {
     ensureConversationToolbar();
     if (!conversationToolbar) return;
     conversationToolbar.hidden = false;
-    conversationThreadSelect.replaceChildren();
-    if (!conversations.length) {
-        const empty = document.createElement("option");
-        empty.value = "";
-        empty.textContent = "No threads yet";
-        conversationThreadSelect.appendChild(empty);
-        conversationThreadSelect.disabled = true;
-    } else {
-        conversationThreadSelect.disabled = false;
-        for (const conversation of conversations) {
+
+    const threadOptions = conversations.map(conversation => {
+        const title = typeof conversation.summary === "string" && conversation.summary.trim()
+            ? conversation.summary.trim()
+            : "Conversation";
+        const date = conversation.updated_at || conversation.created_at;
+        const unread = Math.max(0, Number(conversation.unread_count) || 0);
+        return {
+            value: conversation.id,
+            label: (date ? title + " · " + new Date(date).toLocaleDateString() : title) +
+                (unread ? " · " + unread + " unread" : ""),
+        };
+    });
+    const threadSignature = JSON.stringify(threadOptions);
+    if (threadSignature !== conversationThreadOptionsSignature) {
+        const options = threadOptions.length ? threadOptions : [{ value: "", label: "No threads yet" }];
+        const fragment = document.createDocumentFragment();
+        for (const item of options) {
             const option = document.createElement("option");
-            option.value = conversation.id;
-            const title = typeof conversation.summary === "string" && conversation.summary.trim()
-                ? conversation.summary.trim()
-                : "Conversation";
-            const date = conversation.updated_at || conversation.created_at;
-            const unread = Math.max(0, Number(conversation.unread_count) || 0);
-            option.textContent = (date ? title + " · " + new Date(date).toLocaleDateString() : title) +
-                (unread ? " · " + unread + " unread" : "");
-            conversationThreadSelect.appendChild(option);
+            option.value = item.value;
+            option.textContent = item.label;
+            fragment.appendChild(option);
         }
+        conversationThreadSelect.replaceChildren(fragment);
+        conversationThreadSelect.disabled = threadOptions.length === 0;
+        conversationThreadOptionsSignature = threadSignature;
     }
-    conversationThreadSelect.value = activeConversationId || "";
+    const selectedThread = activeConversationId || "";
+    if (conversationThreadSelect.value !== selectedThread) conversationThreadSelect.value = selectedThread;
+
     newConversationButton.disabled = !selectedResidentId;
     newGroupConversationButton.disabled = !selectedResidentId;
-    conversationTargetSelect.replaceChildren();
+
     const residentParticipants = conversationParticipants.filter(item => item.participant_kind === "resident");
-    for (const participant of residentParticipants) {
-        const option = document.createElement("option");
-        option.value = participant.participant_id;
-        option.textContent = "Send to " + (participant.display_name || "resident");
-        conversationTargetSelect.appendChild(option);
+    const targetOptions = residentParticipants.map(participant => ({
+        value: participant.participant_id,
+        label: "Send to " + (participant.display_name || "resident"),
+    }));
+    const targetSignature = JSON.stringify(targetOptions);
+    if (targetSignature !== conversationTargetOptionsSignature) {
+        const fragment = document.createDocumentFragment();
+        for (const item of targetOptions) {
+            const option = document.createElement("option");
+            option.value = item.value;
+            option.textContent = item.label;
+            fragment.appendChild(option);
+        }
+        conversationTargetSelect.replaceChildren(fragment);
+        conversationTargetOptionsSignature = targetSignature;
     }
     conversationTargetSelect.hidden = residentParticipants.length < 2;
     if (residentParticipants.length) {
-        conversationTargetSelect.value = residentParticipants.some(item => item.participant_id === groupTargetResidentId)
+        const targetValue = residentParticipants.some(item => item.participant_id === groupTargetResidentId)
             ? groupTargetResidentId : (residentParticipants.some(item => item.participant_id === selectedResidentId)
                 ? selectedResidentId : residentParticipants[0].participant_id);
-        groupTargetResidentId = conversationTargetSelect.value;
+        if (conversationTargetSelect.value !== targetValue) conversationTargetSelect.value = targetValue;
+        groupTargetResidentId = targetValue;
     }
     conversationInvitationsButton.hidden = currentAccessRole !== "user";
 }
-
 async function createConversationThread() {
     if (!selectedResidentId) return;
     const title = window.prompt("Name this conversation:", "New conversation");
@@ -3222,8 +3241,10 @@ function renderToolCallNotice(call) {
         uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
     };
     const summary = labels[call.status] || `Jarvis requested ${capability}; status: ${String(call.status || "unknown")}.`;
-    notice.textContent = target ? `${summary} · ${target}` : summary;
-    notice.title = call.error ? String(call.error) : `House tool record · ${call.status || "unknown"}`;
+    const noticeText = target ? summary + " · " + target : summary;
+    if (notice.textContent !== noticeText) notice.textContent = noticeText;
+    const noticeTitle = call.error ? String(call.error) : "House tool record · " + (call.status || "unknown");
+    if (notice.title !== noticeTitle) notice.title = noticeTitle;
 
     // Never guess at the location of a tool call. If the originating prompt
     // has not arrived yet, keep the notice out of the transcript; the next
@@ -3238,8 +3259,8 @@ function renderToolCallNotice(call) {
     const priorNotices = [...chatContainer.querySelectorAll(".tool-use-notice")]
         .filter(element => element !== notice &&
             element.dataset.toolTurnId === call.turn_id);
-    if (priorNotices.length) priorNotices.at(-1).after(notice);
-    else userMessage.after(notice);
+    const insertionAnchor = priorNotices.at(-1) || userMessage;
+    if (insertionAnchor.nextElementSibling !== notice) insertionAnchor.after(notice);
 }
 
 function updateTurnControls() {
@@ -3322,7 +3343,7 @@ function setResidentThinking(active, activity = "thinking") {
         scrollToBottom();
     } else if (active && indicator) {
         const label = indicator.querySelector(".resident-thinking-label");
-        if (label) label.textContent = labelText;
+        if (label && label.textContent !== labelText) label.textContent = labelText;
     } else if (!active && indicator && !sendingResidentIds.has(selectedResidentId)) {
         indicator.remove();
         return;
@@ -3763,6 +3784,7 @@ function getOrCreateLiveStream(payload) {
 function renderLiveStream(stream) {
     if (!stream || stream.residentId !== selectedResidentId ||
         stream.conversationId !== activeConversationId) return;
+    stream.snapshotRenderPending = false;
     if (stream.renderFrame !== null && stream.renderFrame !== undefined) return;
     stream.renderFrame = window.requestAnimationFrame(() => {
         stream.renderFrame = null;
@@ -3863,9 +3885,27 @@ function renderLiveStreamNow(stream) {
                 detail.hidden = true;
             }
         } else {
-            if (content && message._houseRenderedText !== item.text) {
-                renderMarkdown(content, item.text);
-                message._houseRenderedText = item.text;
+            if (content) {
+                const renderMode = stream.active ? "plain" : "markdown";
+                if (message._houseRenderedText !== item.text || message.dataset.renderMode !== renderMode) {
+                    if (renderMode === "plain") {
+                        let textNode = message._houseLiveTextNode;
+                        if (!textNode || textNode.parentNode !== content ||
+                            content.childNodes.length !== 1 || content.firstChild !== textNode) {
+                            textNode = document.createTextNode(item.text);
+                            content.replaceChildren(textNode);
+                            message._houseLiveTextNode = textNode;
+                        } else {
+                            textNode.data = item.text;
+                        }
+                        message.dataset.renderMode = "plain";
+                    } else {
+                        renderMarkdown(content, item.text);
+                        message._houseLiveTextNode = null;
+                        message.dataset.renderMode = "markdown";
+                    }
+                    message._houseRenderedText = item.text;
+                }
             }
             const isLatest = item.index === stream.segments.length - 1;
             if (status) {
@@ -3926,11 +3966,13 @@ function renderLiveStreamNow(stream) {
     scrollToBottom();
 }
 
-function renderActiveStreamsForResident(residentId) {
+function renderActiveStreamsForResident(residentId, { changedOnly = false } = {}) {
     for (const stream of liveTurnStreams.values()) {
-        if (stream.residentId === residentId &&
-            stream.conversationId === activeConversationId &&
-            (stream.active || stream.text || stream.outcomeNotice)) renderLiveStream(stream);
+        if (stream.residentId !== residentId ||
+            stream.conversationId !== activeConversationId ||
+            !(stream.active || stream.text || stream.outcomeNotice)) continue;
+        if (changedOnly && !stream.snapshotRenderPending) continue;
+        renderLiveStream(stream);
     }
 }
 
@@ -3941,6 +3983,16 @@ function renderActiveStreamsForResident(residentId) {
  */
 function restoreDurableTurnStream(turn, residentId, conversationId = activeConversationId) {
     if (!turn || typeof turn.id !== "string") return null;
+    const existingStream = liveTurnStreams.get(turn.id) || null;
+    const previousView = existingStream ? {
+        text: existingStream.text,
+        userMessageId: existingStream.userMessageId,
+        active: existingStream.active,
+        terminalStatus: existingStream.terminalStatus,
+        statusLabel: existingStream.statusLabel,
+        error: existingStream.error,
+        outcomeNotice: existingStream.outcomeNotice,
+    } : null;
     applyHouseTurnTiming(turn);
     const stream = getOrCreateLiveStream({
         turn_id: turn.id,
@@ -4002,6 +4054,15 @@ function restoreDurableTurnStream(turn, residentId, conversationId = activeConve
         stream.outcomeNotice = "";
         if (!turn.error) stream.error = null;
     }
+    const viewChanged = !previousView ||
+        previousView.text !== stream.text ||
+        previousView.userMessageId !== stream.userMessageId ||
+        previousView.active !== stream.active ||
+        previousView.terminalStatus !== stream.terminalStatus ||
+        previousView.statusLabel !== stream.statusLabel ||
+        previousView.error !== stream.error ||
+        previousView.outcomeNotice !== stream.outcomeNotice;
+    if (viewChanged) stream.snapshotRenderPending = true;
     return stream;
 }
 
@@ -4012,7 +4073,7 @@ function restoreConversationStreamCheckpoints(state, residentId) {
     for (const turn of state?.partial_turns || []) {
         restoreDurableTurnStream(turn, residentId);
     }
-    renderActiveStreamsForResident(residentId);
+    renderActiveStreamsForResident(residentId, { changedOnly: true });
 }
 
 function removeLiveStream(turnId) {
