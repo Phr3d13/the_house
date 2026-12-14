@@ -814,7 +814,7 @@ test('native runtime corrects a narrated House tool call and executes the real f
         await options.onEvent({
           schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'I’ll now call house_list_memories to inspect my saved records. Let me proceed.' },
+          data: { text: 'I’ll now call `house_list_memories` to inspect my saved records. Let me proceed.' },
         });
       } else if (requests.length === 2) {
         const recovery = request.messages.at(-1);
