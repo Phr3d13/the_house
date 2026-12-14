@@ -851,7 +851,7 @@ export class HouseTextResidentRuntime {
       let capabilityResult;
       active.capabilityInFlight = true;
       try {
-        capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal, lifecycle);
+        capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal, lifecycle, call.id);
       } catch (error) {
         active.capabilityInFlight = false;
         const capabilityMayHaveChangedHouse =
