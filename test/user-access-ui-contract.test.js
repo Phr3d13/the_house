@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const html = await readFile(path.join(root, 'index.html'), 'utf8');
+const client = await readFile(path.join(root, 'src/ui/client.js'), 'utf8');
+const server = await readFile(path.join(root, 'src/server.js'), 'utf8');
+const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
+
+test('server UI exposes owner-only account management with one-time key reveal', () => {
+  assert.match(html, /id="manageUsersBtn"/);
+  assert.match(html, /id="manageUsersModal"/);
+  assert.match(html, /id="createHouseUserForm"/);
+  assert.match(html, /id="houseUserKeyReveal"/);
+  assert.match(client, /function openHouseUserManagement\(\)/);
+  assert.match(client, /revealHouseUserKey\(result\.data\.key\.api_key/);
+  assert.match(client, /API_BASE_URL \+ "\/users\/".*\/resident-access/);
+  assert.match(client, /\/api-keys/);
+  assert.match(client, /if \(currentAccessRole !== "owner"\) return;/);
+});
+
+test('owner and user key exchanges establish mutually exclusive sessions', () => {
+  assert.match(server, /requestPath === '\/api\/auth\/user\/login'/);
+  assert.match(server, /house_user_session=.*Max-Age=0/);
+  assert.match(server, /house_owner_session=.*Max-Age=0/);
+  assert.match(server, /this\.userSessions\.revoke\(previousUserToken\)/);
+  assert.match(server, /this\.ownerSessions\.revoke\(previousOwnerToken\)/);
+});
+
+test('human user API surface excludes resident administration and House settings', () => {
+  const allowList = server.match(/const allowed =([\s\S]*?)if \(!allowed\)/)?.[1] || '';
+  assert.match(allowList, /users\/me/);
+  assert.match(allowList, /conversations/);
+  assert.doesNotMatch(allowList, /settings|resident-access|api-keys|tool-approvals|memory/);
+  assert.match(server, /principal\?\.kind === 'user'\)[\s\S]{0,180}listResidentsForHouseUser/);
+});
+
+test('group conversation storage persists accepted resident members and pending human invitees', () => {
+  assert.match(storage, /':status': userId === created_by_user_id \? 'accepted' : 'pending'/);
+  assert.match(storage, /':status': 'accepted', ':invited_by': created_by_user_id/);
+  assert.match(storage, /acceptConversationInvitation\(conversationId, userId\)/);
+  assert.match(storage, /isHouseUserAuthorizedForConversation\(userId, conversationId\)/);
+});
+
+test('server chat UI supports thread switching, group creation, invitations, and resident targeting', () => {
+  assert.match(client, /houseConversationThreadSelect/);
+  assert.match(client, /async function createConversationThread\(\)/);
+  assert.match(client, /async function openNewGroupConversation\(\)/);
+  assert.match(client, /async function openConversationInvitations\(\)/);
+  assert.match(client, /target_resident_id: conversationTargetSelect\?\.value \|\| selectedResidentId/);
+  assert.match(client, /conversations\.find\(item => item\.id === activeConversationId\)/);
+  assert.match(client, /conversation\.unread_count/);
+});
+
+test('user conversation sync does not call owner-only runtime recovery APIs', () => {
+  assert.match(client, /if \(currentAccessRole !== "user"\) await syncRuntimeRecovery\(residentId\)/);
+  assert.match(client, /if \(currentAccessRole === "owner"\) \{[\s\S]*?refreshHostResourceStatus/);
+});
