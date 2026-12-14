@@ -92,6 +92,7 @@ export class TerminalHud {
     this.getMetrics = options.getMetrics || (async () => ({}));
     this.getStatus = options.getStatus || (() => ({}));
     this.onLog = typeof options.onLog === 'function' ? options.onLog : null;
+    this.onInterrupt = typeof options.onInterrupt === 'function' ? options.onInterrupt : null;
     this.setIntervalFn = options.setIntervalFn || setInterval;
     this.clearIntervalFn = options.clearIntervalFn || clearInterval;
     this.settings = { ...DEFAULT_TERMINAL_HUD_SETTINGS, ...(options.settings || {}) };
@@ -308,7 +309,12 @@ export class TerminalHud {
   #handleInput(chunk) {
     const input = String(chunk || '');
     if (input.includes('\u0003')) {
-      process.emit('SIGINT');
+      // Raw TTY mode disables the terminal driver's normal SIGINT delivery.
+      // Restore cooked mode before asking House to shut down, then invoke the
+      // server's real shutdown callback instead of synthesizing process.emit().
+      this.stop();
+      if (this.onInterrupt) this.onInterrupt();
+      else process.emit('SIGINT');
       return;
     }
     if (input.includes('q') || input.includes('Q')) {
