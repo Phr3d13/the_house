@@ -86,7 +86,7 @@ test('granted user sessions can review pending resident palettes without seeing 
   const allowList = server.slice(allowListStart, allowListEnd);
   assert.ok(allowList.includes('visual-identity$'));
   assert.ok(allowList.includes('decision$'));
-  assert.match(allowList, /visual-identity\\/proposals\\/[^/]+\\/decision/);
+  assert.match(allowList, new RegExp("visual-identity/proposals/[^/]+/decision"));
   assert.ok(allowList.includes("req.method === 'GET'"));
   assert.ok(allowList.includes("req.method === 'POST'"));
   const identityRouteStart = server.indexOf('// Resident-authored visual identity is House-owned.');
