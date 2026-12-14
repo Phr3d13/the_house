@@ -67,18 +67,29 @@ export function listResidentUnresolvedProviderOutcomes(storage, residentId) {
     for (const entry of recovery.unresolvedProviderAttempts) {
       outcomes.push({
         turn_id: turn.id,
+        turn_status: turn.status,
+        dispatch_state: turn.dispatch_state || 'unknown',
         request_id: entry.attempt.request_id,
         provider_id: entry.attempt.provider_id,
         model_id: entry.attempt.model_id,
         status: entry.attempt.status,
         error_code: entry.attempt.error_code || null,
+        started_at: entry.attempt.started_at || null,
+        dispatched_at: entry.attempt.dispatched_at || null,
+        finished_at: entry.attempt.finished_at || null,
         latest_owner_review: entry.latest_owner_review,
       });
     }
     if (recovery.legacyProviderUncertain) {
       outcomes.push({
         turn_id: turn.id,
+        turn_status: turn.status,
+        dispatch_state: turn.dispatch_state || 'unknown',
         request_id: null,
+        provider_id: null,
+        model_id: null,
+        status: 'uncertain',
+        error_code: 'legacy_untracked_dispatch',
         legacy_untracked_dispatch: true,
         latest_owner_review: recovery.legacyProviderReview,
       });
@@ -236,6 +247,21 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
       ),
     },
     provider_attempts: providers,
+    provider_resolution_targets: residentProviderOutcomes
+      .filter(outcome => outcome.turn_id === turn.id)
+      .map(outcome => ({
+        target_type: outcome.legacy_untracked_dispatch ? 'legacy_untracked_dispatch' : 'provider_request',
+        turn_id: outcome.turn_id,
+        request_id: outcome.request_id,
+        provider_id: outcome.provider_id || null,
+        model_id: outcome.model_id || null,
+        status: outcome.status || 'uncertain',
+        error_code: outcome.error_code || null,
+        resolution_tool: 'house_resolve_provider_outcome',
+        instruction: outcome.legacy_untracked_dispatch
+          ? 'Omit request_id. This is a legacy provider dispatch with no request-level journal.'
+          : 'Pass this exact request_id. It is not a turn_id or capability call_id.',
+      })),
     legacy_provider_review: providerAttempts.length === 0
       ? storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null })?.at(-1) || null
       : null,
@@ -248,7 +274,7 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
         capability_outcomes: totalResidentCapabilityOutcomes > residentCapabilityOutcomes.length,
         provider_outcomes: residentProviderOutcomes.length > 50,
       },
-      note: 'Provider uncertainty is a separate resident-wide safety barrier. It must be independently resolved before any capability outcome can be recorded.',
+      note: 'Provider uncertainty is a separate resident-wide safety barrier. Resolve it with house_resolve_provider_outcome, not house_resolve_recovery_operation. The provider request_id is distinct from both turn_id and capability call_id. Never infer provider idle from a lease expiry, an absent response, or missing local process evidence; confirmed_provider_idle requires direct owner verification.',
     },
     truncated,
     note: 'This inspection is read-only. A model assessment is not an authoritative outcome; any recovery decision must use the owner-approved resolution capability.',
