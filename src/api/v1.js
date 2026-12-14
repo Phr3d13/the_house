@@ -1386,7 +1386,7 @@ export class HouseAPI {
     }
   }
 
-  async reconcileResidentRuntimeRecovery(residentId, body = {}) {
+  async reconcileResidentRuntimeRecovery(residentId, body = {}, { sourceTurnId = null } = {}) {
     const failure = (code, error, extra = {}) => ({
       success: false, not_executed: true, code, error, ...extra,
       timestamp: new Date().toISOString(),
@@ -1408,8 +1408,11 @@ export class HouseAPI {
     }
     const turn = this.storage.getConversationTurn(body.turn_id);
     if (!turn || turn.resident_id !== residentId) return failure('TURN_NOT_FOUND', 'Turn not found for this resident.');
-    const recoveryContext = typeof body.source_turn_id === 'string'
-      ? { sourceTurnId: body.source_turn_id } : {};
+    // sourceTurnId is an internal runtime context, never accepted from the
+    // owner-facing HTTP request body. It is honored only if the current native
+    // runtime independently confirms that exact turn is active for this resident.
+    const recoveryContext = typeof sourceTurnId === 'string'
+      ? { sourceTurnId } : {};
     const record = this.#listResidentProviderRecovery(residentId, recoveryContext)
       .find(item => item.turn_id === turn.id);
     if (!record) return failure('PROVIDER_OUTCOME_NOT_FOUND', 'No unresolved provider operation is recorded for this turn.');
