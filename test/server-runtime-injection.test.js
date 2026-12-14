@@ -116,7 +116,21 @@ test('terminal HUD distinguishes idle House default, assigned resident model, an
   assert.equal(idleStatus.resident, 'idle');
   assert.equal(idleStatus.model, 'idle · House default: ollama/qwen3:0.6b');
 
-  adapter.activeTurns.set(resident.id, {});
+  // Simulate the interval after runtime.executeTurn() has returned but before
+  // House commits the terminal turn event. The adapter's active map is empty,
+  // while House still owns a running conversation turn.
+  const conversation = server.storage.createConversation({
+    id: 'terminal-hud-model-conversation',
+    resident_id: resident.id,
+  });
+  const createdTurn = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'terminal-hud-model-active-turn',
+    user_message: { id: 'terminal-hud-model-user', content: 'Finalizing turn' },
+  });
+  server.storage.startConversationTurn(createdTurn.turn.id);
+  assert.equal(adapter.activeTurns.size, 0);
   const assignedStatus = server.terminalHud.getStatus();
   assert.equal(assignedStatus.resident, 'Jarvis');
   assert.equal(assignedStatus.model, 'assigned: ollama/qwen3-coder-next:latest');
