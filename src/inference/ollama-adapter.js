@@ -577,10 +577,10 @@ export class OllamaInferenceAdapter {
       events,
       async cancel() {
         if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
-        const transportClosed = await waitForTransportClose();
+        await waitForTransportClose();
         // Ollama exposes no backend cancellation acknowledgement. Even a
         // drained local socket cannot prove that backend generation stopped.
-        return transportClosed && false;
+        return false;
       },
       async close() {
         if (closed) return false;
