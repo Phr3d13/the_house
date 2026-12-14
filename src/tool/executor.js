@@ -584,7 +584,9 @@ export class ToolExecutor {
       }
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       if (capability === 'house_resolve_provider_outcome') {
-        providerRecoveryPreflight = await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
+        providerRecoveryPreflight = await getProviderRecoveryResolutionTarget(
+          this.providerRecoveryInspector, residentId, args, provenance.turn_id,
+        );
       }
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
