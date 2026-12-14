@@ -2251,6 +2251,28 @@ export class HouseAPI {
           residentId, checkpoint.id, previousContinuationId,
         );
       }
+      let runOnceAuthorized = lifecycle.owner_approved_work_item_id === recoveredContinuation?.id;
+      // Support a pending continuation created by an older build that did not
+      // have one-shot authorization. An explicit owner request can authorize
+      // that exact existing item once, without creating a duplicate.
+      if (!runOnceAuthorized && lifecycle.owner_paused === true &&
+          recoveredContinuation?.status === 'pending' &&
+          recoveredContinuation.type === 'continuation' &&
+          recoveredContinuation.payload?.recovery_checkpoint_id === checkpoint.id) {
+        const authorization = await this.workStack.enqueueRecovery(residentId, {
+          checkpointId: checkpoint.id,
+          originalWorkItemId: recoveredContinuation.payload.recovery_from_work_item_id ||
+            checkpoint.work_item_id,
+          item: {
+            id: recoveredContinuation.id,
+            type: 'continuation',
+            source_id: recoveredContinuation.source_id,
+            payload: recoveredContinuation.payload,
+          },
+        });
+        runOnceAuthorized = authorization?.success === true &&
+          authorization.run_once_authorized === true;
+      }
       return {
         success: true,
         data: {
@@ -2261,6 +2283,7 @@ export class HouseAPI {
           duplicate: true,
           original_turn_replayed: false,
           owner_paused: lifecycle.owner_paused === true,
+          run_once_authorized: runOnceAuthorized,
         },
         timestamp: new Date().toISOString(),
       };
