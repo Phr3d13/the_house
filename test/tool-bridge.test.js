@@ -35,6 +35,17 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
+  const palette = tools.find(tool => tool.name === 'house_propose_color_palette');
+  assert.match(palette.description, /DARK or LIGHT overall appearance/);
+  assert.match(palette.description, /dark mode does not mean every color should be dark/i);
+  assert.match(palette.description, /brightness relationships first/i);
+  for (const field of [
+    'primary', 'accent', 'background', 'surface', 'text', 'muted',
+    'user_message', 'assistant_message', 'border', 'link',
+  ]) {
+    assert.equal(typeof palette.parameters.properties[field].description, 'string',
+      `palette field ${field} has model-facing guidance`);
+  }
   const handoff = tools.find(tool => tool.name === 'house_request_model_handoff');
   assert.deepEqual(handoff.parameters.not, {
     required: ['model', 'required_capabilities'],
