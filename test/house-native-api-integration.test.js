@@ -548,7 +548,9 @@ test('House API preserves an uncertain turn when native backend cancellation is 
   assert.equal(result.data.cancelled, true);
   assert.equal(result.data.outcome_uncertain, true);
   assert.equal(result.data.backend_confirmed, false);
-  assert.equal(storage.getConversationTurn(created.turn.id).status, 'running');
+  assert.equal(result.data.status, 'interrupted');
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'interrupted');
+  assert.equal(storage.listActiveConversationTurns(conversation.id).length, 0);
   assert.match(storage.getConversationTurn(created.turn.id).error, /did not confirm/);
 });
 
