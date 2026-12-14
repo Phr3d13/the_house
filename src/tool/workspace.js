@@ -323,6 +323,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     const needle = query.toLocaleLowerCase();
     const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_SEARCH_MATCHES)) : MAX_SEARCH_MATCHES;
     const matches = [];
+    const filesSkippedTooLarge = [];
     const pending = [start.absolutePath];
     let directoriesScanned = 0;
     let filesScanned = 0;
@@ -362,8 +363,14 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
         if (!stat.isFile()) continue;
         if (stat.size > MAX_SEARCH_FILE_BYTES) {
           // Do not silently claim a complete search when a file is too large
-          // for the bounded search budget. The resident can page through it
-          // with house_workspace_read and an explicit byte offset.
+          // for the bounded search budget. Tell the resident which file needs
+          // direct, paged reading rather than silently skipping it.
+          if (filesSkippedTooLarge.length < 20) {
+            filesSkippedTooLarge.push({
+              path: path.relative(start.root, real).split(path.sep).join('/'),
+              size_bytes: stat.size,
+            });
+          }
           truncated = true;
           continue;
         }
@@ -406,7 +413,11 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
               offset_bytes: lineOffsetBytes,
               snippet,
             });
-            if (matches.length >= safeLimit) break;
+            if (matches.length >= safeLimit) {
+              // Reaching the caller's match cap is itself an incomplete scan.
+              truncated = true;
+              break;
+            }
           }
           lineOffsetBytes += Buffer.byteLength(rawLine, 'utf8') + (index < lines.length - 1 ? 1 : 0);
         }
@@ -417,6 +428,7 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
       query,
       path: start.relativePath,
       matches,
+      files_skipped_too_large: filesSkippedTooLarge,
       files_scanned: filesScanned,
       bytes_scanned: bytesScanned,
       directories_scanned: directoriesScanned,
