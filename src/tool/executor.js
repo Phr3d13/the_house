@@ -717,7 +717,9 @@ export class ToolExecutor {
             : [];
           const reviewedCalls = toolCalls.map(call => {
             const review = this.storage.listConversationTurnToolCallReviews?.(turn.id, call.call_id)?.at(-1) || null;
-            const requiresReview = requiresCapabilityOutcomeReview(call, turn?.status);
+            const requiresReview = requiresCapabilityOutcomeReview(
+              call, turn?.status, review, { storage: this.storage, turn },
+            );
             const resolved = !requiresReview ||
               ['confirmed_applied', 'confirmed_not_applied'].includes(review?.decision);
             return {
@@ -1459,7 +1461,36 @@ export class ToolExecutor {
         for (const key of ['intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status']) {
           if (args[key] !== undefined) updates[key] = args[key];
         }
-        data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
+        if (provenance.house_native_runtime === true) {
+          if (typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
+              typeof provenance.call_id !== 'string' || !provenance.call_id ||
+              typeof this.storage.updateWorkCheckpointWithEffectReceipt !== 'function') {
+            throw markNotExecuted(new Error(
+              'House cannot safely update a checkpoint without a durable native-call effect receipt',
+            ));
+          }
+          const recorded = this.storage.updateWorkCheckpointWithEffectReceipt({
+            turn_id: provenance.turn_id,
+            call_id: provenance.call_id,
+            resident_id: residentId,
+            checkpoint_id: args.checkpoint_id,
+            updates,
+          });
+          data = recorded.checkpoint;
+        } else if (typeof provenance.turn_id === 'string' &&
+                   typeof provenance.call_id === 'string' &&
+                   typeof this.storage.updateWorkCheckpointWithEffectReceipt === 'function') {
+          const recorded = this.storage.updateWorkCheckpointWithEffectReceipt({
+            turn_id: provenance.turn_id,
+            call_id: provenance.call_id,
+            resident_id: residentId,
+            checkpoint_id: args.checkpoint_id,
+            updates,
+          });
+          data = recorded.checkpoint;
+        } else {
+          data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
+        }
       } else if (capability === 'house_propose_color_palette') {
         data = proposeResidentPalette(this.storage, residentId, args);
       } else if (capability === 'house_propose_tool') {
