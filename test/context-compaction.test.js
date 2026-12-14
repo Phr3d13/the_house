@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   compactCompletedToolHistory,
   estimateContextMessageChars,
+  DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES,
 } from '../src/runtime/context-compaction.js';
 
 function toolExchange(id, name, result) {
@@ -182,3 +183,156 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
     'the digest keeps a short excerpt and stable ID rather than copying the full record');
 });
 
+test('workspace source reads compact to exact re-fetch references, never partial source previews', () => {
+  const sourceText = [
+    "import { alpha } from './alpha.js';",
+    "import { beta } from './beta.js';",
+    "const escaped = \"\\\\n\";",
+    ...Array.from({ length: 180 }, (_, index) => `const value${index} = ${index};`),
+  ].join('\n');
+  const args = { path: 'src/runtime/sample.js', offset_bytes: 1024, max_bytes: 32768 };
+  const exchange = [
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'source-read-1', name: 'house_workspace_read', arguments: args }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'source-read-1',
+      name: 'house_workspace_read',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          path: args.path,
+          size_bytes: 12000,
+          offset_bytes: args.offset_bytes,
+          bytes_read: Buffer.byteLength(sourceText, 'utf8'),
+          next_offset_bytes: args.offset_bytes + Buffer.byteLength(sourceText, 'utf8'),
+          has_more: true,
+          content: sourceText,
+        },
+      }),
+    },
+  ];
+  const messages = [
+    { role: 'system', content: 'Resident policy.' },
+    { role: 'user', content: 'Inspect this source file.' },
+    ...exchange,
+  ];
+  const result = compactCompletedToolHistory(messages, {
+    maxChars: 1000,
+    preserveRecentMessages: 0,
+  });
+
+  assert.equal(result.changed, true);
+  assert.equal(result.compacted_groups, 1);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('Historical workspace source-read reference'));
+  assert.ok(digest, 'workspace read should become a typed source reference');
+  assert.ok(digest.content.includes('NO SOURCE TEXT IS PRESERVED'));
+  assert.ok(digest.content.includes('"path":"src/runtime/sample.js","offset_bytes":1024,"max_bytes":32768'));
+  assert.ok(digest.content.includes('file_size_bytes=12000'));
+  assert.ok(digest.content.includes('offset_bytes=1024'));
+  assert.ok(digest.content.includes('next_offset_bytes='));
+  assert.ok(digest.content.includes('decoded_line_breaks='));
+  assert.ok(digest.content.includes('literal_backslash_n_sequences='));
+  assert.match(digest.content, /SHA-256 of the returned decoded UTF-8 text chunk: [a-f0-9]{64}/);
+  assert.ok(digest.content.includes('represents an actual line-feed character'));
+  assert.equal(digest.content.includes("import { alpha }"), false);
+  assert.equal(digest.content.includes("const value179"), false);
+  assert.equal(digest.content.includes('REPEATED IMPORT'), false);
+});
+
+test('workspace search compaction preserves exact query, byte offsets, and labelled snippets', () => {
+  const args = { query: 'registerResident', path: 'src', limit: 50 };
+  const matches = Array.from({ length: 35 }, (_, index) => ({
+    path: `src/module-${index}.js`,
+    line: index + 10,
+    offset_bytes: index * 4096,
+    snippet: `function registerResident${index}() { return "\\\\n"; }`,
+  }));
+  const exchange = [
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'workspace-search-1', name: 'house_workspace_search', arguments: args }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'workspace-search-1',
+      name: 'house_workspace_search',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          query: args.query,
+          path: args.path,
+          matches,
+          files_scanned: 240,
+          bytes_scanned: 400000,
+          directories_scanned: 20,
+          truncated: true,
+          files_skipped_too_large: [{ path: 'src/large.js', size_bytes: 20000000 }],
+        },
+      }),
+    },
+  ];
+  const result = compactCompletedToolHistory([
+    { role: 'system', content: 'Policy.' },
+    { role: 'user', content: 'Find the relevant declarations.' },
+    ...exchange,
+  ], { maxChars: 1000, preserveRecentMessages: 0 });
+
+  assert.equal(result.changed, true);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('Historical workspace search reference'));
+  assert.ok(digest);
+  assert.ok(digest.content.includes('"query":"registerResident","path":"src","limit":50'));
+  assert.ok(digest.content.includes('offset_bytes=4096'));
+  assert.ok(digest.content.includes('search snippet (not full source)'));
+  assert.ok(digest.content.includes('truncated=true'));
+  assert.ok(digest.content.includes('src/large.js'));
+  assert.ok(digest.content.includes('omitted from this digest: 15'));
+  assert.equal(digest.content.includes('function registerResident34()'), false);
+});
+
+test('generic serialized tool outputs are omitted as a whole instead of slicing through escaped newlines', () => {
+  const largeBody = Array.from({ length: 300 }, (_, index) =>
+    `line ${index}: import { repeated } from './module.js';`
+  ).join('\n');
+  const args = { query: 'long investigation', limit: 5 };
+  const resultEnvelope = JSON.stringify({
+    success: true,
+    data: { content: largeBody, source: 'test' },
+  });
+  const result = compactCompletedToolHistory([
+    { role: 'system', content: 'Policy.' },
+    { role: 'user', content: 'Read the remote reference.' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'web-read-1', name: 'house_web_read', arguments: args }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'web-read-1',
+      name: 'house_web_read',
+      content: resultEnvelope,
+    },
+  ], { maxChars: 1000, preserveRecentMessages: 0 });
+
+  assert.equal(result.changed, true);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('Historical result reference for house_web_read'));
+  assert.ok(digest);
+  assert.ok(digest.content.includes('"query":"long investigation","limit":5'));
+  assert.ok(digest.content.includes('raw output omitted during compaction'));
+  assert.ok(digest.content.includes('result sha256='));
+  assert.equal(digest.content.includes('line 0: import'), false);
+  assert.equal(digest.content.includes('line 299: import'), false);
+  assert.equal(digest.content.includes('characters omitted by House context compaction'), false);
+});
+
+test('context compaction protects a larger recent working history by default', () => {
+  assert.equal(DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES, 24);
+});
