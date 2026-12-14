@@ -241,7 +241,7 @@ test('a live message bubble replaces the duplicate generic thinking indicator', 
 
 test('resident activity status labels resolve the active resident instead of saying Model', () => {
   const thinkingStart = source.indexOf('function setResidentThinking(');
-  const thinkingEnd = source.indexOf('\\n}', thinkingStart) + 2;
+  const thinkingEnd = source.indexOf('\n}', thinkingStart) + 2;
   const thinking = source.slice(thinkingStart, thinkingEnd);
   assert.ok(thinking.includes('residents.find(item => item.id === selectedResidentId)'));
   assert.ok(thinking.includes('model_processing: `${residentName} is processing the request...`'));
@@ -259,13 +259,11 @@ test('resident activity status labels resolve the active resident instead of say
 
 test('browser renders resident preparation, queue, inference, and requested-tool progress', () => {
   assert.match(source, /addEventListener\("turn\.progress"/);
-  for (const label of [
-    'Preparing resident runtime…',
-    'Waiting for this resident\'s turn…',
-    'Waiting for an inference slot…',
-    'Tool request received…',
-    'Tool request received…',
-  ]) assert.ok(source.includes(label), `expected visible progress label ${label}`);
+  assert.ok(source.includes('preparing_resident_runtime: `Preparing ${residentPossessive} runtime…`'));
+  assert.ok(source.includes('waiting_for_resident_slot: `Waiting for ${residentPossessive} turn…`'));
+  for (const label of ['Waiting for an inference slot…', 'Tool request received…']) {
+    assert.ok(source.includes(label), `expected visible progress label ${label}`);
+  }
   assert.match(source, /"requested", "awaiting_approval", "executing"/);
 });
 
