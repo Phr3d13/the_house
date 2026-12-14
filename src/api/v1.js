@@ -2886,13 +2886,30 @@ export class HouseAPI {
       const reason = toolOutcomeUncertain
         ? `House stopped the agency turn, but a mutating capability operation has an uncertain outcome${result.tool_outcome_reason ? `: ${result.tool_outcome_reason}` : '.'} Owner reconciliation is required before retrying.`
         : 'House interrupted this agency turn, but the inference provider did not confirm that backend generation stopped. Shutdown must not treat this as a completed cancellation.';
-      if (typeof this.storage.markConversationTurnUncertain === 'function') {
-        this.storage.markConversationTurnUncertain(turn.id, reason);
-      }
+      const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
+        ? this.storage.markConversationTurnUncertain(turn.id, reason)
+        : this.storage.getConversationTurn(turn.id);
+      const latestTurn = this.storage.getConversationTurn?.(turn.id) || uncertainTurn;
+      const interruptedTurn = latestTurn?.status === 'interrupted'
+        ? latestTurn
+        : typeof this.storage.interruptConversationTurnForRecovery === 'function'
+          ? this.storage.interruptConversationTurnForRecovery(turn.id, reason)
+          : uncertainTurn;
+      const holdReason = toolOutcomeUncertain
+        ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
+      await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
+      const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
       return {
         success: false,
         code: 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED',
         error: reason,
+        data: {
+          turn: interruptedTurn,
+          status: interruptedTurn?.status || 'interrupted',
+          resident_paused: true,
+          provider_outcomes: outcomeHold.provider_outcomes.length,
+          capability_outcomes: outcomeHold.capability_outcomes.length,
+        },
         outcome_uncertain: true,
         backend_confirmed: result?.backend_confirmed === true,
         tool_outcome_uncertain: toolOutcomeUncertain,
