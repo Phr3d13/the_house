@@ -11,6 +11,10 @@ function createApi(runtime, apiOptions = {}) {
         ? { id, resident_id: 'house-resident-1' }
         : null;
     },
+    isConversationParticipant(conversationId, participantKind, participantId) {
+      return participantKind === 'resident' &&
+        this.getConversation(conversationId)?.resident_id === participantId;
+    },
     getResident(id) {
       return id === 'house-resident-1'
         ? { id, name: 'Jarvis', system_prompt: 'You are Jarvis.', runtime_info: { agentId: 'agent-local-test' } }
