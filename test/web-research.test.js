@@ -63,10 +63,20 @@ test('web reader rejects private and loopback addresses before network access', 
 });
 
 test('resident web capabilities are read-only, bounded, and resident-scoped', async () => {
-  const webFetchImpl = async () => new Response(
-    '<html><body><article><h1>House Web</h1><p>Readable research result.</p></article></body></html>',
-    { status: 200, headers: { 'content-type': 'text/html' } }
-  );
+  let requestedSearchUrl = null;
+  const webFetchImpl = async url => {
+    if (String(url).includes('duckduckgo.com/html/')) {
+      requestedSearchUrl = String(url);
+      return new Response(
+        '<a class="result__a" href="https://knowyourmeme.com/memes/example-meme">Example Meme</a>',
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+    }
+    return new Response(
+      '<html><body><article><h1>House Web</h1><p>Readable research result.</p></article></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html' } }
+    );
+  };
   let enabled = true;
   const storage = {
     getResident: id => id === 'resident-web' ? { id, name: 'Jarvis', status: 'active' } : null,
@@ -78,6 +88,17 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
   const tools = executor.getSDKTools('resident-web');
   assert.ok(tools.some(tool => tool.name === 'house_web_search'));
   assert.ok(tools.some(tool => tool.name === 'house_web_read'));
+
+  const search = tools.find(tool => tool.name === 'house_web_search');
+  assert.ok(search.parameters.properties.site);
+  const searchResult = JSON.parse((await search.execute('web-search', {
+    query: 'Example Meme origin',
+    site: 'knowyourmeme.com',
+  })).content[0].text);
+  assert.equal(searchResult.success, true);
+  assert.equal(searchResult.data.site, 'knowyourmeme.com');
+  assert.equal(new URL(requestedSearchUrl).searchParams.get('q'),
+    'site:knowyourmeme.com Example Meme origin');
 
   const read = tools.find(tool => tool.name === 'house_web_read');
   const result = JSON.parse((await read.execute('web-read', {
@@ -209,6 +230,7 @@ test('Know Your Meme reader extracts entry facts and named research sections fro
 
 test('Know Your Meme reader can fall back to Article JSON-LD when the HTML page shell has no readable text', async () => {
   const html = '<html><head><title>Structured Meme</title>' +
+    '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"shell"}</script>' +
     '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article",' +
     '"headline":"Structured Meme","description":"A structured description",' +
     '"articleBody":"About\\\\nA meme explained.\\\\nOrigin\\\\nIt began on a public forum."}</script>' +
