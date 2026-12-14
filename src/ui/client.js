@@ -200,6 +200,20 @@ async function checkClientVersion() {
 
 // DOM Elements
 const residentList = document.getElementById("residentList");
+const workspaceResidentName = document.getElementById("workspaceResidentName");
+const workspaceResidentMeta = document.getElementById("workspaceResidentMeta");
+
+function updateWorkspaceHeader() {
+    const resident = residents.find(item => item.id === selectedResidentId);
+    if (workspaceResidentName) {
+        workspaceResidentName.textContent = resident?.name || (selectedResidentId ? "Loading resident…" : "Choose a resident");
+    }
+    if (workspaceResidentMeta) {
+        workspaceResidentMeta.textContent = selectedResidentId
+            ? (resident?.status && resident.status !== "active" ? "Inactive resident · conversation history" : "Conversation and work space")
+            : "Select a resident to begin";
+    }
+}
 const hostResourceStatusToggle = document.getElementById("hostResourceStatusToggle");
 const hostResourceStatusLabel = document.getElementById("hostResourceStatusLabel");
 const hostResourceStatusChevron = document.getElementById("hostResourceStatusChevron");
@@ -966,6 +980,7 @@ function updateSendButton() {
 }
 
 function renderResidentList() {
+    updateWorkspaceHeader();
     residentList.innerHTML = "";
 
     if (residents.length === 0) {
