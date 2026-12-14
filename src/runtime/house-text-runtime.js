@@ -197,7 +197,7 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_inspect_recovery_operation',
-      description: 'Read-only forensic inspection of one of your own interrupted House turns. Returns original call arguments/results, owner reviews, conversation context, related checkpoints, lifecycle intentions/work items, and provider attempts. It never changes recovery state. Inspect a turn before proposing any resolution; missing evidence is not proof that an operation did not happen.',
+      description: 'Read-only forensic inspection of one of your own interrupted House turns. Returns original call arguments/results, owner reviews, conversation context, related checkpoints, lifecycle intentions/work items, and exact provider request IDs. For provider uncertainty, use house_resolve_provider_outcome with the exact request_id (not turn_id or capability call_id); omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. A missing response or warm-lease expiry does not prove provider idle.',
       parameters: Object.freeze({
         type: 'object',
         properties: Object.freeze({
@@ -224,6 +224,26 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
           external_reference: Object.freeze({ type: 'string', maxLength: 1000 }),
         }),
         required: Object.freeze(['turn_id', 'call_id', 'decision', 'evidence_note']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_resolve_provider_outcome: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_resolve_provider_outcome',
+      description: 'Submit a provider-specific recovery review, separate from capability-call reviews. ALWAYS requires the owner approval wall for this exact invocation. Use the exact House turn_id and exact provider request_id returned by house_inspect_recovery_operation; request_id is not turn_id or capability call_id. Omit request_id only for a legacy untracked provider dispatch. Decisions are confirmed_provider_idle, unable_to_determine, or deferred. confirmed_provider_idle additionally requires confirmation=I_VERIFIED_PROVIDER_IDLE and the owner approval means the owner independently attests that the provider is no longer processing the request. Lease expiry, missing output, or model reasoning are not proof. This never resolves capability outcomes, unpauses the resident, or authorizes replay.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          turn_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          request_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200, description: 'Exact provider request ID from inspection. Omit only for a legacy untracked provider dispatch.' }),
+          decision: Object.freeze({ type: 'string', enum: Object.freeze(['confirmed_provider_idle', 'unable_to_determine', 'deferred']) }),
+          evidence_note: Object.freeze({ type: 'string', minLength: 1, maxLength: 4000 }),
+          external_reference: Object.freeze({ type: 'string', maxLength: 1000 }),
+          confirmation: Object.freeze({ type: 'string', enum: Object.freeze(['I_VERIFIED_PROVIDER_IDLE']), description: 'Required for confirmed_provider_idle. The owner must independently verify provider idle and approve this exact invocation.' }),
+        }),
+        required: Object.freeze(['turn_id', 'decision', 'evidence_note']),
         additionalProperties: false,
       }),
     }),
@@ -719,6 +739,8 @@ export class HouseTextResidentRuntime {
           'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
           'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
           'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
+          'Recovery IDs are distinct: turn_id identifies a House conversation turn, request_id identifies a provider inference request, and call_id identifies a capability call. For provider uncertainty, inspect the turn and use house_resolve_provider_outcome with its exact request_id; omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Never substitute one ID type for another.',
+          'Never infer that a provider is idle from warm-lease expiry, missing output, an absent local process, or model reasoning. confirmed_provider_idle requires independent owner verification and the explicit owner approval prompt. unable_to_determine and deferred leave the provider safety hold in place.',
           'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read.',
           residentVisionRouting
             ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
