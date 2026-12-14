@@ -79,10 +79,9 @@ export function buildHouseResidentContext({
   const offset = Number.isSafeInteger(totalMessages)
     ? Math.max(0, totalMessages - (historyLimit + 1)) : 0;
   const rawHistory = storage.listConversationMessages(conversationId, { limit: historyLimit + 1, offset });
-  // Older House builds stored scheduled autonomy prompts and their replies in
-  // the owner's visible conversation. Those turns now belong to a separate
-  // hidden autonomy conversation; exclude the legacy pair when restoring the
-  // owner's clean chat context, using durable provenance rather than wording.
+  // House-generated autonomy and resident-work prompts are durable records,
+  // but they are not current user instructions. Keep them in experience history,
+  // not conversational prompt history, and omit their paired assistant replies.
   const historicalCycleSources = new Set([
     'house-autonomy-cycle',
     'house-agency-cycle',
