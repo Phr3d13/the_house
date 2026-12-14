@@ -1457,6 +1457,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             </div>
             <nav class="sidebar-menu" id="sidebarMenu" aria-label="House management" hidden>
                 <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
+                <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
                 <button class="btn btn-secondary" id="terminalConfiguratorBtn">Terminal Configurator</button>
                 <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
                 <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
@@ -1657,6 +1658,46 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
         </section>
         <div class="capability-status" id="houseSettingsStatus" role="status" aria-live="polite"></div>
         <div class="form-actions"><button class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button><button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button></div></div></div>
+
+    <div class="modal hidden" id="managedModelManagerModal" role="dialog" aria-modal="true" aria-labelledby="managedModelManagerTitle">
+        <div class="modal-content" style="width:min(920px,96vw);max-height:92vh;overflow:auto">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title" id="managedModelManagerTitle">House Ollama Model Manager</h2>
+                    <p style="color:#999;font-size:.84rem;margin:5px 0 0">Manage models stored by House's bundled Ollama daemon. This does not access or modify a separate system Ollama installation.</p>
+                </div>
+                <button class="close-btn" id="closeManagedModelManagerBtn" type="button" aria-label="Close Model Manager">&times;</button>
+            </div>
+            <div id="managedModelManagerStatus" class="capability-status" role="status" aria-live="polite">Checking the House-managed inference daemon…</div>
+            <section class="capability-section" aria-labelledby="pullHouseModelHeading">
+                <h3 class="form-label" id="pullHouseModelHeading">Download a model</h3>
+                <form id="managedModelPullForm" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;align-items:end">
+                    <div class="form-group" style="margin:0">
+                        <label class="form-label" for="managedModelName">Ollama model name</label>
+                        <input class="form-input" id="managedModelName" type="text" maxlength="255" autocomplete="off" spellcheck="false" placeholder="qwen3.5:4b" required>
+                        <small style="color:#888">Use a model name or tag, for example qwen3.5:4b or namespace/model:tag.</small>
+                    </div>
+                    <button class="btn btn-primary" id="managedModelPullBtn" type="submit">Pull model</button>
+                </form>
+                <div id="managedModelPullProgress" hidden style="margin-top:12px">
+                    <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+                        <span id="managedModelPullProgressLabel" style="color:#bbb;font-size:.84rem" aria-live="polite">Preparing download…</span>
+                        <button class="btn btn-secondary" id="managedModelPullCancelBtn" type="button">Cancel download</button>
+                    </div>
+                    <progress id="managedModelPullProgressBar" max="100" value="0" style="width:100%;height:12px;margin-top:8px"></progress>
+                </div>
+            </section>
+            <section class="capability-section" aria-labelledby="installedHouseModelsHeading">
+                <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+                    <h3 class="form-label" id="installedHouseModelsHeading" style="margin:0">Installed models</h3>
+                    <button class="btn btn-secondary" id="refreshManagedModelsBtn" type="button">Refresh</button>
+                </div>
+                <div id="managedModelList" class="capability-list" aria-live="polite" style="margin-top:12px">
+                    <span style="color:#888">Loading House models…</span>
+                </div>
+            </section>
+        </div>
+    </div>
     <div class="modal hidden" id="terminalHudModal" role="dialog" aria-modal="true" aria-labelledby="terminalHudTitle">
         <div class="modal-content" style="max-width:1040px;max-height:92vh;overflow:auto">
             <div class="modal-header">
