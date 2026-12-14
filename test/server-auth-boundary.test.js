@@ -837,6 +837,7 @@ test('human user event streams deliver only authorized conversation updates', as
     id: 'user-sse-inaccessible-conversation',
     resident_id: 'user-sse-private-resident',
   });
+  const streamStartCursor = server.storage.getHouseRuntimeEventBounds().latest_cursor;
 
   const unauthenticated = await fetch(`${baseUrl}/api/v1/events`);
   assert.equal(unauthenticated.status, 401);
@@ -884,15 +885,15 @@ test('human user event streams deliver only authorized conversation updates', as
   });
 
   let received = '';
-  while (!received.includes('id: 3\n\n')) {
+  while (!received.includes(\`id: \${streamStartCursor + 3}\n\n\`)) {
     const chunk = await reader.read();
     assert.equal(chunk.done, false);
     received += new TextDecoder().decode(chunk.value);
   }
   assert.match(received, /event: assistant\.content\.delta/);
   assert.match(received, /AUTHORIZED_DELTA/);
-  assert.match(received, /id: 2\n\n/);
-  assert.match(received, /id: 3\n\n/);
+  assert.ok(received.includes(\`id: \${streamStartCursor + 2}\n\n\`));
+  assert.ok(received.includes(\`id: \${streamStartCursor + 3}\n\n\`));
   assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status/);
   server.storage.setHouseUserStatus(user.id, 'disabled');
   await server.eventBus.publish({
@@ -905,7 +906,7 @@ test('human user event streams deliver only authorized conversation updates', as
     data: { text: 'DISABLED_USER_PAYLOAD' },
   });
   let afterDisable = '';
-  while (!afterDisable.includes('id: 4\\n\\n')) {
+  while (!afterDisable.includes(\`id: \${streamStartCursor + 4}\n\n\`)) {
     const chunk = await reader.read();
     assert.equal(chunk.done, false);
     afterDisable += new TextDecoder().decode(chunk.value);
