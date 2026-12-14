@@ -7,6 +7,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { HouseServer } from '../src/server.js';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { createDefaultRuntimeAdapter } from '../src/runtime/default-adapter.js';
 
 test('HouseServer initializes through an injected runtime adapter without spawning Letta', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-adapter-'));
@@ -585,4 +586,48 @@ test('HouseServer runs an initial read-only health assessment before autonomy an
 
   await server.stop();
   assert.equal(server.hostHealthMonitor.isRunning, false);
+});
+
+
+test('HouseServer starts and stops the managed inference daemon with its own lifecycle', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'house-managed-inference-lifecycle-'));
+  const calls = { start: 0, stop: 0 };
+  const daemonSupervisor = {
+    async start() {
+      calls.start += 1;
+      return {
+        state: 'running',
+        managed: true,
+        pid: 4242,
+        version: '0.40.22',
+        base_url: 'http://127.0.0.1:41241',
+        models_directory: join(dataDir, 'inference', 'models'),
+      };
+    },
+    async stop() {
+      calls.stop += 1;
+      return { state: 'stopped', managed: true };
+    },
+  };
+  const server = new HouseServer({
+    dataDir,
+    runtimeFactory: options => createDefaultRuntimeAdapter({
+      ...options,
+      env: { HOUSE_INFERENCE_MODE: 'managed' },
+      inferenceDaemonSupervisor: daemonSupervisor,
+    }),
+  });
+  t.after(async () => {
+    if (server.isRunning || server.storage.db) await server.stop().catch(() => server.storage.close());
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  await server.initialize();
+  assert.equal(calls.start, 1, 'runtime initialization starts the managed daemon exactly once');
+  assert.equal(server.runtime.inferenceMode, 'managed');
+  assert.equal(server.runtime.inferenceBaseUrl, 'http://127.0.0.1:41241');
+
+  await server.stop();
+  assert.equal(calls.stop, 1, 'House shutdown stops the same managed daemon after runtime shutdown');
+  assert.equal(server.storage.db, null);
 });

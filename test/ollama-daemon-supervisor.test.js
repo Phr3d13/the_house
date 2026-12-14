@@ -150,3 +150,37 @@ test('House daemon supervisor cleans up its child when the daemon exits before r
   assert.equal(supervisor.getStatus().state, 'stopped');
   assert.deepEqual(child.signals, []);
 });
+
+
+test('House daemon supervisor does not treat a child kill error as confirmed process exit', async () => {
+  const child = makeChild({ exitOnTerm: false, exitOnKill: true });
+  child.kill = signal => {
+    child.signals.push(signal);
+    if (signal === 'SIGTERM') {
+      queueMicrotask(() => child.emit('error', Object.assign(new Error('signal delivery failed'), { code: 'EPERM' })));
+    }
+    if (signal === 'SIGKILL') {
+      queueMicrotask(() => child.emit('exit', 0, signal));
+    }
+    return signal !== 'SIGTERM';
+  };
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: {},
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    selectPort: async () => 41240,
+    spawnImpl: () => child,
+    fetchImpl: async () => response({ version: '0.40.22' }),
+    shutdownTimeoutMs: 5,
+    forceShutdownTimeoutMs: 100,
+    pollIntervalMs: 1,
+  });
+
+  await supervisor.start();
+  await supervisor.stop();
+  assert.deepEqual(child.signals, ['SIGTERM', 'SIGKILL']);
+  assert.equal(supervisor.getStatus().state, 'stopped');
+});

@@ -107,6 +107,7 @@ export class OllamaDaemonSupervisor {
     this.exitPromise = null;
     this.exitResult = null;
     this.spawnError = null;
+    this.childError = null;
     this.stderrTail = '';
     this.startPromise = null;
     this.stopPromise = null;
@@ -233,12 +234,22 @@ export class OllamaDaemonSupervisor {
     this.child = child;
     this.exitResult = null;
     this.spawnError = null;
+    this.childError = null;
     this.#captureOutput(child.stdout, 'stdout');
     this.#captureOutput(child.stderr, 'stderr');
     this.exitPromise = new Promise(resolveExit => {
       child.once('error', error => {
-        this.spawnError = error;
-        resolveExit({ error });
+        // ChildProcess emits `error` both when spawn fails and when a signal
+        // cannot be delivered. Only a failed spawn (no PID was ever assigned)
+        // proves that there is no child to wait for; a kill error is not proof
+        // that an already-running daemon exited.
+        if (!Number.isInteger(child.pid)) {
+          this.spawnError = error;
+          resolveExit({ error, spawn_failed: true });
+          return;
+        }
+        this.childError = error;
+        console.warn('[House inference] Child-process operation reported an error; waiting for its actual exit event:', error.message);
       });
       child.once('exit', (code, signal) => {
         this.exitResult = { code, signal };
