@@ -45,6 +45,7 @@ import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
+import { HouseFileLogger } from './diagnostics/file-logger.js';
 
 function isLoopbackBindHost(host) {
   const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
@@ -111,6 +112,8 @@ function watchUiAssets(onChange) {
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
 const houseConfiguration = loadHouseConfiguration();
+const houseFileLogger = new HouseFileLogger({ directoryPath: houseConfiguration.directoryPath });
+houseFileLogger.install();
 // Apply HOUSE_DEBUG after server.env has been loaded.
 houseDebug.configure(process.env.HOUSE_DEBUG);
 
@@ -301,6 +304,7 @@ export class HouseServer {
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({
+      onLog: record => houseFileLogger.write(record.channel, record.message, record.level),
       getMetrics: () => this.diagnostics?.systemResources?.() || Promise.resolve({}),
       getStatus: () => {
         const report = this.hostHealthMonitor?.getLatest?.();
