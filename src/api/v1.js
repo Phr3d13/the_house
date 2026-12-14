@@ -2345,6 +2345,25 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       };
     }
+    // An interrupted provider request is a resident-wide no-new-inference barrier.
+    // Do not queue another interactive/autonomous turn while the provider may
+    // still be generating; the owner must explicitly reconcile the prior outcome.
+    if (role === 'user') {
+      const unresolvedProviderOutcomes = this.#listResidentProviderRecovery(residentId);
+      if (unresolvedProviderOutcomes.length) {
+        return {
+          success: false,
+          code: 'PROVIDER_OUTCOME_UNCERTAIN',
+          error: 'This resident has an interrupted provider request whose backend stop is unconfirmed. Review the provider outcome in the resident Recovery panel before sending another message.',
+          data: {
+            resident_id: residentId,
+            unresolved_turn_ids: [...new Set(unresolvedProviderOutcomes.map(item => item.turn_id))],
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+
     const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
       return { success: false, error: 'idempotency_key must be a non-empty string of at most 200 characters', timestamp: new Date().toISOString() };
@@ -4608,15 +4627,26 @@ export class HouseAPI {
       const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
         ? this.storage.markConversationTurnUncertain(turn.id, reason)
         : this.storage.getConversationTurn(turn.id);
+      // The local stream and House execution have drained. Represent that as an
+      // interrupted (not active) turn, while the provider-attempt journal remains
+      // unresolved and blocks every new turn until explicit owner reconciliation.
+      const interruptedTurn = typeof this.storage.interruptConversationTurnForRecovery === 'function'
+        ? this.storage.interruptConversationTurnForRecovery(turn.id, reason)
+        : uncertainTurn;
+      // Make the recovery panel immediately actionable. The owner still has to
+      // independently attest that the provider is idle before inference resumes.
+      await this.workStack?.setOwnerPaused?.(conversation.resident_id, true, 'provider_outcome_uncertain');
+      await this.#refreshResidentOutcomeHold(conversation.resident_id);
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', { error: reason, outcome_uncertain: true });
       return {
         success: true,
         data: {
-          turn: uncertainTurn,
-          status: uncertainTurn?.status || 'uncertain',
+          turn: interruptedTurn,
+          status: interruptedTurn?.status || 'interrupted',
           cancelled: true,
           outcome_uncertain: true,
           backend_confirmed: false,
+          resident_paused: true,
           message: reason,
         },
         timestamp: new Date().toISOString(),
