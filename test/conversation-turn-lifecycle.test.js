@@ -1381,10 +1381,12 @@ test('shutdown can stop residual turn timers after handlers drain without droppi
       content: 'Exercise the shutdown timer sweep.',
     }, { idempotency_key: 'shutdown-stops-turn-timer' });
 
-    for (let attempt = 0; attempt < 30 && activeIntervals.size === 0; attempt += 1) {
+    for (let attempt = 0; attempt < 100 &&
+         (activeIntervals.size === 0 || typeof finishRuntime !== 'function'); attempt += 1) {
       await new Promise(resolve => setImmediate(resolve));
     }
     assert.equal(activeIntervals.size, 1, 'turn.started should establish one elapsed pulse');
+    assert.equal(typeof finishRuntime, 'function', 'the admitted runtime turn should reach its controlled wait');
     assert.equal(api.stopTurnEventTimers(), 1);
     assert.equal(activeIntervals.size, 0);
     assert.equal(api.turnEventEmitters.size, 1,
