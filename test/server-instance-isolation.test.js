@@ -2,19 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseServer } from '../src/server.js';
 
+function makeTestServer(options = {}) {
+  return makeTestServer({
+    host: '127.0.0.1',
+    tlsEnabled: false,
+    allowInsecureRemote: false,
+    secureCookies: false,
+    ...options,
+  });
+}
+
 test('each HouseServer owns isolated tool, schedule, and executor services', () => {
-  const first = new HouseServer({ host: '127.0.0.1', dataDir: '/tmp/house-instance-a' });
-  const second = new HouseServer({ host: '127.0.0.1', dataDir: '/tmp/house-instance-b' });
+  const first = makeTestServer({ host: '127.0.0.1', dataDir: '/tmp/house-instance-a' });
+  const second = makeTestServer({ host: '127.0.0.1', dataDir: '/tmp/house-instance-b' });
 
   // Local-first deployments must not listen on every network interface unless
   // the operator explicitly opts in.
   assert.equal(first.host, '127.0.0.1');
-  assert.throws(() => new HouseServer({ host: '0.0.0.0' }), /refuses a non-loopback HTTP bind/);
-  assert.equal(new HouseServer({ ownerApiKey: 'test-owner-key-that-is-long-enough-123456' }).ownerApiKey,
+  assert.throws(() => makeTestServer({ host: '0.0.0.0' }), /refuses a non-loopback HTTP bind/);
+  assert.equal(makeTestServer({ ownerApiKey: 'test-owner-key-that-is-long-enough-123456' }).ownerApiKey,
     'test-owner-key-that-is-long-enough-123456');
 
   assert.notEqual(first.ownerSessions, second.ownerSessions);
-  assert.equal(new HouseServer({ secureCookies: true }).secureCookies, true);
+  assert.equal(makeTestServer({ secureCookies: true }).secureCookies, true);
 
   assert.notEqual(first.toolRegistry, second.toolRegistry);
   assert.notEqual(first.toolExecutor, second.toolExecutor);
