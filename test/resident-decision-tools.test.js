@@ -74,9 +74,16 @@ function createHarness() {
     addAgencyActivity: value => activities.push(value),
   };
   const workStack = new ResidentWorkStack({ storage });
-  const executor = new ToolExecutor({ storage });
+  const approvalRequests = [];
+  const approvalManager = {
+    async request(input) {
+      approvalRequests.push(structuredClone(input));
+      return { approved: true };
+    },
+  };
+  const executor = new ToolExecutor({ storage, approvalManager });
   executor.workStack = workStack;
-  return { storage, workStack, executor, activities, turns, toolCalls, toolCallReviews, providerAttempts, providerReviews };
+  return { storage, workStack, executor, activities, turns, toolCalls, toolCallReviews, providerAttempts, providerReviews, approvalRequests };
 }
 
 
@@ -110,6 +117,33 @@ async function createInterruptedCheckpoint(harness, residentId = 'resident-inter
   assert.ok(checkpoint, 'the failed work attempt should have an interrupted checkpoint');
   return { turn, checkpoint, item: workStack.list(residentId).items.find(item => item.id === claimed.id) };
 }
+
+test('interrupted-work resume requires owner approval while listing remains read-only', async () => {
+  const harness = createHarness();
+  const residentId = 'resident-resume-approval';
+  const interrupted = await createInterruptedCheckpoint(harness, residentId);
+  const principal = createResidentPrincipal(residentId);
+
+  const listing = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', { action: 'list' },
+    principal, null, { turn_id: 'turn-resume-review' },
+  );
+  assert.equal(listing.success, true);
+  assert.equal(harness.approvalRequests.length, 0,
+    'read-only inspection must not show an approval prompt');
+
+  const resumed = await harness.executor.executeResidentCapability(
+    residentId, 'house_manage_interrupted_work', {
+      action: 'resume', checkpoint_id: interrupted.checkpoint.id,
+      note: 'Continue from the last verified checkpoint.',
+    },
+    principal, null, { turn_id: 'turn-resume-review' },
+  );
+  assert.equal(resumed.success, true);
+  assert.equal(harness.approvalRequests.length, 1);
+  assert.equal(harness.approvalRequests[0].toolName, 'house_manage_interrupted_work');
+  assert.match(harness.approvalRequests[0].description, /NEW continuation/i);
+});
 
 test('resident decision and rest capabilities are registered and exposed through native tool definitions', () => {
   const { executor } = createHarness();
