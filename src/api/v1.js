@@ -4283,6 +4283,29 @@ export class HouseAPI {
         };
         return this.runtime.executeTurn(turnRequest);
       };
+      // Close the narrow race where a scheduler slice passed its
+      // admission check just before the browser acquired its attention lease.
+      // If its coordinator request was not already marked for yielding, park
+      // it here before acquiring an inference permit or dispatching a provider.
+      const yieldAlreadyRequested = this.turnCoordinator?.isCooperativeYieldRequested?.(turn.id) === true;
+      if (runtimeOptions.agencyCycle === true &&
+          this.humanInteractionRegistry?.hasActiveForResident?.(residentId) === true &&
+          !yieldAlreadyRequested) {
+        const workPayload = runtimeOptions.lifecycleWorkItem?.payload || {};
+        const error = new Error('House deferred this autonomy slice because a human interaction lease became active before provider dispatch');
+        error.houseCooperativeYield = true;
+        error.houseCooperativeYieldCheckpoint = Object.freeze({
+          next_action: typeof workPayload.next_action === 'string' && workPayload.next_action.trim()
+            ? workPayload.next_action
+            : 'Resume the same objective from the durable House work checkpoint after the human interaction ends.',
+          completed_steps: [],
+          progress_text: '',
+          tool_call_count: 0,
+          inference_invocations: 0,
+        });
+        throw error;
+      }
+
       const runtimeReply = this.turnCoordinator
         ? await this.turnCoordinator.runTurn({
             turnId: turn.id,
