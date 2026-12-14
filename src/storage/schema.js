@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.31.0';
+export const SCHEMA_VERSION = '1.32.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1164,13 +1164,96 @@ export const DATABASE_MIGRATIONS = [
       -- SQLite column rollback is intentionally not attempted on deployed databases.
     `,
   },
+  {
+    version: '1.32.0',
+    requiresForeignKeysOff: true,
+    up: `
+      -- Cooperative yield is resumable work, not an interrupted outcome awaiting
+      -- owner review. Rebuild the table to extend its constrained status vocabulary.
+      CREATE TABLE house_work_checkpoints_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        goal_id TEXT,
+        task_id TEXT,
+        conversation_id TEXT,
+        intent TEXT NOT NULL,
+        completed_steps TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(completed_steps)),
+        findings TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(findings)),
+        unresolved_questions TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(unresolved_questions)),
+        next_action TEXT,
+        status TEXT NOT NULL DEFAULT 'active'
+          CHECK(status IN ('active','yielded','interrupted','completed','abandoned')),
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        work_item_id TEXT,
+        active_attempt_key TEXT,
+        session_id TEXT,
+        attempt_number INTEGER,
+        checkpoint_version INTEGER NOT NULL DEFAULT 1 CHECK(checkpoint_version >= 1),
+        source_event_ids TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(source_event_ids)),
+        work_run_id TEXT,
+        origin TEXT NOT NULL DEFAULT 'resident_tool'
+          CHECK(origin IN ('house_work_stack','resident_tool','owner_api','recovery')),
+        created_by TEXT NOT NULL DEFAULT 'resident'
+          CHECK(created_by IN ('house','resident','owner')),
+        source_turn_id TEXT,
+        associated_attempt_key TEXT,
+        recovery_continuation_id TEXT,
+        recovered_at TEXT,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES house_goals(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES house_tasks(id) ON DELETE SET NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+        FOREIGN KEY (work_run_id) REFERENCES house_work_runs(id) ON DELETE SET NULL
+      );
+      INSERT INTO house_work_checkpoints_new (
+        id, resident_id, goal_id, task_id, conversation_id, intent,
+        completed_steps, findings, unresolved_questions, next_action, status,
+        created_at, updated_at, work_item_id, active_attempt_key, session_id,
+        attempt_number, checkpoint_version, source_event_ids, work_run_id,
+        origin, created_by, source_turn_id, associated_attempt_key,
+        recovery_continuation_id, recovered_at
+      )
+      SELECT
+        id, resident_id, goal_id, task_id, conversation_id, intent,
+        completed_steps, findings, unresolved_questions, next_action, status,
+        created_at, updated_at, work_item_id, active_attempt_key, session_id,
+        attempt_number, checkpoint_version, source_event_ids, work_run_id,
+        origin, created_by, source_turn_id, associated_attempt_key,
+        recovery_continuation_id, recovered_at
+      FROM house_work_checkpoints;
+      DROP TABLE house_work_checkpoints;
+      ALTER TABLE house_work_checkpoints_new RENAME TO house_work_checkpoints;
+      CREATE INDEX idx_house_checkpoints_resident_status
+        ON house_work_checkpoints(resident_id, status);
+      CREATE UNIQUE INDEX idx_house_checkpoint_work_attempt
+        ON house_work_checkpoints(resident_id, work_item_id, active_attempt_key)
+        WHERE work_item_id IS NOT NULL AND active_attempt_key IS NOT NULL;
+      CREATE INDEX idx_house_checkpoint_work_item
+        ON house_work_checkpoints(resident_id, work_item_id, updated_at);
+      CREATE INDEX idx_house_checkpoint_work_run
+        ON house_work_checkpoints(resident_id, work_run_id, updated_at);
+      CREATE INDEX idx_house_checkpoints_source_turn
+        ON house_work_checkpoints(resident_id, source_turn_id);
+      CREATE INDEX idx_house_checkpoints_associated_attempt
+        ON house_work_checkpoints(resident_id, work_item_id, associated_attempt_key);
+      CREATE INDEX idx_house_checkpoints_recovery_queue
+        ON house_work_checkpoints(
+          resident_id, status, recovery_continuation_id, work_run_id, updated_at
+        );
+    `,
+    down: `
+      -- Downgrade is intentionally unsupported: older builds cannot preserve
+      -- the distinction between yielded work and interrupted recovery.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.31.0',
+      version: '1.32.0',
     },
   },
 ];

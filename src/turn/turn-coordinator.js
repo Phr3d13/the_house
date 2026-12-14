@@ -24,7 +24,10 @@ export class HouseTurnCoordinator {
     this.closeReason = null;
   }
 
-  async runTurn({ turnId, residentId, onPhase, deadline_at = null, inferenceLane = 'interactive' }, operation) {
+  async runTurn({
+    turnId, residentId, onPhase, deadline_at = null,
+    inferenceLane = 'interactive', cooperativeYieldable = false,
+  }, operation) {
     if (this.closed) {
       const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
       const error = new Error('House turn coordinator is closed');
@@ -70,6 +73,9 @@ export class HouseTurnCoordinator {
       phase: 'resident_queue',
       admitted: false,
       inferenceLane: lane,
+      cooperativeYieldable: cooperativeYieldable === true,
+      cooperativeYieldRequested: false,
+      cooperativeYieldReason: null,
     };
     this.requests.set(turnId, request);
 
@@ -100,6 +106,10 @@ export class HouseTurnCoordinator {
       const executionContext = Object.freeze({
         ...lease.context,
         inferenceAdmission,
+        shouldYield: () => request.cooperativeYieldRequested === true,
+        getYieldRequest: () => request.cooperativeYieldRequested
+          ? Object.freeze({ reason: request.cooperativeYieldReason || 'human_interaction' })
+          : null,
       });
       withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase, inference_lane: lane }));
       try {
@@ -163,6 +173,27 @@ export class HouseTurnCoordinator {
         },
       );
     });
+  }
+
+  requestCooperativeYield(residentId, reason = 'human_interaction') {
+    if (typeof residentId !== 'string' || !residentId) return false;
+    // Mark the active and already-queued autonomous requests. A cycle may be
+    // waiting for its resident FIFO slot while the owner message is submitted;
+    // it must still yield before starting a fresh provider request.
+    const targets = [...this.requests.values()].filter(request =>
+      request.residentId === residentId && request.cooperativeYieldable === true,
+    );
+    if (!targets.length) return false;
+    const normalizedReason = String(reason || 'human_interaction').slice(0, 120);
+    for (const request of targets) {
+      request.cooperativeYieldRequested = true;
+      request.cooperativeYieldReason = normalizedReason;
+    }
+    return true;
+  }
+
+  isCooperativeYieldRequested(turnId) {
+    return this.requests.get(turnId)?.cooperativeYieldRequested === true;
   }
 
   cancelQueuedTurn(turnId, reason = 'Turn cancelled by House owner before runtime dispatch') {

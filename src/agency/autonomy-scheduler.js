@@ -39,6 +39,7 @@ export class AutonomyScheduler {
     });
     this.api = options.api;
     this.turnCoordinator = options.turnCoordinator || null;
+    this.humanInteractionRegistry = options.humanInteractionRegistry || null;
     this.intervalMs = options.intervalMs ?? 30_000;
     this.now = options.now || (() => new Date());
     this.setIntervalFn = options.setIntervalFn || setInterval;
@@ -474,6 +475,10 @@ export class AutonomyScheduler {
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     const lifecycle = this.workStack.list(residentId);
     if (lifecycle.owner_paused === true) return false;
+    if (this.humanInteractionRegistry?.hasActiveForResident?.(residentId)) {
+      this.deferredResidents.add(residentId);
+      return false;
+    }
     if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
       houseDebug.log('autonomy', 'resident_wake_blocked_uncertain', {
         resident_id: residentId,
@@ -1075,6 +1080,19 @@ export class AutonomyScheduler {
       const scheduledDue = autonomyEnabled && lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
       if (!hasPendingWork && !scheduledDue) continue;
 
+      // A visible human conversation holds the resident's attention even
+      // between individual messages. The expiring lease aggregates tabs and
+      // devices; scheduled work remains durably queued until the last lease ends.
+      if (this.humanInteractionRegistry?.hasActiveForResident?.(resident.id)) {
+        this.deferredResidents.add(resident.id);
+        if (settings.last_status !== 'deferred_human_interaction') {
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...settings, last_status: 'deferred_human_interaction', last_error: null,
+          });
+        }
+        continue;
+      }
+
       // Owner-facing turns and resident work share the same per-resident
       // admission lane. Never start an autonomous slice while one is active
       // or waiting; the durable item remains pending for the next tick.
@@ -1233,6 +1251,8 @@ export class AutonomyScheduler {
           },
         );
         const latest = this.storage.getResidentAutonomySettings(resident.id);
+        const yieldedForHuman = result?.data?.yielded === true ||
+          result?.data?.status === 'yielded';
         const outcomeUncertain = result?.outcome_uncertain === true ||
           result?.backend_confirmed === false ||
           result?.data?.outcome_uncertain === true ||
@@ -1240,9 +1260,10 @@ export class AutonomyScheduler {
           result?.data?.backend_confirmed === false ||
           result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
           result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
-        const cycleStatus = result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
-          outcomeUncertain ? 'failed' :
-            result?.success ? (result.data?.status || 'completed') : 'failed';
+        const cycleStatus = yieldedForHuman ? 'yielded' :
+          result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
+            outcomeUncertain ? 'failed' :
+              result?.success ? (result.data?.status || 'completed') : 'failed';
         const cycleError = result?.data?.error || result?.error ||
           (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         const retryScheduled = cycleStatus === 'failed' &&
@@ -1254,12 +1275,18 @@ export class AutonomyScheduler {
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
           cycleStatus === 'completed' ? 'completed' :
             cycleStatus === 'cancelled' ? 'cancelled' :
-              cycleStatus === 'paused' || retryScheduled ? 'pending' : 'failed',
+              ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
           {
             turn_id: result?.data?.turn?.id || null,
             status: cycleStatus,
             error: cycleError,
+            ...(yieldedForHuman ? { checkpoint_status: 'yielded' } : {}),
             error_code: result?.data?.error_code || null,
+            ...(yieldedForHuman && result?.data?.yield_checkpoint?.next_action
+              ? { next_action: result.data.yield_checkpoint.next_action } : {}),
+            ...(yieldedForHuman && Array.isArray(result?.data?.yield_checkpoint?.completed_steps)
+              ? { completed_steps: result.data.yield_checkpoint.completed_steps } : {}),
+            ...(yieldedForHuman ? { retry_after_at: this.now().toISOString() } : {}),
             ...(retryAt ? { retry_after_at: retryAt } : {}),
           },
         );
@@ -1285,9 +1312,9 @@ export class AutonomyScheduler {
             ...(checkpoint?.id ? { last_checkpoint_id: checkpoint.id } : {}),
             ...(checkpoint?.next_action ? { next_action: checkpoint.next_action } : {}),
             ...(!controlStateMustWin ? {
-              status: cycleStatus === 'completed' || retryScheduled ? 'running' :
+              status: cycleStatus === 'completed' || cycleStatus === 'yielded' || retryScheduled ? 'running' :
                 cycleStatus === 'paused' || cycleStatus === 'cancelled' ? 'paused' : 'failed',
-              error: cycleStatus === 'completed' || retryScheduled ? null : cycleError,
+              error: cycleStatus === 'completed' || cycleStatus === 'yielded' || retryScheduled ? null : cycleError,
             } : {}),
           });
         }
@@ -1304,6 +1331,13 @@ export class AutonomyScheduler {
         // Dreaming runs after the bounded slice, not inside its prompt. A
         // dream may enqueue a new desire; otherwise the resident can sleep.
         const afterSliceLifecycle = this.workStack.list(resident.id);
+        if (cycleStatus === 'yielded') {
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...this.storage.getResidentAutonomySettings(resident.id),
+            last_status: 'yielded_for_human_interaction',
+            last_error: null,
+          });
+        }
         const ownerPausedAfterSlice = afterSliceLifecycle.owner_paused === true;
         const residentChoseRestAfterSlice = afterSliceLifecycle.mode === 'asleep' &&
           (afterSliceLifecycle.rest_kind === 'resident_choice' || afterSliceLifecycle.reason === 'resident_rest');
@@ -1462,14 +1496,14 @@ export class AutonomyScheduler {
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
             ...(autonomyEnabled ? { next_wake_at: this.now().toISOString() } : {}),
-            last_status: isWorkRunSlice ? 'work_run_pending' : 'work_pending',
+            last_status: yieldedForHuman ? 'yielded_for_human_interaction' :
+              isWorkRunSlice ? 'work_run_pending' : 'work_pending',
             last_error: null,
           });
-          // A work run advances one bounded slice per scheduler tick. An
-          // immediate self-wake here would recursively drain sibling slices
-          // in follow-up ticks, defeating the bounded admission boundary and
-          // making shutdown/restart unable to interleave between slices.
-          if (!isWorkRunSlice) this.wakeResident(resident.id);
+          // A yielded slice remains pending but must not recursively wake
+          // autonomy while a human lease is active. The final lease release,
+          // or TTL expiry after a disconnected tab, reopens this admission gate.
+          if (!isWorkRunSlice && !yieldedForHuman) this.wakeResident(resident.id);
         } else if (nextDelayedWorkAt !== null && !workRunControlStopsContinuation) {
           // Preserve the earliest future retry even when another work item
           // was processed in the meantime. Otherwise a successful intervening

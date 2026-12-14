@@ -36,6 +36,7 @@ import { DreamingCoordinator } from './agency/dreaming-coordinator.js';
 import { InferenceScheduler } from './inference/inference-scheduler.js';
 import { resolveResidentModelSelection } from './inference/resident-model-selection.js';
 import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
+import { HumanInteractionRegistry } from './turn/human-interaction-registry.js';
 import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { UserSessionStore } from './security/user-session-store.js';
@@ -69,6 +70,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -170,9 +172,11 @@ export class HouseServer {
     this.eventBus = options.eventBus || new HouseEventBus({ storage: this.storage });
     this.eventStreams = new Set();
     this.uiAssetWatcher = null;
+    this.humanInteractionRegistry = new HumanInteractionRegistry();
     this.api = new HouseAPI(this.storage, {
       runtime: null,
       eventBus: this.eventBus,
+      humanInteractionRegistry: this.humanInteractionRegistry,
       operationalSettings: houseConfiguration.settingsStore,
     }); // Runtime will be set in initialize()
     this.server = null;
@@ -267,6 +271,7 @@ export class HouseServer {
       storage: this.storage,
       api: this.api,
       turnCoordinator: this.turnCoordinator,
+      humanInteractionRegistry: this.humanInteractionRegistry,
       eventBus: this.eventBus,
     });
     this.api.autonomyScheduler = this.autonomyScheduler;
@@ -951,6 +956,7 @@ export class HouseServer {
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
               (path === 'events' && req.method === 'GET') ||
+              (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -1658,6 +1664,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the per-tab human-interaction lease controller imported by the chat client.
+    if (method === 'GET' && pathname === '/src/ui/human-interaction-lease.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to load human interaction lease helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load human interaction lease helper' } };
+      }
+    }
+
     // Serve the shared host resource status formatter used by both browser clients.
     if (method === 'GET' && pathname === '/src/ui/host-resource-status.js') {
       try {
@@ -1681,7 +1702,8 @@ export class HouseServer {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
-          .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`);
+          .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -1696,6 +1718,57 @@ export class HouseServer {
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
+      const principal = req.housePrincipal || null;
+
+      // A per-tab lease tells House that a human is actively engaged with a
+      // resident. It is scoped to the authenticated principal and exact
+      // conversation/resident pair; the registry aggregates tabs and devices.
+      if (path === 'human-interaction' && method === 'POST') {
+        const registry = this.humanInteractionRegistry;
+        if (!registry || !principal || !['owner', 'user'].includes(principal.kind)) {
+          return { statusCode: 401, body: { success: false, error: 'Authentication required' } };
+        }
+        const action = body?.action;
+        const leaseId = body?.lease_id;
+        try {
+          if (action === 'release') {
+            const released = registry.release({ lease_id: leaseId, principal });
+            if (released.released && released.active_leases === 0) {
+              this.autonomyScheduler?.wakeResident?.(released.resident_id, { source: 'human_interaction_ended' });
+            }
+            return { statusCode: 200, body: { success: true, data: released, timestamp: new Date().toISOString() } };
+          }
+          if (action !== 'renew') {
+            return { statusCode: 400, body: { success: false, error: 'Action must be renew or release' } };
+          }
+          const residentId = body?.resident_id;
+          const conversationId = body?.conversation_id;
+          const resident = typeof residentId === 'string' ? this.storage.getResident(residentId) : null;
+          const conversation = typeof conversationId === 'string' ? this.storage.getConversation(conversationId) : null;
+          if (!resident || resident.status !== 'active' || !conversation ||
+              !this.storage.isConversationParticipant(conversationId, 'resident', residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident conversation not found' } };
+          }
+          if (principal.kind === 'user' &&
+              (!this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId) ||
+               !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId))) {
+            return { statusCode: 404, body: { success: false, error: 'Resident conversation not found' } };
+          }
+          const lease = registry.renew({
+            lease_id: leaseId,
+            resident_id: residentId,
+            conversation_id: conversationId,
+            principal,
+          });
+          return { statusCode: 200, body: { success: true, data: lease, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          const forbidden = /another principal/.test(error.message);
+          return {
+            statusCode: forbidden ? 403 : 400,
+            body: { success: false, error: error.message, timestamp: new Date().toISOString() },
+          };
+        }
+      }
 
       // Owner-only human account administration.
       if (path === 'users') {

@@ -2,6 +2,15 @@ import { Agent } from 'undici';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from './contract.js';
 
 const DEFAULT_HEADERS_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_CANCEL_DRAIN_TIMEOUT_MS = 5_000;
+
+function normalizeCancelDrainTimeout(value) {
+  const timeout = Number(value ?? DEFAULT_CANCEL_DRAIN_TIMEOUT_MS);
+  if (!Number.isSafeInteger(timeout) || timeout < 1_000 || timeout > 120_000) {
+    throw new TypeError('Ollama cancelDrainTimeoutMs must be an integer between 1000 and 120000');
+  }
+  return timeout;
+}
 
 function normalizeTimeout(value) {
   const timeout = Number(value ?? DEFAULT_HEADERS_TIMEOUT_MS);
@@ -97,7 +106,7 @@ async function* readNdjson(response, signal, onChunk = null) {
  * not provide backend-confirmed cancellation.
  */
 export class OllamaInferenceAdapter {
-  constructor({ baseUrl = DEFAULT_BASE_URL, think, headersTimeoutMs = process.env.HOUSE_OLLAMA_HEADERS_TIMEOUT_MS, fetchImpl = globalThis.fetch, dispatcher = null } = {}) {
+  constructor({ baseUrl = DEFAULT_BASE_URL, think, headersTimeoutMs = process.env.HOUSE_OLLAMA_HEADERS_TIMEOUT_MS, cancelDrainTimeoutMs = process.env.HOUSE_OLLAMA_CANCEL_DRAIN_TIMEOUT_MS, fetchImpl = globalThis.fetch, dispatcher = null } = {}) {
     if (typeof fetchImpl !== 'function') throw new TypeError('Ollama adapter requires fetch');
     if (think !== undefined && typeof think !== 'boolean') {
       throw new TypeError('Ollama think option must be a boolean when provided');
@@ -108,6 +117,7 @@ export class OllamaInferenceAdapter {
     this.think = think;
     this.fetch = fetchImpl;
     this.headersTimeoutMs = normalizeTimeout(headersTimeoutMs);
+    this.cancelDrainTimeoutMs = normalizeCancelDrainTimeout(cancelDrainTimeoutMs);
     this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
     this.visionCapabilityCache = new Map();
   }
@@ -495,23 +505,72 @@ export class OllamaInferenceAdapter {
       }
     })();
 
-    const waitForTransportClose = async () => {
-      if (streamStarted) {
-        // The generator's finally block runs only after fetch/body consumption
-        // has unwound. Do not let the broker release its admission permit sooner.
-        await streamSettled;
+    let transportClosePromise = null;
+    const waitForTransportClose = () => {
+      if (transportClosePromise) return transportClosePromise;
+      transportClosePromise = (async () => {
+        const withinDrainDeadline = async promise => {
+          let timer = null;
+          try {
+            return await Promise.race([
+              Promise.resolve(promise).then(value => ({ settled: true, value })),
+              new Promise(resolve => {
+                timer = setTimeout(() => resolve({ settled: false, value: null }), this.cancelDrainTimeoutMs);
+              }),
+            ]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        };
+
+        if (streamStarted) {
+          // A provider/body reader can fail to unwind even after its AbortSignal
+          // fires. Bound this wait so the broker can durably mark the outcome
+          // uncertain and release its House admission permit instead of hanging
+          // the entire resident lane forever.
+          const drained = await withinDrainDeadline(streamSettled);
+          if (!drained.settled) {
+            reportLifecycle('transport_close_unconfirmed', {
+              timeout_ms: this.cancelDrainTimeoutMs,
+              stream_started: true,
+            });
+            return false;
+          }
+          reportTransportClosed();
+          return true;
+        }
+
+        // A handle can be closed before its event iterator is first consumed.
+        // Bound both fetch-header wait and body cancellation.
+        const responseResult = await withinDrainDeadline(responsePromise);
+        if (!responseResult.settled) {
+          reportLifecycle('transport_close_unconfirmed', {
+            timeout_ms: this.cancelDrainTimeoutMs,
+            stream_started: false,
+            phase: 'response_headers',
+          });
+          return false;
+        }
+        try {
+          const cancelResult = responseResult.value?.body?.cancel?.();
+          if (cancelResult) {
+            const bodyResult = await withinDrainDeadline(cancelResult);
+            if (!bodyResult.settled) {
+              reportLifecycle('transport_close_unconfirmed', {
+                timeout_ms: this.cancelDrainTimeoutMs,
+                stream_started: false,
+                phase: 'response_body_cancel',
+              });
+              return false;
+            }
+          }
+        } catch {
+          // Aborted fetches and already-closed bodies are expected here.
+        }
         reportTransportClosed();
-        return;
-      }
-      // A handle can be closed before its event iterator is first consumed.
-      // In that case, wait for fetch to reject or cancel the unconsumed body.
-      try {
-        const response = await responsePromise;
-        await response.body?.cancel();
-      } catch {
-        // An aborted fetch normally rejects here; that is a closed transport.
-      }
-      reportTransportClosed();
+        return true;
+      })();
+      return transportClosePromise;
     };
 
     return {
@@ -519,17 +578,17 @@ export class OllamaInferenceAdapter {
       async cancel() {
         if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
         await waitForTransportClose();
-        // The local HTTP transport is now closed, but Ollama exposes no
-        // backend cancellation acknowledgement. Never claim backend certainty.
+        // Ollama exposes no backend cancellation acknowledgement. Even a
+        // drained local socket cannot prove that backend generation stopped.
         return false;
       },
       async close() {
         if (closed) return false;
         closed = true;
         if (!terminal && !controller.signal.aborted) controller.abort(new Error('Ollama stream closed'));
-        await waitForTransportClose();
+        const transportClosed = await waitForTransportClose();
         request.signal?.removeEventListener('abort', abortFromRequest);
-        return true;
+        return transportClosed;
       },
     };
   }

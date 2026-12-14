@@ -589,3 +589,55 @@ test('Ollama adapter validates its configurable response-header timeout', () => 
   assert.throws(() => new OllamaInferenceAdapter({ headersTimeoutMs: 999 }), /headersTimeoutMs/);
   assert.throws(() => new OllamaInferenceAdapter({ headersTimeoutMs: 7200001 }), /headersTimeoutMs/);
 });
+
+
+test('Ollama cancellation drain is bounded and broker finalizes an uncertain provider attempt', async () => {
+  let markFetchStarted;
+  const fetchStarted = new Promise(resolve => { markFetchStarted = resolve; });
+  const adapter = new OllamaInferenceAdapter({
+    cancelDrainTimeoutMs: 1000,
+    fetchImpl: async () => {
+      markFetchStarted();
+      // Simulate a response body reader that ignores transport abort and never
+      // unwinds. House must not wait forever for this generator's finally block.
+      const body = new ReadableStream({
+        pull() { return new Promise(() => {}); },
+        cancel() {},
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+    },
+  });
+  const finishedAttempts = [];
+  const storage = {
+    beginProviderAttempt() {},
+    markProviderAttemptRunning() {},
+    finishProviderAttempt(record) { finishedAttempts.push(record); },
+    recordInferenceInvocation() {},
+  };
+  const scheduler = new InferenceScheduler();
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter], storage });
+  const abort = new AbortController();
+  const execution = broker.execute(request({ signal: abort.signal }));
+  await fetchStarted;
+  await new Promise(resolve => setImmediate(resolve));
+  abort.abort(new Error('owner requested cancellation'));
+
+  const startedAt = Date.now();
+  await assert.rejects(execution, error =>
+    error.code === 'inference_cancellation_unconfirmed' &&
+    error.cancellationConfirmed === false,
+  );
+  const elapsed = Date.now() - startedAt;
+
+  assert.ok(elapsed < 2500, `bounded cancellation took ${elapsed}ms`);
+  assert.equal(finishedAttempts.length, 1);
+  assert.equal(finishedAttempts[0].status, 'uncertain');
+  assert.equal(finishedAttempts[0].error_code, 'inference_cancellation_unconfirmed');
+  assert.equal(scheduler.getStats().active, 0);
+  scheduler.close();
+});
+
+test('Ollama cancellation drain timeout rejects invalid configuration', () => {
+  assert.throws(() => new OllamaInferenceAdapter({ cancelDrainTimeoutMs: 999 }), /cancelDrainTimeoutMs/);
+  assert.throws(() => new OllamaInferenceAdapter({ cancelDrainTimeoutMs: 120001 }), /cancelDrainTimeoutMs/);
+});

@@ -992,6 +992,28 @@ export class HouseTextResidentRuntime {
         console.warn('[House runtime] Could not publish turn event:', error.message);
       }
     };
+    const createCooperativeYieldError = () => {
+      const error = new Error('House safely yielded this autonomy slice for an active human interaction');
+      error.houseCooperativeYield = true;
+      error.houseCooperativeYieldCheckpoint = Object.freeze({
+        next_action: 'Resume this objective from the House work checkpoint and the durable autonomy conversation. Inspect completed tool results before taking another action.',
+        completed_steps: executedCapabilities
+          .filter(item => item.status === 'succeeded')
+          .map(item => `House capability completed: ${item.name} (call ${item.call_id})`)
+          .slice(-20),
+        completed_capabilities: executedCapabilities
+          .filter(item => item.status === 'succeeded')
+          .slice(-20)
+          .map(item => ({ name: item.name, call_id: item.call_id, status: item.status })),
+        // Preserve only visible assistant progress, never private provider
+        // thinking tokens or raw capability arguments.
+        progress_text: typeof content === 'string' ? content.slice(-6000) : '',
+        tool_call_count: toolCalls.length,
+        inference_invocations: inferenceInvocations,
+      });
+      error.houseRuntimeSideEffects = executedCapabilities.length > 0;
+      return error;
+    };
     const seenCallIds = new Set();
     const executeCapabilityCall = async call => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
@@ -1082,7 +1104,10 @@ export class HouseTextResidentRuntime {
         } catch (journalError) {
           error.message = `Capability executor failed and its journal could not be updated: ${journalError.message}`;
         }
-        if (active.capabilityOutcomeUncertain) error.houseRuntimeOutcomeUncertain = true;
+        if (active.capabilityOutcomeUncertain) {
+          error.houseRuntimeOutcomeUncertain = true;
+          error.houseRuntimeCapabilityOutcomeUncertain = true;
+        }
         throw error;
       }
       const { ephemeral_images: ephemeralImages = [], runtime_control: ignoredRuntimeControl, ...durableCapabilityResult } = capabilityResult || {};
@@ -1105,7 +1130,10 @@ export class HouseTextResidentRuntime {
           active.capabilityOutcomeReason =
             `Capability execution returned, but its durable result could not be recorded: ${error.message}`;
         }
-        if (active.capabilityOutcomeUncertain) error.houseRuntimeOutcomeUncertain = true;
+        if (active.capabilityOutcomeUncertain) {
+          error.houseRuntimeOutcomeUncertain = true;
+          error.houseRuntimeCapabilityOutcomeUncertain = true;
+        }
         error.message = active.capabilityOutcomeReason || error.message;
         throw error;
       }
@@ -1145,6 +1173,9 @@ export class HouseTextResidentRuntime {
       let pendingNarratedToolCallRecovery = null;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
+        if (autonomousTurn && executionContext.shouldYield?.()) {
+          throw createCooperativeYieldError();
+        }
         const responseRecoveryAttempt = responseRecoverySourceRequestId !== null && continuationThinking === false
           ? { sourceRequestId: responseRecoverySourceRequestId, attempt: ++responseRecoveryAttemptCount }
           : null;
@@ -2089,6 +2120,12 @@ export class HouseTextResidentRuntime {
             after_chars: contextCompaction.after_chars,
           });
         }
+        // A yield is cooperative, not cancellation: allow the current
+        // provider request and every tool in its emitted batch to settle, then
+        // park before dispatching the next continuation.
+        if (autonomousTurn && executionContext.shouldYield?.()) {
+          throw createCooperativeYieldError();
+        }
         if (turnSignal.aborted) {
           throw turnSignal.reason || new Error('House turn cancelled before continuation');
         }
@@ -2133,6 +2170,7 @@ export class HouseTextResidentRuntime {
       if (error?.code === 'inference_cancellation_unconfirmed' ||
           error?.cancellationConfirmed === false) {
         error.houseRuntimeOutcomeUncertain = true;
+        error.houseRuntimeProviderOutcomeUncertain = true;
         this.unconfirmedBackendTurns.set(turnId, Object.freeze({
           turn_id: turnId,
           resident_id: residentId,

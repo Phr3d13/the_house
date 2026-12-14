@@ -3311,3 +3311,45 @@ test('owner-approved recovery runs exactly one bounded slice while general auton
   assert.equal(lifecycle.items.find(item => item.id === 'unrelated-pending-work').status, 'pending',
     'unrelated resident work remains untouched');
 });
+
+
+test('human interaction leases defer autonomy and the final release resumes queued work', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const settings = new Map([['resident-attended', {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-09T11:59:00.000Z',
+  }]]);
+  const storage = {
+    listResidents: () => [{ id: 'resident-attended', status: 'active' }],
+    getResidentAutonomySettings: id => structuredClone(settings.get(id)),
+    updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); },
+  };
+  let leaseActive = true;
+  const calls = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {
+      async runAgencyCycle(id, body, options) {
+        calls.push({ id, body, options });
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    humanInteractionRegistry: { hasActiveForResident: id => id === 'resident-attended' && leaseActive },
+    now: clock.now,
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(calls.length, 0);
+  assert.equal(settings.get('resident-attended').last_status, 'deferred_human_interaction');
+
+  leaseActive = false;
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].id, 'resident-attended');
+  assert.equal(settings.get('resident-attended').last_status, 'completed');
+});

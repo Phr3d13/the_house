@@ -286,9 +286,11 @@ export class ResidentWorkStack {
     );
     const nextAction = status === 'completed' || status === 'abandoned'
       ? null
-      : cleanText(item.payload?.next_action || intent, 2000);
-    const completedSteps = Array.isArray(existing?.completed_steps)
-      ? existing.completed_steps.slice() : [];
+      : cleanText(item.result?.next_action || item.payload?.next_action || intent, 2000);
+    const completedSteps = [...new Set([
+      ...(Array.isArray(existing?.completed_steps) ? existing.completed_steps : []),
+      ...(Array.isArray(item.result?.completed_steps) ? item.result.completed_steps : []),
+    ].filter(value => typeof value === 'string' && value.trim()).map(value => value.trim().slice(0, 500)))].slice(-100);
     const completionNote = `House recorded work item ${item.id} as completed.`;
     if (status === 'completed' && !completedSteps.includes(completionNote)) {
       completedSteps.push(completionNote);
@@ -855,8 +857,9 @@ export class ResidentWorkStack {
           ? null : intention?.status === 'active' ? intention.id : null;
       }
       this.#write(residentId, settings, state);
-      const checkpointStatus = outcome === 'completed' ? 'completed'
-        : outcome === 'pending' && item.active_attempt_key ? 'active' : 'interrupted';
+      const checkpointStatus = details?.checkpoint_status === 'yielded' ? 'yielded'
+        : outcome === 'completed' ? 'completed'
+          : outcome === 'pending' && item.active_attempt_key ? 'active' : 'interrupted';
       const checkpoint = this.#syncWorkCheckpoint(residentId, item, state, checkpointStatus);
       if (checkpoint && item.checkpoint_id !== checkpoint.id) {
         item.checkpoint_id = checkpoint.id;

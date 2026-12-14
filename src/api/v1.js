@@ -163,6 +163,7 @@ export class HouseAPI {
     this.eventBus = options.eventBus || null;
     this.turnCoordinator = options.turnCoordinator || null;
     this.autonomyScheduler = options.autonomyScheduler || null;
+    this.humanInteractionRegistry = options.humanInteractionRegistry || null;
     this.toolExecutor = options.toolExecutor || null;
     this.turnEventEmitters = new Map();
     this.runtimeProvisioning = new Map();
@@ -177,7 +178,7 @@ export class HouseAPI {
     const emit = this.turnEventEmitters.get(turnId);
     if (!emit) return false;
     await emit(type, data);
-    if (['turn.completed', 'turn.failed', 'turn.cancelled'].includes(type)) {
+    if (['turn.completed', 'turn.failed', 'turn.cancelled', 'turn.uncertain'].includes(type)) {
       this.turnEventEmitters.delete(turnId);
     }
     return true;
@@ -2779,6 +2780,7 @@ export class HouseAPI {
           }
         }
       }
+      const yieldedForHuman = result.data?.yielded === true || result.data?.status === 'yielded';
       const completed = result.success && result.data?.status === 'completed';
       const cancelled = result.data?.status === 'cancelled';
       const shutdownCancellation = cancelled &&
@@ -2786,14 +2788,16 @@ export class HouseAPI {
       this.storage.addAgencyActivity({
         resident_id: residentId,
         activity_type: 'decision',
-        status: completed ? 'completed' : cancelled ? 'cancelled' : 'failed',
-        summary: completed
-          ? (ownerTriggered ? 'Owner-triggered agency planning cycle completed' : 'Resident autonomy cycle completed')
-          : cancelled
-            ? (shutdownCancellation
-              ? 'Agency planning cycle was cancelled during House shutdown'
-              : 'Agency planning cycle was cancelled by the House owner')
-            : (ownerTriggered ? 'Owner-triggered agency planning cycle did not complete' : 'Resident autonomy cycle did not complete'),
+        status: yieldedForHuman ? 'yielded' : completed ? 'completed' : cancelled ? 'cancelled' : 'failed',
+        summary: yieldedForHuman
+          ? 'Resident autonomy safely yielded to a human interaction'
+          : completed
+            ? (ownerTriggered ? 'Owner-triggered agency planning cycle completed' : 'Resident autonomy cycle completed')
+            : cancelled
+              ? (shutdownCancellation
+                ? 'Agency planning cycle was cancelled during House shutdown'
+                : 'Agency planning cycle was cancelled by the House owner')
+              : (ownerTriggered ? 'Owner-triggered agency planning cycle did not complete' : 'Resident autonomy cycle did not complete'),
         details: {
           conversation_id: conversation.id,
           turn_id: turn?.id || null,
@@ -2882,13 +2886,34 @@ export class HouseAPI {
       const reason = toolOutcomeUncertain
         ? `House stopped the agency turn, but a mutating capability operation has an uncertain outcome${result.tool_outcome_reason ? `: ${result.tool_outcome_reason}` : '.'} Owner reconciliation is required before retrying.`
         : 'House interrupted this agency turn, but the inference provider did not confirm that backend generation stopped. Shutdown must not treat this as a completed cancellation.';
-      if (typeof this.storage.markConversationTurnUncertain === 'function') {
-        this.storage.markConversationTurnUncertain(turn.id, reason);
-      }
+      const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
+        ? this.storage.markConversationTurnUncertain(turn.id, reason)
+        : this.storage.getConversationTurn(turn.id);
+      const latestTurn = this.storage.getConversationTurn?.(turn.id) || uncertainTurn;
+      const interruptedTurn = latestTurn?.status === 'interrupted'
+        ? latestTurn
+        : typeof this.storage.interruptConversationTurnForRecovery === 'function'
+          ? this.storage.interruptConversationTurnForRecovery(turn.id, reason)
+          : uncertainTurn;
+      const holdReason = toolOutcomeUncertain
+        ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
+      await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
+      const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
+      await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
+        error: interruptedTurn?.error || reason,
+        outcome_uncertain: true,
+      });
       return {
         success: false,
         code: 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED',
         error: reason,
+        data: {
+          turn: interruptedTurn,
+          status: interruptedTurn?.status || 'interrupted',
+          resident_paused: true,
+          provider_outcomes: outcomeHold.provider_outcomes.length,
+          capability_outcomes: outcomeHold.capability_outcomes.length,
+        },
         outcome_uncertain: true,
         backend_confirmed: result?.backend_confirmed === true,
         tool_outcome_uncertain: toolOutcomeUncertain,
@@ -3888,9 +3913,16 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
+    // Ask active background autonomy to yield at its next safe boundary.
+    // This is a cooperative request, not an AbortSignal: the in-flight provider
+    // call and any capability already executing are allowed to settle.
+    const cooperativeYieldRequested = role === 'user' &&
+      options.runtime_options?.agencyCycle !== true &&
+      this.turnCoordinator?.requestCooperativeYield?.(residentId, 'human_interaction') === true;
+
     // Capture the exact resident work slice that was active when this owner
-    // message arrived. Its interrupted checkpoint can stay out of the recovery
-    // panel while this message and its follow-through continuation are handled.
+    // message arrived. A safely-yielding slice remains the original queued work
+    // item, so do not manufacture a second follow-through item for it.
     const lifecycleAtOwnerMessage = this.workStack?.list?.(residentId) || null;
     const interruptedWorkItem = lifecycleAtOwnerMessage?.items?.find(entry => entry?.status === 'claimed') || null;
     // Preserve an already-tracked checkpoint target when a follow-through
@@ -3904,7 +3936,8 @@ export class HouseAPI {
     // the durable owner interaction; manufacturing a follow-through job for an
     // otherwise idle resident creates a redundant inference cycle.
     let ownerWorkItem = null;
-    if (this.workStack && interruptedWorkItemId &&
+    if (this.workStack && interruptedWorkItemId && !cooperativeYieldRequested &&
+        !this.humanInteractionRegistry?.hasActiveForResident?.(residentId) &&
         actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
         this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
       try {
@@ -4251,12 +4284,36 @@ export class HouseAPI {
         };
         return this.runtime.executeTurn(turnRequest);
       };
+      // Close the narrow race where a scheduler slice passed its
+      // admission check just before the browser acquired its attention lease.
+      // If its coordinator request was not already marked for yielding, park
+      // it here before acquiring an inference permit or dispatching a provider.
+      const yieldAlreadyRequested = this.turnCoordinator?.isCooperativeYieldRequested?.(turn.id) === true;
+      if (runtimeOptions.agencyCycle === true &&
+          this.humanInteractionRegistry?.hasActiveForResident?.(residentId) === true &&
+          !yieldAlreadyRequested) {
+        const workPayload = runtimeOptions.lifecycleWorkItem?.payload || {};
+        const error = new Error('House deferred this autonomy slice because a human interaction lease became active before provider dispatch');
+        error.houseCooperativeYield = true;
+        error.houseCooperativeYieldCheckpoint = Object.freeze({
+          next_action: typeof workPayload.next_action === 'string' && workPayload.next_action.trim()
+            ? workPayload.next_action
+            : 'Resume the same objective from the durable House work checkpoint after the human interaction ends.',
+          completed_steps: [],
+          progress_text: '',
+          tool_call_count: 0,
+          inference_invocations: 0,
+        });
+        throw error;
+      }
+
       const runtimeReply = this.turnCoordinator
         ? await this.turnCoordinator.runTurn({
             turnId: turn.id,
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
             inferenceLane: inferenceLane || 'interactive',
+            cooperativeYieldable: runtimeOptions.agencyCycle === true,
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
@@ -4349,6 +4406,54 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     } catch (runtimeError) {
+      // A cooperative yield is a normal, durable pause of a background work
+      // slice. Complete its private autonomy transcript turn with a marker so
+      // the next bounded slice can reconstruct its logical context from House
+      // history and the saved work checkpoint. No provider abort was requested.
+      if (runtimeError?.houseCooperativeYield === true) {
+        const checkpoint = runtimeError.houseCooperativeYieldCheckpoint &&
+          typeof runtimeError.houseCooperativeYieldCheckpoint === 'object'
+          ? runtimeError.houseCooperativeYieldCheckpoint : {};
+        const noteParts = [
+          'House safely parked this work slice for a human interaction. Resume the same objective from the durable House work checkpoint and this autonomy conversation. Inspect completed actions before continuing; do not repeat them.',
+        ];
+        if (Array.isArray(checkpoint.completed_steps) && checkpoint.completed_steps.length) {
+          noteParts.push('Completed actions recorded by House:\n' +
+            checkpoint.completed_steps.slice(-20).map(step => '- ' + String(step).slice(0, 500)).join('\n'));
+        }
+        if (typeof checkpoint.progress_text === 'string' && checkpoint.progress_text.trim()) {
+          noteParts.push('Visible progress before yielding:\n' + checkpoint.progress_text.slice(-6000));
+        }
+        const note = noteParts.join('\n\n');
+        const yielded = this.storage.completeConversationTurn(turn.id, {
+          id: createId(),
+          content: note,
+          metadata: {
+            source: 'house_cooperative_yield',
+            yielded_for_human_interaction: true,
+            checkpoint,
+            created_at: new Date().toISOString(),
+          },
+        });
+        await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed', {
+          yielded: true,
+          yielded_for_human_interaction: true,
+        });
+        return ApiResponseSchema.parse({
+          success: true,
+          data: {
+            turn: yielded.turn,
+            user_message: userMessage,
+            assistant_message: yielded.assistant_message,
+            status: 'yielded',
+            yielded: true,
+            yield_checkpoint: checkpoint,
+            dispatch_state: runtimeDispatchState,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       // Keep the user message and terminal failure record. A process crash
       // instead leaves a running turn for explicit interrupted-turn recovery.
       console.error('[House conversation] Resident turn failed:', runtimeError);
@@ -4382,21 +4487,35 @@ export class HouseAPI {
         const uncertainTurn = typeof this.storage.markConversationTurnUncertain === 'function'
           ? this.storage.markConversationTurnUncertain(turn.id, uncertaintyReason)
           : this.storage.getConversationTurn(turn.id);
-        if (uncertainTurn && ['running', 'interrupted'].includes(uncertainTurn.status)) {
+        // The provider or capability operation has left the local execution
+        // path. Mark the House turn interrupted (not still running), but retain
+        // the uncertainty ledger and pause the resident until owner evidence
+        // resolves the external outcome.
+        const interruptedTurn = typeof this.storage.interruptConversationTurnForRecovery === 'function'
+          ? this.storage.interruptConversationTurnForRecovery(turn.id, uncertaintyReason)
+          : uncertainTurn;
+        const holdReason = runtimeError.houseRuntimeCapabilityOutcomeUncertain === true
+          ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
+        await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
+        const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
+        if (interruptedTurn && ['running', 'interrupted'].includes(interruptedTurn.status)) {
           await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
-            error: uncertainTurn.error || uncertaintyReason,
+            error: interruptedTurn.error || uncertaintyReason,
             outcome_uncertain: true,
           });
         }
         return ApiResponseSchema.parse({
           success: true,
           data: {
-            turn: uncertainTurn,
+            turn: interruptedTurn,
             user_message: userMessage,
             assistant_message: null,
-            status: uncertainTurn?.status || 'running',
-            error: uncertainTurn?.error || runtimeError.message,
+            status: interruptedTurn?.status || 'interrupted',
+            error: interruptedTurn?.error || runtimeError.message,
             outcome_uncertain: true,
+            provider_outcomes: outcomeHold.provider_outcomes.length,
+            capability_outcomes: outcomeHold.capability_outcomes.length,
+            resident_paused: true,
             dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
           },
           timestamp: new Date().toISOString(),

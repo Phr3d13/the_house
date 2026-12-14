@@ -1219,3 +1219,63 @@ test('safety signals and resident messages are external wake classes', async () 
   }
 });
 
+
+
+test('cooperative yield retains a resumable checkpoint without entering interrupted recovery', async () => {
+  const storage = createStorage();
+  const checkpoints = new Map();
+  let checkpointNumber = 0;
+  storage.getWorkCheckpointByAttempt = (residentId, workItemId, attemptKey) =>
+    [...checkpoints.values()].find(item =>
+      item.resident_id === residentId &&
+      item.work_item_id === workItemId &&
+      item.active_attempt_key === attemptKey,
+    ) || null;
+  storage.createWorkCheckpoint = record => {
+    const checkpoint = { id: `checkpoint-${++checkpointNumber}`, ...structuredClone(record) };
+    checkpoints.set(checkpoint.id, checkpoint);
+    return checkpoint;
+  };
+  storage.updateWorkCheckpoint = (id, updates) => {
+    const current = checkpoints.get(id);
+    if (!current) return null;
+    const updated = { ...current, ...structuredClone(updates) };
+    checkpoints.set(id, updated);
+    return updated;
+  };
+
+  let now = new Date('2026-12-14T16:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now });
+  await stack.enqueue('resident-a', {
+    id: 'yielded-research',
+    type: 'continuation',
+    payload: { title: 'Continue the autonomy research', next_action: 'Compare orchestration models.' },
+  });
+  const first = await stack.claimNext('resident-a');
+  const yielded = await stack.settle('resident-a', first.id, first.lease_id, 'pending', {
+    retry_after_at: new Date(now.getTime() + 1).toISOString(),
+    checkpoint_status: 'yielded',
+    status: 'yielded',
+    next_action: 'Resume by comparing the orchestration models.',
+    completed_steps: ['House capability completed: house_web_search (call search-1)'],
+    turn_id: 'autonomy-turn-1',
+  });
+
+  assert.equal(yielded.success, true);
+  assert.equal(yielded.item.status, 'pending');
+  assert.equal(yielded.item.active_attempt_key, null);
+  assert.equal(yielded.item.last_attempt_key, first.active_attempt_key);
+  const checkpoint = checkpoints.get(yielded.item.checkpoint_id);
+  assert.equal(checkpoint.status, 'yielded');
+  assert.equal(checkpoint.next_action, 'Resume by comparing the orchestration models.');
+  assert.deepEqual(checkpoint.completed_steps, [
+    'House capability completed: house_web_search (call search-1)',
+  ]);
+  assert.equal(checkpoint.source_turn_id, 'autonomy-turn-1');
+
+  now = new Date(now.getTime() + 2);
+  const resumed = await stack.claimNext('resident-a');
+  assert.equal(resumed.id, first.id);
+  assert.notEqual(resumed.active_attempt_key, first.active_attempt_key);
+  assert.equal(checkpoints.get(resumed.checkpoint_id).status, 'active');
+});
