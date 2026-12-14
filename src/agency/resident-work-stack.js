@@ -195,6 +195,18 @@ export class ResidentWorkStack {
     const boundedItems = items.filter(item =>
       !TERMINAL.has(item.status) || retainedTerminalIds.has(item.id)
     );
+    // The one-shot owner authorization is valid only while its exact recovery
+    // continuation remains durably pending or claimed. Never let a stale
+    // authorization keep the scheduler bypass open after cancellation,
+    // settlement, pruning, or another lifecycle mutation.
+    if (state.owner_approved_work_item_id &&
+        !boundedItems.some(item =>
+          item.id === state.owner_approved_work_item_id &&
+          item.type === 'continuation' &&
+          typeof item.payload?.recovery_checkpoint_id === 'string' &&
+          ['pending', 'claimed'].includes(item.status))) {
+      state.owner_approved_work_item_id = null;
+    }
     const next = {
       ...settings,
       lifecycle: {
