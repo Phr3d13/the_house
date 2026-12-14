@@ -24,6 +24,19 @@ const HOUSE_MUTATION = Object.freeze({
   rationale: 'Changes House-owned state; duplicate execution may create or overwrite records.',
 });
 
+const HOUSE_MUTATION_WITH_TURN_DECISION = Object.freeze({
+  ...HOUSE_MUTATION,
+  recovery_contract: 'turn_stamped_decision',
+});
+const HOUSE_MUTATION_WITH_LIFECYCLE_MARKER = Object.freeze({
+  ...HOUSE_MUTATION,
+  recovery_contract: 'lifecycle_continuation_marker',
+});
+const HOUSE_MUTATION_WITH_ATOMIC_RECEIPT = Object.freeze({
+  ...HOUSE_MUTATION,
+  recovery_contract: 'atomic_effect_receipt',
+});
+
 export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_datetime: REPEATABLE_READ,
   house_system_info: REPEATABLE_READ,
@@ -68,9 +81,9 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_create_task: HOUSE_MUTATION,
   house_update_task: HOUSE_MUTATION,
   house_create_checkpoint: HOUSE_MUTATION,
-  house_update_checkpoint: HOUSE_MUTATION,
-  house_manage_intention: HOUSE_MUTATION,
-  house_manage_interrupted_work: HOUSE_MUTATION,
+  house_update_checkpoint: HOUSE_MUTATION_WITH_ATOMIC_RECEIPT,
+  house_manage_intention: HOUSE_MUTATION_WITH_TURN_DECISION,
+  house_manage_interrupted_work: HOUSE_MUTATION_WITH_LIFECYCLE_MARKER,
   house_manage_desire: HOUSE_MUTATION,
   house_rest: HOUSE_MUTATION,
   house_start_work_run: HOUSE_MUTATION,
