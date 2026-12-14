@@ -978,7 +978,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
 
   // Recreate the 1.31 checkpoint constraint and rewind only the migration
   // marker. This exercises the actual forward migration on the next startup.
-  storage.db.exec(\`
+  storage.db.exec(`
     PRAGMA foreign_keys = OFF;
     BEGIN IMMEDIATE;
     CREATE TABLE house_work_checkpoints_legacy (
@@ -1055,7 +1055,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DELETE FROM schema_version WHERE version = '1.32.0';
     COMMIT;
     PRAGMA foreign_keys = ON;
-  \`);
+  `);
 
   await storage.close();
   storage = new DatabaseStorage(databasePath);
