@@ -2063,7 +2063,8 @@ export class DatabaseStorage {
 
   listActiveConversationTurns(conversation_id) {
     return this.db.prepare(
-      `SELECT id, resident_id, conversation_id, user_message_id, status, error,
+      `SELECT id, resident_id, conversation_id, user_message_id, assistant_message_id,
+              status, error, created_at, started_at, finished_at,
               stream_content, stream_sequence
        FROM conversation_turns
        WHERE conversation_id = :conversation_id AND status IN ('pending', 'running')
@@ -2172,8 +2173,9 @@ export class DatabaseStorage {
 
       this.db.prepare(`
         INSERT INTO conversation_turns
-          (id, resident_id, conversation_id, user_message_id, idempotency_key, status)
-        VALUES (:id, :resident_id, :conversation_id, :user_message_id, :idempotency_key, 'pending')
+           (id, resident_id, conversation_id, user_message_id, idempotency_key, status, created_at)
+         VALUES (:id, :resident_id, :conversation_id, :user_message_id, :idempotency_key, 'pending',
+           strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
       `).run({
         ':id': user_message.id,
         ':resident_id': resident_id,
@@ -2199,7 +2201,7 @@ export class DatabaseStorage {
   startConversationTurn(id) {
     const result = this.db.prepare(`
       UPDATE conversation_turns
-      SET status = 'running', started_at = CURRENT_TIMESTAMP,
+      SET status = 'running', started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           updated_at = CURRENT_TIMESTAMP, error = NULL,
           -- Running includes time spent waiting for House admission. Keep the
           -- turn marked as not dispatched until it enters the runtime adapter.
@@ -2292,9 +2294,10 @@ export class DatabaseStorage {
   listConversationPartialTurns(conversation_id, limit = 10) {
     const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 10;
     return this.db.prepare(`
-      SELECT id, resident_id, conversation_id, user_message_id, status, error,
-             stream_content, stream_sequence, created_at, updated_at
-      FROM conversation_turns
+      SELECT id, resident_id, conversation_id, user_message_id, assistant_message_id,
+             status, error, created_at, started_at, finished_at,
+             stream_content, stream_sequence, updated_at
+       FROM conversation_turns
       WHERE conversation_id = :conversation_id
         AND status NOT IN ('pending', 'running', 'completed')
         AND assistant_message_id IS NULL
@@ -2327,7 +2330,7 @@ export class DatabaseStorage {
         UPDATE conversation_turns
         SET status = 'completed', assistant_message_id = :assistant_message_id,
             stream_content = '', stream_sequence = 0,
-            error = NULL, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            error = NULL, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = CURRENT_TIMESTAMP
         WHERE id = :id AND status = 'running'
       `).run({ ':assistant_message_id': assistant_message.id, ':id': id });
       this.db.exec('COMMIT');
@@ -2460,7 +2463,7 @@ export class DatabaseStorage {
     this.db.prepare(`
       UPDATE conversation_turns
       SET status = 'failed', error = :error,
-          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = CURRENT_TIMESTAMP
       WHERE id = :id AND status IN ('pending','running')
     `).run({ ':id': id, ':error': String(error || 'Resident runtime failed') });
     return this.getConversationTurn(id);
@@ -2470,7 +2473,7 @@ export class DatabaseStorage {
     this.db.prepare(`
       UPDATE conversation_turns
       SET status = 'cancelled', error = :error,
-          finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = CURRENT_TIMESTAMP
       WHERE id = :id AND status IN ('pending', 'running')
     `).run({ ':id': id, ':error': String(reason || 'Cancelled by House owner') });
     return this.getConversationTurn(id);
@@ -2562,7 +2565,7 @@ export class DatabaseStorage {
               THEN 'Server restarted before the turn reached a terminal state'
               ELSE error || ' (server restarted before runtime outcome was reconciled)' END,
             dispatch_state=CASE WHEN status='pending' THEN 'not_dispatched' ELSE dispatch_state END,
-            finished_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
+            finished_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),updated_at=CURRENT_TIMESTAMP
         WHERE status IN ('pending','running')
       `).run();
       const unresolvedCapabilityCalls=this.db.prepare(`
