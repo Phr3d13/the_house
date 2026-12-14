@@ -2268,7 +2268,9 @@ export class DatabaseStorage {
         executing: { from: 'requested', set: "status = 'executing', awaiting_approval = 0, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         succeeded: { from: 'executing', set: "status = 'succeeded', result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         failed: { from: 'executing', where: "status IN (:from, 'requested')", set: "status = 'failed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
-        // Admission can be journaled as executing before the final revocation/cancellation check.\n        // If that check proves the operation never began, preserve the explicit not_executed outcome.\n        not_executed: { from: 'requested', where: "status IN (:from, 'executing')", set: "status = 'not_executed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
+        // Admission can be journaled as executing before the final revocation/cancellation check.
+        // If that check proves the operation never began, preserve the explicit not_executed outcome.
+        not_executed: { from: 'requested', where: "status IN (:from, 'executing')", set: "status = 'not_executed', awaiting_approval = 0, error = :error, result = :result, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
         uncertain: { from: 'executing', set: "status = 'uncertain', error = :error, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP" },
       };
       const transition = transitions[status];
