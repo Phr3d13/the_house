@@ -1828,8 +1828,39 @@ export class HouseAPI {
         record.resident_capability_outcome_hold === true ||
         (record.tool_calls || []).some(call =>
           call.owner_review_required === true && call.owner_review_resolved !== true);
+      const archiveBlockers = [];
+      const archiveItem = record.work_item;
+      if (lifecycle.owner_paused !== true) archiveBlockers.push('Pause the resident before closing a checkpoint.');
+      const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(residentId) === true;
+      const activeTurnCount = this.turnCoordinator?.getResidentStats?.(residentId)?.active || 0;
+      if (schedulerActive || activeTurnCount > 0 || this.agencyCyclesInFlight.has(residentId)) {
+        archiveBlockers.push('The resident still has active autonomous or inference work.');
+      }
+      if (lifecycle.items?.some(item => item.status === 'claimed')) {
+        archiveBlockers.push('A work item still holds an active lease.');
+      }
+      if (record.checkpoint?.work_run_id) archiveBlockers.push('Long-running work checkpoints must be closed through their work-run controls.');
+      if (!record.turn || !['completed', 'failed', 'cancelled', 'interrupted'].includes(record.turn.status)) {
+        archiveBlockers.push('The originating House turn has not settled.');
+      }
+      if (record.provider_outcome_uncertain === true || record.provider_recovery) {
+        archiveBlockers.push('The originating provider outcome still needs reconciliation.');
+      }
+      if ((record.tool_calls || []).some(call => call.owner_review_required && !call.owner_review_resolved)) {
+        archiveBlockers.push('One or more capability outcomes still need owner review.');
+      }
+      if (!archiveItem || !['failed', 'cancelled'].includes(archiveItem.status)) {
+        archiveBlockers.push('The originating work item is not in a settled failed or cancelled state.');
+      }
+      if (record.checkpoint?.recovery_continuation_id ||
+          lifecycle.recovered_checkpoint_ids?.includes(record.checkpoint?.id) ||
+          lifecycle.items?.some(item => item.payload?.recovery_checkpoint_id === record.checkpoint?.id)) {
+        archiveBlockers.push('This checkpoint already has a continuation recorded.');
+      }
       return {
         ...record,
+        safe_to_archive: archiveBlockers.length === 0,
+        archive_blockers: archiveBlockers,
         defer_display_until_owner_work_settles:
           !hasUnresolvedSideEffectOutcomes &&
           !checkpointHasUnresolvedOutcome &&
@@ -2310,6 +2341,76 @@ export class HouseAPI {
         duplicate: enqueued.duplicate,
         original_turn_replayed: false,
         owner_paused: lifecycle.owner_paused === true,
+        run_once_authorized: enqueued.run_once_authorized === true,
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  async archiveResidentWorkCheckpoint(residentId, checkpointId, body = {}) {
+    const failure = (code, error, extra = {}) => ({
+      success: false, code, error, ...extra, timestamp: new Date().toISOString(),
+    });
+    if (!this.storage.getResident(residentId)) return failure('RESIDENT_NOT_FOUND', 'Resident not found');
+    if (typeof body.owner_note !== 'string' || !body.owner_note.trim() || body.owner_note.length > 2000) {
+      return failure('WORK_CHECKPOINT_ARCHIVE_NOTE_REQUIRED', 'A non-empty owner review note of at most 2000 characters is required.');
+    }
+    const recovery = this.listResidentWorkRecovery(residentId);
+    const record = recovery.data?.items?.find(item => item.checkpoint?.id === checkpointId);
+    if (!record) return failure('WORK_CHECKPOINT_NOT_FOUND', 'An actionable interrupted checkpoint was not found.');
+    if (record.safe_to_archive !== true) {
+      return failure('WORK_CHECKPOINT_NOT_ARCHIVABLE', 'This checkpoint cannot be closed safely yet.', {
+        data: { blockers: record.archive_blockers || [] },
+      });
+    }
+
+    const checkpoint = this.storage.getWorkCheckpoint(checkpointId);
+    const attemptKey = checkpoint.associated_attempt_key || checkpoint.active_attempt_key || null;
+    const sourceTurnId = checkpoint.source_turn_id || record.turn?.id || null;
+    const siblings = this.storage.listWorkCheckpoints(residentId, { limit: 1000 })
+      .filter(candidate => candidate.id === checkpoint.id ||
+        (candidate.work_item_id === checkpoint.work_item_id &&
+          ((attemptKey && (candidate.associated_attempt_key === attemptKey || candidate.active_attempt_key === attemptKey)) ||
+           (sourceTurnId && (candidate.source_turn_id === sourceTurnId ||
+             candidate.source_event_ids?.includes(sourceTurnId)))));
+    const archivedAt = new Date().toISOString();
+    const auditLine = `Owner closed this interrupted checkpoint after review at ${archivedAt}: ${body.owner_note.trim()}`;
+    const archived = [];
+    for (const candidate of siblings) {
+      if (!['active', 'interrupted'].includes(candidate.status) || candidate.recovery_continuation_id) continue;
+      const completedSteps = Array.isArray(candidate.completed_steps) ? candidate.completed_steps.slice() : [];
+      if (!completedSteps.includes(auditLine)) completedSteps.push(auditLine);
+      const updated = this.storage.updateWorkCheckpoint(candidate.id, {
+        status: 'abandoned',
+        next_action: null,
+        completed_steps: completedSteps,
+      });
+      if (updated?.status === 'abandoned') archived.push(updated.id);
+    }
+    if (!archived.includes(checkpoint.id)) {
+      return failure('WORK_CHECKPOINT_ARCHIVE_FAILED', 'House could not persist the checkpoint closure.');
+    }
+    this.storage.addAgencyActivity?.({
+      resident_id: residentId,
+      activity_type: 'checkpoint',
+      status: 'archived',
+      summary: 'Owner closed an interrupted work checkpoint after review',
+      details: {
+        checkpoint_id: checkpoint.id,
+        archived_checkpoint_ids: archived,
+        source_turn_id: record.turn?.id || null,
+        owner_note: body.owner_note.trim(),
+        original_turn_replayed: false,
+      },
+    });
+    return {
+      success: true,
+      data: {
+        checkpoint_id: checkpoint.id,
+        archived_checkpoint_ids: archived,
+        archived_count: archived.length,
+        owner_paused: this.workStack.list(residentId).owner_paused === true,
+        original_turn_replayed: false,
       },
       timestamp: new Date().toISOString(),
     };
@@ -4145,13 +4246,17 @@ export class HouseAPI {
         // writes, the pending owner event lets startup reconciliation recreate
         // the same idempotent continuation rather than losing the wake.
         if (autonomy.enabled) {
-          try {
-            await this.workStack.enqueue(residentId, {
-              id: `continuation:owner-turn:${turn.id}`,
+          if (ownerWorkItem.payload?.interrupted_work_item_id) {
+            try {
+              await this.workStack.enqueue(residentId, {
+                id: `continuation:owner-turn:${turn.id}`,
               type: 'continuation',
               source_id: `owner-turn:${turn.id}`,
               payload: {
-                reason: 'owner_turn_completed', conversation_id, turn_id: turn.id,
+                reason: 'owner_turn_completed',
+                title: 'Continue interrupted work after owner interaction',
+                next_action: 'Reassess the exact work item interrupted by the owner interaction. Continue only if it remains relevant; do not repeat completed steps.',
+                conversation_id, turn_id: turn.id,
                 message_id: userMessage.id,
                 assistant_message_id: completed.assistant_message?.id || null,
                 owner_message: String(content || '').slice(0, 6000),
@@ -4160,9 +4265,10 @@ export class HouseAPI {
                 interrupted_work_item_id: ownerWorkItem.payload?.interrupted_work_item_id || null,
                 interrupted_work_attempt_key: ownerWorkItem.payload?.interrupted_work_attempt_key || null,
               },
-            });
-          } catch (error) {
-            console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
+              });
+            } catch (error) {
+              console.warn(`[House lifecycle] Could not queue post-message continuation for ${turn.id}: ${error.message}`);
+            }
           }
           // This call is also the completion boundary for a resident who chose
           // rest during the owner turn; it releases model residency without
