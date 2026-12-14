@@ -4,6 +4,7 @@
  */
 
 import { createServer } from 'http';
+import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
 import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -137,16 +138,24 @@ export class HouseServer {
       : options.fileLoggingEnabled === true;
     this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
+    this.tlsKeyFile = options.tlsKeyFile || process.env.HOUSE_TLS_KEY_FILE || null;
+    this.tlsCertFile = options.tlsCertFile || process.env.HOUSE_TLS_CERT_FILE || null;
+    if (Boolean(this.tlsKeyFile) !== Boolean(this.tlsCertFile)) {
+      throw new Error('Configure both HOUSE_TLS_KEY_FILE and HOUSE_TLS_CERT_FILE to enable HTTPS.');
+    }
+    this.tlsEnabled = Boolean(this.tlsKeyFile && this.tlsCertFile);
     this.allowInsecureRemote = options.allowInsecureRemote ??
       process.env.HOUSE_ALLOW_INSECURE_REMOTE === 'true';
-    if (!isLoopbackBindHost(this.host) && !this.allowInsecureRemote) {
+    if (!isLoopbackBindHost(this.host) && !this.tlsEnabled && !this.allowInsecureRemote) {
       throw new Error(
         'House refuses a non-loopback HTTP bind by default because owner credentials and session traffic would be unencrypted. ' +
-        'Bind to 127.0.0.1 behind a trusted HTTPS reverse proxy, or explicitly set HOUSE_ALLOW_INSECURE_REMOTE=true only on a trusted network.'
+        'Configure HOUSE_TLS_KEY_FILE and HOUSE_TLS_CERT_FILE, bind behind a trusted HTTPS reverse proxy, or explicitly set HOUSE_ALLOW_INSECURE_REMOTE=true only on a trusted network.'
       );
     }
     if (!isLoopbackBindHost(this.host)) {
-      console.warn('[House security] Non-loopback HTTP binding explicitly enabled; protect this interface with a trusted network boundary.');
+      console.warn(this.tlsEnabled
+        ? '[House security] HTTPS listener enabled on a non-loopback interface.'
+        : '[House security] Non-loopback HTTP binding explicitly enabled without TLS; protect this interface with a trusted network boundary.');
     }
     this.secureCookies = options.secureCookies ?? process.env.HOUSE_COOKIE_SECURE === 'true';
     this.ownerApiKey = options.ownerApiKey ?? process.env.HOUSE_OWNER_API_KEY ?? null;
@@ -685,7 +694,7 @@ export class HouseServer {
     await this.maintenanceRunbooks.start();
     if (this.shutdownRequested) return;
 
-    this.server = createServer(async (req, res) => {
+    const requestHandler = async (req, res) => {
       // Increment active request counter
       this.activeRequests++;
 
@@ -1031,7 +1040,17 @@ export class HouseServer {
         // Decrement active request counter
         this.activeRequests--;
       }
-    });
+    };
+
+    if (this.tlsEnabled) {
+      const [key, cert] = await Promise.all([
+        readFile(this.tlsKeyFile),
+        readFile(this.tlsCertFile),
+      ]);
+      this.server = createHttpsServer({ key, cert }, requestHandler);
+    } else {
+      this.server = createServer(requestHandler);
+    }
 
     // Bound HTTP resource retention. The body parser separately caps request
     // payloads at 1 MiB; these server deadlines bound slow header/body sends
@@ -1042,7 +1061,7 @@ export class HouseServer {
     this.server.maxHeadersCount = 100;
 
     this.server.listen(this.port, this.host, () => {
-      console.log(`House Core server listening on port ${this.port}`);
+      console.log(`House Core ${this.tlsEnabled ? 'HTTPS' : 'HTTP'} server listening on ${this.host}:${this.port}`);
       this.isRunning = true;
     });
 
