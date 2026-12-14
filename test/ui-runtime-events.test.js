@@ -239,8 +239,8 @@ test('browser renders resident preparation, queue, inference, and requested-tool
 
 
 test('conversation history restores durable tool-use notices after reload and sync', () => {
-  assert.match(source, /renderConversationMessages\(messages, state\.tool_calls \|\| \[\]\)/);
-  assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\]\)/);
+  assert.match(source, /renderConversationMessages\(messages, state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
+  assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
   assert.match(source, /function renderToolCallNotice\(call\)/);
   assert.match(source, /dataset\.toolCallId = call\.call_id/);
   assert.ok(source.includes("Jarvis used ${capability}."));
@@ -328,14 +328,22 @@ test('uncertain provider outcome detail stays inside the originating live turn b
 });
 
 
-test('elapsed duration is displayed in the resident status rather than beneath the human prompt', () => {
-  assert.match(source, /const activePromptByResident = new Map\(\)/);
+test('turn duration is owned by House and pinned beneath the final assistant message', () => {
+  assert.match(source, /const turnTimingsByUserMessage = new Map\(\)/);
+  assert.match(source, /function applyHouseTurnTiming\(timing\)/);
+  assert.match(source, /state\.turn_timings \|\| \[\]/);
+  assert.match(source, /payload\.data\?\.timer_tick/);
+  assert.match(source, /getHouseTurnTimingForAssistantMessage/);
+  assert.match(source, /assistant_message_id/);
+  assert.match(source, /finished_at/);
+  assert.match(source, /message-turn-duration/);
+  assert.match(source, /status\.dataset\.userMessageId = stream\.userMessageId/);
   assert.match(source, /resident-thinking-elapsed/);
   assert.match(source, /live-message-elapsed/);
-  assert.match(source, /status\.dataset\.userMessageId = stream\.userMessageId/);
-  assert.match(source, /registerPromptElapsedTicker\(optimisticMessage\.id, promptStartedAt, targetResidentId\)/);
-  assert.match(source, /registerPromptElapsedForMessage\(payload\.data\?\.user_message, payload\.resident_id\)/);
-  assert.doesNotMatch(source, /className = "prompt-elapsed"/);
+  assert.doesNotMatch(source, /promptElapsedTimers|activePromptByResident|registerPromptElapsedTicker|finishPromptElapsedTicker|registerPromptElapsedForMessage|setInterval\(tickPromptElapsedTimers/);
+  assert.match(apiSource, /projectHouseTurnTiming/);
+  assert.match(apiSource, /setInterval\(\(\) => \{[\s\S]*?emitRuntimeEvent\('turn\.progress', \{ timer_tick: true \}\)/);
+  assert.match(apiSource, /turn_timings: turnTimings/);
 });
 
 test('live response rendering batches updates and preserves unchanged message nodes', () => {
