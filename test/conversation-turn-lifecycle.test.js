@@ -585,14 +585,16 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
-  assert.deepEqual(events.map(event => event.type), [
+  const lifecycleEvents = events.filter(event => event.data?.timer_tick !== true);
+  assert.deepEqual(lifecycleEvents.map(event => event.type), [
     'turn.started',
     'turn.progress',
     'turn.progress',
     'assistant.content.delta',
     'turn.completed',
   ]);
-  assert.deepEqual(events.map(event => event.sequence), [1, 2, 3, 4, 5]);
+  assert.ok(events.every((event, index) => event.sequence === index + 1),
+    'House timer heartbeats must remain inside the ordered turn event sequence');
   assert.equal(events[0].type, 'turn.started');
   assert.equal(events[0].data.user_message.id, result.data.user_message.id);
   assert.equal(events[0].data.user_message.content, 'Hello');
