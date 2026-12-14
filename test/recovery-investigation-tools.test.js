@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolExecutor } from '../src/tool/executor.js';
-import { createResidentPrincipal } from '../src/security/authorization.js';
+import { createOwnerPrincipal, createResidentPrincipal } from '../src/security/authorization.js';
+import { ToolApprovalManager } from '../src/tool/tool-approval-manager.js';
 import {
   RESIDENT_CAPABILITIES,
   RESIDENT_MUTATING_CAPABILITIES,
@@ -436,6 +437,90 @@ test('provider recovery denial writes no review and does not call the provider r
   assert.equal(result.not_executed, true);
   assert.equal(harness.approvalRequests.length, 1);
   assert.equal(harness.providerResolutionCalls.length, 0);
+});
+
+test('provider and capability recovery attestations cannot inherit or create session-wide tool grants', async () => {
+  for (const capability of [
+    'house_resolve_recovery_operation',
+    'house_resolve_provider_outcome',
+  ]) {
+    const providerUncertain = capability === 'house_resolve_provider_outcome';
+    const harness = createHarness({ providerUncertain });
+    const manager = new ToolApprovalManager({ storage: harness.storage, timeoutMs: 5000 });
+    const sessionId = 'conversation-recovery';
+
+    // Seed the exact kind of session grant that ordinary resident tools may use.
+    const seed = manager.request({
+      residentId: harness.residentId,
+      toolName: capability,
+      sessionId,
+      arguments: { previous: 'approved for this session' },
+    });
+    const [seedPending] = manager.listPending();
+    assert.equal(manager.decide(
+      seedPending.id, { decision: 'approve_session' }, createOwnerPrincipal(),
+    ).success, true);
+    assert.equal((await seed).sessionApproved, true);
+
+    const executor = new ToolExecutor({
+      storage: harness.storage,
+      workStack: harness.workStack,
+      approvalManager: manager,
+      providerRecoveryInspector: async () => ({
+        success: true,
+        data: {
+          owner_paused: true,
+          provider_outcomes: providerUncertain ? [{
+            turn_id: harness.turn.id,
+            can_reconcile: true,
+            attempts: [{
+              request_id: 'request-uncertain',
+              provider_id: 'ollama',
+              model_id: 'qwen3-coder-next:latest',
+              status: 'uncertain',
+            }],
+          }] : [],
+        },
+      }),
+      providerRecoveryResolver: async (_residentId, input) => ({
+        success: true, data: { reviewed_request_id: input.request_id || null },
+      }),
+    });
+    const args = providerUncertain ? {
+      turn_id: harness.turn.id,
+      request_id: 'request-uncertain',
+      decision: 'confirmed_provider_idle',
+      confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+      evidence_note: 'I independently verified the provider is no longer processing this request.',
+    } : {
+      turn_id: harness.turn.id,
+      call_id: harness.call.call_id,
+      decision: 'confirmed_not_applied',
+      evidence_note: 'The exact House records prove this operation did not take effect.',
+    };
+    const invocation = executor.executeResidentCapability(
+      harness.residentId,
+      capability,
+      args,
+      createResidentPrincipal(harness.residentId),
+      null,
+      { turn_id: 'current-recovery-tool-turn', conversation_id: sessionId },
+    );
+    const pending = manager.listPending().find(item => item.tool_name === capability);
+    assert.ok(pending, `${capability} must still request approval despite a prior session grant`);
+    assert.equal(pending.session_id, null,
+      'recovery attestations must not be bound to a session-grant scope');
+    assert.equal(manager.decide(
+      pending.id, { decision: 'approve_session' }, createOwnerPrincipal(),
+    ).success, false,
+    'one-shot recovery approval cannot be converted into a session grant');
+
+    assert.equal(manager.decide(
+      pending.id, { decision: 'approve' }, createOwnerPrincipal(),
+    ).success, true);
+    const result = await invocation;
+    assert.equal(result.success, true);
+  }
 });
 
 test('recovery resolution cannot bypass a separate unresolved provider outcome', async () => {
