@@ -255,7 +255,7 @@ test('CPU, memory, and I/O PSI pressure constrains optional admission', () => {
     cpu: { pressure: { status: 'available', some: { avg60: 35 } } },
     io_pressure: {
       status: 'available',
-      some: { avg60: 16 },
+      some: { avg60: 35 },
       full: { avg60: 0.2 },
     },
   };
