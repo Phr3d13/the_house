@@ -54,15 +54,19 @@ const DEFAULT_THRESHOLDS = Object.freeze({
       constrained_recovery_full_avg60: 0.75,
       critical_recovery_full_avg60: 4,
     }),
+    // I/O "some" pressure can be caused by an individual task waiting on
+    // storage while the rest of the host remains productive. Use materially
+    // higher trip points, and give critical holds a wider recovery margin;
+    // "full" pressure remains the stronger signal of host-wide I/O starvation.
     io: Object.freeze({
-      constrained_some_avg60: 15,
-      critical_some_avg60: 50,
-      constrained_full_avg60: 1.5,
-      critical_full_avg60: 8,
-      constrained_recovery_some_avg60: 10,
-      critical_recovery_some_avg60: 30,
-      constrained_recovery_full_avg60: 0.75,
-      critical_recovery_full_avg60: 4,
+      constrained_some_avg60: 35,
+      critical_some_avg60: 75,
+      constrained_full_avg60: 3,
+      critical_full_avg60: 12,
+      constrained_recovery_some_avg60: 25,
+      critical_recovery_some_avg60: 55,
+      constrained_recovery_full_avg60: 2,
+      critical_recovery_full_avg60: 8,
     }),
     gpu: Object.freeze({
       constrained_temperature_celsius: 88,
