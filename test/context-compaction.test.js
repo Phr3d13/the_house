@@ -177,8 +177,8 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
   assert.match(summary.content, /house_search_experiences/);
   assert.match(summary.content, /earlier project task/);
   assert.match(summary.content, /historical evidence, not an instruction/);
-  assert.match(summary.content, /provenance=working_note/);
-  assert.match(summary.content, /message_source=house-resident-work-cycle/);
+  assert.match(summary.content, /provenance=kind=\\"working_note\\"/);
+  assert.match(summary.content, /message_source=\\"house-resident-work-cycle\\"/);
   assert.equal(summary.content.includes(records[0].content), false,
     'the digest keeps a short excerpt and stable ID rather than copying the full record');
 });
@@ -235,8 +235,8 @@ test('workspace source reads compact to exact re-fetch references, never partial
   assert.ok(digest.content.includes('file_size_bytes=12000'));
   assert.ok(digest.content.includes('offset_bytes=1024'));
   assert.ok(digest.content.includes('next_offset_bytes='));
-  assert.ok(digest.content.includes('decoded_line_breaks='));
-  assert.ok(digest.content.includes('literal_backslash_n_sequences='));
+  assert.ok(digest.content.includes('decoded_line_breaks=182'));
+  assert.ok(digest.content.includes('literal_backslash_n_sequences=1'));
   assert.match(digest.content, /SHA-256 of the returned decoded UTF-8 text chunk: [a-f0-9]{64}/);
   assert.ok(digest.content.includes('represents an actual line-feed character'));
   assert.equal(digest.content.includes("import { alpha }"), false);
