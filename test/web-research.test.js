@@ -84,7 +84,10 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
       id === 'resident-web' && ['house_web_search', 'house_web_read'].includes(capability) && enabled,
     addAgencyActivity: () => {},
   };
-  const executor = new ToolExecutor({ storage, webFetchImpl });
+  const executor = new ToolExecutor({
+    storage, webFetchImpl,
+    webDnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
   const tools = executor.getSDKTools('resident-web');
   assert.ok(tools.some(tool => tool.name === 'house_web_search'));
   assert.ok(tools.some(tool => tool.name === 'house_web_read'));
