@@ -361,6 +361,71 @@ test('provider recovery can settle one exact request without clearing other requ
   assert.equal(workStack.list(resident.id).owner_paused, true);
 });
 
+test('resident provider recovery excludes only its own active resolver turn from the quiescence check', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const providerTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'provider-turn-before-resolver',
+    user_message: { id: 'provider-turn-before-resolver-user', content: 'Old uncertain provider request' },
+  });
+  storage.startConversationTurn(providerTurn.turn.id);
+  const attempt = storage.beginProviderAttempt({
+    request_id: 'provider-request-before-resolver',
+    turn_id: providerTurn.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3-coder-next:latest',
+  });
+  storage.markProviderAttemptRunning(attempt.request_id);
+  await workStack.setOwnerPaused(resident.id, true, 'owner_review');
+  storage.recoverInterruptedConversationTurns();
+  assert.equal(storage.getConversationTurn(providerTurn.turn.id).status, 'interrupted');
+
+  // This is the live House turn in which Jarvis invokes the provider resolver.
+  // It must not be mistaken for another outstanding provider execution.
+  const resolverTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'active-provider-recovery-tool-turn',
+    user_message: { id: 'active-provider-recovery-tool-user', content: 'Resolve the prior provider outcome' },
+  });
+  storage.startConversationTurn(resolverTurn.turn.id);
+  api.runtime = {
+    activeTurns: new Map([[resident.id, { turnId: resolverTurn.turn.id }]]),
+  };
+  api.turnCoordinator = {
+    getTurnExecutionPhase: turnId => turnId === resolverTurn.turn.id ? 'capability_execution' : null,
+    getResidentStats: () => ({ active: 1, queued: 0 }),
+  };
+
+  const ordinaryOwnerInspection = await api.getResidentRuntimeRecovery(resident.id);
+  assert.equal(ordinaryOwnerInspection.data.provider_outcomes[0].can_reconcile, false,
+    'an active resident turn blocks provider recovery when it is not identified as the resolver turn');
+
+  const residentToolInspection = await api.getResidentRuntimeRecovery(resident.id, {
+    source_turn_id: resolverTurn.turn.id,
+  });
+  assert.equal(residentToolInspection.data.provider_outcomes[0].can_reconcile, true,
+    'the exact current resolver turn is excluded from the active count');
+
+  const result = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    turn_id: providerTurn.turn.id,
+    request_id: attempt.request_id,
+    source_turn_id: resolverTurn.turn.id,
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    evidence_note: 'The owner independently verified that this exact provider request is no longer active.',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.provider_outcomes_remaining, 0);
+  assert.equal(storage.getConversationTurn(providerTurn.turn.id).dispatch_state, 'settled');
+  assert.equal(storage.getConversationTurn(resolverTurn.turn.id).status, 'running',
+    'settling provider recovery must not settle the active resolver turn');
+  assert.equal(workStack.list(resident.id).owner_paused, true);
+});
+
 test('provider recovery rejects a mismatched request ID without recording an owner review', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, workStack, api } = harness;
