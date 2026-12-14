@@ -197,8 +197,10 @@ function readOperationalSettings(env, settingsPath) {
   const fileValues = parseEnvironmentFile(readFileSync(settingsPath, 'utf8'), settingsPath);
   const values = {};
   for (const key of SETTINGS_KEYS) {
-    const raw = key === 'HOUSE_TLS_ENABLED' && env[key] === undefined && fileValues[key] === undefined
-      ? Boolean(env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE)
+    const legacyTlsPaths = Boolean(env.HOUSE_TLS_KEY_FILE && env.HOUSE_TLS_CERT_FILE) &&
+      !fileValues.HOUSE_TLS_KEY_FILE && !fileValues.HOUSE_TLS_CERT_FILE;
+    const raw = key === 'HOUSE_TLS_ENABLED' && env[key] === undefined && legacyTlsPaths
+      ? true
       : env[key] !== undefined && env[key] !== ''
         ? env[key]
         : fileValues[key] ?? String(HOUSE_OPERATIONAL_DEFAULTS[key]);
