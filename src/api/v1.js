@@ -3090,44 +3090,56 @@ export class HouseAPI {
    * @returns {Object} Created conversation
    */
   createConversation(body) {
-    const { resident_id, room_id, summary, id, message } = body;
+    const {
+      resident_id, room_id, summary, id, message,
+      participant_user_ids = [], participant_resident_ids = [],
+    } = body;
 
-    // Check if resident exists
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
-        success: false,
-        error: 'Resident not found',
-        timestamp: new Date().toISOString(),
+        success: false, error: 'Resident not found', timestamp: new Date().toISOString(),
       });
     }
-
-    // Generate ID if not provided
+    if (!Array.isArray(participant_user_ids) || !Array.isArray(participant_resident_ids)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Conversation participant lists must be arrays', timestamp: new Date().toISOString(),
+      });
+    }
+    const residentIds = [...new Set([resident_id, ...participant_resident_ids])];
+    const userIds = [...new Set(participant_user_ids)];
+    for (const memberResidentId of residentIds) {
+      if (!this.storage.getResident(memberResidentId)) {
+        return ApiResponseSchema.parse({
+          success: false, error: 'Every conversation resident must exist', timestamp: new Date().toISOString(),
+        });
+      }
+    }
+    for (const userId of userIds) {
+      const user = this.storage.getHouseUser(userId);
+      if (!user || user.status !== 'active' ||
+          residentIds.some(memberId => !this.storage.isHouseUserGrantedResident(userId, memberId))) {
+        return ApiResponseSchema.parse({
+          success: false, error: 'Every invited user must be active and have access to every resident in the group',
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
     const conversationId = id || createId();
-
     const conversation = this.storage.createConversation({
-      id: conversationId,
-      resident_id,
-      room_id,
-      summary,
+      id: conversationId, resident_id, room_id, summary,
+      participant_user_ids: userIds,
+      participant_resident_ids: residentIds.filter(memberId => memberId !== resident_id),
     });
-
-    // If a message is provided, create it in the conversation
     if (message) {
       this.storage.createConversationMessage({
-        conversation_id: conversationId,
-        role: 'user',
-        content: message,
-        metadata: {
-          source: 'api',
-          timestamp: new Date().toISOString(),
-        },
+        conversation_id: conversationId, role: 'user', content: message,
+        metadata: { source: 'api', timestamp: new Date().toISOString() },
       });
     }
-
     return ApiResponseSchema.parse({
       success: true,
-      data: conversation,
+      data: { ...conversation, participants: this.storage.getConversationParticipants(conversationId) },
       timestamp: new Date().toISOString(),
     });
   }
