@@ -1350,7 +1350,7 @@ test('turn.uncertain stops its elapsed pulse before the database can close', asy
   }
 });
 
-test('shutdown can stop residual turn timers after handlers drain without dropping terminal events', async t => {
+test('House can stop residual turn timers without dropping terminal events', async t => {
   const storage = await createFixture(t);
   const originalSetInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;
