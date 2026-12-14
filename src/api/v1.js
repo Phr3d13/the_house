@@ -3601,7 +3601,7 @@ export class HouseAPI {
             return {
               available_capabilities: availableCapabilities,
               capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
-              capability_executor: async (capability, args = {}, turnSignal = executionContext.signal, lifecycle = {}) => {
+              capability_executor: async (capability, args = {}, turnSignal = executionContext.signal, lifecycle = {}, callId = null) => {
                 if (!availableCapabilities.includes(capability)) {
                   return { success: false, error: `Native capability is not exposed to this resident: ${capability}` };
                 }
@@ -3626,6 +3626,7 @@ export class HouseAPI {
                   {
                     conversation_id,
                     turn_id: turn.id,
+                    call_id: typeof callId === 'string' ? callId : null,
                     source_message_id: userMessage.id,
                     lifecycle_work_item: runtimeOptions.lifecycleWorkItem || null,
                     agency_cycle: runtimeOptions.agencyCycle === true,
