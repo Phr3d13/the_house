@@ -2,7 +2,7 @@
 
 This directory contains the House-owned inference subsystem.
 
-- `daemon/` — pinned Ollama-derived daemon source, imported as an in-repository Git subtree.
+- `daemon/` — pinned Ollama-derived daemon source, imported as a verified source snapshot (without upstream Git history).
 - `engines/` — future separately maintained execution engines, beginning with llama.cpp if/when House needs to modify it directly.
 - `patches/` — reviewed House-specific patch sets where maintaining a small patch is safer than an untraceable vendor edit.
 - `upstream-lock.json` — exact upstream source and engine revisions used by the current baseline.

@@ -54,15 +54,15 @@ The initial baseline is the Ollama `v0.40.22` release:
 - Go module currently declares Go `1.26.11`.
 - Its `LLAMA_CPP_VERSION` pin is `b13085`, resolving to llama.cpp commit `aa16847d7c49c1094d076dc8e1cdd2413b485a98`.
 
-The latest Ollama release tag is the baseline for a repeatable first import. Upstream `main` was newer at reconnaissance time; it is not silently substituted for the selected release. A later upstream update must be an explicit, reviewed change to the lock file and subtree.
+The latest Ollama release tag is the baseline for a repeatable first import. Upstream `main` was newer at reconnaissance time; it is not silently substituted for the selected release. A later upstream update must be an explicit, reviewed change to the lock file and source snapshot.
 
 ## Import and source-management policy
 
 The entire upstream repository is imported initially at `inference/daemon/`, retaining its internal layout. Ollama's build, CLI, server, model handling, runner integration, platform code, tests, and native build files are coupled; pruning files before a reproducible baseline build would make it harder to distinguish our changes from import damage.
 
-The source import uses Git subtree with a squashed upstream snapshot. The exact upstream tag and commit are separately pinned in `inference/upstream-lock.json`. Squashing avoids importing Ollama's entire historical commit graph into The House; it does not remove the requirement to preserve upstream attribution and license files. Future imports must compare and review upstream changes rather than automatically tracking `main`.
+The source import uses a verified Git archive snapshot. The exact upstream tag and commit are separately pinned in `inference/upstream-lock.json`. The helper clones Ollama into a temporary directory using the upstream repository's native SHA-1 object format, verifies the tag against the pinned commit, exports the source tree, and commits those files in House's own repository. This deliberately avoids importing or translating upstream Git objects, so it works whether the House repository uses SHA-1 or SHA-256. Ollama's commit history is not embedded in House; the exact upstream repository, tag, commit, and MIT license remain recorded and preserved.
 
-The helper `scripts/import-ollama-subtree.sh` verifies the expected branch, a clean worktree, the tag, and its exact commit before adding the subtree. Run it only from a clean checkout of `work/house-inference-system`.
+The helper `scripts/import-ollama-subtree.sh` retains its historical filename but now performs this source-snapshot import. It verifies the expected branch, a clean worktree, the tag, and the exact pinned commit before writing `inference/daemon/`. Run it only from a clean checkout of `work/house-inference-system`. It is a one-time developer bootstrap and refuses to overwrite an existing import. Future upstream updates must be explicit, reviewed source-snapshot replacements that update the lock file; this bootstrap helper is not an updater.
 
 Initially retain Ollama's Go module path and source layout. Do not mechanically rename its module or packages during the import: that would obscure whether the upstream baseline builds. House-owned Go packages and patches can be introduced after the baseline is reproducible.
 
@@ -70,7 +70,7 @@ Initially retain Ollama's Go module path and source layout. Do not mechanically 
 
 The imported Ollama source initially retains its pinned llama.cpp source revision and existing build integration. llama.cpp is not yet copied into this repository. This keeps the first import bounded while recording the exact execution-engine revision.
 
-When House needs to change llama.cpp internals, or when fully reproducible/offline source builds justify it, import llama.cpp as a separately tracked subtree under `inference/engines/llama.cpp/`. At that point, update Ollama's CMake source configuration to use the in-repository checkout and preserve both projects' license notices. The engine boundary must remain replaceable.
+When House needs to change llama.cpp internals, or when fully reproducible/offline source builds justify it, import a separately pinned llama.cpp source snapshot under `inference/engines/llama.cpp/`. At that point, update Ollama's CMake source configuration to use the in-repository checkout and preserve both projects' license notices. The engine boundary must remain replaceable.
 
 ## Required House-owned runtime capabilities
 
@@ -136,7 +136,7 @@ The migration is not complete until the daemon can provide:
 
 The first import is successful only when:
 
-- the imported commit matches the lock file;
+- the imported source snapshot matches the exact tag commit in the lock file;
 - upstream license and attribution files are present;
 - the untouched Go and native build paths are reproducible;
 - the daemon starts independently of the existing external Ollama service;

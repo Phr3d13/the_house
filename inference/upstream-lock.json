@@ -5,9 +5,10 @@
     "tag": "v0.40.22",
     "commit": "e6d2dbc2842c67bbb5d5c3fa84139e7c226fe694",
     "import_path": "inference/daemon",
-    "import_strategy": "git-subtree-squash",
+    "import_strategy": "git-archive-source-snapshot",
     "license": "MIT",
-    "go_version": "1.26.11"
+    "go_version": "1.26.11",
+    "upstream_history_imported": false
   },
   "llama_cpp": {
     "repository": "https://github.com/ggml-org/llama.cpp.git",
