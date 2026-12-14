@@ -1483,7 +1483,7 @@ function residentLifecycleLabel(state) {
         using_tool: "Using a tool",
         awaiting_approval: "Awaiting approval",
         waiting_for_resident_slot: "Waiting for resident slot",
-        waiting_for_model_slot: "Waiting for model slot",
+        waiting_for_model_slot: "Waiting for inference slot",
         preparing_runtime: "Preparing runtime",
         outcome_uncertain: "Turn uncertain",
     };
@@ -3536,28 +3536,28 @@ async function syncRuntimeRecovery(residentId = selectedResidentId) {
 }
 
 function setResidentThinking(active, activity = "thinking") {
+    const resident = residents.find(item => item.id === selectedResidentId);
+    const residentName = resident?.name || "The resident";
+    const residentPossessive = resident?.name ? `${resident.name}'s` : "the resident's";
     const labels = {
-        thinking: "The resident is thinking...",
-        responding: "The resident is forming a response...",
-        preparing_resident_runtime: "Preparing the resident runtime...",
-        preparing_context: "Preparing conversation context...",
-        waiting_for_resident_slot: "Waiting for this resident's turn...",
-        waiting_for_model_slot: "Waiting for the model slot...",
-        model_slot_acquired: "Model slot acquired; starting inference...",
-        model_processing: "The model is processing the request...",
-        model_thinking: "The model is thinking; private reasoning is hidden...",
-        requested: "The resident requested a House capability...",
+        thinking: `${residentName} is thinking...`,
+        responding: `${residentName} is forming a response...`,
+        preparing_resident_runtime: `Preparing ${residentPossessive} runtime...`,
+        preparing_context: `Preparing ${residentPossessive} conversation context...`,
+        waiting_for_resident_slot: `Waiting for ${residentPossessive} turn...`,
+        waiting_for_model_slot: "Waiting for an inference slot...",
+        model_slot_acquired: `Inference slot acquired; starting ${residentName}...`,
+        model_processing: `${residentName} is processing the request...`,
+        model_thinking: `${residentName} is thinking; private reasoning is hidden...`,
+        requested: `${residentName} requested a House capability...`,
         awaiting_approval: "Waiting for your tool approval...",
-        executing: "The resident is using a House capability...",
-        succeeded: "Tool completed; the resident is continuing...",
-        failed: "Tool failed; the resident is continuing...",
+        executing: `${residentName} is using a House capability...`,
+        succeeded: `Tool completed; ${residentName} is continuing...`,
+        failed: `Tool failed; ${residentName} is continuing...`,
         not_executed: "The requested capability was not executed...",
         uncertain: "The capability outcome is uncertain...",
     };
-    const residentName = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
-    const labelText = (labels[activity] || labels.thinking)
-        .replaceAll("The resident", residentName)
-        .replaceAll("The model", residentName);
+    const labelText = labels[activity] || labels.thinking;
     let indicator = chatContainer.querySelector(".resident-thinking");
     if (active && chatContainer.querySelector(".live-stream-message")) {
         indicator?.remove();
@@ -3590,7 +3590,6 @@ function setResidentThinking(active, activity = "thinking") {
         }
     }
 }
-
 
 function showEmptyState(text) {
     chatContainer.innerHTML = "";
@@ -4648,19 +4647,22 @@ function connectHouseEventStream() {
         updateResidentLiveActivity(payload.resident_id, activity);
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
+        const resident = residents.find(item => item.id === payload.resident_id);
+        const residentName = resident?.name || "The resident";
+        const residentPossessive = resident?.name ? `${resident.name}'s` : "the resident's";
         const labels = {
-            preparing_resident_runtime: "Preparing resident runtime…",
-            preparing_context: "Preparing conversation context…",
-            waiting_for_resident_slot: "Waiting for this resident's turn…",
-            waiting_for_model_slot: "Waiting for the model slot…",
-            model_slot_acquired: "Model slot acquired · starting inference…",
-            model_processing: "Model is processing…",
-            model_thinking: "Model is thinking · private reasoning hidden…",
-            vision_model_handoff: "Selecting a vision-capable model…",
-            resident_model_handoff: "Handing work to a specialist model…",
-            resident_model_returned: "Returning to the assigned model…",
-            resident_model_handoff_failed: "Specialist unavailable · returning to the assigned model…",
-            vision_analysis_failed: "Image analysis unavailable · continuing…",
+            preparing_resident_runtime: `Preparing ${residentPossessive} runtime…`,
+            preparing_context: `Preparing ${residentPossessive} conversation context…`,
+            waiting_for_resident_slot: `Waiting for ${residentPossessive} turn…`,
+            waiting_for_model_slot: "Waiting for an inference slot…",
+            model_slot_acquired: `Inference slot acquired · starting ${residentName}…`,
+            model_processing: `${residentName} is processing…`,
+            model_thinking: `${residentName} is thinking · private reasoning hidden…`,
+            vision_model_handoff: `Preparing image analysis for ${residentName}…`,
+            resident_model_handoff: `${residentName} is consulting a specialist…`,
+            resident_model_returned: `Specialist work complete · ${residentName} is continuing…`,
+            resident_model_handoff_failed: `Specialist unavailable · ${residentName} is continuing…`,
+            vision_analysis_failed: `Image analysis unavailable · ${residentName} is continuing…`,
         };
         const label = labels[status];
         if (!label) return;
