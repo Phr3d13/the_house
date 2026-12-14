@@ -410,14 +410,23 @@ test('resident provider recovery excludes only its own active resolver turn from
   assert.equal(residentToolInspection.data.provider_outcomes[0].can_reconcile, true,
     'the exact current resolver turn is excluded from the active count');
 
-  const result = await api.reconcileResidentRuntimeRecovery(resident.id, {
+  const review = {
     turn_id: providerTurn.turn.id,
     request_id: attempt.request_id,
-    source_turn_id: resolverTurn.turn.id,
     decision: 'confirmed_provider_idle',
     confirmation: 'I_VERIFIED_PROVIDER_IDLE',
     evidence_note: 'The owner independently verified that this exact provider request is no longer active.',
+  };
+  const forgedContext = await api.reconcileResidentRuntimeRecovery(resident.id, {
+    ...review, source_turn_id: resolverTurn.turn.id,
   });
+  assert.equal(forgedContext.success, false,
+    'source-turn context supplied in an HTTP-style body must not bypass the active-worker barrier');
+  assert.equal(forgedContext.code, 'HOUSE_TURN_STILL_ACTIVE');
+
+  const result = await api.reconcileResidentRuntimeRecovery(
+    resident.id, review, { sourceTurnId: resolverTurn.turn.id },
+  );
   assert.equal(result.success, true);
   assert.equal(result.data.provider_outcomes_remaining, 0);
   assert.equal(storage.getConversationTurn(providerTurn.turn.id).dispatch_state, 'settled');
