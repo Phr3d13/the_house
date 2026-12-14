@@ -1623,7 +1623,7 @@ export class HouseServer {
       return null;
     }
     return {
-      baseUrl: runtime.inferenceBaseUrl.replace(/\\/+$/, ''),
+      baseUrl: runtime.inferenceBaseUrl.replace(/\/+$/, ''),
       supervisorStatus,
     };
   }
@@ -1638,7 +1638,7 @@ export class HouseServer {
     }).discover();
 
     const configuredDefault = this.storage.getHouseSettings?.()?.default_model || '';
-    const normalizeReference = value => String(value || '').trim().replace(/^ollama\\//i, '');
+    const normalizeReference = value => String(value || '').trim().replace(/^ollama\//i, '');
     const defaultModel = normalizeReference(configuredDefault);
     const assignments = new Map();
     if (typeof this.storage.listResidents === 'function') {
@@ -2086,12 +2086,20 @@ export class HouseServer {
           return { statusCode: 409, body: { success: false, error: 'A House model download is already in progress.' } };
         }
 
-        const pullResponse = await this.managedInferenceFetch(endpoint.baseUrl + '/api/pull', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
-          body: JSON.stringify({ model, stream: true }),
-        });
+        this.managedModelPullActive = true;
+        let pullResponse;
+        try {
+          pullResponse = await this.managedInferenceFetch(endpoint.baseUrl + '/api/pull', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
+            body: JSON.stringify({ model, stream: true }),
+          });
+        } catch (error) {
+          this.managedModelPullActive = false;
+          return { statusCode: 502, body: { success: false, error: 'Could not start the House model download: ' + error.message } };
+        }
         if (!pullResponse.ok) {
+          this.managedModelPullActive = false;
           const detail = await pullResponse.json().catch(() => ({}));
           return {
             statusCode: 502,
@@ -2099,9 +2107,9 @@ export class HouseServer {
           };
         }
         if (!pullResponse.body) {
+          this.managedModelPullActive = false;
           return { statusCode: 502, body: { success: false, error: 'House Ollama did not provide a model-download progress stream.' } };
         }
-        this.managedModelPullActive = true;
         let finished = false;
         const finishPull = () => {
           if (finished) return;
