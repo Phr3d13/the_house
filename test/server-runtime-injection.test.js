@@ -9,6 +9,18 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { createDefaultRuntimeAdapter } from '../src/runtime/default-adapter.js';
 
+// Server tests must not inherit the developer's persisted listener/TLS settings.
+// These fixtures exercise the local HTTP server contract, not deployment config.
+function makeTestServer(options = {}) {
+  return makeTestServer({
+    host: '127.0.0.1',
+    tlsEnabled: false,
+    allowInsecureRemote: false,
+    secureCookies: false,
+    ...options,
+  });
+}
+
 test('HouseServer initializes through an injected runtime adapter without spawning Letta', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-adapter-'));
   let factoryCalls = 0;
@@ -26,7 +38,7 @@ test('HouseServer initializes through an injected runtime adapter without spawni
     async deleteResident(id) { this.activeSessions.delete(id); },
     async stop() {},
   };
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     maxConcurrentInference: 2,
     inferenceIdleTimeoutMs: 45_000,
@@ -77,7 +89,7 @@ test('HouseServer defaults runtime inference concurrency to one', async (t) => {
     async deleteResident() {},
     async stop() {},
   };
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     runtimeFactory(options) {
       received = options.maxConcurrentInference;
@@ -98,7 +110,7 @@ test('terminal HUD distinguishes idle House default, assigned resident model, an
   const adapter = makeLifecycleAdapter();
   adapter.activeTurns = new Map();
   adapter.broker = { getResidencyStatus: () => ({ active: [] }) };
-  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.stop().catch(() => server.storage.close());
     await rm(dataDir, { recursive: true, force: true });
@@ -145,7 +157,7 @@ test('terminal HUD distinguishes idle House default, assigned resident model, an
 
 test('HouseServer rejects an invalid injected runtime adapter', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-invalid-runtime-'));
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     runtimeFactory: () => ({ contractVersion: 1, runtimeId: 'not-an-adapter' }),
   });
@@ -174,7 +186,7 @@ test('HouseServer releases the database lease and stops a partially initialized 
     async deleteResident() {},
     async stop() { stopCalls += 1; this.isInitialized = false; },
   };
-  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.storage.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -194,7 +206,7 @@ test('HouseServer releases the database lease and stops a partially initialized 
 
 test('HouseServer serves the shared browser model catalog module', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-ui-module-'));
-  const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: makeLifecycleAdapter() });
+  const server = makeTestServer({ dataDir, port: 0, runtimeAdapter: makeLifecycleAdapter() });
   t.after(async () => {
     if (server.isRunning || server.storage.db) await server.stop();
     await rm(dataDir, { recursive: true, force: true });
@@ -231,7 +243,7 @@ function makeLifecycleAdapter({ stopError = null } = {}) {
 test('HouseServer shutdown closes storage and resets lifecycle state', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-stop-'));
   const adapter = makeLifecycleAdapter();
-  const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, port: 0, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.storage.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -266,7 +278,7 @@ test('HouseServer shutdown closes storage and resets lifecycle state', async (t)
 test('HouseServer retains runtime ownership and database lease when runtime shutdown fails, then retries', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-stop-failure-'));
   const adapter = makeLifecycleAdapter({ stopError: new Error('mock runtime stop failure') });
-  const server = new HouseServer({ dataDir, port: 0, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, port: 0, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.server?.listening) {
       await new Promise(resolve => server.server.close(resolve));
@@ -318,7 +330,7 @@ test('HouseServer does not interrupt durable turns when runtime startup cannot e
   const turnId = await createInterruptedTurnDatabase(dataDir);
   const adapter = makeLifecycleAdapter();
   adapter.initialize = async () => { throw new Error('prior House-owned Letta process is still present'); };
-  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.storage.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -335,7 +347,7 @@ test('HouseServer reconciles unfinished turns only after runtime initialization 
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-recovery-success-'));
   const turnId = await createInterruptedTurnDatabase(dataDir);
   const adapter = makeLifecycleAdapter();
-  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.storage.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -365,7 +377,7 @@ test('resident provisioning persists a namespaced adapter association without pr
     async deleteResident(id) { this.activeSessions.delete(id); },
     async stop() {},
   };
-  const server = new HouseServer({ dataDir, runtimeAdapter: adapter });
+  const server = makeTestServer({ dataDir, runtimeAdapter: adapter });
   t.after(async () => {
     if (server.storage.db) await server.storage.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -386,7 +398,7 @@ test('resident provisioning persists a namespaced adapter association without pr
 
 test('explicit House-native profile initializes the native runtime and provisions a resident without Letta', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-native-profile-'));
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     runtimeProfile: 'house-text',
     nativeModel: 'ollama/qwen3:4b-instruct',
@@ -412,7 +424,7 @@ test('explicit House-native profile initializes the native runtime and provision
 });
 
 test('HouseServer defaults to the House-native runtime profile', () => {
-  const server = new HouseServer({ runtimeFactory: () => { throw new Error('factory should not run'); } });
+  const server = makeTestServer({ runtimeFactory: () => { throw new Error('factory should not run'); } });
   assert.equal(server.runtimeProfile, 'house-text');
   assert.equal(server.nativeModel, null);
   assert.equal(server.runtimeModel, 'ollama/qwen3:0.6b');
@@ -442,7 +454,7 @@ test('native profile handles a resident conversation through the normal House AP
   await new Promise(resolve => ollama.listen(0, '127.0.0.1', resolve));
   const priorOllamaHost = process.env.HOUSE_OLLAMA_BASE_URL;
   process.env.HOUSE_OLLAMA_BASE_URL = `http://127.0.0.1:${ollama.address().port}`;
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     runtimeProfile: 'house-text',
     nativeModel: 'ollama/qwen3:4b-instruct',
@@ -534,7 +546,7 @@ test('House native runtime accepts an existing House database without rewriting 
     async deleteResident(id) { this.activeSessions.delete(id); },
     async stop() { this.isInitialized = false; },
   };
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     runtimeProfile: 'house-text',
     runtimeFactory: async options => {
@@ -589,7 +601,7 @@ test('House native runtime accepts an existing House database without rewriting 
 
 test('HouseServer runs an initial read-only health assessment before autonomy and exposes it to the owner', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'house-host-health-startup-'));
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     port: 0,
     ownerApiKey: 'host-health-test-owner-key-0123456789',
@@ -659,7 +671,7 @@ test('HouseServer starts and stops the managed inference daemon with its own lif
       return { state: 'stopped', managed: true };
     },
   };
-  const server = new HouseServer({
+  const server = makeTestServer({
     dataDir,
     runtimeFactory: options => createDefaultRuntimeAdapter({
       ...options,
