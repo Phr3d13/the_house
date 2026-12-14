@@ -27,6 +27,7 @@ export class HouseTurnCoordinator {
   async runTurn({
     turnId, residentId, onPhase, deadline_at = null,
     inferenceLane = 'interactive', cooperativeYieldable = false,
+    cooperativeYieldOnHumanInteraction = false,
   }, operation) {
     if (this.closed) {
       const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
@@ -74,6 +75,7 @@ export class HouseTurnCoordinator {
       admitted: false,
       inferenceLane: lane,
       cooperativeYieldable: cooperativeYieldable === true,
+      cooperativeYieldOnHumanInteraction: cooperativeYieldOnHumanInteraction === true,
       cooperativeYieldRequested: false,
       cooperativeYieldReason: null,
     };
@@ -181,7 +183,7 @@ export class HouseTurnCoordinator {
     // waiting for its resident FIFO slot while the owner message is submitted;
     // it must still yield before starting a fresh provider request.
     const targets = [...this.requests.values()].filter(request =>
-      request.residentId === residentId && request.cooperativeYieldable === true,
+      request.residentId === residentId && request.cooperativeYieldOnHumanInteraction === true,
     );
     if (!targets.length) return false;
     const normalizedReason = String(reason || 'human_interaction').slice(0, 120);
