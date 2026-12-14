@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
  * Resident visual identity palettes.
  *
  * Proposals are resident-authored, House-owned state. A proposal never changes
- * the active theme until the House owner explicitly approves it.
+ * the active theme until an authorized human reviewer explicitly approves it.
  */
 const COLOR_FIELDS = Object.freeze([
   'primary', 'accent', 'background', 'surface', 'text', 'muted',
@@ -96,7 +96,7 @@ export function getResidentVisualIdentity(storage, residentId) {
     : { active_palette: null, proposals: [] };
 }
 
-export function reviewResidentPalette(storage, residentId, proposalId, decision, reviewNote = '') {
+export function reviewResidentPalette(storage, residentId, proposalId, decision, reviewNote = '', actor = { kind: 'owner', subjectId: 'house-owner' }) {
   if (!['approved', 'rejected'].includes(decision)) throw new Error('Decision must be approved or rejected');
   if (typeof reviewNote !== 'string' || reviewNote.length > 1000) throw new Error('Review note must be no longer than 1000 characters');
   const resident = storage.getResident(residentId);
@@ -117,10 +117,17 @@ export function reviewResidentPalette(storage, residentId, proposalId, decision,
   }
   state.visual_identity = identity;
   storage.updateResident(residentId, { state });
+  const reviewerKind = actor?.kind === 'user' ? 'user' : 'owner';
+  const reviewerLabel = reviewerKind === 'user' ? 'House user' : 'Owner';
   storage.addAgencyActivity?.({
     resident_id: residentId, activity_type: 'decision', status: decision,
-    summary: `Owner ${decision} resident palette: ${proposals[index].palette.name}`,
-    details: { proposal_id: proposalId, palette_name: proposals[index].palette.name, actor: 'house-owner' },
+    summary: `${reviewerLabel} ${decision} resident palette: ${proposals[index].palette.name}`,
+    details: {
+      proposal_id: proposalId,
+      palette_name: proposals[index].palette.name,
+      actor: reviewerKind === 'user' ? 'house-user' : 'house-owner',
+      actor_id: typeof actor?.subjectId === 'string' ? actor.subjectId : null,
+    },
   });
   return { proposal: proposals[index], active_palette: identity.active_palette || null };
 }
