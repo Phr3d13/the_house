@@ -179,6 +179,24 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
       turn_id: turn.id, request_id: attempt.request_id,
     })?.at(-1) || null,
   }));
+  const residentProviderOutcomes = listResidentUnresolvedProviderOutcomes(storage, residentId);
+  const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(storage, residentId)
+    .slice(0, 50)
+    .map(outcome => ({
+      turn_id: outcome.turn_id,
+      conversation_id: outcome.conversation_id,
+      turn_status: outcome.turn_status,
+      call_id: outcome.call.call_id,
+      capability: outcome.call.capability,
+      status: outcome.call.status,
+      arguments: boundedValue(outcome.call.arguments, 2500),
+      result: boundedValue(outcome.call.result, 2500),
+      error: typeof outcome.call.error === 'string' ? outcome.call.error.slice(0, 1500) : null,
+      latest_owner_review: outcome.call.latest_owner_review,
+    }));
+  const totalResidentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(
+    storage, residentId,
+  ).length;
 
   const truncated = {
     tool_calls: callId === null && allCalls.length > calls.length || selectedCalls.length > calls.length,
@@ -223,6 +241,17 @@ export function inspectResidentRecoveryOperation(storage, residentId, {
     legacy_provider_review: providerAttempts.length === 0
       ? storage.listProviderRecoveryReviews?.({ turn_id: turn.id, request_id: null })?.at(-1) || null
       : null,
+    resident_recovery_overview: {
+      unresolved_capability_outcome_count: totalResidentCapabilityOutcomes,
+      unresolved_capability_outcomes: residentCapabilityOutcomes,
+      unresolved_provider_outcome_count: residentProviderOutcomes.length,
+      unresolved_provider_outcomes: residentProviderOutcomes.slice(0, 50),
+      truncated: {
+        capability_outcomes: totalResidentCapabilityOutcomes > residentCapabilityOutcomes.length,
+        provider_outcomes: residentProviderOutcomes.length > 50,
+      },
+      note: 'Provider uncertainty is a separate resident-wide safety barrier. It must be independently resolved before any capability outcome can be recorded.',
+    },
     truncated,
     note: 'This inspection is read-only. A model assessment is not an authoritative outcome; any recovery decision must use the owner-approved resolution capability.',
   };
