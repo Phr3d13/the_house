@@ -3950,12 +3950,30 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
-    // Ask active background autonomy to yield at its next safe boundary.
-    // This is a cooperative request, not an AbortSignal: the in-flight provider
-    // call and any capability already executing are allowed to settle.
+    // Ordinary human messages still ask background autonomy to yield.
+    // A marked interjection additionally targets the exact active/queued turn
+    // named by the UI, so unrelated turns for this resident are never yielded.
+    const interjectionTargetTurnId = role === 'user' &&
+      ['owner_interjection', 'user_interjection'].includes(metadata?.source) &&
+      typeof metadata?.interjection_after_turn_id === 'string'
+      ? metadata.interjection_after_turn_id : null;
+    const targetTurn = interjectionTargetTurnId
+      ? this.storage.getConversationTurn(interjectionTargetTurnId)
+      : null;
+    const targetBelongsToConversation = Boolean(
+      targetTurn &&
+      targetTurn.resident_id === residentId &&
+      targetTurn.conversation_id === conversation_id &&
+      ['pending', 'running'].includes(targetTurn.status)
+    );
     const cooperativeYieldRequested = role === 'user' &&
       options.runtime_options?.agencyCycle !== true &&
-      this.turnCoordinator?.requestCooperativeYield?.(residentId, 'human_interaction') === true;
+      (interjectionTargetTurnId
+        ? targetBelongsToConversation &&
+          this.turnCoordinator?.requestCooperativeYieldForTurn?.(
+            interjectionTargetTurnId, residentId, 'human_interjection',
+          ) === true
+        : this.turnCoordinator?.requestCooperativeYield?.(residentId, 'human_interaction') === true);
 
     // Capture the exact resident work slice that was active when this owner
     // message arrived. A safely-yielding slice remains the original queued work
@@ -4350,7 +4368,8 @@ export class HouseAPI {
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
             inferenceLane: inferenceLane || 'interactive',
-            cooperativeYieldable: runtimeOptions.agencyCycle === true,
+            cooperativeYieldable: runtimeOptions.agencyCycle === true ||
+              (role === 'user' && actor?.kind !== 'resident'),
             onPhase: async phase => {
               const status = phase === 'resident_queue'
                 ? 'waiting_for_resident_slot'
@@ -4452,7 +4471,9 @@ export class HouseAPI {
           typeof runtimeError.houseCooperativeYieldCheckpoint === 'object'
           ? runtimeError.houseCooperativeYieldCheckpoint : {};
         const noteParts = [
-          'House safely parked this work slice for a human interaction. Resume the same objective from the durable House work checkpoint and this autonomy conversation. Inspect completed actions before continuing; do not repeat them.',
+          runtimeError.houseCooperativeYieldReason === 'human_interjection'
+            ? 'House parked the in-progress response at a safe inference boundary so the resident could receive a human interjection. Treat the visible progress below as unfinished context, then respond to the new message without repeating completed actions.'
+            : 'House safely parked this work slice for a human interaction. Resume the same objective from the durable House work checkpoint and this autonomy conversation. Inspect completed actions before continuing; do not repeat them.',
         ];
         if (Array.isArray(checkpoint.completed_steps) && checkpoint.completed_steps.length) {
           noteParts.push('Completed actions recorded by House:\n' +
@@ -4468,6 +4489,8 @@ export class HouseAPI {
           metadata: {
             source: 'house_cooperative_yield',
             yielded_for_human_interaction: true,
+            ...(runtimeError.houseCooperativeYieldReason === 'human_interjection'
+              ? { yielded_for_interjection: true } : {}),
             checkpoint,
             created_at: new Date().toISOString(),
           },
@@ -4475,6 +4498,8 @@ export class HouseAPI {
         await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed', {
           yielded: true,
           yielded_for_human_interaction: true,
+          ...(runtimeError.houseCooperativeYieldReason === 'human_interjection'
+            ? { yielded_for_interjection: true } : {}),
         });
         return ApiResponseSchema.parse({
           success: true,
