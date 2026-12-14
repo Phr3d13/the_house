@@ -994,3 +994,65 @@ test('House refuses to dispatch a claimed work-run turn after the owner pauses i
   assert.equal(storage.getWorkRun(run.id).status, 'paused');
   assert.equal(storage.getConversationTurn(result.data.turn.id).status, 'cancelled');
 });
+test('provider-unconfirmed cancellation interrupts the House turn, pauses the resident, and blocks new prompts', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'owner-cancel-provider-uncertain',
+    user_message: { id: 'owner-cancel-provider-uncertain-message', content: 'Stop this response safely' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.beginProviderAttempt({
+    request_id: 'provider-request-unconfirmed',
+    turn_id: created.turn.id,
+    resident_id: 'resident-turn-test',
+    provider_id: 'ollama',
+    model_id: 'test-model',
+  });
+  storage.finishProviderAttempt({
+    request_id: 'provider-request-unconfirmed',
+    status: 'uncertain',
+    error_code: 'inference_cancellation_unconfirmed',
+  });
+
+  const api = new HouseAPI(storage, {
+    runtime: {
+      async cancelResidentTurn() {
+        return { cancelled: true, backend_confirmed: false, outcome_uncertain: true };
+      },
+    },
+  });
+
+  const stopped = await api.cancelConversationTurn('conversation-turn-test', created.turn.id);
+  assert.equal(stopped.success, true);
+  assert.equal(stopped.data.cancelled, true);
+  assert.equal(stopped.data.outcome_uncertain, true);
+  assert.equal(stopped.data.status, 'interrupted');
+  assert.equal(storage.getConversationTurn(created.turn.id).status, 'interrupted');
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0,
+    'a locally drained turn must no longer be presented as a running chat turn');
+
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.owner_paused, true, 'provider uncertainty must pause the resident for owner review');
+  assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
+
+  const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');
+  assert.equal(recovery.data.status, 'review_required');
+  assert.equal(recovery.data.provider_outcomes.length, 1);
+  assert.equal(recovery.data.provider_outcomes[0].turn_id, created.turn.id);
+  assert.equal(recovery.data.provider_outcomes[0].can_reconcile, true,
+    'the drained, owner-paused turn should be ready for explicit provider review');
+
+  const nextMessage = await api.addConversationMessage('conversation-turn-test', {
+    id: 'blocked-follow-up-message',
+    idempotency_key: 'blocked-follow-up-key',
+    role: 'user',
+    content: 'Continue from here',
+  });
+  assert.equal(nextMessage.success, false);
+  assert.equal(nextMessage.code, 'PROVIDER_OUTCOME_UNCERTAIN');
+  assert.match(nextMessage.error, /Recovery panel/);
+  assert.equal(storage.countConversationMessages('conversation-turn-test'), 1,
+    'a blocked follow-up must not be persisted or dispatched');
+});
