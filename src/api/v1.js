@@ -294,6 +294,12 @@ export class HouseAPI {
         // House emits its own elapsed-time heartbeat. Browser clients only
         // render the authoritative value; they never run the turn clock.
         elapsedPulse = setInterval(() => {
+          // A stale timer must never dereference a DatabaseStorage handle
+          // after its owning server has crossed the close boundary.
+          if (this.storage?.db === null) {
+            stopElapsedPulse();
+            return;
+          }
           const current = this.storage.getConversationTurn?.(turnId);
           if (!current || !['pending', 'running'].includes(current.status)) {
             stopElapsedPulse();
