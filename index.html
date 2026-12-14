@@ -46,6 +46,54 @@
             color: #ffffff;
         }
 
+        .sidebar-header-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .sidebar-menu-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 40px;
+            width: 40px;
+            height: 36px;
+            padding: 0;
+            border: 1px solid var(--house-border, #444);
+            border-radius: 7px;
+            background: transparent;
+            color: var(--house-text, #e0e0e0);
+            cursor: pointer;
+        }
+        .sidebar-menu-toggle:hover {
+            border-color: var(--house-primary, #4a90d9);
+            background: var(--house-user-message, #2a2a2a);
+        }
+        .sidebar-menu-toggle svg {
+            width: 19px;
+            height: 19px;
+        }
+        .sidebar-menu {
+            display: grid;
+            flex: 0 0 auto;
+            gap: 6px;
+            padding: 9px 12px 11px;
+            border-bottom: 1px solid var(--house-border, #333);
+            background: var(--house-surface, #1a1a1a);
+        }
+        .sidebar-menu .btn {
+            width: 100%;
+            min-height: 36px;
+            margin: 0 !important;
+            padding: 7px 10px;
+            text-align: left;
+            font-size: .82rem;
+        }
+        .sidebar-menu[hidden] {
+            display: none !important;
+        }
+
         .resident-list {
             flex: 1;
             overflow-y: auto;
@@ -1233,15 +1281,29 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
     <div class="app">
         <aside class="sidebar">
             <div class="sidebar-header">
-                <h1>The House</h1>
-                <button class="btn btn-secondary" id="houseSettingsBtn" style="width:100%;margin-top:12px">House Settings</button>
-                <button class="btn btn-secondary" id="terminalConfiguratorBtn" style="width:100%;margin-top:8px">Terminal Configurator</button>
-                <button class="btn btn-secondary" id="toolProposalsBtn" style="width:100%;margin-top:8px">Tool Proposals</button>
-                <button class="btn btn-secondary" id="manageUsersBtn" style="width:100%;margin-top:8px">Manage Users</button>
-                <button class="btn btn-secondary" id="toolApprovalsBtn" style="width:100%;margin-top:8px">Tool Approvals</button>
-                <button class="btn btn-secondary" id="editResidentBtn" style="width:100%;margin-top:8px" disabled>Edit Selected Resident</button>
-                <button class="btn btn-secondary" id="memoryPalaceBtn" style="width:100%;margin-top:8px" disabled>Memory Palace</button>
+                <div class="sidebar-header-row">
+                    <h1>The House</h1>
+                    <button class="sidebar-menu-toggle" id="sidebarMenuToggle" type="button"
+                        aria-label="Open navigation menu" aria-expanded="false" aria-controls="sidebarMenu"
+                        title="Open navigation menu">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" aria-hidden="true">
+                            <line x1="4" y1="6" x2="20" y2="6"></line>
+                            <line x1="4" y1="12" x2="20" y2="12"></line>
+                            <line x1="4" y1="18" x2="20" y2="18"></line>
+                        </svg>
+                    </button>
+                </div>
             </div>
+            <nav class="sidebar-menu" id="sidebarMenu" aria-label="House management" hidden>
+                <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
+                <button class="btn btn-secondary" id="terminalConfiguratorBtn">Terminal Configurator</button>
+                <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
+                <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
+                <button class="btn btn-secondary" id="toolApprovalsBtn">Tool Approvals</button>
+                <button class="btn btn-secondary" id="editResidentBtn" disabled>Edit Selected Resident</button>
+                <button class="btn btn-secondary" id="memoryPalaceBtn" disabled>Memory Palace</button>
+            </nav>
             <div class="resident-list" id="residentList">
                 <!-- Residents will be rendered here -->
             </div>
