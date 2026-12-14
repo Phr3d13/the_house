@@ -146,6 +146,7 @@ export class ResidentWorkStack {
         owner_paused: stored.owner_paused === true,
         owner_pause_reason: typeof stored.owner_pause_reason === 'string' ? stored.owner_pause_reason : null,
         owner_paused_at: typeof stored.owner_paused_at === 'string' ? stored.owner_paused_at : null,
+        owner_approved_work_item_id: typeof stored.owner_approved_work_item_id === 'string' ? stored.owner_approved_work_item_id : null,
         recovered_checkpoint_ids: Array.isArray(stored.recovered_checkpoint_ids) ? stored.recovered_checkpoint_ids.filter(value => typeof value === 'string').slice(-1000) : [],
         desires: Array.isArray(stored.desires) ? stored.desires : [],
         intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
@@ -218,6 +219,7 @@ export class ResidentWorkStack {
         owner_paused: state.owner_paused === true,
         owner_pause_reason: typeof state.owner_pause_reason === 'string' ? state.owner_pause_reason : null,
         owner_paused_at: typeof state.owner_paused_at === 'string' ? state.owner_paused_at : null,
+        owner_approved_work_item_id: typeof state.owner_approved_work_item_id === 'string' ? state.owner_approved_work_item_id : null,
         recovered_checkpoint_ids: Array.isArray(state.recovered_checkpoint_ids) ? state.recovered_checkpoint_ids.filter(value => typeof value === 'string').slice(-1000) : [],
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
@@ -488,6 +490,9 @@ export class ResidentWorkStack {
       if (state.owner_paused !== true) {
         return { success: false, code: 'OWNER_PAUSE_REQUIRED' };
       }
+      if (state.owner_approved_work_item_id) {
+        return { success: false, code: 'RECOVERY_SINGLE_STEP_BUSY', state };
+      }
       const sourceCheckpoint = this.storage.getWorkCheckpoint?.(checkpointId) || null;
       const existingContinuation = state.items.find(entry =>
         entry.payload?.recovery_checkpoint_id === checkpointId) ||
@@ -505,7 +510,17 @@ export class ResidentWorkStack {
             });
           }
         }
-        return { success: true, duplicate: true, item: existingContinuation, state };
+        if (existingContinuation?.status === 'pending' &&
+            existingContinuation.type === 'continuation' &&
+            existingContinuation.payload?.recovery_checkpoint_id === checkpointId) {
+          state.owner_approved_work_item_id = existingContinuation.id;
+          this.#write(residentId, settings, state);
+        }
+        return {
+          success: true, duplicate: true, item: existingContinuation,
+          run_once_authorized: state.owner_approved_work_item_id === existingContinuation?.id,
+          state,
+        };
       }
       const original = state.items.find(entry => entry.id === originalWorkItemId);
       if (!original) return { success: false, code: 'WORK_ITEM_NOT_FOUND' };
@@ -521,6 +536,10 @@ export class ResidentWorkStack {
         }
         state.recovered_checkpoint_ids.push(checkpointId);
         state.recovered_checkpoint_ids = [...new Set(state.recovered_checkpoint_ids)].slice(-1000);
+        if (existingById.status === 'pending' && existingById.type === 'continuation' &&
+            existingById.payload?.recovery_checkpoint_id === checkpointId) {
+          state.owner_approved_work_item_id = existingById.id;
+        }
         this.#write(residentId, settings, state);
         try { this.#markRecoveryCheckpoint(residentId, checkpointId, existingById.id); }
         catch (error) {
@@ -528,7 +547,8 @@ export class ResidentWorkStack {
             resident_id: residentId, checkpoint_id: checkpointId, error: error.message,
           });
         }
-        return { success: true, duplicate: true, item: existingById, state };
+        return { success: true, duplicate: true, item: existingById,
+          run_once_authorized: state.owner_approved_work_item_id === existingById.id, state };
       }
       if (original.status === 'pending') {
         original.status = 'cancelled';
@@ -545,6 +565,7 @@ export class ResidentWorkStack {
       // pending continuations: their checkpoint and owner evidence must remain
       // an individually auditable work item.
       state.items.push(next);
+      state.owner_approved_work_item_id = next.id;
       state.recovered_checkpoint_ids.push(checkpointId);
       state.recovered_checkpoint_ids = [...new Set(state.recovered_checkpoint_ids)].slice(-1000);
       this.#write(residentId, settings, state);
@@ -566,7 +587,8 @@ export class ResidentWorkStack {
         resident_id: residentId, checkpoint_id: checkpointId,
         original_work_item_id: originalWorkItemId, new_work_item_id: next.id,
       });
-      return { success: true, duplicate: false, item: JSON.parse(JSON.stringify(next)), state };
+      return { success: true, duplicate: false, item: JSON.parse(JSON.stringify(next)),
+        run_once_authorized: state.owner_approved_work_item_id === next.id, state };
     });
   }
 
@@ -671,7 +693,7 @@ export class ResidentWorkStack {
     });
   }
 
-  claimNext(residentId, { leaseMs = this.leaseMs, workItemId = null } = {}) {
+  claimNext(residentId, { leaseMs = this.leaseMs, workItemId = null, ownerApprovedWorkItemId = null } = {}) {
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
       if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(state.reason)) return null;
@@ -685,7 +707,14 @@ export class ResidentWorkStack {
           item.updated_at = now.toISOString();
         }
       }
-      if (state.owner_paused) {
+      const allowPausedRecoveryClaim = state.owner_paused === true &&
+        typeof ownerApprovedWorkItemId === 'string' &&
+        ownerApprovedWorkItemId === state.owner_approved_work_item_id &&
+        workItemId === ownerApprovedWorkItemId &&
+        state.items.some(item => item.id === ownerApprovedWorkItemId &&
+          item.status === 'pending' && item.type === 'continuation' &&
+          typeof item.payload?.recovery_checkpoint_id === 'string');
+      if (state.owner_paused && !allowPausedRecoveryClaim) {
         this.#write(residentId, settings, state);
         return null;
       }
@@ -803,6 +832,9 @@ export class ResidentWorkStack {
       item.updated_at = this.now().toISOString();
       item.lease_id = null;
       item.lease_expires_at = null;
+      if (state.owner_approved_work_item_id === itemId) {
+        state.owner_approved_work_item_id = null;
+      }
       state.phase = state.mode === 'asleep' ? 'asleep' : 'reviewing';
       state.current_action = null;
       if (item.type === 'intention' && item.payload?.intention_id) {
