@@ -24,7 +24,10 @@ export class HouseTurnCoordinator {
     this.closeReason = null;
   }
 
-  async runTurn({ turnId, residentId, onPhase, deadline_at = null, inferenceLane = 'interactive' }, operation) {
+  async runTurn({
+    turnId, residentId, onPhase, deadline_at = null,
+    inferenceLane = 'interactive', cooperativeYieldable = false,
+  }, operation) {
     if (this.closed) {
       const reason = this.closeReason?.message || 'House turn coordinator is shutting down';
       const error = new Error('House turn coordinator is closed');
@@ -70,6 +73,7 @@ export class HouseTurnCoordinator {
       phase: 'resident_queue',
       admitted: false,
       inferenceLane: lane,
+      cooperativeYieldable: cooperativeYieldable === true,
       cooperativeYieldRequested: false,
       cooperativeYieldReason: null,
     };
@@ -175,7 +179,7 @@ export class HouseTurnCoordinator {
     if (typeof residentId !== 'string' || !residentId) return false;
     const turnId = this.activeByResident.get(residentId);
     const request = turnId ? this.requests.get(turnId) : null;
-    if (!request || !['autonomy', 'background'].includes(request.inferenceLane)) return false;
+    if (!request || request.cooperativeYieldable !== true) return false;
     request.cooperativeYieldRequested = true;
     request.cooperativeYieldReason = String(reason || 'human_interaction').slice(0, 120);
     return true;
