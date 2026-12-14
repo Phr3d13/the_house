@@ -194,6 +194,7 @@ test('Ollama per-request thinking policy overrides the adapter default', async (
 
 test('Ollama adapter can explicitly disable thinking for bounded text turns', async () => {
   let body;
+  const lifecycle = [];
   const adapter = new OllamaInferenceAdapter({
     think: false,
     fetchImpl: async (_url, options) => {
@@ -204,10 +205,13 @@ test('Ollama adapter can explicitly disable thinking for bounded text turns', as
       ]);
     },
   });
-  const handle = await adapter.startInference(request());
+  const handle = await adapter.startInference(request(), {
+    onLifecycle: (phase, details) => lifecycle.push({ phase, details }),
+  });
   const events = [];
   for await (const item of handle.events) events.push(item);
   assert.equal(body.think, false);
+  assert.equal(lifecycle.find(item => item.phase === 'request_started')?.details.thinking_mode, 'disabled');
   assert.deepEqual(events.map(item => item.type), ['content.delta', 'usage', 'completed']);
   await handle.close();
 });

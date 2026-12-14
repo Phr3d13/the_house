@@ -1090,8 +1090,13 @@ export class HouseTextResidentRuntime {
       // to answer mode after a bounded segment exhausts its budget without
       // producing visible text or a House tool call.
       let continuationThinking;
+      let responseRecoverySourceRequestId = null;
+      let responseRecoveryAttemptCount = 0;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
+        const responseRecoveryAttempt = responseRecoverySourceRequestId !== null && continuationThinking === false
+          ? { sourceRequestId: responseRecoverySourceRequestId, attempt: ++responseRecoveryAttemptCount }
+          : null;
         const invocationCalls = [];
         const invocationContent = [];
         const turnHasImages = messages.some(message => Array.isArray(message.images) && message.images.length > 0);
@@ -1489,6 +1494,31 @@ export class HouseTextResidentRuntime {
         if (result.status !== 'completed') {
           throw new Error('House text inference did not complete');
         }
+        if (responseRecoveryAttempt) {
+          const visibleOutputCharacters = invocationContent.join('').length;
+          const outputLimited = isSegmentLengthFinish(result);
+          const outcome = invocationCalls.length > 0
+            ? 'house_tool_call'
+            : visibleOutputCharacters > 0
+              ? outputLimited ? 'visible_segment_limited' : 'visible_answer'
+              : outputLimited ? 'no_visible_output_limited' : 'completed_without_output';
+          houseDebug.log('inference', 'response_recovery_result', {
+            turn_id: turnId,
+            resident_id: residentId,
+            model: effectiveModel.model_id,
+            source_request_id: responseRecoveryAttempt.sourceRequestId,
+            request_id: nextRequestId,
+            attempt: responseRecoveryAttempt.attempt,
+            outcome,
+            finish_reason: result.terminal?.data?.finish_reason ?? null,
+            visible_output_characters: visibleOutputCharacters,
+            tool_call_count: invocationCalls.length,
+          });
+          if (!outputLimited || invocationCalls.length > 0) {
+            responseRecoverySourceRequestId = null;
+            responseRecoveryAttemptCount = 0;
+          }
+        }
         if (pendingResidentVisionEvidence.length) {
           logVisionDebug('resident_vision_response', {
             turn_id: turnId, resident_id: residentId, request_id: nextRequestId,
@@ -1534,6 +1564,7 @@ export class HouseTextResidentRuntime {
               throw new Error('House native runtime reached its bounded inference invocation limit while continuing an output segment');
             }
             const segmentText = invocationContent.join('');
+            const sourceRequestId = nextRequestId;
             const reasoningOnlySegment = segmentText.length === 0 && invocationCalls.length === 0;
             consecutiveReasoningOnlySegments = reasoningOnlySegment
               ? consecutiveReasoningOnlySegments + 1 : 0;
@@ -1541,6 +1572,10 @@ export class HouseTextResidentRuntime {
               // The model consumed a full bounded output segment but produced
               // no answer or action. Ask the next segment for the visible answer
               // instead of letting it spend the same budget internally again.
+              if (responseRecoverySourceRequestId === null) {
+                responseRecoverySourceRequestId = sourceRequestId;
+                responseRecoveryAttemptCount = 0;
+              }
               continuationThinking = false;
             }
             if (consecutiveReasoningOnlySegments >= MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS) {
@@ -1550,6 +1585,20 @@ export class HouseTextResidentRuntime {
             }
             appendInferenceResumeTail(messages, segmentText, 'length');
             nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
+            if (reasoningOnlySegment) {
+              houseDebug.log('inference', 'response_recovery_requested', {
+                turn_id: turnId,
+                resident_id: residentId,
+                model: effectiveModel.model_id,
+                source_request_id: sourceRequestId,
+                continuation_request_id: nextRequestId,
+                attempt: responseRecoveryAttemptCount + 1,
+                reason: 'thinking_only_output_limit',
+                thinking_mode: 'disabled',
+                visible_output_characters: segmentText.length,
+                tool_call_count: invocationCalls.length,
+              });
+            }
             await reportEvent('turn.progress', {
               status: 'inference_segment_completed',
               phase: 'inference',

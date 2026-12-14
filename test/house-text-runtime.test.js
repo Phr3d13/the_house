@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
+import { houseDebug } from '../src/diagnostics/debug-logger.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
 import { HouseInferenceAdmissionLease } from '../src/inference/admission-lease.js';
 
@@ -2157,15 +2158,31 @@ test('native runtime continues after a thinking-only segment reaches its output 
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
   await runtime.initialize();
   await runtime.provisionResident({ id: 'resident-thinking-segment' });
-  const result = await runtime.executeTurn({
-    turn_id: 'turn-thinking-segment',
-    resident_id: 'resident-thinking-segment',
-    conversation_id: 'conversation-thinking-segment',
-    house_context: houseContext('resident-thinking-segment', 'conversation-thinking-segment'),
-    input: { role: 'user', content: 'Think through this and answer.' },
-    event_reporter: (type, data) => reported.push({ type, data }),
-    execution_context: executionContext().context,
-  });
+  houseDebug.clearTraces('trace-thinking-segment');
+  const result = await houseDebug.runWithContext(
+    { diagnostics_force: true, trace_id: 'trace-thinking-segment' },
+    () => runtime.executeTurn({
+      turn_id: 'turn-thinking-segment',
+      resident_id: 'resident-thinking-segment',
+      conversation_id: 'conversation-thinking-segment',
+      house_context: houseContext('resident-thinking-segment', 'conversation-thinking-segment'),
+      input: { role: 'user', content: 'Think through this and answer.' },
+      event_reporter: (type, data) => reported.push({ type, data }),
+      execution_context: executionContext().context,
+    }),
+  );
+
+  const recoveryTrace = houseDebug.getTrace('trace-thinking-segment');
+  const recoveryRequested = recoveryTrace?.records.find(record => record.event === 'response_recovery_requested');
+  const recoveryResult = recoveryTrace?.records.find(record => record.event === 'response_recovery_result');
+  assert.equal(recoveryRequested?.source_request_id, 'turn-thinking-segment');
+  assert.equal(recoveryRequested?.continuation_request_id, 'turn-thinking-segment:continuation:1');
+  assert.equal(recoveryRequested?.thinking_mode, 'disabled');
+  assert.equal(recoveryResult?.request_id, 'turn-thinking-segment:continuation:1');
+  assert.equal(recoveryResult?.outcome, 'visible_answer');
+  assert.equal(recoveryResult?.visible_output_characters, 'The visible answer after continued reasoning.'.length);
+  assert.equal(JSON.stringify(recoveryTrace).includes('The visible answer after continued reasoning.'), false);
+  houseDebug.clearTraces('trace-thinking-segment');
 
   assert.equal(calls.length, 2);
   assert.equal(calls[0].thinking, undefined, 'the initial request should retain the model default');
