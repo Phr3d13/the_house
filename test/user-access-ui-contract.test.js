@@ -219,3 +219,14 @@ test('uncertain turn events clear the Stop control and open recovery', () => {
   assert.ok(!handler.includes("activeTurnOutcomeUncertain = true;"),
     "provider uncertainty belongs in recovery state, not the active-turn control");
 });
+
+test('progress events preserve the runtime phase and canonical turn state', () => {
+  const start = client.indexOf('source.addEventListener("turn.progress"');
+  const end = client.indexOf('source.addEventListener("tool.call.status"', start);
+  const handler = client.slice(start, end);
+  assert.ok(handler.includes("payload.data?.turn_status || payload.data?.status || \"running\""));
+  assert.ok(handler.includes("const status = payload.data?.status;"),
+    "the live label must use the actual progress phase");
+  assert.ok(handler.includes('resident_model_handoff: "Handing work to a specialist model…"'));
+  assert.ok(handler.includes('resident_model_returned: "Returning to the assigned model…"'));
+});
