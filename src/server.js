@@ -213,6 +213,8 @@ export class HouseServer {
       workspace: createWorkspaceTools({
         rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || resolve(SERVER_SOURCE_DIR, '..'),
       }),
+      providerRecoveryInspector: residentId => this.api.getResidentRuntimeRecovery(residentId),
+      providerRecoveryResolver: (residentId, input) => this.api.reconcileResidentRuntimeRecovery(residentId, input),
     });
     this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();
