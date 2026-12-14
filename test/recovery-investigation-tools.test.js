@@ -165,23 +165,56 @@ function createHarness({ approval = true, providerUncertain = false, legacyProvi
 }
 
 test('recovery investigation tools are registered with read-only and mutation policies', () => {
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_list_recovery_operations'));
   assert.ok(RESIDENT_CAPABILITIES.includes('house_inspect_recovery_operation'));
   assert.ok(RESIDENT_CAPABILITIES.includes('house_resolve_recovery_operation'));
   assert.ok(RESIDENT_CAPABILITIES.includes('house_resolve_provider_outcome'));
   assert.ok(RESIDENT_MUTATING_CAPABILITIES.includes('house_resolve_recovery_operation'));
   assert.ok(RESIDENT_MUTATING_CAPABILITIES.includes('house_resolve_provider_outcome'));
+  assert.equal(RESIDENT_MUTATING_CAPABILITIES.includes('house_list_recovery_operations'), false);
   assert.equal(RESIDENT_MUTATING_CAPABILITIES.includes('house_inspect_recovery_operation'), false);
+  assert.equal(getCapabilityExecutionPolicy('house_list_recovery_operations')?.effect_class, 'read_only');
   assert.equal(getCapabilityExecutionPolicy('house_inspect_recovery_operation')?.effect_class, 'read_only');
   assert.equal(getCapabilityExecutionPolicy('house_resolve_recovery_operation')?.effect_class, 'house_mutation');
   assert.equal(getCapabilityExecutionPolicy('house_resolve_provider_outcome')?.effect_class, 'house_mutation');
 
   const harness = createHarness();
   const definitions = harness.executor.getNativeToolDefinitions(harness.residentId, [
-    'house_inspect_recovery_operation', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome',
+    'house_list_recovery_operations', 'house_inspect_recovery_operation',
+    'house_resolve_recovery_operation', 'house_resolve_provider_outcome',
   ]);
   assert.deepEqual(definitions.map(item => item.function.name), [
-    'house_inspect_recovery_operation', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome',
+    'house_list_recovery_operations', 'house_inspect_recovery_operation',
+    'house_resolve_recovery_operation', 'house_resolve_provider_outcome',
   ]);
+});
+
+test('resident recovery inventory lists exact capability and provider identifiers without writes', async () => {
+  const harness = createHarness({ providerUncertain: true });
+  const before = structuredClone(harness.settings);
+  const result = await harness.executor.executeResidentCapability(
+    harness.residentId,
+    'house_list_recovery_operations',
+    {},
+    createResidentPrincipal(harness.residentId),
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.capability_outcome_count, 1);
+  assert.equal(result.data.provider_outcome_count, 1);
+  assert.equal(result.data.total_unresolved_count, 2);
+  assert.equal(result.data.capability_outcomes[0].turn_id, harness.turn.id);
+  assert.equal(result.data.capability_outcomes[0].call_id, harness.call.call_id);
+  assert.equal(result.data.capability_outcomes[0].resolution_tool, 'house_resolve_recovery_operation');
+  assert.equal(result.data.provider_outcomes[0].turn_id, harness.turn.id);
+  assert.equal(result.data.provider_outcomes[0].request_id, 'request-uncertain');
+  assert.equal(result.data.provider_outcomes[0].resolution_tool, 'house_resolve_provider_outcome');
+  assert.equal(result.data.truncated.capability_outcomes, false);
+  assert.equal(result.data.truncated.provider_outcomes, false);
+  assert.match(result.data.note, /never substitute one identifier type for another/i);
+  assert.equal(harness.approvalRequests.length, 0);
+  assert.equal(harness.providerResolutionCalls.length, 0);
+  assert.deepEqual(harness.settings, before);
 });
 
 test('read-only recovery inspection returns turn, call, conversation, checkpoint, lifecycle, and provider evidence without approval', async () => {
