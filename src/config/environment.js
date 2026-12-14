@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { closeSync, chmodSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -215,11 +216,18 @@ function readOperationalSettings(env, settingsPath) {
       values[key] = value;
     }
   }
-  validateOperationalSettings(values);
+  validateOperationalSettings(values, env);
   return values;
 }
 
-function validateOperationalSettings(values) {
+function isLoopbackBindHost(host) {
+  const value = typeof host === 'string' ? host.toLowerCase().replace(/^\\[|\\]$/g, '') : '';
+  if (value === 'localhost') return true;
+  if (isIP(value) === 4) return Number(value.split('.')[0]) === 127;
+  return isIP(value) === 6 && value === '::1';
+}
+
+function validateOperationalSettings(values, env = process.env) {
   const turn = values.HOUSE_CONVERSATION_TURN_TIMEOUT_MS;
   const idle = values.HOUSE_INFERENCE_IDLE_TIMEOUT_MS;
   const concurrent = values.HOUSE_MAX_CONCURRENT_INFERENCE;
@@ -239,6 +247,8 @@ function validateOperationalSettings(values) {
   }
   if (values.HOUSE_TLS_ENABLED && (!values.HOUSE_TLS_KEY_FILE.trim() || !values.HOUSE_TLS_CERT_FILE.trim()))
     throw new TypeError('HTTPS requires both a TLS private key file and certificate file path');
+  if (!isLoopbackBindHost(values.HOUSE_HOST) && !values.HOUSE_TLS_ENABLED && env.HOUSE_ALLOW_INSECURE_REMOTE !== 'true')
+    throw new TypeError('A non-loopback House listener requires HTTPS unless HOUSE_ALLOW_INSECURE_REMOTE=true is explicitly set');
   if (!Number.isSafeInteger(turn) || (turn !== 0 && turn < 1000) || turn > 24 * 60 * 60 * 1000)
     throw new TypeError('HOUSE_CONVERSATION_TURN_TIMEOUT_MS must be 0 (disabled) or between 1000 and 86400000');
   if (!Number.isSafeInteger(idle) || idle < 1000 || idle > 24 * 60 * 60 * 1000)
@@ -398,7 +408,7 @@ export function createHouseSettingsStore(options = {}) {
       if (updates[setting] !== undefined) mapped[environmentKey] = updates[setting];
     }
     const current = readOperationalSettings(env, paths.settingsPath);
-    validateOperationalSettings({ ...current, ...mapped });
+    validateOperationalSettings({ ...current, ...mapped }, env);
     if (Object.keys(mapped).length) writeOperationalSettings(paths.settingsPath, mapped);
     for (const [key, value] of Object.entries(mapped)) env[key] = String(value);
     return get();
