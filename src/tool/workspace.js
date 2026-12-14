@@ -12,7 +12,8 @@ import { randomUUID as randomWriteId } from 'node:crypto';
 
 const MAX_LIST_ENTRIES = 100;
 const MAX_LIST_SCAN_ENTRIES = 2000;
-const MAX_READ_BYTES = 128 * 1024;\nconst DEFAULT_READ_BYTES = 32 * 1024;
+const MAX_READ_BYTES = 128 * 1024;
+const DEFAULT_READ_BYTES = 32 * 1024;
 const MAX_SEARCH_QUERY = 200;
 const MAX_SEARCH_FILES = 1500;
 const MAX_SEARCH_DIRECTORIES = 500;
