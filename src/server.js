@@ -189,13 +189,13 @@ export class HouseServer {
     this.turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: this.inferenceScheduler });
     this.api.turnCoordinator = this.turnCoordinator;
     this.api.inferenceScheduler = this.inferenceScheduler;
-    this.api.onOperationalSettingsUpdated = settings => {
+    this.api.onOperationalSettingsUpdated = (settings, updates = {}) => {
       this.maxConcurrentInference = settings.max_concurrent_inference;
       this.inferenceIdleTimeoutMs = settings.inference_idle_timeout_ms;
       try {
         const wasHudActive = this.terminalHud?.active === true;
         this.terminalHud?.updateSettings?.(settings);
-        if (!wasHudActive && settings.terminal_hud_enabled === true) this.terminalHud?.start?.();
+        if (!wasHudActive && updates.terminal_hud_enabled === true) this.terminalHud?.start?.();
       } catch (error) {
         try { this.terminalHud?.stop?.(); } catch {}
         console.warn('[House terminal HUD] Could not apply updated settings:', error?.message || error);

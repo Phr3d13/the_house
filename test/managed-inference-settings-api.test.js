@@ -23,6 +23,8 @@ test('House Settings exposes and persists managed inference tuning with restart-
     updateHouseSettings: updates => Object.assign(preferences, updates),
   };
   const api = new HouseAPI(storage, { operationalSettings });
+  const notifications = [];
+  api.onOperationalSettingsUpdated = (current, updates) => notifications.push({ current, updates });
 
   const initial = api.getHouseSettings();
   assert.equal(initial.success, true);
@@ -111,6 +113,8 @@ test('House Settings validates and persists the complete terminal HUD configurat
   assert.equal(updated.success, true);
   for (const [key, value] of Object.entries(settings)) assert.equal(updated.data[key], value);
   assert.equal(api.getHouseSettings().data.terminal_hud_layout, 'side_by_side');
+  assert.equal(notifications.at(-1).current.terminal_hud_enabled, true);
+  assert.deepEqual(notifications.at(-1).updates, settings);
 
   for (const invalid of [
     { terminal_hud_enabled: 'true' },
