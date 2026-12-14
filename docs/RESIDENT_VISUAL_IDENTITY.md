@@ -24,10 +24,13 @@ These checks are guardrails, not a full WCAG audit of every browser state.
 ## API
 
 - `GET /api/v1/residents/:residentId/visual-identity` returns the active
-  palette and resident-authored proposals.
+  palette and resident-authored proposals to the owner. A human user account
+  may read the active palette only for residents explicitly granted to that
+  account; user responses omit pending proposals and review metadata. Ungranted
+  resident reads return not found.
 - `POST /api/v1/residents/:residentId/visual-identity/proposals/:proposalId/decision`
-  accepts `{ "decision": "approved" | "rejected", "review_note": "..." }`.
-- Both routes use the existing owner-authenticated API boundary.
+  accepts `{ "decision": "approved" | "rejected", "review_note": "..." }`
+  and remains owner-only.
 
 The client applies only `active_palette`. Pending proposals are displayed as
 contextual review cards; approving one applies it immediately. Palette state
