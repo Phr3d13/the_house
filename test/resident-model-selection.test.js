@@ -80,3 +80,51 @@ test('resident model handoff uses the canonical model assignment resolver', asyn
   assert.equal(calls[0].fromModel, 'ollama/gemma3:4b');
   assert.deepEqual(calls[0].excludedCapabilities, ['vision']);
 });
+
+
+test('rejected model handoff requests are recorded as not executed, not uncertain', async () => {
+  const resident = {
+    id: 'resident-handoff-rejected',
+    name: 'Handoff Resident',
+    status: 'active',
+    model: 'ollama/qwen3-coder-next:latest',
+    state: { configuration: {} },
+  };
+  const storage = {
+    getResident: id => id === resident.id ? resident : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === resident.id && capability === 'house_request_model_handoff',
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({ storage });
+  executor.residencyBroker = {
+    async prepareResidentModelHandoff() {
+      throw new Error('No different installed model declares all requested capabilities.');
+    },
+  };
+  const principal = createResidentPrincipal(resident.id);
+
+  const conflicting = await executor.executeResidentCapability(
+    resident.id,
+    'house_request_model_handoff',
+    { model: 'ollama/gemma3:4b', required_capabilities: ['completion'] },
+    principal,
+    null,
+    { house_native_runtime: true },
+  );
+  assert.equal(conflicting.success, false);
+  assert.equal(conflicting.not_executed, true);
+  assert.match(conflicting.error, /Specify a target model or required_capabilities/);
+
+  const rejected = await executor.executeResidentCapability(
+    resident.id,
+    'house_request_model_handoff',
+    { required_capabilities: ['text-generation'] },
+    principal,
+    null,
+    { house_native_runtime: true },
+  );
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.not_executed, true);
+  assert.match(rejected.error, /No different installed model/);
+});
