@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { ToolRegistry } from '../src/tool/registry.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
+import { proposeResidentPalette, reviewResidentPalette } from '../src/identity/resident-visual-identity.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-http-auth-'));
@@ -1018,4 +1019,72 @@ test('owner HTTP approval queue exposes pending invocations and accepts one-shot
   const deniedResult = await deniedPromise;
   assert.equal(deniedResult.approved, false);
   assert.equal(deniedResult.reason, 'owner_denied');
+});
+
+test('granted human users can read active resident palettes without proposal or approval access', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'palette-visible-resident',
+    name: 'Palette Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const palette = (name, primary) => ({
+    name,
+    rationale: 'A readable resident-authored palette.',
+    primary,
+    accent: '#f2b84b',
+    background: '#101820',
+    surface: '#1b2836',
+    text: '#f5f7fa',
+    muted: '#b8c4d1',
+    user_message: '#263445',
+    assistant_message: '#1b2836',
+    border: '#526273',
+    link: '#8fc4ff',
+  });
+  const approved = proposeResidentPalette(server.storage, resident.id, palette('Approved Theme', '#62a0ea'));
+  reviewResidentPalette(server.storage, resident.id, approved.id, 'approved');
+  proposeResidentPalette(server.storage, resident.id, palette('Pending Theme', '#6aa6e8'));
+
+  const user = server.storage.createHouseUser({ login_name: 'palette-viewer', display_name: 'Palette Viewer' });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Palette test key',
+  });
+  server.storage.grantHouseUserResidentAccess(user.id, resident.id);
+
+  const visible = await fetch(baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity', {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(visible.status, 200);
+  const visibleResult = await visible.json();
+  assert.equal(visibleResult.success, true);
+  assert.equal(visibleResult.data.active_palette.name, 'Approved Theme');
+  assert.deepEqual(visibleResult.data.proposals, [],
+    'human users receive the active palette, not owner-only pending proposals');
+
+  const otherResident = server.storage.createResident({
+    id: 'palette-hidden-resident',
+    name: 'Unshared Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const hidden = await fetch(baseUrl + '/api/v1/residents/' + otherResident.id + '/visual-identity', {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(hidden.status, 404, 'a user cannot infer palette state for an ungranted resident');
+
+  const forbiddenDecision = await fetch(
+    baseUrl + '/api/v1/residents/' + resident.id + '/visual-identity/proposals/' + approved.id + '/decision',
+    {
+      method: 'POST',
+      headers: { 'X-API-Key': credential.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'rejected' }),
+    },
+  );
+  assert.equal(forbiddenDecision.status, 403, 'palette decisions remain owner-only');
 });
