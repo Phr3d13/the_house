@@ -9,7 +9,7 @@ import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
-import { inspectResidentRecoveryOperation, listResidentUnresolvedProviderOutcomes, refreshResidentRecoveryHold } from './recovery-investigation.js';
+import { inspectResidentRecoveryOperation, listResidentRecoveryOperations, listResidentUnresolvedProviderOutcomes, refreshResidentRecoveryHold } from './recovery-investigation.js';
 import {
   isCheckpointCurrentWorkAttempt,
   listResidentInterruptedWorkCheckpoints,
@@ -515,7 +515,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_recovery_operation']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list');
     const authorization = authorize(
@@ -775,6 +775,9 @@ export class ToolExecutor {
             ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
             : 'Search covered the currently available bounded House experience timeline.',
         };
+      } else if (capability === 'house_list_recovery_operations') {
+        const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 50;
+        data = listResidentRecoveryOperations(this.storage, residentId, { limit });
       } else if (capability === 'house_inspect_recovery_operation') {
         if (typeof args.turn_id !== 'string' || !args.turn_id.trim()) {
           throw markNotExecuted(new Error('A House turn ID is required for recovery inspection'));
@@ -1907,6 +1910,11 @@ export class ToolExecutor {
       ['house_list_work_runs', 'List your recent and active House long-running work runs, including objective, status, deadline, completed slices, and next action.', {
         type: 'object', properties: {
           limit: { type: 'integer', minimum: 1, maximum: 50 },
+        },
+      }],
+      ['house_list_recovery_operations', 'Read-only inventory of your entire resident-wide unresolved recovery backlog. Returns every bounded capability outcome with its exact (turn_id, call_id) pair and every provider outcome with its exact (turn_id, request_id) pair; legacy provider dispatches explicitly have no request_id. These ID types are not interchangeable. Use this first to discover exact targets, then inspect each target before proposing a resolution. Check the truncation flags before treating the list as complete.', {
+        type: 'object', properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum number of capability outcomes and provider outcomes returned separately; defaults to 50.' },
         },
       }],
       ['house_inspect_recovery_operation', 'Read-only forensic inspection of one of your own interrupted House turns. Returns original call arguments/results, owner reviews, conversation context, related checkpoints, lifecycle intentions/work items, and exact provider request IDs. For provider uncertainty, use house_resolve_provider_outcome with the exact request_id (not the turn_id and not a capability call_id); omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Neither a missing response nor a warm-lease expiry proves provider idle.', {
