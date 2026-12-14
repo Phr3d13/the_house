@@ -1229,7 +1229,9 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
   const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');
   assert.equal(recovery.data.status, 'review_required');
   assert.equal(recovery.data.provider_outcomes.length, 1);
-  assert.equal(recovery.data.provider_outcomes[0].request_id, 'generic-catch-provider-attempt');
+  assert.equal(recovery.data.provider_outcomes[0].turn_id, result.data.turn.id);
+  assert.equal(recovery.data.provider_outcomes[0].attempts.length, 1);
+  assert.equal(recovery.data.provider_outcomes[0].attempts[0].request_id, 'generic-catch-provider-attempt');
 
   const nextMessage = await api.addConversationMessage('conversation-turn-test', {
     id: 'generic-catch-follow-up',

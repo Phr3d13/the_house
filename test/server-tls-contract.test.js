@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+const environment = await readFile(new URL('../src/config/environment.js', import.meta.url), 'utf8');
 
 test('House supports native HTTPS when explicitly enabled with both TLS file paths', () => {
   assert.ok(server.includes("import { createServer as createHttpsServer } from 'node:https';"));
@@ -18,6 +19,9 @@ test('House reads listener host and port from persisted startup configuration', 
   assert.ok(server.includes("process.env.HOUSE_HOST || '127.0.0.1'"));
   assert.ok(server.includes('this.port = options.port ?? Number(process.env.HOUSE_PORT || 8000)'));
   assert.ok(server.includes("this.tlsEnabled = options.tlsEnabled ?? (process.env.HOUSE_TLS_ENABLED === 'true')"));
-  assert.ok(server.includes("tlsEnabled: options.tlsEnabled ?? false"));
+  // Persisted operational settings populate process.env before HouseServer's
+  // singleton or any constructed server reads its startup configuration.
+  assert.ok(server.includes('const houseConfiguration = loadHouseConfiguration();'));
+  assert.ok(environment.includes('HOUSE_TLS_ENABLED: settings.server_https_enabled'));
   assert.ok(server.includes('createServer(requestHandler)'));
 });
