@@ -113,7 +113,6 @@ function watchUiAssets(onChange) {
 // subsequently constructed server reads process.env.
 const houseConfiguration = loadHouseConfiguration();
 const houseFileLogger = new HouseFileLogger({ directoryPath: houseConfiguration.directoryPath });
-houseFileLogger.install();
 // Apply HOUSE_DEBUG after server.env has been loaded.
 houseDebug.configure(process.env.HOUSE_DEBUG);
 
@@ -132,6 +131,7 @@ export class HouseServer {
     if (options.debugCategories !== undefined) houseDebug.setCategories(options.debugCategories);
     else if (options.debug !== undefined) houseDebug.configure(options.debug);
     houseDebug.log('server', 'constructed', { port: options.port ?? 8000, runtime_profile: options.runtimeProfile ?? 'house-text' });
+    this.fileLogger = options.fileLogger || houseFileLogger;
     this.port = options.port ?? 8000;
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.allowInsecureRemote = options.allowInsecureRemote ??
@@ -304,7 +304,7 @@ export class HouseServer {
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({
-      onLog: record => houseFileLogger.write(record.channel, record.message, record.level),
+      onLog: record => this.fileLogger.write(record.channel, record.message, record.level),
       getMetrics: () => this.diagnostics?.systemResources?.() || Promise.resolve({}),
       getStatus: () => {
         const report = this.hostHealthMonitor?.getLatest?.();
@@ -590,6 +590,9 @@ export class HouseServer {
     }
 
     this.shutdownRequested = false;
+    this.fileLogger?.install?.();
+    const logPaths = this.fileLogger?.getPaths?.();
+    if (logPaths) console.info(`[House logging] Persistent logs: ${logPaths.server} and ${logPaths.inference}`);
     this.#installSignalHandlers();
     const operation = this.#startServer();
     this.startPromise = operation;
