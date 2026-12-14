@@ -142,7 +142,9 @@ export class HouseServer {
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.tlsKeyFile = options.tlsKeyFile || process.env.HOUSE_TLS_KEY_FILE || null;
     this.tlsCertFile = options.tlsCertFile || process.env.HOUSE_TLS_CERT_FILE || null;
-    this.tlsEnabled = process.env.HOUSE_TLS_ENABLED === 'true';
+    // Explicit constructor options let isolated tests and embedded callers
+    // opt out of environment-level TLS without mutating process.env.
+    this.tlsEnabled = options.tlsEnabled ?? (process.env.HOUSE_TLS_ENABLED === 'true');
     if (this.tlsEnabled && (!this.tlsKeyFile || !this.tlsCertFile)) {
       throw new Error('HTTPS requires both HOUSE_TLS_KEY_FILE and HOUSE_TLS_CERT_FILE.');
     }
@@ -1394,6 +1396,21 @@ export class HouseServer {
         );
       }
     }
+    // All accepted handlers and turn work have drained. Clear any residual
+    // House elapsed-time pulses before runtime teardown and, critically,
+    // before DatabaseStorage.close() can null the SQLite handle.
+    const turnTimersStopped = await attempt('Turn event timer cleanup', async () => {
+      const count = this.api?.stopTurnEventTimers?.() || 0;
+      if (count) console.log(`[House server] Stopped ${count} residual turn timer(s)`);
+    });
+    if (!turnTimersStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: turn event timers could not be stopped; runtime and storage were intentionally kept available. Retry shutdown.',
+      );
+    }
+
     this.server = null;
     this.listenerClosePromise = null;
 

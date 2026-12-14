@@ -70,8 +70,16 @@ export function createMockRuntimeAdapter(options = {}) {
 export class HouseServer extends CoreHouseServer {
   constructor(options = {}) {
     const runtimeFactory = options.runtimeFactory || (() => createMockRuntimeAdapter());
+    // Server tests must not inherit the developer's production bind/TLS
+    // settings. In particular, a .env configured for 0.0.0.0 + HTTPS must
+    // not silently turn tests that call http://127.0.0.1 into HTTPS tests.
+    // Callers can still opt into an explicit host, TLS, or secure cookies.
     super({
       ...options,
+      host: options.host ?? '127.0.0.1',
+      tlsEnabled: options.tlsEnabled ?? false,
+      allowInsecureRemote: options.allowInsecureRemote ?? false,
+      secureCookies: options.secureCookies ?? false,
       runtimeFactory,
       ownerApiKey: options.ownerApiKey ?? TEST_OWNER_API_KEY,
     });
