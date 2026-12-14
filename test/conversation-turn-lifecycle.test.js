@@ -1178,3 +1178,64 @@ test('House retains the terminal event emitter until post-completion lifecycle w
   assert.equal(api.turnEventEmitters.has(result.data.turn.id), false,
     'the explicit terminal event should perform final emitter cleanup');
 });
+
+
+test('runtime uncertainty settles the local turn as interrupted and preserves the provider safety hold', async t => {
+  const storage = await createFixture(t);
+  const runtime = {
+    adapterId: 'test-adapter',
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    async executeTurn(request) {
+      storage.beginProviderAttempt({
+        request_id: 'generic-catch-provider-attempt',
+        turn_id: request.turn_id,
+        resident_id: request.resident_id,
+        provider_id: 'ollama',
+        model_id: 'test-model',
+        started_at: new Date().toISOString(),
+        dispatched_at: new Date().toISOString(),
+      });
+      storage.markProviderAttemptRunning('generic-catch-provider-attempt');
+      storage.finishProviderAttempt({
+        request_id: 'generic-catch-provider-attempt',
+        status: 'uncertain',
+        error_code: 'inference_cancellation_unconfirmed',
+      });
+      const error = new Error('Ollama stream ended locally but backend idle cannot be confirmed');
+      error.houseRuntimeOutcomeUncertain = true;
+      error.houseRuntimeProviderOutcomeUncertain = true;
+      error.runtimeRunIds = ['generic-catch-provider-attempt'];
+      throw error;
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    id: 'generic-catch-user-message',
+    role: 'user',
+    content: 'Continue after an uncertain provider operation.',
+  }, { idempotency_key: 'generic-catch-uncertain-turn' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'interrupted');
+  assert.equal(result.data.outcome_uncertain, true);
+  const turn = storage.getConversationTurn(result.data.turn.id);
+  assert.equal(turn.status, 'interrupted');
+  assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
+
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
+
+  const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');
+  assert.equal(recovery.data.status, 'review_required');
+  assert.equal(recovery.data.provider_outcomes.length, 1);
+  assert.equal(recovery.data.provider_outcomes[0].request_id, 'generic-catch-provider-attempt');
+
+  const nextMessage = await api.addConversationMessage('conversation-turn-test', {
+    id: 'generic-catch-follow-up',
+    role: 'user',
+    content: 'Do not dispatch until provider recovery is reviewed.',
+  }, { idempotency_key: 'generic-catch-follow-up-key' });
+  assert.equal(nextMessage.success, false);
+  assert.equal(nextMessage.code, 'PROVIDER_OUTCOME_UNCERTAIN');
+});
