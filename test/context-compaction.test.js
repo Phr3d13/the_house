@@ -237,7 +237,7 @@ test('workspace source reads compact to exact re-fetch references, never partial
   assert.ok(digest.content.includes('"next_offset_bytes":'));
   assert.ok(digest.content.includes('"decoded_line_breaks":182'));
   assert.ok(digest.content.includes('"literal_backslash_n_sequences":1'));
-  assert.match(digest.content, /SHA-256 of the returned decoded UTF-8 text chunk: [a-f0-9]{64}/);
+  assert.match(digest.content, /\"decoded_chunk_sha256\":\"[a-f0-9]{64}\"/);
   assert.ok(digest.content.includes('means an actual LF'));
   assert.equal(digest.content.includes("import { alpha }"), false);
   assert.equal(digest.content.includes("const value179"), false);
