@@ -366,3 +366,36 @@ test('cooperative yield does not interrupt interactive turns', async () => {
   await running;
   scheduler.close();
 });
+
+
+test('cooperative yield reaches an autonomous turn already waiting in the resident FIFO', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const activeGate = deferred();
+  let queuedContext;
+  const active = coordinator.runTurn({
+    turnId: 'human-turn-active',
+    residentId: 'resident-queued-yield',
+    inferenceLane: 'interactive',
+  }, async () => activeGate.promise);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const queued = coordinator.runTurn({
+    turnId: 'work-run-waiting',
+    residentId: 'resident-queued-yield',
+    inferenceLane: 'work_run',
+    cooperativeYieldable: true,
+  }, async context => {
+    queuedContext = context;
+    return 'observed';
+  });
+
+  assert.equal(coordinator.requestCooperativeYield('resident-queued-yield', 'owner_message'), true);
+  activeGate.resolve();
+  await Promise.all([active, queued]);
+
+  assert.equal(queuedContext.shouldYield(), true);
+  assert.deepEqual(queuedContext.getYieldRequest(), { reason: 'owner_message' });
+  assert.equal(coordinator.getStats().active, 0);
+  scheduler.close();
+});
