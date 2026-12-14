@@ -49,6 +49,35 @@ function summarizeToolTarget(value, maxLength = 120) {
   return normalized.length > maxLength ? `${normalized.slice(0, maxLength - 1).trimEnd()}…` : normalized;
 }
 
+function parseHouseTurnTimestamp(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const normalized = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(value)
+    ? value.replace(' ', 'T') + 'Z'
+    : value;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function projectHouseTurnTiming(turn, nowMs = Date.now()) {
+  const timerStartedAt = parseHouseTurnTimestamp(turn?.created_at) ??
+    parseHouseTurnTimestamp(turn?.started_at);
+  const finishedAtMs = parseHouseTurnTimestamp(turn?.finished_at);
+  const elapsedEnd = finishedAtMs ?? nowMs;
+  return {
+    turn_id: turn?.id || null,
+    resident_id: turn?.resident_id || null,
+    user_message_id: turn?.user_message_id || null,
+    assistant_message_id: turn?.assistant_message_id || null,
+    status: turn?.status || 'unknown',
+    started_at: turn?.started_at || null,
+    finished_at: turn?.finished_at || null,
+    timer_started_at: turn?.created_at || turn?.started_at || null,
+    elapsed_ms: timerStartedAt === null
+      ? 0
+      : Math.max(0, Math.round(elapsedEnd - timerStartedAt)),
+  };
+}
+
 function getToolCallDisplayTarget(capability, args = {}) {
   const scope = args.scope === 'house' ? 'House Space' : 'Personal Space';
   const itemId = summarizeToolTarget(args.item_id, 72);
@@ -148,7 +177,9 @@ export class HouseAPI {
     const emit = this.turnEventEmitters.get(turnId);
     if (!emit) return false;
     await emit(type, data);
-    this.turnEventEmitters.delete(turnId);
+    if (['turn.completed', 'turn.failed', 'turn.cancelled'].includes(type)) {
+      this.turnEventEmitters.delete(turnId);
+    }
     return true;
   }
 
@@ -168,7 +199,12 @@ export class HouseAPI {
   }
 
   #createTurnEventEmitter({ turnId, residentId, conversationId, userMessageId, adapterId }) {
-    return createRuntimeEventEmitter({
+    let elapsedPulse = null;
+    const stopElapsedPulse = () => {
+      if (elapsedPulse) clearInterval(elapsedPulse);
+      elapsedPulse = null;
+    };
+    const emitRuntimeEvent = createRuntimeEventEmitter({
       turnId,
       residentId,
       conversationId,
@@ -176,6 +212,13 @@ export class HouseAPI {
       adapterId,
       sourceKind: 'house',
       sink: async event => {
+        const turn = this.storage.getConversationTurn?.(turnId);
+        if (turn) {
+          event = {
+            ...event,
+            data: { ...event.data, ...projectHouseTurnTiming(turn) },
+          };
+        }
         if (event.type === 'assistant.content.delta' &&
             typeof event.data?.text === 'string' &&
             typeof this.storage.appendConversationTurnStreamDelta === 'function') {
@@ -215,6 +258,28 @@ export class HouseAPI {
         }
       },
     });
+
+    return async (type, data = {}) => {
+      const terminal = ['turn.completed', 'turn.failed', 'turn.cancelled'].includes(type);
+      if (terminal) stopElapsedPulse();
+      const event = await emitRuntimeEvent(type, data);
+      if (type === 'turn.started' && this.eventBus && !elapsedPulse) {
+        // House emits its own elapsed-time heartbeat. Browser clients only
+        // render the authoritative value; they never run the turn clock.
+        elapsedPulse = setInterval(() => {
+          const current = this.storage.getConversationTurn?.(turnId);
+          if (!current || !['pending', 'running'].includes(current.status)) {
+            stopElapsedPulse();
+            return;
+          }
+          void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
+            console.warn(`[House turn timer] Could not publish elapsed update for ${turnId}:`, error.message);
+          });
+        }, 1000);
+        elapsedPulse.unref?.();
+      }
+      return event;
+    };
   }
 
   async #ensureResidentRuntime(resident, runtime) {
@@ -4262,10 +4327,13 @@ export class HouseAPI {
     // projection alongside the messages so clients can reconstruct tool-use
     // notices after a reload without exposing arguments or execution results.
     const toolCalls = [];
+    const turnTimings = [];
+    const snapshotNow = Date.now();
     for (const message of messages) {
       if (message.role !== 'user') continue;
       const turn = this.storage.getConversationTurn(message.id);
       if (!turn || turn.conversation_id !== conversation_id) continue;
+      turnTimings.push(projectHouseTurnTiming(turn, snapshotNow));
       const persistedCalls = typeof this.storage.listConversationTurnToolCalls === 'function'
         ? this.storage.listConversationTurnToolCalls(turn.id)
         : [];
@@ -4285,9 +4353,8 @@ export class HouseAPI {
       }
     }
     const activeTurns = this.storage.listActiveConversationTurns(conversation_id).map(turn => ({
+      ...projectHouseTurnTiming(turn, snapshotNow),
       id: turn.id,
-      status: turn.status,
-      user_message_id: turn.user_message_id,
       conversation_id: turn.conversation_id,
       error: turn.error || null,
       outcome_uncertain: Boolean(turn.error),
@@ -4296,9 +4363,8 @@ export class HouseAPI {
     }));
     const partialTurns = typeof this.storage.listConversationPartialTurns === 'function'
       ? this.storage.listConversationPartialTurns(conversation_id).map(turn => ({
+          ...projectHouseTurnTiming(turn, snapshotNow),
           id: turn.id,
-          status: turn.status,
-          user_message_id: turn.user_message_id,
           conversation_id: turn.conversation_id,
           error: turn.error || null,
           outcome_uncertain: turn.status === 'interrupted' && Boolean(turn.error),
@@ -4315,6 +4381,7 @@ export class HouseAPI {
         participants: this.storage.getConversationParticipants?.(conversation_id) || [],
         messages,
         tool_calls: toolCalls,
+        turn_timings: turnTimings,
         active_turns: activeTurns,
         partial_turns: partialTurns,
       },
