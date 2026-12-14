@@ -539,6 +539,7 @@ export class ToolExecutor {
     const capabilityDebugCategory = /memory|experience/i.test(capability) ? 'memory' : /dream/i.test(capability) ? 'dreaming' : 'tools';
     houseDebug.log(capabilityDebugCategory, 'capability_started', { capability, resident_id: residentId });
     let executionStarted = false;
+    let providerRecoveryPreflight = null;
     try {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       // Do not open an owner approval prompt for a recovery resolution that is
@@ -548,7 +549,7 @@ export class ToolExecutor {
         getRecoveryResolutionTarget(this.storage, residentId, args);
       }
       if (capability === 'house_resolve_provider_outcome') {
-        await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
+        providerRecoveryPreflight = await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
       }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume');
@@ -570,7 +571,7 @@ export class ToolExecutor {
             house_process_snapshot: 'Read a bounded process-name/resource snapshot and listening TCP ports. No processes are started, stopped, or modified.',
             house_start_work_run: 'Queue a resident-owned multi-slice work run with a finite time budget. House processes it in bounded slices and preserves checkpoints. This does not enable scheduled autonomy.',
             house_resolve_recovery_operation: `Record an owner-approved recovery decision for turn ${String(args.turn_id || '').slice(0, 80)}, call ${String(args.call_id || '').slice(0, 80)}. Requested decision: ${String(args.decision || '')}. Evidence supplied: ${String(args.evidence_note || '').slice(0, 700)}. This writes a formal owner review and may release the capability safety hold; it does not unpause the resident or authorize replay.`,
-            house_resolve_provider_outcome: `Record provider recovery for House turn ${String(args.turn_id || '').slice(0, 80)}, provider request ${String(args.request_id || 'legacy untracked dispatch').slice(0, 120)}. Proposed decision: ${String(args.decision || '')}. Evidence: ${String(args.evidence_note || '').slice(0, 600)}. IMPORTANT: approving confirmed_provider_idle means YOU independently attest that the provider is no longer processing this request. Lease expiry, no response, and model reasoning are not proof. This does not resolve capability calls, unpause the resident, or authorize replay.`,
+            house_resolve_provider_outcome: `Record provider recovery for House turn ${String(args.turn_id || '').slice(0, 80)}, provider request ${String(args.request_id || 'legacy untracked dispatch').slice(0, 120)} (${String(providerRecoveryPreflight?.target?.provider_id || 'legacy provider')}/${String(providerRecoveryPreflight?.target?.model_id || 'unknown model')}). Proposed decision: ${String(args.decision || '')}. Evidence: ${String(args.evidence_note || '').slice(0, 600)}. IMPORTANT: approving confirmed_provider_idle means YOU independently attest that the provider is no longer processing this request. Lease expiry, no response, and model reasoning are not proof. This does not resolve capability calls, unpause the resident, or authorize replay.`,
             house_manage_interrupted_work: `Queue a NEW continuation from checkpoint ${String(args.checkpoint_id || '').slice(0, 100)}. Review the checkpoint and note carefully. This does not replay the original turn or its tool calls.`,
           }[capability]),
           arguments: args, signal,
@@ -581,7 +582,7 @@ export class ToolExecutor {
       }
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       if (capability === 'house_resolve_provider_outcome') {
-        await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
+        providerRecoveryPreflight = await getProviderRecoveryResolutionTarget(this.providerRecoveryInspector, residentId, args);
       }
       if (typeof this.storage?.isResidentCapabilityEnabled !== 'function') throw new Error('Resident capability controls are unavailable; refusing execution');
       if (!this.storage.isResidentCapabilityEnabled(residentId, capability)) throw new Error(`Resident capability has been revoked: ${capability}`);
