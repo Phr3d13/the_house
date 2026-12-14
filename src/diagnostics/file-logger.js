@@ -55,6 +55,19 @@ function safeFormat(args) {
  * Console output remains visible normally; the terminal HUD can write the
  * same records directly while it temporarily owns the console methods.
  */
+/**
+ * Persistent server logs are for normal House operation, not automated test
+ * output. The npm test runner sets HOUSE_TEST_RUN in its child process; direct
+ * node --test runs are also detected. Set HOUSE_FILE_LOGGING=1 to deliberately
+ * retain logs while debugging a test run.
+ */
+export function shouldEnableHouseFileLogging(environment = process.env, argv = process.argv) {
+  if (environment.HOUSE_FILE_LOGGING === '1') return true;
+  return environment.HOUSE_TEST_RUN !== '1' &&
+    environment.NODE_TEST_CONTEXT === undefined &&
+    !argv.includes('--test');
+}
+
 export class HouseFileLogger {
   constructor(options = {}) {
     if (typeof options.directoryPath !== 'string' || !options.directoryPath.trim()) {
