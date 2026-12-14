@@ -79,7 +79,7 @@ The UI is a client of House APIs. It must not cache canonical content as the onl
 - **Documents**: authored works and collected reference material that persist and can evolve.
 - **Goals/tasks/projects**: intentions and action tracking. A document need not be linked to any of them.
 - **Checkpoints**: resumable work state, not a general notebook.
-- **Owner workspace tools**: read-only access to an owner-configured filesystem root; not resident-owned storage.
+- **Owner workspace tools**: read-only access to an owner-configured filesystem root; not resident-owned storage. Text reads are paged at 32 KiB by default (up to 128 KiB per call) using the exact `next_offset_bytes` returned by each page. Workspace search returns byte offsets for direct reads, scans up to 16 MiB per request, and marks incomplete searches as truncated.
 - **House Space**: intentionally shared household resources, separate from private Personal Spaces.
 
 ## Git-backed version history
