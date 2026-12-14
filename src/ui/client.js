@@ -2943,17 +2943,15 @@ function renderMarkdown(container, source) {
 }
 
 /**
- * Prompt elapsed time is keyed by its canonical human message but displayed
- * in the resident's live status. It measures the full House turn, including
- * queueing, runtime preparation, tools, and inference. The wall-clock start
- * allows an active ticker to resume after a refresh from the stored timestamp.
+ * House owns turn timing. The browser keeps only the latest authoritative
+ * projection so it can render live status and pin the final duration to the
+ * assistant message when House marks the turn terminal.
  */
-const promptElapsedTimers = new Map();
-const activePromptByResident = new Map();
-let promptElapsedInterval = null;
+const turnTimingsByUserMessage = new Map();
+const activeTurnMessageByResident = new Map();
 
 function formatPromptElapsedDuration(milliseconds) {
-    const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+    const totalSeconds = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
@@ -2963,82 +2961,103 @@ function formatPromptElapsedDuration(milliseconds) {
         : `${minutes}:${twoDigits(seconds)}`;
 }
 
-function updatePromptElapsedTicker(messageId) {
-    const state = promptElapsedTimers.get(messageId);
-    if (!state) return;
-    const elapsed = `Elapsed ${formatPromptElapsedDuration((state.endedAt || Date.now()) - state.startedAt)}`;
+function pinHouseTurnElapsed(timing) {
+    if (!timing?.finished_at || typeof timing.user_message_id !== "string") return;
+    const elapsed = `Elapsed ${formatPromptElapsedDuration(timing.elapsed_ms)}`;
+    const canonicalAssistant = timing.assistant_message_id
+        ? [...chatContainer.querySelectorAll(".message[data-message-id]")]
+            .find(element => element.dataset.messageId === timing.assistant_message_id) || null
+        : null;
+    const stream = [...liveTurnStreams.values()]
+        .find(item => item.userMessageId === timing.user_message_id);
+    const streamedAssistant = [...(stream?.elements || [])].reverse()
+        .find(element => element.classList.contains("live-stream-message")) || null;
+    const userMessage = !timing.assistant_message_id && !streamedAssistant
+        ? [...chatContainer.querySelectorAll(".message.user[data-message-id]")]
+            .find(element => element.dataset.messageId === timing.user_message_id) || null
+        : null;
+    const target = canonicalAssistant || streamedAssistant || userMessage;
+    if (!target || !target.querySelector(".message-content")) return;
+
+    let footer = [...target.children].find(element => element.classList.contains("message-turn-duration"));
+    if (!footer) {
+        footer = document.createElement("div");
+        footer.className = "message-turn-duration";
+        footer.setAttribute("aria-label", "House-recorded turn duration");
+        target.appendChild(footer);
+    }
+    footer.textContent = elapsed;
+    footer.title = "Final elapsed duration recorded by The House.";
+    const liveElapsed = target.querySelector(".live-message-elapsed");
+    if (liveElapsed) liveElapsed.hidden = true;
+}
+
+function updateTurnElapsedDisplay(userMessageId) {
+    const timing = turnTimingsByUserMessage.get(userMessageId);
+    if (!timing) return;
+    const elapsed = `Elapsed ${formatPromptElapsedDuration(timing.elapsed_ms)}`;
+    const finished = Boolean(timing.finished_at);
 
     for (const status of chatContainer.querySelectorAll(".live-message-status[data-user-message-id]")) {
-        if (status.dataset.userMessageId !== messageId) continue;
+        if (status.dataset.userMessageId !== userMessageId) continue;
         const ticker = status.querySelector(".live-message-elapsed");
         if (ticker) {
             ticker.textContent = elapsed;
-            ticker.hidden = false;
+            ticker.hidden = finished;
         }
     }
 
     const indicator = chatContainer.querySelector(".resident-thinking[data-user-message-id]");
-    if (indicator?.dataset.userMessageId === messageId) {
+    if (indicator?.dataset.userMessageId === userMessageId) {
         const ticker = indicator.querySelector(".resident-thinking-elapsed");
         if (ticker) {
             ticker.textContent = elapsed;
-            ticker.hidden = false;
+            ticker.hidden = finished;
         }
     }
+
+    if (finished) pinHouseTurnElapsed(timing);
 }
 
-function tickPromptElapsedTimers() {
-    let hasActiveTimer = false;
-    for (const [messageId, state] of promptElapsedTimers) {
-        updatePromptElapsedTicker(messageId);
-        if (!state.endedAt) hasActiveTimer = true;
+function applyHouseTurnTiming(timing) {
+    if (!timing || typeof timing.user_message_id !== "string" || !timing.user_message_id) return null;
+    const userMessageId = timing.user_message_id;
+    const previous = turnTimingsByUserMessage.get(userMessageId);
+    // A delayed active snapshot must never undo a terminal time already
+    // committed by House and observed through the event stream.
+    if (previous?.finished_at && !timing.finished_at) return previous;
+
+    const incomingElapsed = Number(timing.elapsed_ms);
+    const elapsed = Number.isFinite(incomingElapsed) ? Math.max(0, incomingElapsed) : 0;
+    const next = {
+        ...(previous || {}),
+        ...timing,
+        user_message_id: userMessageId,
+        elapsed_ms: previous?.finished_at
+            ? previous.elapsed_ms
+            : Math.max(previous?.elapsed_ms || 0, elapsed),
+        finished_at: timing.finished_at || previous?.finished_at || null,
+    };
+    turnTimingsByUserMessage.set(userMessageId, next);
+
+    const residentId = next.resident_id;
+    if (residentId) {
+        if (!next.finished_at && ["pending", "running"].includes(next.status)) {
+            activeTurnMessageByResident.set(residentId, userMessageId);
+        } else if (activeTurnMessageByResident.get(residentId) === userMessageId) {
+            activeTurnMessageByResident.delete(residentId);
+        }
     }
-    if (!hasActiveTimer && promptElapsedInterval) {
-        window.clearInterval(promptElapsedInterval);
-        promptElapsedInterval = null;
-    }
+    updateTurnElapsedDisplay(userMessageId);
+    return next;
 }
 
-function registerPromptElapsedTicker(messageId, startedAt = Date.now(), residentId = null) {
-    if (typeof messageId !== "string" || !messageId) return;
-    const parsedStart = typeof startedAt === "number" ? startedAt : Date.parse(startedAt);
-    const safeStart = Number.isFinite(parsedStart) ? parsedStart : Date.now();
-    const existing = promptElapsedTimers.get(messageId);
-    if (existing) {
-        if (!existing.endedAt) existing.startedAt = Math.min(existing.startedAt, safeStart);
-    } else {
-        promptElapsedTimers.set(messageId, { startedAt: safeStart, endedAt: null, residentId });
+function getHouseTurnTimingForAssistantMessage(messageId) {
+    if (typeof messageId !== "string" || !messageId) return null;
+    for (const timing of turnTimingsByUserMessage.values()) {
+        if (timing.assistant_message_id === messageId && timing.finished_at) return timing;
     }
-    const timerState = promptElapsedTimers.get(messageId);
-    if (typeof residentId === "string" && residentId) {
-        timerState.residentId = residentId;
-        activePromptByResident.set(residentId, messageId);
-    }
-    updatePromptElapsedTicker(messageId);
-    if (!timerState.endedAt && !promptElapsedInterval) {
-        promptElapsedInterval = window.setInterval(tickPromptElapsedTimers, 1000);
-    }
-}
-
-function finishPromptElapsedTicker(messageId, endedAt = Date.now()) {
-    if (typeof messageId !== "string" || !messageId) return;
-    const state = promptElapsedTimers.get(messageId);
-    if (!state) return;
-    if (!state.endedAt) {
-        const parsedEnd = typeof endedAt === "number" ? endedAt : Date.parse(endedAt);
-        state.endedAt = Math.max(state.startedAt, Number.isFinite(parsedEnd) ? parsedEnd : Date.now());
-    }
-    updatePromptElapsedTicker(messageId);
-    tickPromptElapsedTimers();
-}
-
-function registerPromptElapsedForMessage(message, residentId = null) {
-    if (!message || message.role !== "user" || typeof message.id !== "string") return;
-    const metadata = typeof message.metadata === "string"
-        ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
-        : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
-    if (["house-autonomy-cycle", "house-agency-cycle"].includes(metadata.source)) return;
-    registerPromptElapsedTicker(message.id, message.created_at || Date.now(), residentId);
+    return null;
 }
 
 /**
