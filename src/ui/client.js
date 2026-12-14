@@ -3281,19 +3281,42 @@ function updateTurnControls() {
         const recoveryCancelling = recoveryPending && runtimeRecoveryStatus === 'cancelling';
         const unresolvedTurn = Boolean(activeTurnId && activeTurnOutcomeUncertain);
         stopBtn.hidden = !activeTurnId && !recoveryPending;
-        stopBtn.disabled = isCancellingTurn || recoveryCancelling || unresolvedTurn || (!activeTurnId && !recoveryPending);
+        stopBtn.disabled = isCancellingTurn || recoveryCancelling || (!activeTurnId && !recoveryPending);
         stopBtn.textContent = unresolvedTurn
-            ? "Stop requested"
+            ? "Review required"
             : (recoveryCancelling
                 ? "Cancelling…"
                 : (isCancellingTurn ? (recoveryPending ? "Checking…" : "Stopping…") : (recoveryPending ? "Cancel prior run" : "Stop")));
         stopBtn.title = unresolvedTurn
-            ? "House has stopped processing this turn. The provider has not confirmed that backend generation stopped, so this control is disabled. Do not resend the message until the previous backend operation is confirmed stopped."
+            ? "House has closed the local turn, but the provider did not confirm that generation stopped. Select to pause the resident and open its Recovery panel; do not send another prompt until the provider outcome is reviewed."
             : (recoveryCancelling
                 ? "A runtime recovery cancellation is already in progress."
                 : (recoveryPending
                     ? "Checks whether the previous runtime operation is still active and, if so, requests cancellation. It may finish on its own."
                     : "Stop the active House conversation turn."));
+    }
+}
+
+async function openStoppedTurnRecovery() {
+    const residentId = selectedResidentId;
+    if (!residentId || currentAccessRole === "user") return;
+    try {
+        const lifecycle = residentLifecycleStates.get(residentId) || {};
+        if (lifecycle.owner_paused !== true) {
+            const confirmed = window.confirm(
+                "House has stopped processing the local turn, but the provider did not confirm that generation stopped. Pause this resident and open the provider recovery review? New prompts remain blocked until the outcome is resolved.",
+            );
+            if (!confirmed) return;
+            await controlResidentLifecycle(residentId, "pause");
+        }
+        await refreshResidentWorkRecovery(residentId);
+        residentWorkRecoveryOpen.add(residentId);
+        renderResidentList();
+        showSystemMessage(
+            "The resident is paused. Review the provider operation in the Recovery panel on the resident card. Do not send another prompt until the provider outcome has been reconciled.",
+        );
+    } catch (error) {
+        showSystemMessage(`Could not open provider recovery: ${error.message}`);
     }
 }
 
@@ -3689,6 +3712,10 @@ async function sendMessage() {
 
 async function cancelActiveTurn() {
     if (isCancellingTurn) return;
+    if (activeTurnId && activeTurnOutcomeUncertain) {
+        await openStoppedTurnRecovery();
+        return;
+    }
     const recovering = !activeTurnId && ['busy', 'unknown'].includes(runtimeRecoveryStatus);
     if (recovering) {
         const residentId = selectedResidentId;
@@ -3735,9 +3762,18 @@ async function cancelActiveTurn() {
         }
         activeTurnId = null;
         if (result.data?.outcome_uncertain) {
-            // The canonical snapshot below restores the notice inside the
-            // originating partial-turn bubble rather than at feed bottom.
-            activeTurnOutcomeUncertain = true;
+            // House has drained its local stream and moved the turn to interrupted.
+            // Provider uncertainty is a recovery hold, not a still-running chat turn.
+            activeTurnOutcomeUncertain = false;
+            showSystemMessage(
+                "House stopped the local response. The provider did not confirm that generation stopped, so the resident is paused and new prompts are blocked until you review the provider outcome in the resident Recovery panel.",
+            );
+            await Promise.all([
+                refreshResidentWorkRecovery(selectedResidentId),
+                refreshResidentLifecycles(),
+            ]);
+            residentWorkRecoveryOpen.add(selectedResidentId);
+            renderResidentList();
         } else {
             activeTurnOutcomeUncertain = false;
             showSystemMessage("The resident's response was stopped.");
