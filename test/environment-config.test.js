@@ -252,6 +252,8 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
   t.after(() => rm(directory, { recursive: true, force: true }));
   const configPath = join(directory, 'server.env');
   const env = {
+    HOUSE_HOST: '0.0.0.0',
+    HOUSE_PORT: '8443',
     HOUSE_TLS_KEY_FILE: '/home/test/My TLS/server key.pem',
     HOUSE_TLS_CERT_FILE: '/home/test/My TLS/server cert.pem',
     HOUSE_COOKIE_SECURE: 'true',
@@ -259,6 +261,8 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
 
   const migrated = loadHouseConfiguration({ env, configPath });
   assert.equal(migrated.settings.server_https_enabled, true);
+  assert.equal(migrated.settings.server_bind_address, '0.0.0.0');
+  assert.equal(migrated.settings.server_port, 8443);
   assert.equal(migrated.settings.server_secure_cookies, true);
   assert.equal(migrated.settings.server_tls_key_file, env.HOUSE_TLS_KEY_FILE);
   assert.equal(migrated.settings.server_tls_cert_file, env.HOUSE_TLS_CERT_FILE);
@@ -272,6 +276,8 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
 
   const restarted = loadHouseConfiguration({ env: {}, configPath });
   assert.equal(restarted.settings.server_https_enabled, true);
+  assert.equal(restarted.settings.server_bind_address, '0.0.0.0');
+  assert.equal(restarted.settings.server_port, 8443);
   assert.equal(restarted.settings.server_secure_cookies, true);
   assert.equal(restarted.settings.server_tls_key_file, '/home/test/My TLS/server key.pem');
   assert.equal(restarted.settings.server_tls_cert_file, '/home/test/My TLS/server cert.pem');
