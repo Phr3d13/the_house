@@ -12,6 +12,22 @@ const API_BASE_URL = `${window.location.origin}/api/v1`;
 
 let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
+let currentAccessRole = null;
+
+function setAccessRole(role) {
+    currentAccessRole = role === "user" ? "user" : "owner";
+    document.body.dataset.accessRole = currentAccessRole;
+    const ownerOnlyIds = [
+        "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn",
+        "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
+        "hostResourceStatusToggle", "inferenceUsagePanel", "toolApprovalsBtn",
+        "hostResourceStatusPanel"
+    ];
+    for (const id of ownerOnlyIds) {
+        const element = document.getElementById(id);
+        if (element) element.hidden = currentAccessRole !== "owner";
+    }
+}
 
 const ownerLoginModal = document.getElementById("ownerLoginModal");
 const ownerLoginForm = document.getElementById("ownerLoginForm");
@@ -37,7 +53,8 @@ ownerLoginForm?.addEventListener("submit", async event => {
     ownerLoginSubmit.disabled = true;
     ownerLoginError.textContent = "Signing in…";
     try {
-        const login = await fetch("/api/auth/login", {
+        const endpoint = apiKey.startsWith("house_user_") ? "/api/auth/user/login" : "/api/auth/login";
+        const login = await fetch(endpoint, {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -45,12 +62,13 @@ ownerLoginForm?.addEventListener("submit", async event => {
         });
         const result = await login.json().catch(() => ({}));
         if (!login.ok || result.success !== true) {
-            throw new Error(result.error || "House owner authentication failed");
+            throw new Error(result.error || "House authentication failed");
         }
 
         // The raw key exists only in this form and this one login request.
         // The server replaces it with an HttpOnly session cookie.
         ownerApiKeyInput.value = "";
+        setAccessRole(result.data?.role || "owner");
         ownerLoginError.textContent = "";
         ownerLoginModal.classList.add("hidden");
         const resolve = resolveOwnerLogin;
@@ -79,7 +97,7 @@ async function apiFetch(input, init = {}) {
     // The initial session probe may have run before this login completed. Start
     // the owner-only approval watcher now that this browser has a valid session,
     // so approvals requested during the current visit are surfaced immediately.
-    startToolApprovalWatch();
+    if (currentAccessRole === "owner") startToolApprovalWatch();
     return fetch(input, options);
 }
 
@@ -951,7 +969,7 @@ async function fetchResidents({ quiet = false } = {}) {
         // API returns {success: true, data: {data: [...], pagination: {...}}}
         residents = result.data?.data || result.data || [];
         renderResidentList();
-        void refreshResidentLifecycles();
+        if (currentAccessRole !== "user") void refreshResidentLifecycles();
     } catch (error) {
         console.error("Error fetching residents:", error);
         if (!quiet) showSystemMessage(`Error loading residents: ${error.message}`);
@@ -1004,9 +1022,11 @@ function renderResidentList() {
             <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Participation: ${escapeHtml(lifecycleLabel)}</div>
             <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
-        appendResidentLifecycleControls(residentItem, resident);
-        appendResidentWorkRunControls(residentItem, resident);
-        appendResidentWorkRecoveryControls(residentItem, resident);
+        if (currentAccessRole !== "user") {
+            appendResidentLifecycleControls(residentItem, resident);
+            appendResidentWorkRunControls(residentItem, resident);
+            appendResidentWorkRecoveryControls(residentItem, resident);
+        }
         residentItem.addEventListener("click", () => selectResident(resident.id));
         residentList.appendChild(residentItem);
     });
@@ -2018,6 +2038,10 @@ function appendUsageMetric(label, value) {
     inferenceUsageMetrics.appendChild(item);
 }
 async function loadInferenceUsage(residentId = selectedResidentId) {
+    if (currentAccessRole === "user") {
+        if (inferenceUsagePanel) inferenceUsagePanel.hidden = true;
+        return;
+    }
     const revision = ++inferenceUsageRevision;
     if (!residentId || !inferenceUsagePanel) {
         if (inferenceUsagePanel) inferenceUsagePanel.hidden = true;
@@ -2129,7 +2153,7 @@ function applyResidentPalette(palette) {
 }
 
 async function loadResidentPaletteProposals(residentId = selectedResidentId, revision = residentSelectionRevision) {
-    if (!residentId) return;
+    if (!residentId || currentAccessRole === "user") return;
     try {
         const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity`, { cache: "no-store" });
         const result = await response.json().catch(() => ({}));
@@ -2727,7 +2751,7 @@ function updateTurnControls() {
 }
 
 async function syncRuntimeRecovery(residentId = selectedResidentId) {
-    if (!residentId) return;
+    if (!residentId || currentAccessRole === "user") return;
     try {
         const response = await apiFetch(
             `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/runtime-recovery`,
@@ -3474,7 +3498,7 @@ function noteHouseEventReceived(type, event = null) {
 }
 
 function connectHouseEventStream() {
-    if (houseEventSource) return;
+    if (currentAccessRole === "user" || houseEventSource) return;
     if (typeof EventSource !== "function") {
         setHouseEventStreamStatus("error", "This browser does not support EventSource.");
         return;
@@ -3908,6 +3932,11 @@ function closeMemoryPalace() { memoryPalaceModal.classList.add("hidden"); }
  * Initialize the UI
  */
 async function init() {
+    try {
+        const sessionResponse = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
+        const session = sessionResponse.ok ? await sessionResponse.json() : null;
+        if (session?.data?.authenticated) setAccessRole(session.data.role);
+    } catch {}
     await fetchResidents();
     try {
         const settingsResponse = await apiFetch(`${API_BASE_URL}/settings`, { cache: "no-store" });
@@ -3953,11 +3982,13 @@ async function init() {
 
     // Live House events drive activity transitions; slower canonical-state
     // reconciliation remains as a recovery safety net.
-    connectHouseEventStream();
+    if (currentAccessRole !== "user") connectHouseEventStream();
     window.setInterval(syncConversationState, 15_000);
-    window.setInterval(() => {
-        if (!document.hidden && selectedResidentId) void loadInferenceUsage(selectedResidentId);
-    }, 15_000);
+    if (currentAccessRole !== "user") {
+        window.setInterval(() => {
+            if (!document.hidden && selectedResidentId) void loadInferenceUsage(selectedResidentId);
+        }, 15_000);
+    }
     void checkClientVersion();
     // Lifecycle state is separate from conversation activity and is not yet
     // published as a resident-specific event, so refresh the sidebar quietly.
@@ -4232,5 +4263,9 @@ function startToolApprovalWatch() {
 
 fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
     .then(response => response.ok ? response.json() : null)
-    .then(result => { if (result?.data?.authenticated) startToolApprovalWatch(); })
+    .then(result => {
+        const role = result?.data?.authenticated ? result.data.role : null;
+        if (role) setAccessRole(role);
+        if (role === "owner") startToolApprovalWatch();
+    })
     .catch(() => {});
