@@ -325,6 +325,14 @@ export class HouseServer {
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({
+      // The HUD runs stdin in raw mode, so it receives Ctrl+C as ETX rather
+      // than a kernel SIGINT. Route that keypress to the exact same House
+      // shutdown handler used by real process signals.
+      onInterrupt: () => {
+        const handler = this.signalHandlers?.SIGINT;
+        if (typeof handler === 'function') handler();
+        else process.emit('SIGINT');
+      },
       onLog: record => {
         if (this.fileLoggingEnabled) this.fileLogger.write(record.channel, record.message, record.level);
       },
