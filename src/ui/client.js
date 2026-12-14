@@ -19,7 +19,7 @@ function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
     const ownerOnlyIds = [
-        "sidebarMenuToggle", "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
+        "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus"
@@ -697,6 +697,19 @@ const addResidentBtn = document.getElementById("addResidentBtn");
 const settingsModal = document.getElementById("houseSettingsModal");
 const editModal = document.getElementById("editResidentModal");
 const houseSettingsBtn = document.getElementById("houseSettingsBtn");
+const modelManagerBtn = document.getElementById("modelManagerBtn");
+const managedModelManagerModal = document.getElementById("managedModelManagerModal");
+const managedModelManagerStatus = document.getElementById("managedModelManagerStatus");
+const managedModelList = document.getElementById("managedModelList");
+const managedModelPullForm = document.getElementById("managedModelPullForm");
+const managedModelNameInput = document.getElementById("managedModelName");
+const managedModelPullBtn = document.getElementById("managedModelPullBtn");
+const managedModelPullCancelBtn = document.getElementById("managedModelPullCancelBtn");
+const managedModelPullProgress = document.getElementById("managedModelPullProgress");
+const managedModelPullProgressLabel = document.getElementById("managedModelPullProgressLabel");
+const managedModelPullProgressBar = document.getElementById("managedModelPullProgressBar");
+const refreshManagedModelsBtn = document.getElementById("refreshManagedModelsBtn");
+let managedModelPullController = null;
 const terminalConfiguratorBtn = document.getElementById("terminalConfiguratorBtn");
 const terminalHudModal = document.getElementById("terminalHudModal");
 const terminalHudPreview = document.getElementById("terminalHudPreview");
@@ -867,6 +880,226 @@ async function openSettings() {
     houseTlsCertFileInput.value = result.data.server_tls_cert_file || "";
     houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
+}
+
+
+function formatModelBytes(value) {
+    const bytes = Number(value);
+    if (!Number.isFinite(bytes) || bytes < 0) return "Size unknown";
+    if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MiB`;
+    return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
+
+async function refreshManagedModels() {
+    if (!managedModelList) return;
+    managedModelList.textContent = "Loading House model inventory…";
+    managedModelManagerStatus.textContent = "Contacting the House-managed Ollama daemon…";
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/inference/managed/models`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) {
+            if (response.status === 409) {
+                managedModelManagerStatus.textContent = result.error || "House-managed Ollama is not running.";
+                managedModelList.textContent = "Model management is available only when House is running its bundled Ollama daemon. External Ollama model stores are not modified here.";
+                return;
+            }
+            throw new Error(result.error || "Could not load the House model inventory");
+        }
+
+        const inventory = result.data || {};
+        const models = Array.isArray(inventory.models) ? inventory.models : [];
+        managedModelManagerStatus.textContent = [
+            "House-managed Ollama is running",
+            inventory.models_directory ? `Model store: ${inventory.models_directory}` : null,
+            inventory.pull_in_progress ? "A model download is in progress" : null,
+        ].filter(Boolean).join(" · ");
+        managedModelList.replaceChildren();
+
+        if (!models.length) {
+            managedModelList.textContent = "No models are installed in the House model store yet. Enter a model name above to download one.";
+            return;
+        }
+
+        for (const model of models) {
+            const card = document.createElement("section");
+            card.className = "capability-row";
+            card.style.cssText = "display:block;padding:13px;margin:8px 0";
+            const header = document.createElement("div");
+            header.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap";
+            const nameBlock = document.createElement("div");
+            nameBlock.style.cssText = "min-width:0;flex:1";
+            const name = document.createElement("strong");
+            name.textContent = model.name || "Unnamed model";
+            name.style.cssText = "display:block;overflow-wrap:anywhere;color:var(--house-text,#eee)";
+            const details = document.createElement("div");
+            details.style.cssText = "color:var(--house-muted,#aaa);font-size:.8rem;margin-top:4px;line-height:1.5";
+            details.textContent = [
+                formatModelBytes(model.size),
+                model.parameter_size || null,
+                model.quantization || null,
+                model.architecture || null,
+            ].filter(Boolean).join(" · ");
+            nameBlock.append(name, details);
+            const actions = document.createElement("div");
+            actions.style.cssText = "display:flex;gap:7px;align-items:center;flex-wrap:wrap";
+            const status = document.createElement("span");
+            status.style.cssText = "font-size:.76rem;color:" + (model.loaded ? "#a8d8ae" : "var(--house-muted,#aaa)");
+            status.textContent = model.loaded ? "Loaded" : "Installed";
+            actions.append(status);
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "btn btn-secondary";
+            remove.textContent = "Remove";
+            remove.disabled = model.removable !== true || Boolean(managedModelPullController);
+            remove.title = Array.isArray(model.removal_blockers) && model.removal_blockers.length
+                ? model.removal_blockers.join(" · ")
+                : "Remove this model from the House model store";
+            remove.addEventListener("click", () => removeManagedModel(model.name));
+            actions.append(remove);
+            header.append(nameBlock, actions);
+            card.append(header);
+
+            const metadata = document.createElement("div");
+            metadata.style.cssText = "margin-top:8px;color:var(--house-muted,#aaa);font-size:.8rem;line-height:1.5;overflow-wrap:anywhere";
+            const facts = [];
+            if (Array.isArray(model.capabilities) && model.capabilities.length) facts.push("Capabilities: " + model.capabilities.join(", "));
+            if (model.advertised_context_length) facts.push(`Advertised context: ${Number(model.advertised_context_length).toLocaleString()} tokens`);
+            if (model.allocated_context_length) facts.push(`Loaded context: ${Number(model.allocated_context_length).toLocaleString()} tokens`);
+            if (model.is_default) facts.push("Default model for new residents");
+            if (Array.isArray(model.assigned_residents) && model.assigned_residents.length) facts.push("Assigned to: " + model.assigned_residents.join(", "));
+            if (model.inspection_error) facts.push("Metadata inspection: " + model.inspection_error);
+            metadata.textContent = facts.join(" · ") || "No additional model metadata reported.";
+            card.append(metadata);
+            if (Array.isArray(model.removal_blockers) && model.removal_blockers.length) {
+                const blockers = document.createElement("div");
+                blockers.style.cssText = "margin-top:6px;color:var(--house-muted,#aaa);font-size:.76rem";
+                blockers.textContent = "Removal unavailable: " + model.removal_blockers.join("; ");
+                card.append(blockers);
+            }
+            managedModelList.append(card);
+        }
+    } catch (error) {
+        managedModelManagerStatus.textContent = "Model inventory error: " + error.message;
+        managedModelList.textContent = "Could not retrieve the House model inventory.";
+    }
+}
+
+async function openManagedModelManager() {
+    managedModelManagerModal.classList.remove("hidden");
+    await refreshManagedModels();
+}
+
+async function removeManagedModel(model) {
+    if (!model || !window.confirm(`Remove ${model} from the House-managed model store? This cannot be undone without downloading it again.`)) return;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/inference/managed/models/delete`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.error || "Model removal failed");
+        managedModelManagerStatus.textContent = `Removed ${model} from the House model store.`;
+        await refreshManagedModels();
+    } catch (error) {
+        managedModelManagerStatus.textContent = "Model removal failed: " + error.message;
+    }
+}
+
+async function pullManagedModel(event) {
+    event.preventDefault();
+    const model = managedModelNameInput.value.trim();
+    if (!model || managedModelPullController) return;
+    const controller = new AbortController();
+    managedModelPullController = controller;
+    managedModelPullProgress.hidden = false;
+    managedModelPullProgressLabel.textContent = `Preparing to download ${model}…`;
+    managedModelPullProgressBar.value = 0;
+    managedModelPullProgressBar.removeAttribute("value");
+    managedModelPullBtn.disabled = true;
+    managedModelPullCancelBtn.disabled = false;
+    refreshManagedModelsBtn.disabled = true;
+
+    let sawSuccess = false;
+    let receivedError = null;
+    const updateProgress = line => {
+        if (!line.trim()) return;
+        let item;
+        try { item = JSON.parse(line); }
+        catch { throw new Error("House Ollama returned an invalid progress record."); }
+        if (item.error) throw new Error(item.error);
+        const label = item.status || "Downloading model";
+        const parts = [label];
+        if (item.digest) parts.push(String(item.digest).slice(0, 16));
+        if (Number.isFinite(Number(item.total)) && Number(item.total) > 0 &&
+            Number.isFinite(Number(item.completed))) {
+            const percent = Math.max(0, Math.min(100, Number(item.completed) / Number(item.total) * 100));
+            managedModelPullProgressBar.value = percent;
+            managedModelPullProgressLabel.textContent = `${parts.join(" · ")} · ${percent.toFixed(1)}% (${formatModelBytes(item.completed)} / ${formatModelBytes(item.total)})`;
+        } else {
+            managedModelPullProgressBar.removeAttribute("value");
+            managedModelPullProgressLabel.textContent = parts.join(" · ");
+        }
+        if (item.status === "success") {
+            sawSuccess = true;
+            managedModelPullProgressBar.value = 100;
+            managedModelPullProgressLabel.textContent = `Downloaded ${model}.`;
+        }
+    };
+
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/inference/managed/models/pull`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model }),
+            signal: controller.signal,
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(result.error || "House could not start the model download");
+        }
+        if (!response.body?.getReader) throw new Error("House did not provide a download progress stream.");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = "";
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+                const records = pending.split(/\r?\n/);
+                pending = records.pop() || "";
+                for (const record of records) updateProgress(record);
+                if (done) break;
+            }
+            if (pending.trim()) updateProgress(pending);
+        } finally {
+            try { reader.releaseLock(); } catch {}
+        }
+        if (!sawSuccess) throw new Error("The download stream ended before House Ollama confirmed success.");
+        managedModelManagerStatus.textContent = `Model ${model} is installed in House Ollama.`;
+        await refreshManagedModels();
+    } catch (error) {
+        if (controller.signal.aborted) {
+            managedModelPullProgressLabel.textContent = "Download cancelled.";
+            managedModelManagerStatus.textContent = `The download request for ${model} was cancelled.`;
+        } else {
+            receivedError = error;
+            managedModelPullProgressLabel.textContent = "Download failed: " + error.message;
+            managedModelManagerStatus.textContent = "Model download failed: " + error.message;
+        }
+    } finally {
+        if (managedModelPullController === controller) managedModelPullController = null;
+        managedModelPullBtn.disabled = false;
+        managedModelPullCancelBtn.disabled = true;
+        refreshManagedModelsBtn.disabled = false;
+        if (!receivedError && !controller.signal.aborted) managedModelNameInput.value = "";
+        await refreshManagedModels();
+    }
+}
+
+function closeManagedModelManager() {
+    if (managedModelPullController) managedModelPullController.abort();
+    managedModelManagerModal.classList.add("hidden");
 }
 
 function setTerminalHudControls(settings = {}) {
@@ -5320,6 +5553,16 @@ async function init() {
     memoryPalaceClearBtn.addEventListener("click", () => { memoryPalaceSearch.value = ""; void loadMemoryPalace(); });
     memoryPalaceSearch.addEventListener("keydown", event => { if (event.key === "Enter") void loadMemoryPalace(); });
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+    modelManagerBtn?.addEventListener("click", () => openManagedModelManager().catch(error => {
+        managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
+    }));
+    document.getElementById("closeManagedModelManagerBtn")?.addEventListener("click", closeManagedModelManager);
+    managedModelPullForm?.addEventListener("submit", pullManagedModel);
+    managedModelPullCancelBtn?.addEventListener("click", () => managedModelPullController?.abort());
+    refreshManagedModelsBtn?.addEventListener("click", () => refreshManagedModels());
+    managedModelManagerModal?.addEventListener("click", event => {
+        if (event.target === managedModelManagerModal) closeManagedModelManager();
+    });
     document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     document.getElementById('saveSettingsBtn').addEventListener('click', () => saveSettings().catch(e => alert(e.message)));
     document.getElementById("closeEditResidentBtn").addEventListener("click", closeResidentEditor);
