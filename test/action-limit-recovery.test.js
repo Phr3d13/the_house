@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ToolExecutor } from '../src/tool/executor.js';
+import {
+  AGENCY_ACTION_LIMIT_CODE,
+  AGENCY_ACTION_LIMIT_MESSAGE,
+  AGENCY_ACTION_LIMIT_REASON,
+  createAgencyActionLimitRejection,
+  isMutatingResidentCapabilityInvocation,
+} from '../src/tool/action-limit.js';
+import {
+  classifyCapabilityRecoveryAttempt,
+  RECOVERY_ATTEMPT_CLASSIFICATIONS,
+  requiresCapabilityRecoveryReview,
+} from '../src/tool/recovery-coordinator.js';
+
+test('agency action-limit rejection explicitly proves the capability was not executed', () => {
+  assert.deepEqual(createAgencyActionLimitRejection(), {
+    success: false,
+    code: AGENCY_ACTION_LIMIT_CODE,
+    reason: AGENCY_ACTION_LIMIT_REASON,
+    error: AGENCY_ACTION_LIMIT_MESSAGE,
+    not_executed: true,
+  });
+});
+
+test('read-only management listing actions do not consume the mutation budget', () => {
+  assert.equal(isMutatingResidentCapabilityInvocation(
+    'house_manage_interrupted_work', { action: 'list' },
+  ), false);
+  assert.equal(isMutatingResidentCapabilityInvocation(
+    'house_manage_interrupted_work', { action: 'resume' },
+  ), true);
+  assert.equal(isMutatingResidentCapabilityInvocation(
+    'house_manage_intention', { action: 'list' },
+  ), false);
+  assert.equal(isMutatingResidentCapabilityInvocation(
+    'house_save_memory', {},
+  ), true);
+});
+
+test('recovery classifies the new structured action-limit result as not executed', () => {
+  const rejected = createAgencyActionLimitRejection();
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: 'house_save_memory',
+    status: 'not_executed',
+    result: rejected,
+    error: rejected.error,
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED);
+  assert.equal(requiresCapabilityRecoveryReview({
+    capability: 'house_save_memory',
+    status: 'not_executed',
+    result: rejected,
+    error: rejected.error,
+  }, 'interrupted'), false);
+});
+
+test('recovery recognizes the exact legacy action-limit error without owner review', () => {
+  const legacy = {
+    capability: 'house_update_checkpoint',
+    status: 'uncertain',
+    result: JSON.stringify({ success: false, error: AGENCY_ACTION_LIMIT_MESSAGE }),
+    error: AGENCY_ACTION_LIMIT_MESSAGE,
+  };
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(legacy),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED,
+  );
+  assert.equal(requiresCapabilityRecoveryReview(legacy, 'interrupted'), false);
+});
+
+test('unrelated failed mutations remain uncertain and require review', () => {
+  const failedMutation = {
+    capability: 'house_update_checkpoint',
+    status: 'uncertain',
+    result: JSON.stringify({ success: false, error: 'Storage failed during checkpoint update' }),
+    error: 'Storage failed during checkpoint update',
+  };
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(failedMutation),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+  );
+  assert.equal(requiresCapabilityRecoveryReview(failedMutation, 'interrupted'), true);
+});
+
+test('SDK action-limit rejection returns the same explicit not-executed envelope', async () => {
+  const createdGoals = [];
+  const storage = {
+    getResident: id => ({ id, name: 'Test Resident', status: 'active' }),
+    isResidentCapabilityEnabled: (_residentId, capability) => capability === 'house_create_goal',
+    addAgencyActivity: () => {},
+    createGoal(input) {
+      const goal = { id: `goal-${createdGoals.length + 1}`, ...structuredClone(input) };
+      createdGoals.push(goal);
+      return goal;
+    },
+  };
+  const executor = new ToolExecutor({ storage });
+  const tool = executor.getSDKTools('resident-action-limit', {
+    agencyCycle: true,
+    maxMutations: 1,
+  }).find(entry => entry.name === 'house_create_goal');
+  assert.ok(tool, 'the enabled goal capability is exposed');
+
+  const first = await tool.execute('call-first', { title: 'First allowed mutation' });
+  assert.equal(JSON.parse(first.content[0].text).success, true);
+
+  const second = await tool.execute('call-second', { title: 'Rejected second mutation' });
+  const result = JSON.parse(second.content[0].text);
+  assert.equal(second.isError, true);
+  assert.equal(result.success, false);
+  assert.equal(result.code, AGENCY_ACTION_LIMIT_CODE);
+  assert.equal(result.reason, AGENCY_ACTION_LIMIT_REASON);
+  assert.equal(result.not_executed, true);
+  assert.equal(result.error, AGENCY_ACTION_LIMIT_MESSAGE);
+  assert.equal(createdGoals.length, 1, 'the rejected mutation never entered the capability executor');
+});
