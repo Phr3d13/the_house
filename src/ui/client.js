@@ -832,7 +832,7 @@ async function openSettings() {
     houseHttpsEnabledCheckbox.checked = result.data.server_https_enabled === true;
     houseTlsKeyFileInput.value = result.data.server_tls_key_file || "";
     houseTlsCertFileInput.value = result.data.server_tls_cert_file || "";
-    houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Managed-daemon tuning below takes effect only after restarting House; external Ollama services are not changed.";
+    houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
 
