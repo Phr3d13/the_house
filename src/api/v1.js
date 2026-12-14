@@ -4287,6 +4287,7 @@ export class HouseAPI {
       success: true,
       data: {
         conversation_id,
+        participants: this.storage.getConversationParticipants?.(conversation_id) || [],
         messages,
         tool_calls: toolCalls,
         active_turns: activeTurns,
