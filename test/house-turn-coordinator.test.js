@@ -322,7 +322,8 @@ test('cooperative yield only targets active autonomy/background turns and never 
   const running = coordinator.runTurn({
     turnId: 'autonomy-yield',
     residentId: 'resident-yield',
-    inferenceLane: 'autonomy',
+    inferenceLane: 'work_run',
+    cooperativeYieldable: true,
   }, async executionContext => {
     context = executionContext;
     executionContext.markDispatched();
@@ -353,6 +354,7 @@ test('cooperative yield does not interrupt interactive turns', async () => {
     turnId: 'interactive-not-yielded',
     residentId: 'resident-interactive',
     inferenceLane: 'interactive',
+    cooperativeYieldable: false,
   }, async executionContext => {
     context = executionContext;
     await gate.promise;
