@@ -16,7 +16,7 @@ export const HOUSE_TOOL_CATALOG_DEFINITION = Object.freeze({
           type: 'string',
           minLength: 2,
           maxLength: 300,
-          description: 'Describe the task or capability you are looking for, for example "search the web for current documentation", "read a file in my workspace", or "retrieve a saved memory".',
+          description: 'Describe the task you need a House capability for, or provide an exact capability name.',
         },
         limit: {
           type: 'integer',
@@ -41,6 +41,12 @@ const STOP_WORDS = new Set([
 
 const QUERY_ALIASES = Object.freeze({
   browse: ['list', 'catalog', 'inventory', 'available'],
+  catalog: ['tool', 'tools', 'capability', 'capabilities', 'available'],
+  capability: ['tool', 'tools', 'capabilities', 'available'],
+  capabilities: ['tool', 'tools', 'available'],
+  tool: ['capability', 'capabilities', 'available'],
+  tools: ['capability', 'capabilities', 'available'],
+  available: ['enabled', 'discoverable', 'capability'],
   code: ['workspace', 'file', 'project', 'text'],
   directory: ['workspace', 'folder', 'list'],
   document: ['documents', 'house space', 'personal space', 'read', 'search'],
