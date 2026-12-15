@@ -67,6 +67,14 @@ test('OllamaDB catalog uses Bearer auth, reads list response data, searches tags
           skip: 0,
         });
       }
+      if (parsed.pathname.endsWith('/models') && parsed.searchParams.get('sort_by') === 'last_updated') {
+        return jsonResponse({
+          data: [{ family: 'qwen3.5', tag: '2b', params: 2_000_000_000, capability: ['tools'] }],
+          total_count: 1,
+          limit: 100,
+          skip: 0,
+        });
+      }
       if (parsed.pathname.endsWith('/models')) {
         return jsonResponse({
           data: [{ family: 'llama3.2', tag: '3b', params: 3_000_000_000, capability: ['tools'] }],
@@ -84,6 +92,8 @@ test('OllamaDB catalog uses Bearer auth, reads list response data, searches tags
   await catalog.refresh({ force: true });
   const popular = catalog.getCatalog({ refresh: false });
   assert.equal(popular.popular_models[0].identifier, 'llama3.2:3b');
+  assert.equal(popular.recent_models[0].identifier, 'qwen3.5:2b');
+  assert.equal(popular.status.recent_model_count, 1);
 
   const result = await catalog.search('qwen3');
   assert.equal(result.source, 'cache+ollamadb');
@@ -106,6 +116,7 @@ test('OllamaDB catalog uses Bearer auth, reads list response data, searches tags
   const saved = JSON.parse(await readFile(cachePath, 'utf8'));
   assert.equal(saved.version, 1);
   assert.equal(saved.popular_models[0].family, 'llama3.2');
+  assert.equal(saved.recent_models[0].family, 'qwen3.5');
   assert.equal(saved.searches.qwen3.models[0].tag, '4b');
 });
 
