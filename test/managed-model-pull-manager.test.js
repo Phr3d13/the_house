@@ -154,18 +154,32 @@ test('a stalled Ollama progress stream fails visibly with a retryable diagnostic
     getEndpoint: () => endpoint,
     progressStallTimeoutMs: 30,
     onEvent: event => events.push(event),
-    fetchImpl: async () => new Response(new ReadableStream({
-      start(controller) {
-        const chunk = new TextEncoder().encode(
-          '{"status":"downloading","total":1000,"completed":25}\\n',
-        );
-        controller.enqueue(chunk);
-        this.heartbeat = setInterval(() => {
-          try { controller.enqueue(chunk); } catch {}
-        }, 5);
-      },
-      cancel() { clearInterval(this.heartbeat); },
-    }), { headers: { 'Content-Type': 'application/x-ndjson' } }),
+    fetchImpl: async () => {
+      // Deliberately delay endpoint setup longer than the stall timeout. The
+      // inactivity clock must not run until the response reader is available.
+      await new Promise(resolve => setTimeout(resolve, 60));
+      let firstProgressTimer = null;
+      let heartbeat = null;
+      return new Response(new ReadableStream({
+        start(controller) {
+          const chunk = new TextEncoder().encode(
+            '{"status":"downloading","total":1000,"completed":25}\n',
+          );
+          firstProgressTimer = setTimeout(() => {
+            try {
+              controller.enqueue(chunk);
+              heartbeat = setInterval(() => {
+                try { controller.enqueue(chunk); } catch { clearInterval(heartbeat); }
+              }, 5);
+            } catch {}
+          }, 10);
+        },
+        cancel() {
+          clearTimeout(firstProgressTimer);
+          clearInterval(heartbeat);
+        },
+      }), { headers: { 'Content-Type': 'application/x-ndjson' } });
+    },
   });
 
   const started = await manager.start('qwen3:8b');
