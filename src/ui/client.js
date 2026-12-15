@@ -1298,11 +1298,13 @@ async function cancelManagedModelPull() {
 async function openManagedModelManager() {
     managedModelManagerModal.classList.remove("hidden");
     // Ollama's pull belongs to House, not this modal or browser session.
-    // Re-open by observing the persisted job rather than starting a new pull.
-    await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
-    // Render the job after inventory refresh so its precise state/error remains
-    // the final status message shown in the manager.
+    // Load its state first so inventory actions are disabled when a pull is active.
     await refreshManagedModelPullStatus();
+    const observedJob = managedModelPullJob;
+    await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
+    // Inventory refresh updates the installed-model list; restore the observed
+    // job afterward so its precise state/error remains visible.
+    if (observedJob) renderManagedModelPull(observedJob);
     void refreshManagedCatalog(true);
     scheduleManagedModelPullPoll();
 }
