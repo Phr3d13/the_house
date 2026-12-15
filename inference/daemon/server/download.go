@@ -322,7 +322,9 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 	defer file.Close()
 	setSparse(file)
 
-	_ = file.Truncate(b.Total)
+	if err := file.Truncate(b.Total); err != nil {
+		return fmt.Errorf("size partial blob to %d bytes: %w", b.Total, err)
+	}
 
 	directURL, err := func() (*url.URL, error) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
