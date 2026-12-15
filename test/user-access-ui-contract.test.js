@@ -163,7 +163,8 @@ test('live chat updates preserve DOM nodes and skip unchanged snapshot work', ()
   assert.ok(liveRenderer.includes('const alreadyInOrder = stream.elements.every(element => {'));
   assert.ok(liveRenderer.includes('if (!alreadyInOrder) {'),
     'stream nodes should only be repositioned when their turn order is actually wrong');
-  assert.ok(client.includes('if (notice.textContent !== noticeText) notice.textContent = noticeText;'));
+  assert.ok(liveRenderer.includes('renderToolUseGroupElement(message, item.calls, residentName)'),
+    'live tool notices should update through the persistent grouped tool renderer');
   assert.ok(client.includes('threadSignature !== conversationThreadOptionsSignature'));
   assert.ok(client.includes('targetSignature !== conversationTargetOptionsSignature'));
 });
