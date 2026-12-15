@@ -349,7 +349,7 @@ export class OllamaDbCatalog {
     if (!apiKey || !apiKey.startsWith('odb_') || cacheFresh) {
       return {
         search,
-        models: this.#mergeModels(local, cached?.models || []).slice(0, 25),
+        models: this.#mergeModels(cached?.models || [], local).slice(0, 25),
         source: cacheFresh ? 'cache' : (local.length ? 'cache' : 'none'),
         refreshing: false,
         status: this.#status(),
@@ -359,7 +359,7 @@ export class OllamaDbCatalog {
     if (!await this.#acquireKeyedRequestSlot()) {
       return {
         search,
-        models: this.#mergeModels(local, cached?.models || []).slice(0, 25),
+        models: this.#mergeModels(cached?.models || [], local).slice(0, 25),
         source: 'cache',
         refreshing: false,
         rate_limited: true,
@@ -389,7 +389,7 @@ export class OllamaDbCatalog {
       await this.#persist();
       return {
         search,
-        models: this.#mergeModels(local, remote).slice(0, 25),
+        models: this.#mergeModels(remote, local).slice(0, 25),
         source: 'cache+ollamadb',
         refreshing: false,
         status: this.#status(),
@@ -398,7 +398,7 @@ export class OllamaDbCatalog {
       this.lastError = sanitizeError(error);
       return {
         search,
-        models: this.#mergeModels(local, cached?.models || []).slice(0, 25),
+        models: this.#mergeModels(cached?.models || [], local).slice(0, 25),
         source: 'cache',
         refreshing: false,
         error: this.lastError,
