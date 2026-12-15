@@ -128,6 +128,10 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
 
   const search = tools.find(tool => tool.name === 'house_web_search');
   assert.ok(search.parameters.properties.site);
+  assert.match(search.description, /site="knowyourmeme.com"/);
+  assert.match(search.description, /confirmed-entry\/submission\/news RSS feeds and recent sitemap/);
+  assert.match(search.parameters.properties.query.description, /origin, spread, meaning, examples/i);
+  assert.match(search.parameters.properties.site.description, /knowyourmeme\.com/);
   const searchResult = JSON.parse((await search.execute('web-search', {
     query: 'Example Meme origin',
     site: 'knowyourmeme.com',
@@ -138,6 +142,11 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
     'site:knowyourmeme.com Example Meme origin');
 
   const read = tools.find(tool => tool.name === 'house_web_read');
+  assert.match(read.description, /section_content/);
+  assert.match(read.description, /partial=true/);
+  assert.match(read.description, /Do not infer missing history from a partial result/);
+  assert.match(read.parameters.properties.url.description, /do not guess or synthesize a slug/);
+  assert.match(read.parameters.properties.max_chars.description, /section_content is separately bounded/);
   const result = JSON.parse((await read.execute('web-read', {
     url: 'https://93.184.216.34/article',
   })).content[0].text);
