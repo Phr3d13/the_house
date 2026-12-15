@@ -3576,6 +3576,17 @@ export class DatabaseStorage {
     return row ? { ...row, effect: JSON.parse(row.effect_json) } : null;
   }
 
+  getMemoryLinkToolCallEffectReceipt(turnId, callId) {
+    if (typeof turnId !== 'string' || !turnId ||
+        typeof callId !== 'string' || !callId) return null;
+    const row = this.db.prepare(`
+      SELECT turn_id, call_id, resident_id, capability, link_id, effect_json, created_at
+      FROM house_memory_link_effect_receipts
+      WHERE turn_id = :turn_id AND call_id = :call_id
+    `).get({ ':turn_id': turnId, ':call_id': callId });
+    return row ? { ...row, effect: JSON.parse(row.effect_json) } : null;
+  }
+
   /**
    * Apply a resident checkpoint update and persist its exact effect receipt in
    * the same SQLite transaction. A committed update can therefore always be
