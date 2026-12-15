@@ -1419,7 +1419,7 @@ export async function readPublicWeb(url, { maxChars = MAX_PAGE_CHARS, signal, fe
   const kymFacts = knowYourMeme ? extractKnowYourMemeFacts(readableText) : null;
   const kymSectionContent = knowYourMeme ? extractKnowYourMemeSectionContent(region) : [];
   const kymSections = knowYourMeme
-    ? [...new Set([...extractKnowYourMemeSections(readableText), ...kymSectionContent.map(section => section.heading)])].slice(0, 24)
+    ? [...new Set([...kymSectionContent.map(section => section.heading), ...extractKnowYourMemeSections(readableText)])].slice(0, 24)
     : null;
   const kymPageType = classifyKnowYourMemePath(finalUrl.pathname);
   return {
