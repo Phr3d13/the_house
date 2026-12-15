@@ -2635,7 +2635,7 @@ test('owner recovery listing reconciles a real orphaned resume-awake work item',
 
   const recovery = api.listResidentWorkRecovery(resident.id);
   assert.equal(recovery.success, true);
-  assert.deepEqual(recovery.data.map(item => item.checkpoint.id), [ordinaryCheckpoint.id]);
+  assert.deepEqual(recovery.data.items.map(item => item.checkpoint.id), [ordinaryCheckpoint.id]);
   assert.equal(storage.getWorkCheckpoint(autoCheckpoint.id).status, 'abandoned');
   assert.equal(storage.getWorkCheckpoint(ordinaryCheckpoint.id).status, 'interrupted');
 });
