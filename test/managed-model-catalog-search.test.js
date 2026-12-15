@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { managedModelMatchRank, searchManagedModelCatalog } from '../src/ui/managed-model-catalog-search.js';
+import { managedModelMatchRank, searchManagedModelCatalog } from '../src/model-catalog-search.js';
 
 test('identifier matches outrank description-only Qwen mentions regardless of popularity', () => {
   const models = [
