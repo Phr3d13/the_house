@@ -53,9 +53,10 @@ type blobDownload struct {
 	context.CancelFunc
 
 	done       chan struct{}
-	finishOnce sync.Once
-	err        error
-	references atomic.Int32
+	finishOnce             sync.Once
+	invalidRangeResponse   atomic.Bool
+	err                    error
+	references             atomic.Int32
 }
 
 type blobDownloadPart struct {
@@ -411,7 +412,7 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 	}
 
 	if err := g.Wait(); err != nil {
-		if errors.Is(err, errInvalidRangeResponse) {
+		if errors.Is(err, errInvalidRangeResponse) || b.invalidRangeResponse.Load() {
 			// Do not preserve an offset that this registry response proved unsafe
 			// to resume from. Close the sparse file before removing it (notably
 			// required on Windows), then discard all chunk sidecars.
@@ -554,6 +555,9 @@ func (b *blobDownload) downloadChunk(ctx context.Context, client *http.Client, r
 		start := part.StartsAt()
 		end := part.StopsAt() - 1
 		if err := validateDownloadRangeResponse(resp, start, end, b.Total); err != nil {
+			if errors.Is(err, errInvalidRangeResponse) {
+				b.invalidRangeResponse.Store(true)
+			}
 			return err
 		}
 
