@@ -79,6 +79,46 @@ test('Ollama digest errors are retained verbatim on the failed job', async t => 
   assert.equal(failed.error, digestError);
 });
 
+test('a failed managed pull can be retried for the same model without replacing its history', async t => {
+  const directory = await createDirectory(t);
+  let attempts = 0;
+  const manager = new ManagedModelPullManager({
+    persistencePath: join(directory, 'pulls.json'),
+    getEndpoint: () => endpoint,
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response('{"error":"temporary registry connection failure"}\n', {
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        });
+      }
+      return new Response(
+        '{"status":"downloading","digest":"sha256:retry","total":100,"completed":100}\n' +
+        '{"status":"success"}\n',
+        { headers: { 'Content-Type': 'application/x-ndjson' } },
+      );
+    },
+  });
+
+  const first = await manager.start('qwen3.8:27b-q4_K_M');
+  const failed = await waitForJob(manager, first.id, job => job?.status === 'failed');
+  assert.match(failed.error, /temporary registry connection failure/);
+
+  const retry = await manager.start(failed.model);
+  assert.notEqual(retry.id, first.id);
+  assert.equal(retry.model, first.model);
+  const succeeded = await waitForJob(manager, retry.id, job => job?.status === 'succeeded');
+  assert.equal(succeeded.progress.status, 'success');
+
+  const status = await manager.getStatus();
+  assert.equal(status.jobs.length, 2);
+  assert.equal(status.jobs[0].id, retry.id);
+  assert.equal(status.jobs[0].status, 'succeeded');
+  assert.equal(status.jobs[1].id, first.id);
+  assert.equal(status.jobs[1].status, 'failed');
+  assert.match(status.jobs[1].error, /temporary registry connection failure/);
+});
+
 test('a House restart marks interrupted pulls and preserves retry guidance', async t => {
   const directory = await createDirectory(t);
   const persistencePath = join(directory, 'nested', 'pulls.json');
@@ -100,26 +140,55 @@ test('a House restart marks interrupted pulls and preserves retry guidance', asy
   const manager = new ManagedModelPullManager({
     persistencePath,
     getEndpoint: () => endpoint,
-    fetchImpl: async () => { throw new Error('Should not start a pull while loading persisted state'); },
+    fetchImpl: async () => new Response(
+      '{"status":"downloading","total":100,"completed":100}\n' +
+      '{"status":"success"}\n',
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    ),
   });
   const status = await manager.getStatus();
   assert.equal(status.active_job, null);
   assert.equal(status.latest_job.status, 'interrupted');
   assert.match(status.latest_job.error, /partial model data is retained/);
 
+  const retried = await manager.start('qwen3:32b');
+  assert.notEqual(retried.id, 'previous-job');
+  const completed = await waitForJob(manager, retried.id, job => job?.status === 'succeeded');
+  assert.equal(completed.model, 'qwen3:32b');
+
+  const afterRetry = await manager.getStatus();
+  assert.equal(afterRetry.jobs[0].id, retried.id);
+  assert.equal(afterRetry.jobs[0].status, 'succeeded');
+  assert.equal(afterRetry.jobs[1].id, 'previous-job');
+  assert.equal(afterRetry.jobs[1].status, 'interrupted');
+
   const persisted = JSON.parse(await readFile(persistencePath, 'utf8'));
-  assert.equal(persisted.jobs[0].status, 'interrupted');
+  assert.equal(persisted.jobs[0].id, retried.id);
+  assert.equal(persisted.jobs[0].status, 'succeeded');
+  assert.equal(persisted.jobs[1].status, 'interrupted');
 });
 
-test('explicit cancellation drains the Ollama request and records a resumable terminal state', async t => {
+test('a cancelled pull can be retried for the same tag while both attempts remain in history', async t => {
   const directory = await createDirectory(t);
-  let requestStarted;
-  const startedPromise = new Promise(resolve => { requestStarted = resolve; });
+  let requestCount = 0;
+  let firstRequestStarted;
+  let shutdownRequestStarted;
+  const firstStarted = new Promise(resolve => { firstRequestStarted = resolve; });
+  const shutdownStarted = new Promise(resolve => { shutdownRequestStarted = resolve; });
   const manager = new ManagedModelPullManager({
     persistencePath: join(directory, 'pulls.json'),
     getEndpoint: () => endpoint,
     fetchImpl: async (_url, options) => {
-      requestStarted();
+      requestCount += 1;
+      if (requestCount === 2) {
+        return new Response(
+          '{"status":"downloading","digest":"sha256:resumed","total":100,"completed":100}\n' +
+          '{"status":"success"}\n',
+          { headers: { 'Content-Type': 'application/x-ndjson' } },
+        );
+      }
+      if (requestCount === 1) firstRequestStarted();
+      if (requestCount === 3) shutdownRequestStarted();
       const stream = new ReadableStream({
         start(controller) {
           options.signal.addEventListener('abort', () => {
@@ -132,17 +201,32 @@ test('explicit cancellation drains the Ollama request and records a resumable te
   });
 
   const started = await manager.start('qwen3:32b');
-  await startedPromise;
+  await firstStarted;
   const cancelling = await manager.cancel(started.id);
   assert.equal(cancelling.status, 'cancelling');
   const cancelled = await waitForJob(manager, started.id, job => job?.status === 'cancelled');
   assert.match(cancelled.error, /partial model data/);
 
+  const retried = await manager.start(cancelled.model);
+  assert.notEqual(retried.id, started.id);
+  const succeeded = await waitForJob(manager, retried.id, job => job?.status === 'succeeded');
+  assert.equal(succeeded.model, started.model);
+
+  let status = await manager.getStatus();
+  assert.equal(status.jobs[0].id, retried.id);
+  assert.equal(status.jobs[0].status, 'succeeded');
+  assert.equal(status.jobs[1].id, started.id);
+  assert.equal(status.jobs[1].status, 'cancelled');
+
   const next = await manager.start('qwen3:32b');
-  assert.ok(next.id);
+  await shutdownStarted;
   const shutdownStatus = await manager.stopAll({ timeoutMs: 2000 });
+  assert.equal(shutdownStatus.latest_job.id, next.id);
   assert.equal(shutdownStatus.latest_job.status, 'cancelled');
   assert.equal(shutdownStatus.active_job, null);
+  status = await manager.getStatus();
+  assert.equal(status.jobs.length, 3);
+  assert.deepEqual(status.jobs.map(job => job.id), [next.id, retried.id, started.id]);
 });
 
 

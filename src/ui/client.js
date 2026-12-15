@@ -709,12 +709,16 @@ const managedModelPullCancelBtn = document.getElementById("managedModelPullCance
 const managedModelPullProgress = document.getElementById("managedModelPullProgress");
 const managedModelPullProgressLabel = document.getElementById("managedModelPullProgressLabel");
 const managedModelPullProgressBar = document.getElementById("managedModelPullProgressBar");
+const managedModelPullHistory = document.getElementById("managedModelPullHistory");
+const managedModelPullHistoryList = document.getElementById("managedModelPullHistoryList");
 const refreshManagedModelsBtn = document.getElementById("refreshManagedModelsBtn");
 const refreshManagedCatalogBtn = document.getElementById("refreshManagedCatalogBtn");
 const managedModelSuggestions = document.getElementById("managedModelSuggestions");
 const managedModelCatalogStatus = document.getElementById("managedModelCatalogStatus");
 const managedModelSelectionDetails = document.getElementById("managedModelSelectionDetails");
 let managedModelPullJob = null;
+let managedModelPullJobs = [];
+let managedModelPullRequestInFlight = false;
 let managedModelPullPollTimer = null;
 let managedModelPullPollInFlight = false;
 let managedModelSearchController = null;
@@ -1194,13 +1198,85 @@ function isManagedModelPullActive(job) {
     return Boolean(job && ["starting", "pulling", "cancelling"].includes(job.status));
 }
 
+function renderManagedModelPullHistory(jobs = managedModelPullJobs) {
+    if (!managedModelPullHistory || !managedModelPullHistoryList) return;
+    const attempts = Array.isArray(jobs) ? jobs.slice(0, 10) : [];
+    managedModelPullHistory.hidden = attempts.length === 0;
+    managedModelPullHistoryList.replaceChildren();
+
+    for (const job of attempts) {
+        const row = document.createElement("div");
+        row.className = "capability-row";
+        row.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px;margin:7px 0";
+
+        const details = document.createElement("div");
+        details.style.cssText = "min-width:0;flex:1";
+        const heading = document.createElement("strong");
+        heading.textContent = String(job.model || "Unknown model") + " · " + String(job.status || "unknown");
+        details.appendChild(heading);
+
+        const progress = job.progress && typeof job.progress === "object" ? job.progress : {};
+        const total = Number(progress.total);
+        const completed = Number(progress.completed);
+        const percent = progress.completed !== null && progress.completed !== undefined &&
+            Number.isFinite(total) && total > 0 && Number.isFinite(completed)
+            ? " · " + Math.max(0, Math.min(100, completed / total * 100)).toFixed(1) + "%"
+            : "";
+        const timestamp = job.finished_at || job.updated_at || job.created_at;
+        const parsedTimestamp = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+        const dateLabel = Number.isFinite(parsedTimestamp)
+            ? new Date(parsedTimestamp).toLocaleString()
+            : "Time unavailable";
+        const meta = document.createElement("div");
+        meta.style.cssText = "color:var(--house-muted);font-size:.76rem;margin-top:3px";
+        meta.textContent = dateLabel + percent;
+        details.appendChild(meta);
+
+        if (job.error) {
+            const diagnostic = document.createElement("div");
+            diagnostic.style.cssText = "color:var(--house-muted);font-size:.76rem;line-height:1.4;margin-top:4px;overflow-wrap:anywhere";
+            const message = String(job.error);
+            diagnostic.textContent = message.length > 320 ? message.slice(0, 317) + "…" : message;
+            diagnostic.title = message;
+            details.appendChild(diagnostic);
+        }
+
+        row.appendChild(details);
+        if (["failed", "cancelled", "interrupted"].includes(job.status)) {
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "btn btn-secondary";
+            retry.textContent = "Retry";
+            retry.setAttribute("aria-label", "Retry download of " + String(job.model || "this model"));
+            retry.disabled = isManagedModelPullActive(managedModelPullJob) || managedModelPullRequestInFlight;
+            retry.addEventListener("click", () => {
+                managedModelNameInput.value = job.model || "";
+                void startManagedModelPull(job.model);
+            });
+            row.appendChild(retry);
+        }
+
+        managedModelPullHistoryList.appendChild(row);
+    }
+}
+
+function rememberManagedModelPullJob(job) {
+    if (!job || typeof job.id !== "string") return;
+    managedModelPullJobs = [
+        job,
+        ...managedModelPullJobs.filter(item => item?.id !== job.id),
+    ].slice(0, 10);
+    renderManagedModelPullHistory();
+}
+
 function renderManagedModelPull(job) {
     managedModelPullJob = job || null;
     const active = isManagedModelPullActive(job);
-    managedModelPullBtn.disabled = active;
+    managedModelPullBtn.disabled = active || managedModelPullRequestInFlight;
     managedModelPullCancelBtn.disabled = !active || job?.status === "cancelling";
     if (!job) {
         managedModelPullProgress.hidden = true;
+        renderManagedModelPullHistory();
         return;
     }
 
@@ -1250,6 +1326,7 @@ function renderManagedModelPull(job) {
         managedModelManagerStatus.textContent =
             `House Ollama is downloading ${job.model}. Closing this window or refreshing the page will not stop the download.`;
     }
+    renderManagedModelPullHistory();
 }
 
 function scheduleManagedModelPullPoll(delayMs = 1000) {
@@ -1273,6 +1350,10 @@ async function refreshManagedModelPullStatus() {
             throw new Error(result.error || "Could not load model download status");
         }
         const status = result.data || {};
+        managedModelPullJobs = Array.isArray(status.jobs)
+            ? status.jobs.slice(0, 10)
+            : [status.active_job || status.latest_job].filter(Boolean);
+        renderManagedModelPullHistory();
         const job = status.active_job || status.latest_job || null;
         renderManagedModelPull(job);
         shouldRefreshInventory = previousStatus && isManagedModelPullActive({ status: previousStatus }) &&
@@ -1298,6 +1379,7 @@ async function cancelManagedModelPull() {
         );
         const result = await response.json().catch(() => ({}));
         if (!response.ok || result.success !== true) throw new Error(result.error || "Could not cancel the model download");
+        rememberManagedModelPullJob(result.data?.job || job);
         renderManagedModelPull(result.data?.job || job);
         scheduleManagedModelPullPoll(250);
     } catch (error) {
@@ -1337,24 +1419,27 @@ async function removeManagedModel(model) {
     }
 }
 
-async function pullManagedModel(event) {
-    event.preventDefault();
-    const model = managedModelNameInput.value.trim();
-    if (!model || isManagedModelPullActive(managedModelPullJob)) return;
+async function startManagedModelPull(model) {
+    const tag = typeof model === "string" ? model.trim() : "";
+    if (!tag || isManagedModelPullActive(managedModelPullJob) || managedModelPullRequestInFlight) return;
+
+    managedModelPullRequestInFlight = true;
     managedModelPullBtn.disabled = true;
     managedModelPullCancelBtn.disabled = true;
     managedModelPullProgress.hidden = false;
-    managedModelPullProgressLabel.textContent = `Creating House download job for ${model}…`;
+    managedModelPullProgressLabel.textContent = "Creating House download job for " + tag + "…";
     managedModelPullProgressBar.removeAttribute("value");
+    renderManagedModelPullHistory();
 
     try {
-        const response = await apiFetch(`${API_BASE_URL}/inference/managed/models/pull`, {
+        const response = await apiFetch(API_BASE_URL + "/inference/managed/models/pull", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model }),
+            body: JSON.stringify({ model: tag }),
         });
         const result = await response.json().catch(() => ({}));
         if (response.status === 409 && result.data?.job) {
+            rememberManagedModelPullJob(result.data.job);
             renderManagedModelPull(result.data.job);
             scheduleManagedModelPullPoll();
             return;
@@ -1362,16 +1447,26 @@ async function pullManagedModel(event) {
         if (!response.ok || result.success !== true) {
             throw new Error(result.error || "House could not start the model download");
         }
-        renderManagedModelPull(result.data?.job || null);
+        const job = result.data?.job || null;
+        if (job) rememberManagedModelPullJob(job);
+        renderManagedModelPull(job);
         managedModelManagerStatus.textContent =
-            `House accepted the ${model} download. It continues independently of this window.`;
+            "House accepted the " + tag + " download. It continues independently of this window.";
         scheduleManagedModelPullPoll(250);
     } catch (error) {
-        managedModelPullBtn.disabled = false;
-        managedModelPullCancelBtn.disabled = true;
         managedModelPullProgressLabel.textContent = "Download could not be started: " + error.message;
         managedModelManagerStatus.textContent = managedModelPullProgressLabel.textContent;
+    } finally {
+        managedModelPullRequestInFlight = false;
+        managedModelPullBtn.disabled = isManagedModelPullActive(managedModelPullJob);
+        renderManagedModelPullHistory();
     }
+}
+
+async function pullManagedModel(event) {
+    event.preventDefault();
+    const model = managedModelNameInput.value.trim();
+    await startManagedModelPull(model);
 }
 
 function closeManagedModelManager() {
