@@ -198,6 +198,17 @@ func (d *downloader) download(ctx context.Context, blob Blob) error {
 
 		d.progress.add(-n) // rollback
 
+		if errors.Is(err, errInvalidRangeResponse) {
+			// The existing offset is no longer trustworthy. Remove it so a
+			// subsequent pull starts from byte zero rather than repeating the
+			// same invalid range request.
+			dest := filepath.Join(d.destDir, digestToPath(blob.Digest))
+			if removeErr := os.Remove(dest + ".tmp"); removeErr != nil && !os.IsNotExist(removeErr) {
+				return fmt.Errorf("%w; could not discard partial blob: %v", err, removeErr)
+			}
+			return err
+		}
+
 		// Preserve partial .tmp files for large blobs to enable resume
 		if blob.Size < resumeThreshold {
 			dest := filepath.Join(d.destDir, digestToPath(blob.Digest))
