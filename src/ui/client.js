@@ -3380,6 +3380,9 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
                 ? (activate ? "Palette approved, saved, and applied." : "Palette saved to library; active theme unchanged.")
                 : "Palette declined.";
             card.classList.add("is-reviewed");
+            if (decision === "approved" && residentId === selectedResidentId && revision === residentSelectionRevision) {
+                await loadResidentPaletteProposals(residentId, revision);
+            }
             if (decision === "approved" && activate && residentId === selectedResidentId && revision === residentSelectionRevision) {
                 applyResidentPalette(result.data?.active_palette || null);
             }
@@ -3463,7 +3466,8 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
                     applyResidentPalette(result.data?.active_palette || null);
                     status.textContent = "Palette restored and applied.";
                 } else {
-                    status.textContent = action === "favorite" ? "Favorite updated." : "Palette duplicated.";
+                    status.textContent = action === "favorite" ? "Favorite updated."
+                        : action === "duplicate" ? "Palette duplicated." : "Palette variation saved.";
                     await loadResidentPaletteProposals(residentId, revision);
                 }
             } catch (error) {
@@ -3490,7 +3494,38 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
         const favorite = button(entry.favorite ? "Unfavorite" : "Favorite", control =>
             request(control, "favorite", { favorite: !entry.favorite }));
         const duplicate = button("Duplicate", control => request(control, "duplicate"));
-        actions.append(preview, restore, favorite, duplicate);
+        const customize = button("Customize", control => {
+            let editor = row.querySelector(".resident-palette-editor");
+            if (editor) { editor.remove(); control.textContent = "Customize"; return; }
+            editor = document.createElement("div");
+            editor.className = "resident-palette-editor";
+            const nameInput = document.createElement("input");
+            nameInput.type = "text"; nameInput.maxLength = 80; nameInput.value = palette.name || "";
+            nameInput.setAttribute("aria-label", "Palette name");
+            const rationaleInput = document.createElement("textarea");
+            rationaleInput.maxLength = 500; rationaleInput.value = palette.rationale || "";
+            rationaleInput.setAttribute("aria-label", "Palette rationale");
+            editor.append(nameInput, rationaleInput);
+            const colorInputs = {};
+            for (const field of ["primary", "accent", "background", "surface", "text", "muted", "user_message", "assistant_message", "border", "link"]) {
+                const label = document.createElement("label");
+                label.textContent = field.replaceAll("_", " ");
+                const input = document.createElement("input");
+                input.type = "color"; input.value = /^#[0-9a-f]{6}$/i.test(palette[field] || "") ? palette[field] : "#808080";
+                input.setAttribute("aria-label", label.textContent);
+                label.appendChild(input); editor.appendChild(label); colorInputs[field] = input;
+            }
+            const save = document.createElement("button");
+            save.type = "button"; save.className = "btn btn-primary"; save.textContent = "Save variation";
+            save.addEventListener("click", () => request(save, "update", {
+                name: nameInput.value, rationale: rationaleInput.value,
+                ...Object.fromEntries(Object.entries(colorInputs).map(([field, input]) => [field, input.value])),
+            }));
+            editor.appendChild(save);
+            row.appendChild(editor);
+            control.textContent = "Hide editor";
+        });
+        actions.append(preview, restore, favorite, duplicate, customize);
         row.append(name, rationale, swatches, actions, status);
         panel.appendChild(row);
     }
