@@ -343,8 +343,10 @@ export class OllamaDbCatalog {
     const key = search.toLowerCase();
     const cached = this.searches[key];
     const cachedAt = cached?.saved_at ? Date.parse(cached.saved_at) : 0;
+    const catalogRefreshedAt = this.lastRefreshedAt ? Date.parse(this.lastRefreshedAt) : 0;
     const cacheFresh = Array.isArray(cached?.models) && Number.isFinite(cachedAt) &&
-      this.now() - cachedAt < this.searchTtlMs;
+      this.now() - cachedAt < this.searchTtlMs &&
+      (!Number.isFinite(catalogRefreshedAt) || cachedAt >= catalogRefreshedAt);
     const apiKey = this.#apiKey();
     if (!apiKey || !apiKey.startsWith('odb_') || cacheFresh) {
       return {
