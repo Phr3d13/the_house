@@ -1055,7 +1055,7 @@ export class HouseTextResidentRuntime {
       return error;
     };
     const seenCallIds = new Set();
-    const executeCapabilityCall = async call => {
+    const executeCapabilityCall = async (call, invocationExposedNames = exposedToolNames) => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
           typeof call.name !== 'string' || !call.name.trim() ||
           typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
@@ -1065,12 +1065,13 @@ export class HouseTextResidentRuntime {
         throw new Error(`House native runtime refused duplicate capability call ID: ${call.id}`);
       }
       seenCallIds.add(call.id);
-      if (!exposedToolNames.has(call.name) || !availableCapabilities.includes(call.name)) {
-        // Models occasionally emit stale or hallucinated function names. This
-        // is a failed tool result, not a reason to discard the whole resident
-        // turn. Do not pass unknown names to the capability executor or the
-        // durable capability journal: neither recognizes nor authorizes them.
-        const error = `Unsupported House capability: ${call.name}. Use only the exact capability names exposed in this turn.`;
+      const isCatalogCall = call.name === HOUSE_TOOL_CATALOG_NAME;
+      if (!invocationExposedNames.has(call.name) ||
+          (!isCatalogCall && !availableCapabilities.includes(call.name))) {
+        // Never accept a capability that was not included in the exact
+        // inference invocation which emitted the call. Newly discovered tools
+        // become callable only on a subsequent inference invocation.
+        const error = `Unsupported House capability: ${call.name}. Use only the exact function definitions supplied for this inference step.`;
         await reportEvent('tool.call.status', {
           call_id: call.id, capability: call.name, status: 'not_executed', error,
         });
@@ -1101,6 +1102,61 @@ export class HouseTextResidentRuntime {
       };
 
       await reportToolStep({ status: 'requested' });
+      if (isCatalogCall) {
+        if (typeof request.capability_catalog !== 'function') {
+          const error = 'House tool discovery is unavailable in this runtime.';
+          await reportToolStep({ status: 'not_executed', error });
+          toolCalls.push(call.name);
+          return { success: false, error };
+        }
+        if (turnSignal.aborted) {
+          await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before House tool discovery' });
+          throw turnSignal.reason || new Error('House turn cancelled before tool discovery');
+        }
+
+        await reportToolStep({ status: 'executing' });
+        let discoveredDefinitions;
+        try {
+          discoveredDefinitions = await request.capability_catalog(call.arguments, turnSignal);
+        } catch (error) {
+          const message = String(error?.message || error || 'House tool discovery failed').slice(0, 500);
+          await reportToolStep({ status: 'failed', error: message });
+          toolCalls.push(call.name);
+          return { success: false, error: message };
+        }
+
+        const discoveredTools = [];
+        for (const definition of Array.isArray(discoveredDefinitions) ? discoveredDefinitions : []) {
+          const name = definition?.function?.name;
+          if (definition?.type !== 'function' ||
+              typeof name !== 'string' ||
+              !availableCapabilities.includes(name) ||
+              !definition.function.parameters ||
+              typeof definition.function.parameters !== 'object') continue;
+          activeToolDefinitions.set(name, definition);
+          exposedToolNames.add(name);
+          discoveredTools.push({
+            name,
+            description: String(definition.function.description || '').slice(0, 420),
+          });
+        }
+
+        const result = {
+          success: true,
+          data: {
+            query: call.arguments.query,
+            matches: discoveredTools,
+            discovered_tool_names: discoveredTools.map(tool => tool.name),
+            instruction: discoveredTools.length
+              ? 'The matching function definitions are now supplied for your next inference step. Invoke the exact function you need there, then inspect its result.'
+              : 'No enabled House tools matched that query. Try a different task description or capability name.',
+          },
+        };
+        await reportToolStep({ status: 'succeeded', result });
+        toolCalls.push(call.name);
+        return result;
+      }
+
       if (typeof capabilityExecutor !== 'function' ||
           !availableCapabilities.includes(call.name)) {
         await reportToolStep({ status: 'not_executed', error: `House capability is not available to this resident: ${call.name}` });
