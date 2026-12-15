@@ -1442,6 +1442,12 @@ export class ToolExecutor {
         }
       } else if (capability === 'house_update_memory') {
         if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        // A missing or cross-resident target is a proven no-op. Mark it
+        // explicitly so the native runtime does not misclassify this failed
+        // validation as an uncertain mutation outcome.
+        if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
+          throw markNotExecuted(new Error('Memory not found'));
+        }
         optionalText(args, 'reason', 2000);
         if (!args.reason?.trim()) throw new Error('A reason is required when revising a memory');
         if (args.source_experience_ids !== undefined) validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
@@ -1453,6 +1459,9 @@ export class ToolExecutor {
       } else if (capability === 'house_dispute_memory' || capability === 'house_archive_memory' ||
                  capability === 'house_delete_memory' || capability === 'house_restore_memory') {
         if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
+          throw markNotExecuted(new Error('Memory not found'));
+        }
         optionalText(args, 'reason', 2000);
         if (!args.reason?.trim()) throw new Error('A reason is required for this memory lifecycle change');
         const status = capability === 'house_dispute_memory' ? 'disputed'
