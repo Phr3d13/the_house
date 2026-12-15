@@ -65,14 +65,13 @@ export function proposeResidentPalette(storage, residentId, input) {
     ? { ...resident.state } : {};
   const identity = state.visual_identity && typeof state.visual_identity === 'object'
     ? { ...state.visual_identity } : {};
-  const proposals = Array.isArray(identity.proposals) ? identity.proposals.slice(-19) : [];
+  const proposals = Array.isArray(identity.proposals) ? identity.proposals.slice() : [];
+  const existingPending = proposals.find(item => item?.status === 'pending' &&
+    JSON.stringify(item.palette) === JSON.stringify(palette));
+  if (existingPending) return existingPending;
   const proposal = {
-    id: randomUUID(),
-    palette,
-    status: 'pending',
-    created_at: new Date().toISOString(),
-    reviewed_at: null,
-    review_note: null,
+    id: randomUUID(), palette, status: 'pending',
+    created_at: new Date().toISOString(), reviewed_at: null, review_note: null,
   };
   proposals.push(proposal);
   identity.proposals = proposals;
@@ -91,9 +90,69 @@ export function getResidentVisualIdentity(storage, residentId) {
   const resident = storage.getResident(residentId);
   if (!resident) return null;
   const identity = resident.state?.visual_identity;
-  return identity && typeof identity === 'object'
-    ? { active_palette: identity.active_palette || null, proposals: Array.isArray(identity.proposals) ? identity.proposals : [] }
-    : { active_palette: null, proposals: [] };
+  if (!identity || typeof identity !== 'object') return { active_palette: null, proposals: [], palette_library: [] };
+  const proposals = Array.isArray(identity.proposals) ? identity.proposals : [];
+  const paletteLibrary = Array.isArray(identity.palette_library)
+    ? identity.palette_library
+    : proposals.filter(item => item?.status === 'approved' && item.palette).map(item => ({
+        id: item.id, proposal_id: item.id, palette: item.palette,
+        created_at: item.reviewed_at || item.created_at || null,
+        approved_at: item.reviewed_at || null, approved_by: null, favorite: false,
+      }));
+  return { active_palette: identity.active_palette || null, proposals, palette_library: paletteLibrary };
+}
+
+export function activateResidentPalette(storage, residentId, paletteId) {
+  const resident = storage.getResident(residentId);
+  if (!resident) throw new Error('Resident not found');
+  const state = resident.state && typeof resident.state === 'object' && !Array.isArray(resident.state) ? { ...resident.state } : {};
+  const identity = state.visual_identity && typeof state.visual_identity === 'object' ? { ...state.visual_identity } : {};
+  const library = getResidentVisualIdentity(storage, residentId).palette_library;
+  const entry = library.find(item => item.id === paletteId || item.proposal_id === paletteId);
+  if (!entry?.palette) throw new Error('Palette library entry not found');
+  identity.palette_library = library;
+  identity.active_palette = { ...entry.palette,
+    approved_at: entry.approved_at || entry.created_at || new Date().toISOString(),
+    proposal_id: entry.proposal_id || null, library_palette_id: entry.id };
+  state.visual_identity = identity;
+  storage.updateResident(residentId, { state });
+  return { active_palette: identity.active_palette, palette_library: library };
+}
+
+export function setResidentPaletteFavorite(storage, residentId, paletteId, favorite) {
+  if (typeof favorite !== 'boolean') throw new Error('Favorite state must be true or false');
+  const resident = storage.getResident(residentId);
+  if (!resident) throw new Error('Resident not found');
+  const state = resident.state && typeof resident.state === 'object' && !Array.isArray(resident.state) ? { ...resident.state } : {};
+  const identity = state.visual_identity && typeof state.visual_identity === 'object' ? { ...state.visual_identity } : {};
+  const library = getResidentVisualIdentity(storage, residentId).palette_library.slice();
+  const index = library.findIndex(item => item.id === paletteId || item.proposal_id === paletteId);
+  if (index < 0) throw new Error('Palette library entry not found');
+  library[index] = { ...library[index], favorite };
+  identity.palette_library = library;
+  state.visual_identity = identity;
+  storage.updateResident(residentId, { state });
+  return { palette_library: library, entry: library[index] };
+}
+
+export function duplicateResidentPalette(storage, residentId, paletteId, requestedName = '') {
+  const resident = storage.getResident(residentId);
+  if (!resident) throw new Error('Resident not found');
+  const state = resident.state && typeof resident.state === 'object' && !Array.isArray(resident.state) ? { ...resident.state } : {};
+  const identity = state.visual_identity && typeof state.visual_identity === 'object' ? { ...state.visual_identity } : {};
+  const library = getResidentVisualIdentity(storage, residentId).palette_library.slice();
+  const source = library.find(item => item.id === paletteId || item.proposal_id === paletteId);
+  if (!source?.palette) throw new Error('Palette library entry not found');
+  const name = requestedName.trim() || `Copy of ${source.palette.name}`;
+  if (!name || name.length > 80) throw new Error('Duplicate palette name must contain 1 to 80 characters');
+  const entry = { id: randomUUID(), palette: { ...source.palette, name }, source_palette_id: source.id,
+    created_at: new Date().toISOString(), approved_at: source.approved_at || source.created_at || null,
+    approved_by: source.approved_by || null, favorite: false };
+  library.push(entry);
+  identity.palette_library = library;
+  state.visual_identity = identity;
+  storage.updateResident(residentId, { state });
+  return { entry, palette_library: library };
 }
 
 export function reviewResidentPalette(storage, residentId, proposalId, decision, reviewNote = '', actor = { kind: 'owner', subjectId: 'house-owner' }) {
@@ -113,7 +172,21 @@ export function reviewResidentPalette(storage, residentId, proposalId, decision,
   proposals[index] = { ...proposals[index], status: decision, reviewed_at: reviewedAt, review_note: reviewNote.trim() || null };
   identity.proposals = proposals;
   if (decision === 'approved') {
-    identity.active_palette = { ...proposals[index].palette, approved_at: reviewedAt, proposal_id: proposalId };
+    const library = Array.isArray(identity.palette_library) ? identity.palette_library.slice() : [];
+    const existingIndex = library.findIndex(item => item.proposal_id === proposalId);
+    const entry = {
+      id: existingIndex >= 0 ? library[existingIndex].id : randomUUID(),
+      proposal_id: proposalId, palette: proposals[index].palette,
+      created_at: reviewedAt, approved_at: reviewedAt,
+      approved_by: { kind: actor?.kind === 'user' ? 'user' : 'owner',
+        id: typeof actor?.subjectId === 'string' ? actor.subjectId : null },
+      favorite: existingIndex >= 0 ? library[existingIndex].favorite === true : false,
+    };
+    if (existingIndex >= 0) library[existingIndex] = entry;
+    else library.push(entry);
+    identity.palette_library = library;
+    identity.active_palette = { ...proposals[index].palette, approved_at: reviewedAt,
+      proposal_id: proposalId, library_palette_id: entry.id };
   }
   state.visual_identity = identity;
   storage.updateResident(residentId, { state });
@@ -129,5 +202,6 @@ export function reviewResidentPalette(storage, residentId, proposalId, decision,
       actor_id: typeof actor?.subjectId === 'string' ? actor.subjectId : null,
     },
   });
-  return { proposal: proposals[index], active_palette: identity.active_palette || null };
+  return { proposal: proposals[index], active_palette: identity.active_palette || null,
+    palette_library: Array.isArray(identity.palette_library) ? identity.palette_library : [] };
 }
