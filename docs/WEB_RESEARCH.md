@@ -87,8 +87,11 @@ the page was complete, and alternate KYM entry URLs.
 3. Review `lookup.alternatives` when multiple entries could match. If the
    selected page is not the intended meme, call the tool again with a more
    distinctive name or the exact candidate URL.
-4. Check `found`, `partial`, and `lookup.complete_page`. A partial result
-   is only an official feed summary, not the full entry history. A
+4. Check `found`, `partial`, `lookup.complete_page`, and `truncated`.
+   A partial result is only an official feed summary, not the full entry
+   history. If `truncated: true`, the live entry was read but the returned
+   main text was clipped to its size bound; inspect the named
+   `section_content` and do not assume omitted text is absent. A
    `found: false` result may include other KYM page types or candidates that
    could not be read; inspect those leads rather than inventing an entry.
 5. Keep the canonical source URL with factual conclusions. For origin claims,
