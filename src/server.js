@@ -241,7 +241,7 @@ export class HouseServer {
       fetchImpl: (...args) => this.managedInferenceFetch(...args),
       getEndpoint: () => this.#getManagedInferenceEndpoint(),
       onError: error => console.warn('[House model manager] Could not persist pull state:', error.message),
-      progressStallTimeoutMs: Number(process.env.HOUSE_MODEL_PULL_STALL_TIMEOUT_MS ?? 180_000),
+      progressStallTimeoutMs: Number(process.env.HOUSE_MODEL_PULL_STALL_TIMEOUT_MS || 180_000),
       onEvent: event => {
         const job = event?.job || {};
         const progress = job.progress || {};
