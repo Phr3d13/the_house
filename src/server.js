@@ -70,6 +70,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, '..', 'index.html'),
     resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/managed-model-catalog-search.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
@@ -1832,6 +1833,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the relevance-first search helper used by Model Manager autocomplete.
+    if (method === 'GET' && pathname === '/src/ui/managed-model-catalog-search.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/managed-model-catalog-search.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to serve managed model catalog search helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load managed model catalog search helper' } };
+      }
+    }
+
     // Serve the shared interrupted-work count helpers used by both browser clients.
     if (method === 'GET' && pathname === '/src/ui/work-recovery-counts.js') {
       try {
@@ -1884,6 +1900,7 @@ export class HouseServer {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./managed-model-catalog-search.js"', `from "./managed-model-catalog-search.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"');
