@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 const ACTIVE_STATES = new Set(['starting', 'pulling', 'cancelling']);
 const MAX_RETAINED_JOBS = 10;
 const PERSIST_INTERVAL_MS = 1000;
+const DEFAULT_PROGRESS_STALL_TIMEOUT_MS = 180_000;
 
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -31,6 +32,11 @@ export class ManagedModelPullManager {
     this.getEndpoint = options.getEndpoint;
     this.now = options.now || (() => new Date().toISOString());
     this.onError = options.onError || (error => console.warn('[House model manager] Could not persist pull state:', error));
+    this.onEvent = typeof options.onEvent === 'function' ? options.onEvent : () => {};
+    this.progressStallTimeoutMs = options.progressStallTimeoutMs ?? DEFAULT_PROGRESS_STALL_TIMEOUT_MS;
+    if (!Number.isSafeInteger(this.progressStallTimeoutMs) || this.progressStallTimeoutMs < 1) {
+      throw new TypeError('Managed model pull progress-stall timeout must be a positive safe integer');
+    }
     this.jobs = [];
     this.controllers = new Map();
     this.tasks = new Map();
@@ -117,6 +123,7 @@ export class ManagedModelPullManager {
       updated_at: this.now(),
       finished_at: null,
       progress: { status: 'Preparing to contact House Ollama', digest: null, total: null, completed: null },
+      last_progress_at: null,
       error: null,
     };
     this.jobs.unshift(job);
@@ -130,6 +137,8 @@ export class ManagedModelPullManager {
       this.jobs = this.jobs.filter(item => item.id !== job.id);
       throw error;
     }
+
+    this.#emitEvent('started', job);
 
     // The browser only receives this job record. The pull and its Ollama
     // response stream are owned and consumed by this server-side task.
@@ -192,6 +201,37 @@ export class ManagedModelPullManager {
     return this.#snapshot(job);
   }
 
+  #emitEvent(type, job) {
+    try {
+      this.onEvent({ type, job: this.#snapshot(job) });
+    } catch (error) {
+      try { this.onError(error); } catch {}
+    }
+  }
+
+  async #readWithProgressTimeout(reader, job, controller) {
+    if (controller.signal.aborted) {
+      throw new DOMException('The operation was aborted', 'AbortError');
+    }
+
+    let timeout = null;
+    let abortHandler = null;
+    const stalled = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error(
+        `No progress from House Ollama for ${Math.round(this.progressStallTimeoutMs / 1000)} seconds while downloading ${job.model}. The pull stream appears stalled. House stopped waiting; retry the same model tag to let Ollama resume retained data.`,
+      )), this.progressStallTimeoutMs);
+      abortHandler = () => reject(new DOMException('The operation was aborted', 'AbortError'));
+      controller.signal.addEventListener('abort', abortHandler, { once: true });
+    });
+
+    try {
+      return await Promise.race([reader.read(), stalled]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      if (abortHandler) controller.signal.removeEventListener('abort', abortHandler);
+    }
+  }
+
   #schedulePersist() {
     if (this.persistTimer) return;
     this.persistTimer = setTimeout(() => {
@@ -230,8 +270,9 @@ export class ManagedModelPullManager {
     if (Number.isFinite(Number(item.total)) && Number(item.total) >= 0) progress.total = Number(item.total);
     if (Number.isFinite(Number(item.completed)) && Number(item.completed) >= 0) progress.completed = Number(item.completed);
     job.progress = progress;
+    job.last_progress_at = this.now();
     job.status = 'pulling';
-    job.updated_at = this.now();
+    job.updated_at = job.last_progress_at;
     this.#schedulePersist();
     return item.status === 'success';
   }
@@ -246,6 +287,8 @@ export class ManagedModelPullManager {
     let reader = null;
     let streamCompleted = false;
     let sawSuccess = false;
+    let lastLoggedStatus = null;
+    let lastLoggedProgressBucket = -1;
     try {
       if (controller.signal.aborted) {
         throw new DOMException('The operation was aborted', 'AbortError');
@@ -287,11 +330,28 @@ export class ManagedModelPullManager {
         } catch {
           throw new Error('House Ollama returned an invalid progress record.');
         }
-        if (this.#applyProgress(job, item)) sawSuccess = true;
+        const succeeded = this.#applyProgress(job, item);
+        if (succeeded) {
+          sawSuccess = true;
+          return;
+        }
+
+        const status = typeof job.progress.status === 'string' ? job.progress.status : null;
+        const total = Number(job.progress.total);
+        const completed = Number(job.progress.completed);
+        const percent = Number.isFinite(total) && total > 0 && Number.isFinite(completed)
+          ? Math.max(0, Math.min(100, completed / total * 100))
+          : null;
+        const bucket = percent === null ? -1 : Math.floor(percent / 10);
+        if (status !== lastLoggedStatus || (bucket >= 0 && bucket > lastLoggedProgressBucket)) {
+          this.#emitEvent('progress', job);
+          lastLoggedStatus = status;
+          lastLoggedProgressBucket = Math.max(lastLoggedProgressBucket, bucket);
+        }
       };
 
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await this.#readWithProgressTimeout(reader, job, controller);
         pending += decoder.decode(value || new Uint8Array(), { stream: !done });
         const lines = pending.split(/\r?\n/);
         pending = lines.pop() || '';
@@ -312,6 +372,7 @@ export class ManagedModelPullManager {
       job.finished_at = this.now();
       job.updated_at = job.finished_at;
       job.progress = { ...job.progress, status: 'success', completed: job.progress.total ?? job.progress.completed };
+      this.#emitEvent('succeeded', job);
     } catch (error) {
       const wasCancelled = controller.signal.aborted;
       if (!wasCancelled && !streamCompleted) controller.abort();
@@ -324,6 +385,7 @@ export class ManagedModelPullManager {
       }
       job.finished_at = this.now();
       job.updated_at = job.finished_at;
+      this.#emitEvent(wasCancelled ? 'cancelled' : 'failed', job);
     } finally {
       if (reader && !streamCompleted) {
         try { await reader.cancel(); } catch {}
