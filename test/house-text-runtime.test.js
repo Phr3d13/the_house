@@ -2936,8 +2936,10 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
     ['house_web_search', 'succeeded'],
   ]);
 
+  const secondExecution = executionContext();
   const second = await runtime.executeTurn({
     ...sharedRequest,
+    execution_context: secondExecution.context,
     turn_id: 'turn-tool-catalog-2',
     conversation_id: 'conversation-tool-catalog-2',
     house_context: houseContext('resident-tool-catalog', 'conversation-tool-catalog-2'),
