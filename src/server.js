@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
 import { loadHouseConfiguration } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
+import { ManagedModelPullManager } from './inference/managed-model-pull-manager.js';
 import { OllamaDbCatalog } from './providers/ollamadb-catalog.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
@@ -231,7 +232,12 @@ export class HouseServer {
     this.ollamaDiscoveryInjected = Boolean(options.ollamaDiscovery);
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(this.ollamaDiscoveryOptions);
     this.managedInferenceFetch = options.managedInferenceFetch || globalThis.fetch;
-    this.managedModelPullActive = false;
+    this.managedModelPullManager = options.managedModelPullManager || new ManagedModelPullManager({
+      persistencePath: resolve(this.dataDir, 'inference', 'managed-model-pulls.json'),
+      fetchImpl: this.managedInferenceFetch,
+      getEndpoint: () => this.#getManagedInferenceEndpoint(),
+      onError: error => console.warn('[House model manager] Could not persist pull state:', error.message),
+    });
     this.ollamaDbCatalog = options.ollamaDbCatalog || new OllamaDbCatalog({
       apiKeyProvider: () => this.api.secretSettings?.getOllamaDbApiKey?.() || '',
       cachePath: options.ollamaDbCatalogCachePath || resolve(this.dataDir, 'cache', 'ollamadb-catalog.json'),
@@ -1709,13 +1715,15 @@ export class HouseServer {
       };
     });
 
+    const pullStatus = await this.managedModelPullManager.getStatus();
     return {
       provider: 'house-ollama',
       managed: true,
       models_directory: endpoint.supervisorStatus?.models_directory || null,
       discovered_at: discovery.discovered_at,
       running_models_error: discovery.running_models_error || null,
-      pull_in_progress: this.managedModelPullActive,
+      pull_in_progress: Boolean(pullStatus.active_job),
+      pull_job: pullStatus.active_job || pullStatus.latest_job,
       models,
     };
   }
@@ -2141,6 +2149,37 @@ export class HouseServer {
         }
       }
 
+      if (path === 'inference/managed/models/pull' && method === 'GET') {
+        try {
+          return {
+            statusCode: 200,
+            body: { success: true, data: await this.managedModelPullManager.getStatus(), timestamp: new Date().toISOString() },
+          };
+        } catch (error) {
+          return { statusCode: 500, body: { success: false, error: 'Could not load model download status: ' + error.message } };
+        }
+      }
+
+      const managedPullJobMatch = path.match(/^inference\\/managed\\/models\\/pull\\/([^/]+)(?:\\/(cancel))?$/);
+      if (managedPullJobMatch && managedPullJobMatch[2] === 'cancel' && method === 'POST') {
+        try {
+          const job = await this.managedModelPullManager.cancel(decodeURIComponent(managedPullJobMatch[1]));
+          if (!job) return { statusCode: 404, body: { success: false, error: 'Model download job not found.' } };
+          return { statusCode: 200, body: { success: true, data: { job }, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          return { statusCode: 500, body: { success: false, error: 'Could not cancel the model download: ' + error.message } };
+        }
+      }
+      if (managedPullJobMatch && !managedPullJobMatch[2] && method === 'GET') {
+        try {
+          const job = await this.managedModelPullManager.getJob(decodeURIComponent(managedPullJobMatch[1]));
+          if (!job) return { statusCode: 404, body: { success: false, error: 'Model download job not found.' } };
+          return { statusCode: 200, body: { success: true, data: { job }, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          return { statusCode: 500, body: { success: false, error: 'Could not load the model download job: ' + error.message } };
+        }
+      }
+
       if (path === 'inference/managed/models/pull' && method === 'POST') {
         const endpoint = this.#getManagedInferenceEndpoint();
         if (!endpoint) {
@@ -2153,50 +2192,21 @@ export class HouseServer {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(model) || model.split('/').some(part => part === '..')) {
           return { statusCode: 400, body: { success: false, error: 'Enter a valid Ollama model name, such as qwen3.5:4b or namespace/model:tag.' } };
         }
-        if (this.managedModelPullActive) {
-          return { statusCode: 409, body: { success: false, error: 'A House model download is already in progress.' } };
-        }
-
-        this.managedModelPullActive = true;
-        let pullResponse;
         try {
-          pullResponse = await this.managedInferenceFetch(endpoint.baseUrl + '/api/pull', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
-            body: JSON.stringify({ model, stream: true }),
-          });
+          const job = await this.managedModelPullManager.start(model);
+          return {
+            statusCode: 202,
+            body: { success: true, data: { job }, timestamp: new Date().toISOString() },
+          };
         } catch (error) {
-          this.managedModelPullActive = false;
+          if (error.code === 'PULL_ALREADY_ACTIVE') {
+            return {
+              statusCode: 409,
+              body: { success: false, error: error.message, data: { job: error.activeJob } },
+            };
+          }
           return { statusCode: 502, body: { success: false, error: 'Could not start the House model download: ' + error.message } };
         }
-        if (!pullResponse.ok) {
-          this.managedModelPullActive = false;
-          const detail = await pullResponse.json().catch(() => ({}));
-          return {
-            statusCode: 502,
-            body: { success: false, error: detail.error || 'House Ollama rejected the model pull (HTTP ' + pullResponse.status + ').' },
-          };
-        }
-        if (!pullResponse.body) {
-          this.managedModelPullActive = false;
-          return { statusCode: 502, body: { success: false, error: 'House Ollama did not provide a model-download progress stream.' } };
-        }
-        let finished = false;
-        const finishPull = () => {
-          if (finished) return;
-          finished = true;
-          this.managedModelPullActive = false;
-        };
-        return {
-          statusCode: 200,
-          headers: {
-            'Content-Type': 'application/x-ndjson; charset=utf-8',
-            'Cache-Control': 'no-store',
-            'X-Accel-Buffering': 'no',
-          },
-          stream: pullResponse.body,
-          onStreamComplete: finishPull,
-        };
       }
 
       if (path === 'inference/managed/models/delete' && method === 'POST') {
@@ -2211,7 +2221,8 @@ export class HouseServer {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(model) || model.split('/').some(part => part === '..')) {
           return { statusCode: 400, body: { success: false, error: 'A valid installed model name is required.' } };
         }
-        if (this.managedModelPullActive) {
+        const pullStatus = await this.managedModelPullManager.getStatus();
+        if (pullStatus.active_job) {
           return { statusCode: 409, body: { success: false, error: 'Wait for the active model download to finish before removing a model.' } };
         }
         try {
