@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   HOUSE_MEMORY_CHECKPOINT_GUIDANCE,
   buildHouseRecordRetrievalGuidance,
+  buildHouseTurnClosureGuidance,
 } from '../src/runtime/house-text-runtime.js';
 
 test('resident turn guidance includes an explicit, selective memory checkpoint', () => {
@@ -53,4 +54,36 @@ test('resident retrieval guidance does not promise unavailable retrieval capabil
   assert.match(listOnly, /Use house_list_memories/);
   assert.doesNotMatch(listOnly, /use house_search_memories/);
   assert.equal(buildHouseRecordRetrievalGuidance([]), '');
+});
+
+
+test('catalog-mode closure guidance covers durable records, selective memory, and honest completion', () => {
+  const guidance = buildHouseTurnClosureGuidance([
+    'house_search_memories',
+    'house_search_experiences',
+    'house_save_memory',
+  ]);
+  assert.match(guidance, /selected slice, not a complete archive/);
+  assert.match(guidance, /memories are deliberate durable takeaways; experiences record what happened/);
+  assert.match(guidance, /use the House tool catalog/);
+  assert.match(guidance, /Before ending a meaningful turn or yielding a work slice/);
+  assert.match(guidance, /search existing memories/);
+  assert.match(guidance, /source_experience_ids/);
+  assert.match(guidance, /A tool announcement or catalog match is not execution/);
+  assert.match(guidance, /Distinguish completion of the current request or work slice/);
+  assert.match(guidance, /unfinished larger objective complete/);
+});
+
+test('catalog-mode closure guidance does not promise unavailable memory capabilities', () => {
+  const guidance = buildHouseTurnClosureGuidance([]);
+  assert.match(guidance, /If none is available, say that you could not search/);
+  assert.match(guidance, /no memory-save capability is enabled/);
+  assert.doesNotMatch(guidance, /Use house_save_memory only when something merits retention/);
+  assert.doesNotMatch(guidance, /Before saving, search existing memories/);
+});
+
+test('catalog-mode closure guidance marks resident rest as terminal when available', () => {
+  const guidance = buildHouseTurnClosureGuidance(['house_save_memory', 'house_rest']);
+  assert.match(guidance, /house_rest is a terminal lifecycle choice/);
+  assert.match(guidance, /before invoking it/);
 });

@@ -2081,6 +2081,12 @@ export class ToolExecutor {
           content: { type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' },
           type: { type: 'string', enum: ['fact', 'preference', 'working_note'], description: 'Memory category; defaults to working_note.' },
           reason: { type: 'string', maxLength: 2000, description: 'Why this is worth remembering.' },
+          source_experience_ids: {
+            type: 'array',
+            items: { type: 'string', minLength: 1, maxLength: 200 },
+            maxItems: 20,
+            description: 'Exact IDs of supporting House experience records returned by House retrieval tools. Omit when the supporting IDs are unknown.',
+          },
         }, required: ['content'],
       }],
       ['house_save_scratch', 'Save a note in your private Personal Space scratchpad. Persistent notes are Git-versioned. Set disposable=true for temporary notes that expire after ttl_hours (1–720, default 24) and are deliberately kept outside Git history. Scratch notes are not Memory Palace memories.', {

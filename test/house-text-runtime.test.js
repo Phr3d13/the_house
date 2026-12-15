@@ -456,6 +456,46 @@ test('native text runtime uses the real broker and releases transferred House ad
 });
 
 
+
+test('catalog-mode resident turns receive shared closure guidance without extra advertised schemas', async () => {
+  const broker = makeBroker({ resultText: 'The request is complete.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-closure-test' });
+  const execution = executionContext();
+  const availableCapabilities = [
+    'house_search_memories',
+    'house_search_experiences',
+    'house_save_memory',
+  ];
+
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-closure-test',
+    resident_id: 'resident-closure-test',
+    conversation_id: 'conversation-closure-test',
+    house_context: houseContext('resident-closure-test', 'conversation-closure-test'),
+    input: { role: 'user', content: 'Please review this question.' },
+    available_capabilities: availableCapabilities,
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
+    capability_catalog: async () => [],
+    capability_executor: async () => ({ success: true, data: {} }),
+    execution_context: execution.context,
+  });
+
+  const firstRequest = broker.calls[0];
+  const systemPrompt = firstRequest.messages
+    .filter(message => message.role === 'system')
+    .map(message => message.content)
+    .join('\n');
+  assert.deepEqual(firstRequest.tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  assert.match(systemPrompt, /selected slice, not a complete archive/);
+  assert.match(systemPrompt, /Before ending a meaningful turn or yielding a work slice/);
+  assert.match(systemPrompt, /source_experience_ids/);
+  assert.match(systemPrompt, /Distinguish completion of the current request or work slice/);
+  assert.equal(result.content, 'The request is complete.');
+  await runtime.stop();
+});
+
 test('native runtime accepts the House-provided capability catalog beyond its legacy built-ins', async () => {
   const calls = [];
   const broker = {
@@ -2942,7 +2982,8 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
   const initialSystem = calls[0].messages.filter(message => message.role === 'system')
     .map(message => message.content).join('\n');
   assert.match(initialSystem, /HOUSE TOOL CATALOG/);
-  assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL|MEMORY CHECKPOINT/);
+  assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL:/);
+  assert.match(initialSystem, /RESPONSE CLOSURE:/);
   assert.deepEqual(executions, [{
     name: 'house_web_search',
     args: { query: 'Ollama API documentation' },
