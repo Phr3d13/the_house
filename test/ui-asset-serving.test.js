@@ -119,6 +119,10 @@ test('resident inference usage telemetry is exposed without conversation content
 
 
 test('server serves and fingerprints every imported browser helper module', () => {
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/active-workspace\.js'\)/);
+  assert.match(serverSource, /pathname === '\/src\/ui\/active-workspace\.js'/);
+  assert.match(serverSource, /active-workspace\.js\?v=/);
+  assert.match(clientSource, /from "\.\/active-workspace\.js"/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/work-recovery-counts\.js'\)/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'model-catalog-search\.js'\)/);
   assert.match(serverSource, /pathname === '\/src\/model-catalog-search\.js'/);

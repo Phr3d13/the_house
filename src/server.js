@@ -69,6 +69,7 @@ async function getUiClientVersion() {
   const files = [
     resolve(SERVER_SOURCE_DIR, '..', 'index.html'),
     resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/active-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
     resolve(SERVER_SOURCE_DIR, 'model-catalog-search.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
@@ -1899,6 +1900,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the workspace-selection persistence helper imported by the browser client.
+    if (method === 'GET' && pathname === '/src/ui/active-workspace.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/active-workspace.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to serve UI active workspace helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI active workspace helper' } };
+      }
+    }
+
     // Serve the shared browser model-catalog helper as an ES module.
     if (method === 'GET' && pathname === '/src/ui/model-catalog.js') {
       try {
@@ -1980,6 +1996,7 @@ export class HouseServer {
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
+          .replace('from "./active-workspace.js"', `from "./active-workspace.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
