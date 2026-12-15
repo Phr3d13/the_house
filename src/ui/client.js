@@ -1276,6 +1276,7 @@ function renderManagedModelPull(job) {
     managedModelPullCancelBtn.disabled = !active || job?.status === "cancelling";
     if (!job) {
         managedModelPullProgress.hidden = true;
+        renderManagedModelPullHistory();
         return;
     }
 
@@ -1325,6 +1326,7 @@ function renderManagedModelPull(job) {
         managedModelManagerStatus.textContent =
             `House Ollama is downloading ${job.model}. Closing this window or refreshing the page will not stop the download.`;
     }
+    renderManagedModelPullHistory();
 }
 
 function scheduleManagedModelPullPoll(delayMs = 1000) {
