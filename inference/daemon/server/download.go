@@ -200,8 +200,10 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 			return restoredParts[i].Offset < restoredParts[j].Offset
 		})
 		var expectedOffset int64
-		for _, part := range restoredParts {
-			if part.Offset != expectedOffset {
+		for index, part := range restoredParts {
+			// run() uses the part index to remove sidecar files after assembly,
+			// so restored part numbers must remain contiguous and offset-ordered.
+			if part.N != index || part.Offset != expectedOffset {
 				validPartialState = false
 				break
 			}
