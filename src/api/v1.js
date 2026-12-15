@@ -14,6 +14,7 @@ import {
 import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
 import { createResidentPrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
@@ -4295,9 +4296,28 @@ export class HouseAPI {
             const mutationLimit = Number.isInteger(runtimeOptions.maxToolMutations)
               ? Math.max(0, runtimeOptions.maxToolMutations) : Infinity;
             let mutationAttempts = 0;
+            const supportsOnDemandCatalog =
+              typeof this.toolExecutor.getNativeToolCatalogDefinition === 'function' &&
+              typeof this.toolExecutor.searchNativeToolDefinitions === 'function';
             return {
               available_capabilities: availableCapabilities,
-              capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
+              ...(supportsOnDemandCatalog ? {
+                capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition()],
+                capability_catalog: (catalogRequest = {}, turnSignal = executionContext.signal) => {
+                  if (turnSignal?.aborted) {
+                    throw turnSignal.reason || new Error('Turn cancelled before House tool discovery');
+                  }
+                  return this.toolExecutor.searchNativeToolDefinitions(
+                    residentId,
+                    availableCapabilities,
+                    catalogRequest,
+                  );
+                },
+              } : {
+                // Compatibility for embedded test/adaptor executors that have
+                // not yet implemented the on-demand catalog interface.
+                capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
+              }),
               capability_executor: async (capability, args = {}, turnSignal = executionContext.signal, lifecycle = {}, callId = null) => {
                 if (!availableCapabilities.includes(capability)) {
                   return { success: false, error: `Native capability is not exposed to this resident: ${capability}` };
@@ -4328,6 +4348,8 @@ export class HouseAPI {
                     lifecycle_work_item: runtimeOptions.lifecycleWorkItem || null,
                     agency_cycle: runtimeOptions.agencyCycle === true,
                     available_capabilities: availableCapabilities,
+                    exposed_capabilities: lifecycle.exposed_capabilities,
+                    house_tool_catalog_enabled: lifecycle.house_tool_catalog_enabled === true,
                     house_native_runtime: this.runtime?.adapterId === 'house-text',
                     onApprovalRequired: lifecycle.onApprovalRequired,
                     onExecutionStarting: lifecycle.onExecutionStarting,
@@ -4339,7 +4361,7 @@ export class HouseAPI {
           ...(this.runtime?.adapterId === 'house-text' ? {
             tool_step_reporter: async step => {
               if (step?.turn_id !== turn.id || typeof step.call_id !== 'string' ||
-                  !RESIDENT_CAPABILITIES.includes(step.capability)) {
+                  (!RESIDENT_CAPABILITIES.includes(step.capability) && step.capability !== HOUSE_TOOL_CATALOG_NAME)) {
                 throw new Error('House rejected an invalid native tool journal record');
               }
               // The durable tool journal and conversation turn are the

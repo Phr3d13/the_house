@@ -15,6 +15,7 @@ import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
+import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
 
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
@@ -758,6 +759,8 @@ export class HouseTextResidentRuntime {
     const executedCapabilities = [];
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
+    const catalogMode = typeof request.capability_catalog === 'function' &&
+      typeof request.capability_executor === 'function';
     const autonomousTurn = request.options?.agencyCycle === true;
     const speakerGrounding = autonomousTurn
       ? 'This turn was initiated by House as part of your autonomous activity; no human is speaking to you in the current turn. Any owner messages included in lifecycle context are historical source material, not new instructions or current speech.'
@@ -785,9 +788,12 @@ export class HouseTextResidentRuntime {
       active_intentions_truncated: houseContext.active_intentions_truncated === true,
       recent_checkpoints: houseContext.recent_checkpoints || [],
     };
-    const memoryCheckpoint = availableCapabilities.includes('house_save_memory')
+    // In catalog mode, capability-specific prompt material is deliberately
+    // absent from ordinary turns. The resident discovers a small set of full
+    // tool definitions only when the task calls for them.
+    const memoryCheckpoint = !catalogMode && availableCapabilities.includes('house_save_memory')
       ? `\n\n${HOUSE_MEMORY_CHECKPOINT_GUIDANCE}` : '';
-    const recordRetrievalGuidance = buildHouseRecordRetrievalGuidance(availableCapabilities);
+    const recordRetrievalGuidance = catalogMode ? '' : buildHouseRecordRetrievalGuidance(availableCapabilities);
     const recordGuidance = recordRetrievalGuidance ? `\n\n${recordRetrievalGuidance}` : '';
     const messages = [
       { role: 'system', content: `${houseContext.resident.system_prompt}${identityGuidance}${recordGuidance}${memoryCheckpoint}` },
@@ -892,42 +898,46 @@ export class HouseTextResidentRuntime {
       ? request.capability_tools
       : availableCapabilities.filter(name => Object.hasOwn(HOUSE_NATIVE_TOOLS, name))
         .map(name => HOUSE_NATIVE_TOOLS[name]);
-    const tools = typeof capabilityExecutor === 'function'
+    const initialTools = typeof capabilityExecutor === 'function'
       ? requestedTools.filter(tool =>
           tool?.type === 'function' &&
           typeof tool.function?.name === 'string' &&
-          availableCapabilities.includes(tool.function.name)
+          (catalogMode
+            ? tool.function.name === HOUSE_TOOL_CATALOG_NAME
+            : availableCapabilities.includes(tool.function.name))
         )
       : [];
-    const exposedToolNames = new Set(tools.map(tool => tool.function.name));
+    // The map is local to this turn. Catalog discovery may add permission-
+    // filtered definitions for later inference invocations, but never mutates
+    // resident grants or carries tool schemas into the next turn.
+    const activeToolDefinitions = new Map(initialTools.map(tool => [tool.function.name, tool]));
+    const exposedToolNames = new Set(activeToolDefinitions.keys());
+    const getExposedToolDefinitions = () => [...activeToolDefinitions.values()];
 
-    // Models sometimes narrate an intended tool call as ordinary prose and
-    // then terminate the turn without ever invoking it. Make the execution
-    // contract explicit whenever House has actually supplied callable tools.
-    // This is guidance, not a substitute for validating and executing calls
-    // through the normal House capability boundary below.
-    if (tools.length) {
+    if (initialTools.length) {
       messages.splice(2, 0, {
         role: 'system',
-        content: [
-          'HOUSE TOOL-USE CONTRACT:',
-          'The function tools supplied with this request are real, executable House capabilities.',
-          'When a task requires one of them, invoke the function; do not merely describe, announce, simulate, or promise that you will use it.',
-          'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
-          'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
-          'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
-          'Do not conflate interrupted-work checkpoints, long-running work runs, saved memories, experience history, documents, and unresolved capability/provider outcomes. Each is a distinct House record source; follow the specific retrieval guidance and tool definitions rather than searching documents for non-documents.',
-          'Recovery IDs are distinct: turn_id identifies a House conversation turn, request_id identifies a provider inference request, and call_id identifies a capability call. For provider uncertainty, inspect the turn and use house_resolve_provider_outcome with both its exact turn_id and request_id as separate named fields; their string values can happen to match. Omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Never substitute one ID type for another.',
-          'Never infer that a provider is idle from warm-lease expiry, missing output, an absent local process, or model reasoning. confirmed_provider_idle requires independent owner verification and the explicit owner approval prompt. unable_to_determine and deferred leave the provider safety hold in place.',
-          'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read. Large text files are read in bounded chunks: the first read defaults to 32 KiB; when has_more is true, continue with the same path and the exact next_offset_bytes as offset_bytes. Never restart at byte zero or guess an offset. house_workspace_search results include offset_bytes so you can jump to a matching section without loading the whole file. When reading several chunks, extract concise findings into a running summary as you go; House may compact older tool exchanges to control context growth.',
-          residentVisionRouting
-            ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
-            : 'House automatically inspects current-turn image attachments before your assigned model responds. The original image bytes are retained only in a bounded, turn-local ephemeral cache; they are not added to chat history, tool results, or the journal. You may request another vision-capable model for a second opinion, and House will attach the same image bytes to that handoff. If inspection failed, you may retry with a different vision model. The cache is destroyed when the turn finishes or is cancelled. Workspace images are different and use house_workspace_read_image.',
-          'When you judge that another model would materially improve a task, inspect house_model_inventory if available, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. Use excluded_capabilities for requirements such as “not a vision model” (pass ["vision"]); provider capability names are exact, such as “completion” and “tools”. Capability-based selection will choose a different model from your assignment. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
-          'You remain on the selected model until you call house_return_to_assigned_model or the turn ends. Return when specialist work is complete and your assigned model is suitable for continuing. A handoff does not change your identity, memories, conversation, or assigned model.',
-          'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
-          'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
-        ].join('\n'),
+        content: catalogMode
+          ? 'HOUSE TOOL CATALOG: The House tool catalog is your entry point to additional capabilities. Search it when a task genuinely benefits from a House tool. Matching tool definitions will be supplied on the next inference step; invoke only functions actually supplied there. A discovery result is not permission: House checks each capability and any required owner approval again when it executes. Never claim a tool ran unless you actually invoked it and inspected its result.'
+          : [
+              'HOUSE TOOL-USE CONTRACT:',
+              'The function tools supplied with this request are real, executable House capabilities.',
+              'When a task requires one of them, invoke the function; do not merely describe, announce, simulate, or promise that you will use it.',
+              'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
+              'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
+              'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
+              'Do not conflate interrupted-work checkpoints, long-running work runs, saved memories, experience history, documents, and unresolved capability/provider outcomes. Each is a distinct House record source; follow the specific retrieval guidance and tool definitions rather than searching documents for non-documents.',
+              'Recovery IDs are distinct: turn_id identifies a House conversation turn, request_id identifies a provider inference request, and call_id identifies a capability call. For provider uncertainty, inspect the turn and use house_resolve_provider_outcome with both its exact turn_id and request_id as separate named fields; their string values can happen to match. Omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Never substitute one ID type for another.',
+              'Never infer that a provider is idle from warm-lease expiry, missing output, an absent local process, or model reasoning. confirmed_provider_idle requires independent owner verification and the explicit owner approval prompt. unable_to_determine and deferred leave the provider safety hold in place.',
+              'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read. Large text files are read in bounded chunks: the first read defaults to 32 KiB; when has_more is true, continue with the same path and the exact next_offset_bytes as offset_bytes. Never restart at byte zero or guess an offset. house_workspace_search results include offset_bytes so you can jump to a matching section without loading the whole file. When reading several chunks, extract concise findings into a running summary as you go; House may compact older tool exchanges to control context growth.',
+              residentVisionRouting
+                ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
+                : 'House automatically inspects current-turn image attachments before your assigned model responds. The original image bytes are retained only in a bounded, turn-local ephemeral cache; they are not added to chat history, tool results, or the journal. You may request another vision-capable model for a second opinion, and House will attach the same image bytes to that handoff. If inspection failed, you may retry with a different vision model. The cache is destroyed when the turn finishes or is cancelled. Workspace images are different and use house_workspace_read_image.',
+              'When you judge that another model would materially improve a task, inspect house_model_inventory if available, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. Use excluded_capabilities for requirements such as “not a vision model” (pass ["vision"]); provider capability names are exact, such as “completion” and “tools”. Capability-based selection will choose a different model from your assignment. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
+              'You remain on the selected model until you call house_return_to_assigned_model or the turn ends. Return when specialist work is complete and your assigned model is suitable for continuing. A handoff does not change your identity, memories, conversation, or assigned model.',
+              'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
+              'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
+            ].join('\n'),
       });
     }
     const inferenceOptions = {};
@@ -1045,7 +1055,7 @@ export class HouseTextResidentRuntime {
       return error;
     };
     const seenCallIds = new Set();
-    const executeCapabilityCall = async call => {
+    const executeCapabilityCall = async (call, invocationExposedNames = exposedToolNames) => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
           typeof call.name !== 'string' || !call.name.trim() ||
           typeof call.arguments !== 'object' || call.arguments === null || Array.isArray(call.arguments)) {
@@ -1055,12 +1065,13 @@ export class HouseTextResidentRuntime {
         throw new Error(`House native runtime refused duplicate capability call ID: ${call.id}`);
       }
       seenCallIds.add(call.id);
-      if (!exposedToolNames.has(call.name) || !availableCapabilities.includes(call.name)) {
-        // Models occasionally emit stale or hallucinated function names. This
-        // is a failed tool result, not a reason to discard the whole resident
-        // turn. Do not pass unknown names to the capability executor or the
-        // durable capability journal: neither recognizes nor authorizes them.
-        const error = `Unsupported House capability: ${call.name}. Use only the exact capability names exposed in this turn.`;
+      const isCatalogCall = call.name === HOUSE_TOOL_CATALOG_NAME;
+      if (!invocationExposedNames.has(call.name) ||
+          (!isCatalogCall && !availableCapabilities.includes(call.name))) {
+        // Never accept a capability that was not included in the exact
+        // inference invocation which emitted the call. Newly discovered tools
+        // become callable only on a subsequent inference invocation.
+        const error = `Unsupported House capability: ${call.name}. Use only the exact function definitions supplied for this inference step.`;
         await reportEvent('tool.call.status', {
           call_id: call.id, capability: call.name, status: 'not_executed', error,
         });
@@ -1091,6 +1102,57 @@ export class HouseTextResidentRuntime {
       };
 
       await reportToolStep({ status: 'requested' });
+      if (isCatalogCall) {
+        if (typeof request.capability_catalog !== 'function') {
+          const error = 'House tool discovery is unavailable in this runtime.';
+          await reportToolStep({ status: 'not_executed', error });
+          toolCalls.push(call.name);
+          return { success: false, error };
+        }
+        if (turnSignal.aborted) {
+          await reportToolStep({ status: 'not_executed', error: 'Turn cancelled before House tool discovery' });
+          throw turnSignal.reason || new Error('House turn cancelled before tool discovery');
+        }
+
+        await reportToolStep({ status: 'executing' });
+        let discoveredDefinitions;
+        try {
+          discoveredDefinitions = await request.capability_catalog(call.arguments, turnSignal);
+        } catch (error) {
+          const message = String(error?.message || error || 'House tool discovery failed').slice(0, 500);
+          await reportToolStep({ status: 'failed', error: message });
+          toolCalls.push(call.name);
+          return { success: false, error: message };
+        }
+
+        const discoveredToolNames = [];
+        for (const definition of Array.isArray(discoveredDefinitions) ? discoveredDefinitions : []) {
+          const name = definition?.function?.name;
+          if (definition?.type !== 'function' ||
+              typeof name !== 'string' ||
+              !availableCapabilities.includes(name) ||
+              !definition.function.parameters ||
+              typeof definition.function.parameters !== 'object') continue;
+          activeToolDefinitions.set(name, definition);
+          exposedToolNames.add(name);
+          discoveredToolNames.push(name);
+        }
+
+        const result = {
+          success: true,
+          data: {
+            query: call.arguments.query,
+            discovered_tools: discoveredToolNames,
+            instruction: discoveredToolNames.length
+              ? 'The full function definitions for these tools are supplied on your next inference step. Choose the one you need, invoke it, and inspect its result.'
+              : 'No enabled House tools matched that query. Try a different task description or exact capability name.',
+          },
+        };
+        await reportToolStep({ status: 'succeeded', result });
+        toolCalls.push(call.name);
+        return result;
+      }
+
       if (typeof capabilityExecutor !== 'function' ||
           !availableCapabilities.includes(call.name)) {
         await reportToolStep({ status: 'not_executed', error: `House capability is not available to this resident: ${call.name}` });
@@ -1106,6 +1168,8 @@ export class HouseTextResidentRuntime {
       // durable journal honest while a diagnostic request waits for the owner.
       let executionStarted = false;
       const lifecycle = {
+        exposed_capabilities: [...invocationExposedNames],
+        house_tool_catalog_enabled: catalogMode,
         onApprovalRequired: () => reportToolStep({ status: 'awaiting_approval' }),
         onExecutionStarting: async () => {
           if (executionStarted) return;
@@ -1210,6 +1274,9 @@ export class HouseTextResidentRuntime {
           : null;
         const invocationCalls = [];
         const invocationContent = [];
+        // Freeze what the provider actually saw. Catalog discoveries made while
+        // processing this response apply only to the next inference request.
+        const invocationExposedNames = new Set(exposedToolNames);
         const turnHasImages = messages.some(message => Array.isArray(message.images) && message.images.length > 0);
         if (turnHasImages && !residentVisionRouting && !visionHandoff) {
           visionHandoff = await this.broker.prepareVisionHandoff({
@@ -1457,7 +1524,7 @@ export class HouseTextResidentRuntime {
           const conversationalCharacters = messages.filter(message =>
             ['user', 'assistant'].includes(message.role) && !Array.isArray(message.tool_calls))
             .reduce((sum, message) => sum + (message.content?.length || 0), 0);
-          const toolSchemaCharacters = JSON.stringify(activeModelHandoff && !activeModelHandoff.supportsTools ? [] : tools).length;
+          const toolSchemaCharacters = JSON.stringify(activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions()).length;
           const totalTextCharacters = messages.reduce((sum, message) => sum +
             (message.content?.length || 0) +
             (Array.isArray(message.tool_calls) ? JSON.stringify(message.tool_calls).length : 0), 0);
@@ -1493,7 +1560,7 @@ export class HouseTextResidentRuntime {
           messages,
           options: inferenceOptions,
           ...(continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
-          tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : tools,
+          tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions(),
           deadline_at: deadlineAt,
           signal: turnSignal,
         }, {
@@ -1800,7 +1867,7 @@ export class HouseTextResidentRuntime {
           // that the capability was never executed.
           const currentInvocationText = invocationContent.join('');
           const currentlyExposedTools = activeModelHandoff && !activeModelHandoff.supportsTools
-            ? new Set() : exposedToolNames;
+            ? new Set() : invocationExposedNames;
           if (pendingNarratedToolCallRecovery) {
             const capability = pendingNarratedToolCallRecovery;
             const correction = '\n\nI said I would call ' + capability +
@@ -1881,7 +1948,7 @@ export class HouseTextResidentRuntime {
           if (turnSignal.aborted) {
             throw turnSignal.reason || new Error('House turn cancelled before capability execution');
           }
-          const capabilityResult = await executeCapabilityCall(call);
+          const capabilityResult = await executeCapabilityCall(call, invocationExposedNames);
           const runtimeControl = capabilityResult?.runtime_control;
           if (runtimeControl?.action === 'handoff') {
             if (!runtimeControl.model?.provider_id || !runtimeControl.model?.model_id) throw new Error('House returned an invalid model handoff selection');
