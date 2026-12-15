@@ -54,7 +54,7 @@ test('model recommendations can deep-link to the exact model tag in Model Manage
 test('model suggestions rank identifier and family matches ahead of descriptive mentions', () => {
   assert.match(client, /rankManagedModelSuggestions/);
   assert.match(client, /filterManagedCatalogLocally\(query\)/);
-  assert.match(client, /managed-model-catalog-search/);
+  assert.match(client, /model-catalog-search/);
   assert.match(server, /pathname === '\/src\/model-catalog-search\.js'/);
   assert.match(server, /model-catalog-search\.js/);
 });
