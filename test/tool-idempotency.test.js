@@ -50,6 +50,7 @@ test('read-only capabilities are classified as repeatable without enabling autom
     'house_search_experiences',
     'house_list_autonomy_sessions', 'house_read_autonomy_session',
     'house_list_dreaming_sessions', 'house_read_dreaming_session',
+    'house_read_memory_history', 'house_list_memory_links',
     'house_web_search', 'house_web_read', 'house_knowyourmeme',
   ]) {
     assert.equal(getCapabilityExecutionPolicy(capability).effect_class, 'read_only');
@@ -74,6 +75,8 @@ test('House mutations require future idempotency support and owner review before
     'house_dream',
     'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document',
     'house_update_document', 'house_delete_document', 'house_publish_to_house_space',
+    'house_update_memory', 'house_dispute_memory', 'house_archive_memory', 'house_delete_memory',
+    'house_restore_memory', 'house_link_memories', 'house_retract_memory_link', 'house_manage_memory_tags',
   ]) {
     const policy = getCapabilityExecutionPolicy(capability);
     assert.equal(policy.effect_class, 'house_mutation');
