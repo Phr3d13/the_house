@@ -237,6 +237,7 @@ export class HouseServer {
       cachePath: options.ollamaDbCatalogCachePath || resolve(this.dataDir, 'cache', 'ollamadb-catalog.json'),
       fetchImpl: options.ollamaDbFetch || globalThis.fetch,
     });
+    this.ollamaDbCatalogAutoRefresh = options.ollamaDbCatalogAutoRefresh !== false;
     
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
@@ -417,10 +418,12 @@ export class HouseServer {
     await this.storage.initialize();
     // Load the persistent catalog cache synchronously, but let any upstream
     // refresh continue in the background. A catalog outage never blocks House.
-    try {
-      await this.ollamaDbCatalog?.initialize?.();
-    } catch (error) {
-      console.warn('[House model catalog] Cache initialization failed:', error?.message || error);
+    if (this.ollamaDbCatalogAutoRefresh) {
+      try {
+        await this.ollamaDbCatalog?.initialize?.();
+      } catch (error) {
+        console.warn('[House model catalog] Cache initialization failed:', error?.message || error);
+      }
     }
     try {
       // The House owns global inference admission. A stopped HouseServer gets
