@@ -4323,6 +4323,19 @@ export class HouseAPI {
       const historicalImageContext = !images?.length && turnImages.length > 0
         ? { source: 'prior_owner_interaction', message_id: lifecycleImageMessageId }
         : null;
+      const requestedUserContent = content.trim() ? content : 'Please inspect the attached image.';
+      const persistedUserContent = typeof userMessage.content === 'string'
+        ? userMessage.content : requestedUserContent;
+      if (persistedUserContent !== requestedUserContent) {
+        // Preserve the exact persisted message as the runtime input, and log
+        // only lengths/IDs so this integrity diagnostic never leaks message text.
+        console.warn('[House conversation] Persisted user message differs from runtime handoff', {
+          turn_id: turn.id,
+          user_message_id: userMessage.id,
+          persisted_chars: persistedUserContent.length,
+          requested_chars: requestedUserContent.length,
+        });
+      }
       const executeAdmittedTurn = async (executionContext = {}) => {
         // House admission has completed and the adapter is about to receive
         // the turn. A crash from this point may have crossed a provider
@@ -4334,7 +4347,7 @@ export class HouseAPI {
           conversation_id,
           input: {
             role: 'user',
-            content: content.trim() ? content : 'Please inspect the attached image.',
+            content: persistedUserContent,
             ...(turnImages.length ? { images: turnImages } : {}),
             ...(historicalImageContext ? { image_context: historicalImageContext } : {}),
           },

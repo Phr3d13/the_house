@@ -11,6 +11,9 @@ test('server UI attributes persisted and live tool notices to their originating 
   assert.match(ui, /residentNameForToolCall\(stream\.residentId\)/);
   assert.doesNotMatch(ui, /Jarvis (?:requested|used|is using|tried|did not execute|is waiting)/);
   assert.match(api, /resident_id: turn\.resident_id/);
+  assert.match(api, /Persisted user message differs from runtime handoff/);
+  assert.match(api, /content: persistedUserContent/);
+  assert.doesNotMatch(api, /console\.warn\([^\n]*userMessage\.content/);
 });
 
 test('server UI exposes the complete resident palette library workflow', () => {
