@@ -2624,13 +2624,36 @@ test('orphaned resume-awake checkpoints remain reviewable when their exact turn 
     idempotency_key: attemptKey,
     user_message: { id: 'resume-awake-turn-user-message', content: 'A real turn exists.' },
   });
+
+  const ambiguousAttemptKey = 'lifecycle:recovery-resident:resume-awake:attempt:ambiguous';
+  const ambiguousItem = {
+    id: 'resume-awake:recovery-resident:2026-12-15T23:25:00.000Z',
+    type: 'self_directed',
+    source_id: 'resume-awake:recovery-resident:2026-12-15T23:25:00.000Z',
+    status: 'failed',
+    active_attempt_key: ambiguousAttemptKey,
+    last_attempt_key: ambiguousAttemptKey,
+    payload: { reason: 'resume_awake_lifecycle' },
+  };
+  const ambiguousCheckpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: 'Preserve checkpoint with unexplained source provenance',
+    next_action: 'Review the original work.',
+    status: 'interrupted',
+    work_item_id: ambiguousItem.id,
+    active_attempt_key: ambiguousAttemptKey,
+    associated_attempt_key: ambiguousAttemptKey,
+    source_event_ids: [ambiguousItem.id, 'conversation:unverified-source'],
+  });
   const lifecycle = {
     mode: 'awake',
-    items: [workItem],
+    items: [workItem, ambiguousItem],
     recovered_checkpoint_ids: [],
   };
 
   assert.deepEqual(reconcileOrphanedAutoResumeCheckpoints(storage, resident.id, lifecycle), []);
   assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
   assert.equal(storage.getConversationTurn(turn.turn.id).status, 'pending');
+  assert.equal(storage.getWorkCheckpoint(ambiguousCheckpoint.id).status, 'interrupted');
 });
