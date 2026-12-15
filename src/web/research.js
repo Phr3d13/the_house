@@ -505,23 +505,23 @@ function normalizeKymHeading(value) {
 function extractKnowYourMemeSections(text) {
   const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
   const sections = [];
+  // Prefer actual content headings. Navigation may list sections that have
+  // no content on a particular entry, so it is only a fallback.
+  for (const line of lines) {
+    const normalized = normalizeKymHeading(line);
+    if (KYM_SECTION_NAMES.has(normalized)) {
+      sections.push(normalized.replace(/\b\w/g, letter => letter.toUpperCase()));
+    }
+  }
+  if (sections.length) return [...new Set(sections)].slice(0, 24);
+
   const navigationIndex = lines.findIndex(line => /^navigation\b/i.test(line));
   if (navigationIndex >= 0) {
-    // Text-only extraction commonly flattens the site navigation into a
-    // single line instead of preserving each section as a separate heading.
     const navigation = lines.slice(navigationIndex, navigationIndex + 3).join(' ').toLowerCase();
     for (const name of KYM_SECTION_NAMES) {
       if (navigation.includes(name)) {
         sections.push(name.replace(/\b\w/g, letter => letter.toUpperCase()));
       }
-    }
-  }
-  // Only exact standalone headings count when navigation is absent; a label
-  // such as "Origin Entry" is not the article's Origin section.
-  for (const line of lines) {
-    const normalized = normalizeKymHeading(line);
-    if (KYM_SECTION_NAMES.has(normalized)) {
-      sections.push(normalized.replace(/\b\w/g, letter => letter.toUpperCase()));
     }
   }
   return [...new Set(sections)].slice(0, 24);
