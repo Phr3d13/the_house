@@ -1,3 +1,102 @@
+import {
+  classifyWorkAttemptTurnLookup,
+  RECOVERY_ATTEMPT_CLASSIFICATIONS,
+} from './recovery-coordinator.js';
+
+/**
+ * Close only scheduler-generated resume-awake checkpoints whose exact attempt
+ * is proven never to have created a House turn. This is an audited no-op
+ * reconciliation, not a general-purpose checkpoint cleanup rule.
+ */
+export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, lifecycle) {
+  if (!storage || typeof residentId !== 'string' || !residentId ||
+      typeof storage.listWorkCheckpoints !== 'function' ||
+      typeof storage.getConversationTurnByIdempotencyKey !== 'function' ||
+      typeof storage.updateWorkCheckpoint !== 'function') return [];
+
+  const items = Array.isArray(lifecycle?.items) ? lifecycle.items : [];
+  const itemsById = new Map(items.map(item => [item?.id, item]));
+  const candidates = [];
+  const pageSize = 500;
+  let offset = 0;
+
+  while (true) {
+    let page;
+    try {
+      page = storage.listWorkCheckpoints(residentId, {
+        status: 'interrupted',
+        limit: pageSize,
+        offset,
+        exclude_recovered: true,
+        exclude_work_runs: true,
+      });
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(page) || page.length === 0) break;
+    candidates.push(...page);
+    if (page.length < pageSize) break;
+    offset += page.length;
+  }
+
+  const reconciled = [];
+  const auditLine = 'House automatically closed this resume-awake checkpoint because its exact work attempt never created a House turn.';
+  for (const checkpoint of candidates) {
+    if (!checkpoint || checkpoint.resident_id !== residentId ||
+        checkpoint.status !== 'interrupted' ||
+        checkpoint.work_run_id || checkpoint.recovery_continuation_id ||
+        checkpoint.source_turn_id ||
+        (Array.isArray(checkpoint.source_event_ids) && checkpoint.source_event_ids.length > 0)) {
+      continue;
+    }
+
+    const item = itemsById.get(checkpoint.work_item_id);
+    if (!item || item.type !== 'self_directed' ||
+        typeof item.id !== 'string' || !item.id.startsWith('resume-awake:') ||
+        item.payload?.reason !== 'resume_awake_lifecycle' ||
+        !['failed', 'cancelled'].includes(item.status)) {
+      continue;
+    }
+
+    const checkpointAttemptKey = checkpoint.associated_attempt_key ||
+      checkpoint.active_attempt_key || null;
+    const currentAttemptKey = item.active_attempt_key || item.last_attempt_key || null;
+    if (!checkpointAttemptKey || !currentAttemptKey ||
+        checkpointAttemptKey !== currentAttemptKey ||
+        !isCheckpointCurrentWorkAttempt(checkpoint, item, null)) {
+      continue;
+    }
+
+    let turn;
+    try {
+      turn = storage.getConversationTurnByIdempotencyKey(residentId, checkpointAttemptKey) || null;
+    } catch {
+      continue;
+    }
+    const classification = classifyWorkAttemptTurnLookup({
+      attemptKey: checkpointAttemptKey,
+      lookupAvailable: true,
+      turn,
+    });
+    if (classification !== RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) continue;
+
+    const completedSteps = Array.isArray(checkpoint.completed_steps)
+      ? checkpoint.completed_steps.slice() : [];
+    if (!completedSteps.includes(auditLine)) completedSteps.push(auditLine);
+    try {
+      const updated = storage.updateWorkCheckpoint(checkpoint.id, {
+        status: 'abandoned',
+        next_action: null,
+        completed_steps: completedSteps,
+      });
+      if (updated) reconciled.push(checkpoint.id);
+    } catch {
+      // If durable closure fails, leave the interrupted checkpoint visible.
+    }
+  }
+  return reconciled;
+}
+
 /**
  * Returns actionable interrupted checkpoints for the generic recovery flow.
  *
