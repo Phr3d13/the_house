@@ -612,7 +612,6 @@ func TestDownloadBlobPanicInPrepareReleasesDigest(t *testing.T) {
 	}
 }
 
-
 func TestRunVerifiesBeforePromotingAndDiscardsBadPartialState(t *testing.T) {
 	payload := []byte("bad")
 	expectedDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("good")))
@@ -637,9 +636,9 @@ func TestRunVerifiesBeforePromotingAndDiscardsBadPartialState(t *testing.T) {
 
 	blobPath := filepath.Join(t.TempDir(), "blob")
 	download := &blobDownload{
-		Name: blobPath,
+		Name:   blobPath,
 		Digest: expectedDigest,
-		Total: int64(len(payload)),
+		Total:  int64(len(payload)),
 	}
 	if err := download.newPart(0, int64(len(payload))); err != nil {
 		t.Fatal(err)
