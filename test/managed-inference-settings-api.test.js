@@ -185,3 +185,40 @@ test('House Settings exposes and persists network listener changes as restart-re
   assert.equal(nonListenerUpdate.success, true);
   assert.equal(nonListenerUpdate.restart_required, false);
 });
+
+
+test('House Settings stores the OllamaDB credential without ever returning its value', () => {
+  let apiKey = '';
+  const secretSettings = {
+    getStatus: () => ({ ollamadb_api_key_configured: Boolean(apiKey) }),
+    update: updates => {
+      apiKey = updates.ollamadb_api_key;
+      return { ollamadb_api_key_configured: Boolean(apiKey) };
+    },
+  };
+  const storage = {
+    getHouseSettings: () => ({ default_model: 'ollama/qwen3:0.6b', owner_display_name: 'Owner' }),
+    updateHouseSettings: updates => updates,
+  };
+  const api = new HouseAPI(storage, { secretSettings });
+
+  const initial = api.getHouseSettings();
+  assert.equal(initial.data.ollamadb_api_key_configured, false);
+  assert.doesNotMatch(JSON.stringify(initial), /secret-value/);
+
+  const saved = api.updateHouseSettings({ ollamadb_api_key: 'secret-value-for-ollamadb' });
+  assert.equal(saved.success, true);
+  assert.equal(saved.data.ollamadb_api_key_configured, true);
+  assert.equal(apiKey, 'secret-value-for-ollamadb');
+  assert.doesNotMatch(JSON.stringify(saved), /secret-value-for-ollamadb/);
+  assert.equal(api.getHouseSettings().data.ollamadb_api_key_configured, true);
+  assert.doesNotMatch(JSON.stringify(api.getHouseSettings()), /secret-value-for-ollamadb/);
+
+  assert.equal(api.updateHouseSettings({ ollamadb_api_key: 'x'.repeat(513) }).success, false);
+  assert.equal(api.updateHouseSettings({ ollamadb_api_key: 'invalid\\nkey' }).success, false);
+
+  const cleared = api.updateHouseSettings({ ollamadb_api_key: '' });
+  assert.equal(cleared.success, true);
+  assert.equal(cleared.data.ollamadb_api_key_configured, false);
+  assert.equal(apiKey, '');
+});
