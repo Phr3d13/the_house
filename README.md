@@ -63,8 +63,8 @@ The architecture follows a three-layer model:
 ### Installation
 
 ```bash
-git clone https://github.com/your-org/the-house.git
-cd the-house
+git clone https://github.com/Phr3d13/the_house.git
+cd the_house
 npm install
 ```
 
@@ -475,4 +475,4 @@ On startup, House creates `~/.config/the-house/` and any missing configuration f
 - `server.env` stores the owner API key, optional OllamaDB API key, and other secrets.
 - `settings.env` stores non-secret operational settings, including managed inference and terminal HUD configuration.
 
-On POSIX systems, the directory is secured to mode `700` and both files to `600`. The default operational settings are a 30-minute conversation-turn deadline, a 30-minute inference idle timeout, and one concurrent resident turn. The House Settings panel can change these values; updates are persisted to `settings.env`. Explicit environment variables continue to take precedence over file values.
+On POSIX systems, the directory is secured to mode `700` and both files to `600`. The default operational settings include a disabled conversation-turn deadline (`0`), a 30-minute inference idle timeout, and one concurrent resident inference permit. The House Settings panel can change operational values; updates are persisted to `settings.env`. Explicit environment variables continue to take precedence over file values.
