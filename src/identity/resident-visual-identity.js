@@ -172,7 +172,9 @@ export function reviewResidentPalette(storage, residentId, proposalId, decision,
   proposals[index] = { ...proposals[index], status: decision, reviewed_at: reviewedAt, review_note: reviewNote.trim() || null };
   identity.proposals = proposals;
   if (decision === 'approved') {
-    const library = Array.isArray(identity.palette_library) ? identity.palette_library.slice() : [];
+    // Merge the legacy approved-proposal projection before persisting a modern
+    // library array, so existing approved palettes are never hidden by migration.
+    const library = getResidentVisualIdentity(storage, residentId).palette_library.slice();
     const existingIndex = library.findIndex(item => item.proposal_id === proposalId);
     const entry = {
       id: existingIndex >= 0 ? library[existingIndex].id : randomUUID(),
