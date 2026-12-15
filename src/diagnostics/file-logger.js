@@ -28,6 +28,7 @@ const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\
 const MAX_LOG_LINE_CHARS = 16_384;
 const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DEFAULT_ROTATED_FILES = 4;
+const MAX_RECENT_LOG_RECORDS = 2000;
 
 function sanitizeLogText(value) {
   return String(value ?? '')
@@ -82,6 +83,7 @@ export class HouseFileLogger {
     this.sizes = new Map();
     this.originals = new Map();
     this.wrappers = new Map();
+    this.recentRecords = [];
     this.installed = false;
     this.failureReported = false;
     this.ready = false;
@@ -146,12 +148,21 @@ export class HouseFileLogger {
       const timestamp = new Date().toISOString();
       const safeLevel = Object.hasOwn(LOG_METHOD_LEVELS, level) ? LOG_METHOD_LEVELS[level] : String(level || 'info').toLowerCase();
       const lines = safeText.split('\n');
-      const records = lines.map((line, index) => {
-        const bounded = line.length > MAX_LOG_LINE_CHARS
-          ? line.slice(0, MAX_LOG_LINE_CHARS) + ' … [truncated]'
-          : line;
+      const boundedLines = lines.map(line => line.length > MAX_LOG_LINE_CHARS
+        ? line.slice(0, MAX_LOG_LINE_CHARS) + ' … [truncated]'
+        : line);
+      this.recentRecords.push(...boundedLines.map(message => ({
+        channel,
+        level: safeLevel.toLowerCase(),
+        message,
+        timestamp,
+      })));
+      if (this.recentRecords.length > MAX_RECENT_LOG_RECORDS) {
+        this.recentRecords.splice(0, this.recentRecords.length - MAX_RECENT_LOG_RECORDS);
+      }
+      const records = boundedLines.map((line, index) => {
         return timestamp + ' [' + safeLevel.toUpperCase() + '] ' +
-          (index === 0 ? '' : '  ') + bounded + '\n';
+          (index === 0 ? '' : '  ') + line + '\n';
       }).join('');
       const filePath = join(this.directoryPath, LOG_CHANNELS[channel]);
       const bytes = Buffer.byteLength(records, 'utf8');
@@ -196,6 +207,21 @@ export class HouseFileLogger {
     this.wrappers.clear();
     this.installed = false;
     return true;
+  }
+
+  getRecentLogs(options = {}) {
+    const requestedLimit = Number(options.limit ?? 300);
+    const limit = Number.isSafeInteger(requestedLimit)
+      ? Math.min(MAX_RECENT_LOG_RECORDS, Math.max(1, requestedLimit))
+      : 300;
+    const sinceValue = options.since == null ? null : new Date(options.since).getTime();
+    const channel = Object.hasOwn(LOG_CHANNELS, options.channel) ? options.channel : null;
+    return this.recentRecords
+      .filter(record =>
+        (!channel || record.channel === channel) &&
+        (!Number.isFinite(sinceValue) || Date.parse(record.timestamp) >= sinceValue))
+      .slice(-limit)
+      .map(record => ({ ...record }));
   }
 
   getPaths() {

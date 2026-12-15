@@ -260,3 +260,18 @@ test('Terminal HUD restores cooked TTY mode before directly invoking House shutd
   assert.equal(hud.active, false);
   assert.equal(stdin.isRaw, false);
 });
+
+
+test('Terminal HUD accepts historical log replay without writing duplicate file records', () => {
+  const { hud } = createHud();
+  const persisted = [];
+  hud.onLog = record => persisted.push(record);
+  const timestamp = '2026-12-15T12:00:00.000Z';
+
+  assert.equal(hud.addLog('server', 'startup message', 'info', {
+    persist: false,
+    timestamp,
+  }), true);
+  assert.equal(hud.logs.server[0].at.toISOString(), timestamp);
+  assert.deepEqual(persisted, []);
+});

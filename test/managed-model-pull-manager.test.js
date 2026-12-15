@@ -144,3 +144,35 @@ test('explicit cancellation drains the Ollama request and records a resumable te
   assert.equal(shutdownStatus.latest_job.status, 'cancelled');
   assert.equal(shutdownStatus.active_job, null);
 });
+
+
+test('a stalled Ollama progress stream fails visibly with a retryable diagnostic', async t => {
+  const directory = await createDirectory(t);
+  const events = [];
+  const manager = new ManagedModelPullManager({
+    persistencePath: join(directory, 'pulls.json'),
+    getEndpoint: () => endpoint,
+    progressStallTimeoutMs: 30,
+    onEvent: event => events.push(event),
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        const chunk = new TextEncoder().encode(
+          '{"status":"downloading","total":1000,"completed":25}\\n',
+        );
+        controller.enqueue(chunk);
+        this.heartbeat = setInterval(() => {
+          try { controller.enqueue(chunk); } catch {}
+        }, 5);
+      },
+      cancel() { clearInterval(this.heartbeat); },
+    }), { headers: { 'Content-Type': 'application/x-ndjson' } }),
+  });
+
+  const started = await manager.start('qwen3:8b');
+  const failed = await waitForJob(manager, started.id, job => job?.status === 'failed');
+  assert.match(failed.error, /No progress from House Ollama/);
+  assert.match(failed.error, /retry the same model tag/);
+  assert.equal(failed.progress.completed, 25);
+  assert.ok(failed.last_progress_at);
+  assert.ok(events.some(event => event.type === 'failed' && event.job.error === failed.error));
+});

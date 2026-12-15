@@ -88,3 +88,22 @@ test('House file logger rotates bounded logs and keeps recent entries', async t 
   assert.match(previous, /third line/);
   assert.doesNotMatch(current, /first line/);
 });
+
+
+test('House file logger exposes recent sanitized log history for the HUD', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'house-file-log-recent-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { target } = createConsoleTarget();
+  const logger = new HouseFileLogger({ directoryPath: root, consoleTarget: target });
+  logger.write('server', 'startup server message');
+  logger.write('inference', 'model downloading', 'warn');
+  logger.write('server', 'api_key="secret-value"');
+
+  const recent = logger.getRecentLogs({ limit: 10 });
+  assert.equal(recent.length, 3);
+  assert.deepEqual(recent.map(record => record.channel), ['server', 'inference', 'server']);
+  assert.equal(recent[0].message, 'startup server message');
+  assert.match(recent[2].message, /REDACTED/);
+  assert.equal(recent[1].level, 'warn');
+  assert.ok(recent.every(record => typeof record.timestamp === 'string'));
+});
