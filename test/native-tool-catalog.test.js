@@ -21,6 +21,13 @@ test('House advertises one compact catalog tool and validates focused search', (
 });
 
 
+test('catalog-first prompt forbids calling names from the capability inventory before discovery', async () => {
+  const runtimeSource = await readFile(new URL('../src/runtime/house-text-runtime.js', import.meta.url), 'utf8');
+  assert.match(runtimeSource, /house_tool_catalog is the ONLY House function initially callable/);
+  assert.match(runtimeSource, /Names shown by house_list_capabilities are an inventory, not callable tools/);
+  assert.match(runtimeSource, /availability=discoverable means you MUST search house_tool_catalog first/);
+});
+
 test('house_save_memory exposes the experience provenance field accepted by its executor', () => {
   const executor = new ToolExecutor({
     storage: {
