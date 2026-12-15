@@ -184,7 +184,7 @@ func TestDownloadRedirect(t *testing.T) {
 	for _, insecure := range []bool{false, true} {
 		download := &blobDownload{
 			Name: filepath.Join(t.TempDir(), "blob"), Total: 1,
-			Digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+			Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("x"))),
 		}
 		if err := download.newPart(0, 1); err != nil {
 			t.Fatal(err)
@@ -610,4 +610,80 @@ func TestDownloadBlobPanicInPrepareReleasesDigest(t *testing.T) {
 	if _, ok := blobDownloadManager.Load(digest); ok {
 		t.Fatal("digest still registered after Prepare panicked; later pulls of it would hang")
 	}
+}
+
+
+func TestRunVerifiesBeforePromotingAndDiscardsBadPartialState(t *testing.T) {
+	payload := []byte("bad")
+	expectedDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("good")))
+
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(payload)-1, len(payload)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(cdn.Close)
+
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, cdn.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(registry.Close)
+
+	requestURL, err := url.Parse(strings.Replace(registry.URL, "127.0.0.1", "localhost", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blobPath := filepath.Join(t.TempDir(), "blob")
+	download := &blobDownload{
+		Name: blobPath,
+		Digest: expectedDigest,
+		Total: int64(len(payload)),
+	}
+	if err := download.newPart(0, int64(len(payload))); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := download.run(t.Context(), requestURL, &registryOptions{Insecure: true}); !errors.Is(err, errDigestMismatch) {
+		t.Fatalf("run() error = %v, want errDigestMismatch", err)
+	}
+
+	for _, path := range []string{blobPath + "-partial", blobPath + "-partial-0", blobPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("corrupted download artifact %q remains: %v", path, err)
+		}
+	}
+}
+
+func TestVerifyBlobFile(t *testing.T) {
+	directory := t.TempDir()
+	payload := []byte("verified blob")
+	expectedDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(payload))
+
+	t.Run("matching digest", func(t *testing.T) {
+		path := filepath.Join(directory, "matching")
+		if err := os.WriteFile(path, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyBlobFile(path, expectedDigest); err != nil {
+			t.Fatalf("verifyBlobFile() error = %v, want nil", err)
+		}
+	})
+
+	t.Run("mismatched digest", func(t *testing.T) {
+		path := filepath.Join(directory, "mismatched")
+		if err := os.WriteFile(path, []byte("corrupted blob"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyBlobFile(path, expectedDigest); !errors.Is(err, errDigestMismatch) {
+			t.Fatalf("verifyBlobFile() error = %v, want errDigestMismatch", err)
+		}
+	})
+
+	t.Run("missing file", func(t *testing.T) {
+		if err := verifyBlobFile(filepath.Join(directory, "missing"), expectedDigest); err == nil {
+			t.Fatal("verifyBlobFile() succeeded for a missing file")
+		}
+	})
 }
