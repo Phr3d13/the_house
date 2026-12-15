@@ -12,6 +12,7 @@ import {
   inspectTurnRecoveryAttempts,
   recoverClaimedWorkItemAttempt,
 } from '../tool/recovery-coordinator.js';
+import { reconcileOrphanedAutoResumeCheckpoints } from '../tool/interrupted-work-recovery.js';
 
 function workRunIdFor(item) {
   return typeof item?.payload?.work_run_id === 'string' && item.payload.work_run_id
@@ -807,6 +808,9 @@ export class AutonomyScheduler {
       if (typeof this.workStack.reconcileCheckpoints === 'function') {
         await this.workStack.reconcileCheckpoints(resident.id);
       }
+      reconcileOrphanedAutoResumeCheckpoints(
+        this.storage, resident.id, this.workStack.list(resident.id),
+      );
       // Upgrade residents who already had autonomy enabled before the
       // lifecycle stack existed: give their first bounded self-directed turn
       // immediately rather than waiting out an old long interval.
