@@ -52,9 +52,11 @@ test('model recommendations can deep-link to the exact model tag in Model Manage
 });
 
 test('model suggestions rank identifier and family matches ahead of descriptive mentions', () => {
-  assert.match(client, /searchManagedModelCatalog/);
+  assert.match(client, /rankManagedModelSuggestions/);
   assert.match(client, /filterManagedCatalogLocally\\(query\\)/);
   assert.match(client, /managed-model-catalog-search/);
+  assert.match(server, /pathname === '\/src\/ui\/managed-model-catalog-search\\.js'/);
+  assert.match(server, /ui\\/managed-model-catalog-search\\.js/);
 });
 
 test('model deletion is limited to managed Ollama and protects dependent models', () => {
