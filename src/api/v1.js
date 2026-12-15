@@ -41,6 +41,7 @@ import {
   activateResidentPalette,
   setResidentPaletteFavorite,
   duplicateResidentPalette,
+  updateResidentPalette,
 } from '../identity/resident-visual-identity.js';
 import {
   getRuntimeAssociation,
@@ -1072,6 +1073,15 @@ export class HouseAPI {
     }
     try {
       const data = duplicateResidentPalette(this.storage, residentId, paletteId, body.name || '');
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  updateResidentVisualPalette(residentId, paletteId, body = {}) {
+    try {
+      const data = updateResidentPalette(this.storage, residentId, paletteId, body);
       return { success: true, data, timestamp: new Date().toISOString() };
     } catch (error) {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };

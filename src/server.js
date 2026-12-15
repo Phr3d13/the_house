@@ -1052,7 +1052,7 @@ export class HouseServer {
               (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/visual-identity\/proposals\/[^/]+\/decision$/.test(path) && req.method === 'POST' ||
-              /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate)$/.test(path) && req.method === 'POST' ||
+              /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate|update)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -2479,7 +2479,7 @@ export class HouseServer {
             body: this.api.reviewResidentVisualPalette(residentId, proposalMatch[2], body || {}, principal),
           };
         }
-        const paletteLibraryMatch = path.match(/^residents\/([^/]+)\/visual-identity\/library\/([^/]+)\/(activate|favorite|duplicate)$/);
+        const paletteLibraryMatch = path.match(/^residents\/([^/]+)\/visual-identity\/library\/([^/]+)\/(activate|favorite|duplicate|update)$/);
         if (paletteLibraryMatch && method === 'POST') {
           const [, residentId, paletteId, action] = paletteLibraryMatch;
           if (principal?.kind === 'user' &&
@@ -2493,7 +2493,9 @@ export class HouseServer {
             ? this.api.activateResidentVisualPalette(residentId, paletteId)
             : action === 'favorite'
               ? this.api.setResidentVisualPaletteFavorite(residentId, paletteId, body || {})
-              : this.api.duplicateResidentVisualPalette(residentId, paletteId, body || {});
+              : action === 'duplicate'
+                ? this.api.duplicateResidentVisualPalette(residentId, paletteId, body || {})
+                : this.api.updateResidentVisualPalette(residentId, paletteId, body || {});
           return { statusCode: response.success ? 200 : 400, body: response };
         }
       }

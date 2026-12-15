@@ -155,6 +155,22 @@ export function duplicateResidentPalette(storage, residentId, paletteId, request
   return { entry, palette_library: library };
 }
 
+export function updateResidentPalette(storage, residentId, paletteId, input) {
+  const resident = storage.getResident(residentId);
+  if (!resident) throw new Error('Resident not found');
+  const palette = validateResidentPalette(input);
+  const state = resident.state && typeof resident.state === 'object' && !Array.isArray(resident.state) ? { ...resident.state } : {};
+  const identity = state.visual_identity && typeof state.visual_identity === 'object' ? { ...state.visual_identity } : {};
+  const library = getResidentVisualIdentity(storage, residentId).palette_library.slice();
+  const index = library.findIndex(item => item.id === paletteId || item.proposal_id === paletteId);
+  if (index < 0) throw new Error('Palette library entry not found');
+  library[index] = { ...library[index], palette, updated_at: new Date().toISOString() };
+  identity.palette_library = library;
+  state.visual_identity = identity;
+  storage.updateResident(residentId, { state });
+  return { entry: library[index], palette_library: library };
+}
+
 export function reviewResidentPalette(storage, residentId, proposalId, decision, reviewNote = '', actor = { kind: 'owner', subjectId: 'house-owner' }, options = {}) {
   if (!['approved', 'rejected'].includes(decision)) throw new Error('Decision must be approved or rejected');
   if (typeof reviewNote !== 'string' || reviewNote.length > 1000) throw new Error('Review note must be no longer than 1000 characters');
