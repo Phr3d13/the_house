@@ -4,7 +4,7 @@ import { HouseServer } from '../src/server.js';
 
 
 test('terminal HUD Ctrl+C invokes the installed House SIGINT shutdown handler directly', () => {
-  const server = new HouseServer({ dataDir: '/tmp/house-hud-sigint-routing-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-hud-sigint-routing-test' });
   let signalCalls = 0;
   server.signalHandlers = {
     SIGINT() { signalCalls += 1; },
@@ -22,7 +22,7 @@ test('server keeps database lease and runtime reference when runtime shutdown fa
   let closeCalls = 0;
   let markShutdownCalls = 0;
   let detachCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-shutdown-failure-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-shutdown-failure-test' });
   server.storage = {
     db: {},
     async close() { closeCalls += 1; },
@@ -46,7 +46,7 @@ test('server keeps database lease and runtime reference when runtime shutdown fa
 
 test('server initialization failure does not release storage while runtime stop is unresolved', async () => {
   let closeCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-init-cleanup-failure-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-init-cleanup-failure-test' });
   server.storage = {
     async initialize() {},
     async close() { closeCalls += 1; },
@@ -76,7 +76,7 @@ test('server initialization failure does not release storage while runtime stop 
 test('server shutdown can be retried without surrendering storage after runtime failure', async () => {
   let closeCalls = 0;
   let stopCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-shutdown-retry-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-shutdown-retry-test' });
   server.storage = {
     db: {},
     async close() { closeCalls += 1; this.db = null; },
@@ -112,7 +112,7 @@ test('server preserves runtime and storage when the HTTP listener cannot be clos
     close(callback) { callback(listenerError); },
     closeAllConnections() {},
   };
-  const server = new HouseServer({ dataDir: '/tmp/house-listener-shutdown-failure-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-listener-shutdown-failure-test' });
   server.server = listener;
   server.isRunning = true;
   server.isInitialized = true;
@@ -141,7 +141,7 @@ test('server preserves runtime and storage when the HTTP listener cannot be clos
 test('server retains storage ownership when database close fails, then retries cleanup', async () => {
   let runtimeStopCalls = 0;
   let storageCloseCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-storage-close-failure-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-storage-close-failure-test' });
   const storage = {
     db: {},
     serverInstance: server,
@@ -181,7 +181,7 @@ test('server retains storage ownership when database close fails, then retries c
 test('server retains runtime and storage when an autonomy cycle cannot be cancelled', async () => {
   let runtimeStopCalls = 0;
   let storageCloseCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-autonomy-shutdown-failure-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-autonomy-shutdown-failure-test' });
   server.storage = {
     db: {},
     async close() { storageCloseCalls += 1; },
@@ -214,7 +214,7 @@ test('server retains the listener drain promise when accepted requests need a sh
   let closeCallback;
   let runtimeStopCalls = 0;
   let storageCloseCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-listener-drain-retry-test', shutdownDrainTimeoutMs: 25 });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-listener-drain-retry-test', shutdownDrainTimeoutMs: 25 });
   const listener = {
     listening: true,
     close(callback) {
@@ -256,7 +256,7 @@ test('server retains the listener drain promise when accepted requests need a sh
 test('server does not abort provider conversations for House turns cancelled before dispatch', async () => {
   let runtimeCancellationCalls = 0;
   let runtimeStopCalls = 0;
-  const server = new HouseServer({ dataDir: '/tmp/house-pre-dispatch-shutdown-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-pre-dispatch-shutdown-test' });
   server.storage = {
     db: {},
     async close() { this.db = null; },
@@ -289,7 +289,7 @@ test('server does not abort provider conversations for House turns cancelled bef
 
 test('server closes House turn admission and cancels active provider turns before draining requests', async () => {
   const order = [];
-  const server = new HouseServer({ dataDir: '/tmp/house-active-turn-shutdown-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-active-turn-shutdown-test' });
   server.storage = {
     db: {},
     async close() { order.push('storage-close'); this.db = null; },
@@ -349,7 +349,7 @@ test('Ctrl+C during startup waits for initialization and never opens the HTTP li
   const initializationGate = new Promise(resolve => { finishInitialization = resolve; });
   let finishStop;
   const stopFinished = new Promise(resolve => { finishStop = resolve; });
-  const server = new HouseServer({ dataDir: '/tmp/house-startup-sigint-test' });
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-startup-sigint-test' });
   server.initialize = async () => initializationGate;
   server.stop = async () => { finishStop(); };
 
