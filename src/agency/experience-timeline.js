@@ -10,6 +10,19 @@ function boundedInteger(value, fallback, min, max) {
   return Math.min(Math.max(result, min), max);
 }
 
+function timestampMs(value) {
+  if (typeof value !== 'string' || !value.trim()) return NaN;
+  const trimmed = value.trim();
+  // SQLite CURRENT_TIMESTAMP values have no timezone suffix but are UTC.
+  // Date.parse() treats these as local time, which shifts cursor boundaries
+  // on machines outside UTC and can replay already-reflected experiences.
+  const normalized = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(trimmed)
+    ? trimmed.replace(' ', 'T') + 'Z'
+    : /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(trimmed)
+      ? trimmed + 'Z' : trimmed;
+  return Date.parse(normalized);
+}
+
 function event({ id, resident_id, kind, source, source_id, occurred_at, content, metadata = {}, conversation_id = null }) {
   return {
     id,
@@ -36,8 +49,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const activityLimit = boundedInteger(options.activity_limit, 200, 1, 2000);
   const checkpointLimit = boundedInteger(options.checkpoint_limit, 200, 1, 2000);
   const sortOrder = options.sort === 'asc' ? 'asc' : 'desc';
-  const afterAt = typeof options.after_occurred_at === 'string' && options.after_occurred_at.trim()
-    ? Date.parse(options.after_occurred_at) : NaN;
+  const afterAt = timestampMs(options.after_occurred_at);
   const afterId = typeof options.after_event_id === 'string' ? options.after_event_id : '';
   const cursorOptions = Number.isFinite(afterAt)
     ? { after_occurred_at: options.after_occurred_at, after_event_id: afterId }
@@ -142,13 +154,18 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   }
 
   candidates.sort((a, b) => {
-    const timeOrder = String(a.occurred_at || '').localeCompare(String(b.occurred_at || ''));
-    return (sortOrder === 'asc' ? timeOrder : -timeOrder) || a.id.localeCompare(b.id) * (sortOrder === 'asc' ? 1 : -1);
+    const leftAt = timestampMs(a.occurred_at);
+    const rightAt = timestampMs(b.occurred_at);
+    const timeOrder = Number.isFinite(leftAt) && Number.isFinite(rightAt)
+      ? leftAt - rightAt
+      : String(a.occurred_at || '').localeCompare(String(b.occurred_at || ''));
+    return (sortOrder === 'asc' ? timeOrder : -timeOrder) ||
+      a.id.localeCompare(b.id) * (sortOrder === 'asc' ? 1 : -1);
   });
   const cursorFiltered = Number.isFinite(afterAt)
     ? candidates.filter(item => {
       if (!item.occurred_at) return false;
-      const eventAt = Date.parse(item.occurred_at);
+      const eventAt = timestampMs(item.occurred_at);
       if (!Number.isFinite(eventAt)) return false;
       return eventAt > afterAt || (eventAt === afterAt && afterId && item.id.localeCompare(afterId) > 0);
     })
