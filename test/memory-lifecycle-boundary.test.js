@@ -318,8 +318,8 @@ test('resident memory governance verifies evidence and preserves a complete revi
     id: '00000000-0000-4000-8000-000000000066', conversation_id: otherChat.id,
     role: 'user', content: 'This evidence belongs to another resident.',
   });
-  const evidenceId = \`message:\${evidence.id}\`;
-  const otherEvidenceId = \`message:\${otherEvidence.id}\`;
+  const evidenceId = `message:${evidence.id}`;
+  const otherEvidenceId = `message:${otherEvidence.id}`;
 
   const oldMemory = storage.createMemory({
     id: '00000000-0000-4000-8000-000000000067', resident_id: resident.id,
