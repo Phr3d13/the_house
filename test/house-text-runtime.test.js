@@ -578,6 +578,71 @@ test('native runtime offers and executes only its House-mediated datetime capabi
   await runtime.stop();
 });
 
+test('native runtime offers a dedicated one-call Know Your Meme lookup from its fallback catalogue', async () => {
+  const calls = [];
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      options.onDispatch?.();
+      if (calls.length === 1) {
+        assert.deepEqual(request.tools.map(tool => tool.function.name), ['house_knowyourmeme']);
+        assert.match(
+          request.messages.find(message => message.role === 'system').content,
+          /use house_knowyourmeme with the plain meme name/i,
+        );
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: {
+            id: 'call-kym-lookup',
+            name: 'house_knowyourmeme',
+            arguments: { meme: 'Loss' },
+          },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'I found the Loss entry on Know Your Meme.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-kym-fallback' });
+  const invoked = [];
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-kym-fallback',
+    resident_id: 'resident-kym-fallback',
+    conversation_id: 'conversation-kym-fallback',
+    house_context: houseContext('resident-kym-fallback', 'conversation-kym-fallback'),
+    input: { role: 'user', content: 'Look up Loss on Know Your Meme.' },
+    available_capabilities: ['house_knowyourmeme'],
+    // Deliberately omit capability_tools to exercise HOUSE_NATIVE_TOOLS.
+    capability_executor: async (name, args) => {
+      invoked.push({ name, args });
+      return { success: true, data: { found: true, title: 'Loss' } };
+    },
+    execution_context: executionContext().context,
+  });
+
+  assert.deepEqual(calls[0].tools.map(tool => tool.function.name), ['house_knowyourmeme']);
+  assert.deepEqual(calls[1].tools.map(tool => tool.function.name), ['house_knowyourmeme']);
+  assert.deepEqual(invoked, [{ name: 'house_knowyourmeme', args: { meme: 'Loss' } }]);
+  assert.equal(result.content, 'I found the Loss entry on Know Your Meme.');
+  assert.deepEqual(result.adapter_metadata.tool_calls, ['house_knowyourmeme']);
+  assert.equal(result.adapter_metadata.inference_invocations, 2);
+  await runtime.stop();
+});
+
 test('native runtime returns unavailable capabilities as recoverable tool results and rejects malformed calls', async () => {
   const makeToolBroker = calls => {
     let invocation = 0;
