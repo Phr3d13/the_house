@@ -1124,12 +1124,13 @@ async function searchKnowYourMemeEntries(query, options = {}) {
         const key = new URL(item.url).href.toLowerCase();
         const existing = candidates.get(key);
         candidates.set(key, {
-          ...(existing || {}),
           ...item,
+          ...(existing || {}),
           page_type: 'meme_entry',
           ...(item.snippet || item.description
             ? { kym_feed_summary: item.snippet || item.description }
             : {}),
+          source: existing?.source || item.source,
           search_provider: existing?.search_provider || 'knowyourmeme-rss',
         });
       }
