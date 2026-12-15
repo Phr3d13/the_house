@@ -1053,6 +1053,11 @@ async function searchManagedModelCatalog(query, sequence) {
         renderManagedModelSuggestions(data.models || [], query, data.source || "cache");
         if (data.error) managedModelCatalogStatus.textContent += ` Catalog refresh unavailable: ${data.error}`;
         if (data.rate_limited) managedModelCatalogStatus.textContent += " Online search is rate-limited; showing cached matches.";
+        if (data.status?.key_format_valid === false) {
+            managedModelCatalogStatus.textContent += " The saved OllamaDB key should start with odb_; update it in House Settings.";
+        } else if (data.status?.configured === false) {
+            managedModelCatalogStatus.textContent += " Add an OllamaDB API key in House Settings for online results.";
+        }
     } catch (error) {
         if (error.name === "AbortError" || sequence !== managedModelSearchSequence) return;
         managedModelCatalogStatus.textContent = "Catalog search unavailable: " + error.message + ". Cached matches remain available.";
