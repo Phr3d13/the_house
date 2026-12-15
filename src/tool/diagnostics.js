@@ -7,6 +7,7 @@ import path from 'node:path';
 import { statfs, readFile } from 'node:fs/promises';
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createModelStoreTriager } from '../inference/model-store-triage.js';
 
 const execFile = promisify(execFileCallback);
 const COMMAND_TIMEOUT_MS = 1800;
@@ -175,6 +176,11 @@ export function createDiagnosticTools(options = {}) {
       ? options.getOllamaBaseUrl()
       : options.ollamaBaseUrl || process.env.OLLAMA_HOST,
   );
+  const triageModelStore = createModelStoreTriager({
+    storeDirectory: options.modelStoreTriageDirectory || process.env.HOUSE_MODEL_STORE_TRIAGE_DIRECTORY || null,
+    pullHistoryPath: options.modelPullHistoryPath || null,
+    logDirectory: options.houseLogDirectory || null,
+  });
 
   return {
     async systemResources() {
@@ -199,6 +205,10 @@ export function createDiagnosticTools(options = {}) {
           ? options.getResidencyStatus()
           : { available: false, reason: 'residency_manager_unavailable' },
       };
+    },
+
+    async modelStoreTriage() {
+      return triageModelStore();
     },
 
     async modelInventory() {
