@@ -538,7 +538,7 @@ export class HouseAPI {
         (typeof body.owner_display_name !== 'string' || body.owner_display_name.trim().length > 60))
       return { success: false, error: 'owner_display_name must be text no longer than 60 characters', timestamp: new Date().toISOString() };
     if (body.ollamadb_api_key !== undefined &&
-        (typeof body.ollamadb_api_key !== 'string' || body.ollamadb_api_key.trim().length > 512 || /[\\x00-\\x1f\\x7f]/.test(body.ollamadb_api_key)))
+        (typeof body.ollamadb_api_key !== 'string' || body.ollamadb_api_key.trim().length > 512 || /[\x00-\x1f\x7f]/.test(body.ollamadb_api_key)))
       return { success: false, error: 'ollamadb_api_key must be text no longer than 512 characters and contain no control characters', timestamp: new Date().toISOString() };
     const ranges = {
       server_port: [1, 65535],
