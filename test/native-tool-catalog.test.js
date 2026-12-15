@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   HOUSE_TOOL_CATALOG_DEFINITION,
   HOUSE_TOOL_CATALOG_NAME,
@@ -70,4 +71,14 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
 test('catalog discovery is classified as a repeatable read for interrupted-turn recovery', () => {
   assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.effect_class, 'read_only');
   assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.retry_requires_owner_review, false);
+});
+
+
+test('House API sends only the catalog initially and resolves schemas against resident grants', async () => {
+  const apiSource = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
+  assert.match(apiSource, /capability_tools:\s*\[this\.toolExecutor\.getNativeToolCatalogDefinition\(\)\]/);
+  assert.match(apiSource, /this\.toolExecutor\.searchNativeToolDefinitions\(\s*residentId,\s*availableCapabilities/);
+  assert.match(apiSource, /exposed_capabilities:\s*lifecycle\.exposed_capabilities/);
+  assert.match(apiSource, /step\.capability !== HOUSE_TOOL_CATALOG_NAME/);
+  assert.match(apiSource, /supportsOnDemandCatalog/);
 });
