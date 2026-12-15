@@ -156,10 +156,15 @@ test('a stalled Ollama progress stream fails visibly with a retryable diagnostic
     onEvent: event => events.push(event),
     fetchImpl: async () => new Response(new ReadableStream({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode(
+        const chunk = new TextEncoder().encode(
           '{"status":"downloading","total":1000,"completed":25}\\n',
-        ));
+        );
+        controller.enqueue(chunk);
+        this.heartbeat = setInterval(() => {
+          try { controller.enqueue(chunk); } catch {}
+        }, 5);
       },
+      cancel() { clearInterval(this.heartbeat); },
     }), { headers: { 'Content-Type': 'application/x-ndjson' } }),
   });
 
