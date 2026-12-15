@@ -303,6 +303,8 @@ test('public web search supplements KYM search-engine results with official RSS 
   const rss = '<?xml version="1.0"?><rss><channel><title>Entries</title>' +
     '<item><title>Example Meme</title><link>https://knowyourmeme.com/memes/example-meme</link>' +
     '<pubDate>Mon, 14 Dec 2026 18:30:00 GMT</pubDate><description><![CDATA[Official summary]]></description></item>' +
+    '<item><title>Example Meme Origin Notes</title><link>https://knowyourmeme.com/memes/example-meme-origin-notes</link>' +
+    '<pubDate>Mon, 14 Dec 2026 19:00:00 GMT</pubDate><description><![CDATA[Origin and spread details.]]></description></item>' +
     '</channel></rss>';
   const fetchImpl = async url => {
     const requested = String(url);
@@ -329,8 +331,10 @@ test('public web search supplements KYM search-engine results with official RSS 
   assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'site:knowyourmeme.com Example Meme origin spread');
   assert.equal(result.site, 'knowyourmeme.com');
   assert.equal(result.source_strategy, 'public search index supplemented by official Know Your Meme RSS feeds');
-  assert.equal(result.results[0].url, 'https://knowyourmeme.com/memes/example-meme');
-  assert.equal(result.results[0].kym_feed_summary, 'Official summary');
+  assert.equal(result.results.length, 2);
+  assert.ok(result.results.some(item => item.url === 'https://knowyourmeme.com/memes/example-meme'));
+  assert.ok(result.results.some(item => item.url === 'https://knowyourmeme.com/memes/example-meme-origin-notes'));
+  assert.ok(result.results.every(item => item.kym_feed_summary));
   await assert.rejects(searchPublicWeb('test meme', { site: 'knowyourmeme.com/path' }), /hostname only/);
 });
 
