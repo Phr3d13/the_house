@@ -89,9 +89,19 @@ test('OllamaDB catalog uses Bearer auth, reads list response data, searches tags
   assert.equal(result.source, 'cache+ollamadb');
   assert.equal(result.models[0].identifier, 'qwen3:4b');
   assert.deepEqual(result.models[0].capability, ['tools', 'thinking']);
+  const searchRequestCount = () => requests.filter(request =>
+    request.path.endsWith('/models') && request.search === 'qwen3').length;
+  assert.equal(searchRequestCount(), 1);
   assert.ok(requests.some(request => request.path.endsWith('/models') &&
     request.search === 'qwen3' && request.authorization === 'Bearer odb_test_key'));
   assert.ok(requests.some(request => request.path.endsWith('/meta') && request.authorization === undefined));
+
+  const cachedSearch = await catalog.search('qwen3');
+  assert.equal(cachedSearch.source, 'cache');
+  assert.equal(searchRequestCount(), 1);
+  await catalog.refresh({ force: true });
+  await catalog.search('qwen3');
+  assert.equal(searchRequestCount(), 2, 'successful catalog refresh invalidates older tag-search cache');
 
   const saved = JSON.parse(await readFile(cachePath, 'utf8'));
   assert.equal(saved.version, 1);
