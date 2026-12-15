@@ -4339,6 +4339,8 @@ export class HouseAPI {
                     lifecycle_work_item: runtimeOptions.lifecycleWorkItem || null,
                     agency_cycle: runtimeOptions.agencyCycle === true,
                     available_capabilities: availableCapabilities,
+                    exposed_capabilities: lifecycle.exposed_capabilities,
+                    house_tool_catalog_enabled: lifecycle.house_tool_catalog_enabled === true,
                     house_native_runtime: this.runtime?.adapterId === 'house-text',
                     onApprovalRequired: lifecycle.onApprovalRequired,
                     onExecutionStarting: lifecycle.onExecutionStarting,
