@@ -23,7 +23,10 @@ test('House advertises one compact catalog tool and validates focused search', (
 
 test('house_save_memory exposes the experience provenance field accepted by its executor', () => {
   const executor = new ToolExecutor({
-    storage: { getResident: residentId => ({ id: residentId, status: 'active' }) },
+    storage: {
+      getResident: residentId => ({ id: residentId, status: 'active' }),
+      isResidentCapabilityEnabled: (_residentId, capability) => capability === 'house_save_memory',
+    },
   });
   const definition = executor.getNativeToolDefinitions(
     'resident-memory-schema-test',
