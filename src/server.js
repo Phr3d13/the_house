@@ -1488,7 +1488,22 @@ export class HouseServer {
     this.server = null;
     this.listenerClosePromise = null;
 
-    // Only after accepted requests and scheduled work have drained may the runtime be stopped.
+    // Stop server-owned model pulls before stopping their Ollama daemon.
+    // This lets Ollama persist completed partial chunks and release its pull
+    // request context cleanly instead of being killed underneath an active job.
+    const managedPullsStopped = this.managedModelPullManager
+      ? await attempt('Managed Ollama model pull shutdown', () =>
+        this.managedModelPullManager.stopAll({ timeoutMs: this.shutdownDrainTimeoutMs }))
+      : true;
+    if (!managedPullsStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: managed model downloads did not cancel cleanly; Ollama and storage were intentionally kept available. Retry shutdown after the pull settles.',
+      );
+    }
+
+    // Only after accepted requests, scheduled work, and model pulls have drained may the runtime be stopped.
     let runtimeStopped = !this.runtime && !this.orphanedInferenceSupervisor;
     if (this.runtime && typeof this.runtime.stop === 'function') {
       runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
