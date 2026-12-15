@@ -26,6 +26,14 @@ test('remembers the last resident independently for owner and user sessions', ()
     assert.equal(readActiveResidentId(persistent, fallback, 'user'), 'resident-b');
 });
 
+test('keeps the legacy null-role storage namespace for local bootstrap sessions', () => {
+    const persistent = new MemoryStorage();
+    const fallback = new MemoryStorage();
+
+    writeActiveConversationId(persistent, fallback, null, 'resident-a', 'local-conversation');
+    assert.equal(persistent.getItem('house.activeConversation.null.resident-a'), 'local-conversation');
+    assert.equal(readActiveConversationId(persistent, fallback, null, 'resident-a'), 'local-conversation');
+});
 test('remembers a separate conversation for each resident and access role', () => {
     const persistent = new MemoryStorage();
     const fallback = new MemoryStorage();

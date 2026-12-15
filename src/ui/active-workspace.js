@@ -2,7 +2,8 @@ const ACTIVE_RESIDENT_KEY = "house.activeResident";
 const ACTIVE_CONVERSATION_KEY = "house.activeConversation";
 
 function normalizedRole(role) {
-    return role === "user" ? "user" : "owner";
+    if (role === "owner" || role === "user") return role;
+    return String(role ?? "null");
 }
 
 function safeGet(storage, key) {
