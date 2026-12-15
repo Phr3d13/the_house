@@ -4296,19 +4296,28 @@ export class HouseAPI {
             const mutationLimit = Number.isInteger(runtimeOptions.maxToolMutations)
               ? Math.max(0, runtimeOptions.maxToolMutations) : Infinity;
             let mutationAttempts = 0;
+            const supportsOnDemandCatalog =
+              typeof this.toolExecutor.getNativeToolCatalogDefinition === 'function' &&
+              typeof this.toolExecutor.searchNativeToolDefinitions === 'function';
             return {
               available_capabilities: availableCapabilities,
-              capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition()],
-              capability_catalog: (catalogRequest = {}, turnSignal = executionContext.signal) => {
-                if (turnSignal?.aborted) {
-                  throw turnSignal.reason || new Error('Turn cancelled before House tool discovery');
-                }
-                return this.toolExecutor.searchNativeToolDefinitions(
-                  residentId,
-                  availableCapabilities,
-                  catalogRequest,
-                );
-              },
+              ...(supportsOnDemandCatalog ? {
+                capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition()],
+                capability_catalog: (catalogRequest = {}, turnSignal = executionContext.signal) => {
+                  if (turnSignal?.aborted) {
+                    throw turnSignal.reason || new Error('Turn cancelled before House tool discovery');
+                  }
+                  return this.toolExecutor.searchNativeToolDefinitions(
+                    residentId,
+                    availableCapabilities,
+                    catalogRequest,
+                  );
+                },
+              } : {
+                // Compatibility for embedded test/adaptor executors that have
+                // not yet implemented the on-demand catalog interface.
+                capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
+              }),
               capability_executor: async (capability, args = {}, turnSignal = executionContext.signal, lifecycle = {}, callId = null) => {
                 if (!availableCapabilities.includes(capability)) {
                   return { success: false, error: `Native capability is not exposed to this resident: ${capability}` };
