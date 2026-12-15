@@ -331,7 +331,7 @@ test('house_rest terminates the current native turn and leaves the resident rest
   assert.equal(result.data.turn.status, 'completed');
   assert.equal(result.data.assistant_message.content,
     'I have recorded my decision to rest. I will remain inactive until a new House event wakes me.');
-  assert.equal(adapter.requests.length, 1, 'rest must not trigger a continuation inference');
+  assert.equal(adapter.requests.length, 2, 'rest must not trigger a continuation inference after catalog discovery');
   assert.deepEqual(storage.listMemories(resident.id), [], 'later tool calls in the same batch must not execute');
 
   const lifecycle = workStack.list(resident.id);
@@ -343,6 +343,7 @@ test('house_rest terminates the current native turn and leaves the resident rest
 
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
   assert.deepEqual(journal.map(call => [call.capability, call.status]), [
+    ['house_tool_catalog', 'succeeded'],
     ['house_rest', 'succeeded'],
     ['house_save_memory', 'not_executed'],
   ]);
@@ -361,26 +362,32 @@ test('native resident tool call executes a read-only House capability through th
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
   assert.match(result.data.assistant_message.content, /^The current date and time is \d{4}-\d{2}-\d{2}T/);
-  const exposedNativeTools = adapter.requests[0].tools.map(tool => tool.function.name).sort();
-  const expectedNativeTools = RESIDENT_CAPABILITIES
-    .filter(capability => !RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability))
-    .sort();
-  assert.deepEqual(exposedNativeTools, expectedNativeTools);
-  assert.equal(exposedNativeTools.includes('house_system_info'), true);
-  assert.equal(exposedNativeTools.includes('house_create_goal'), true);
-  assert.equal(exposedNativeTools.includes('house_workspace_read'), false);
-  assert.equal(exposedNativeTools.includes('house_system_resources'), false);
-  assert.deepEqual(adapter.requests[1].tools.map(tool => tool.function.name).sort(), expectedNativeTools);
-  assert.equal(adapter.requests[1].messages.at(-1).role, 'tool');
+  assert.deepEqual(
+    adapter.requests[0].tools.map(tool => tool.function.name),
+    ['house_tool_catalog'],
+    'ordinary inference starts with only the catalog definition',
+  );
+  const firstDiscoveredTools = adapter.requests[1].tools.map(tool => tool.function.name);
+  assert.ok(firstDiscoveredTools.includes('house_tool_catalog'));
+  assert.ok(firstDiscoveredTools.includes('house_datetime'));
+  assert.equal(firstDiscoveredTools.includes('house_workspace_read'), false);
+  assert.equal(firstDiscoveredTools.includes('house_system_resources'), false);
+  assert.equal(
+    adapter.requests[1].messages.at(-1).name,
+    'house_tool_catalog',
+    'the next inference receives the catalog result before invoking the discovered capability',
+  );
+  assert.ok(adapter.requests[2].tools.some(tool => tool.function.name === 'house_datetime'));
+  assert.equal(adapter.requests[2].messages.at(-1).name, 'house_datetime');
   const activity = storage.listAgencyActivity(resident.id);
   assert.equal(activity.some(item => item.activity_type === 'tool_invocation' && item.status === 'started'), true);
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
-  assert.equal(journal.length, 1);
-  assert.equal(journal[0].status, 'succeeded');
-  assert.equal(journal[0].capability, 'house_datetime');
-  assert.deepEqual(journal[0].arguments, {});
-  assert.equal(journal[0].result.success, true);
+  assert.deepEqual(journal.map(call => call.capability), ['house_tool_catalog', 'house_datetime']);
+  const datetimeCall = journal.find(call => call.capability === 'house_datetime');
+  assert.equal(datetimeCall.status, 'succeeded');
+  assert.deepEqual(datetimeCall.arguments, {});
+  assert.equal(datetimeCall.result.success, true);
 });
 
 test('native API journals and persists multiple capability calls in one turn', async t => {
@@ -404,7 +411,9 @@ test('native API journals and persists multiple capability calls in one turn', a
   assert.equal(result.data.status, 'completed');
   assert.match(result.data.assistant_message.content, /current date and time/i);
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
-  assert.deepEqual(journal.map(item => item.capability), ['house_datetime', 'house_save_memory']);
+  assert.deepEqual(journal.map(item => item.capability), [
+    'house_tool_catalog', 'house_datetime', 'house_save_memory',
+  ]);
   assert.ok(journal.every(item => item.status === 'succeeded'));
   const memories = storage.listMemories(resident.id);
   assert.equal(memories.some(memory => memory.content.includes('bounded multi-tool workflows')), true);
@@ -432,10 +441,13 @@ test('native capability execution rechecks House revocation after inference disp
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), false);
   assert.equal(activity.some(item => item.activity_type === 'tool_result' && item.status === 'failed'), true);
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
-  assert.equal(journal.length, 1);
-  assert.equal(journal[0].status, 'not_executed');
-  assert.equal(journal[0].result.success, false);
-  assert.match(journal[0].error, /capability has been revoked/);
+  assert.deepEqual(journal.map(call => [call.capability, call.status]), [
+    ['house_tool_catalog', 'succeeded'],
+    ['house_datetime', 'not_executed'],
+  ]);
+  const revokedCall = journal.find(call => call.capability === 'house_datetime');
+  assert.equal(revokedCall.result.success, false);
+  assert.match(revokedCall.error, /capability has been revoked/);
 });
 
 test('native tool journal preserves executed capability when continuation fails', async t => {
@@ -449,9 +461,12 @@ test('native tool journal preserves executed capability when continuation fails'
   assert.equal(result.data.status, 'failed');
   assert.match(result.data.error, /simulated continuation failure/);
   const journal = storage.listConversationTurnToolCalls(result.data.turn.id);
-  assert.equal(journal.length, 1);
-  assert.equal(journal[0].status, 'succeeded');
-  assert.equal(journal[0].result.success, true);
+  assert.deepEqual(journal.map(call => [call.capability, call.status]), [
+    ['house_tool_catalog', 'succeeded'],
+    ['house_datetime', 'succeeded'],
+  ]);
+  const datetimeCall = journal.find(call => call.capability === 'house_datetime');
+  assert.equal(datetimeCall.result.success, true);
   assert.equal(storage.listAgencyActivity(resident.id)
     .some(item => item.activity_type === 'tool_result' && item.status === 'succeeded'), true);
 
@@ -461,7 +476,7 @@ test('native tool journal preserves executed capability when continuation fails'
   }, { idempotency_key: 'native-datetime-continuation-failed' });
   assert.equal(retry.data.duplicate, true);
   assert.equal(retry.data.status, 'failed');
-  assert.equal(adapter.requests.length, 2);
+  assert.equal(adapter.requests.length, 3);
   assert.equal(storage.listAgencyActivity(resident.id)
     .filter(item => item.activity_type === 'tool_invocation' && item.status === 'started').length, 1);
 });
