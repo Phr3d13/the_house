@@ -13,14 +13,39 @@ research:
 
 For meme research, residents can call `house_web_search` with
 `site: "knowyourmeme.com"`, then open the result with `house_web_read`.
-The reader recognizes Know Your Meme pages and returns available entry facts
-(status, types, year, and origin) plus the names of documented research
-sections such as About, Origin, Spread, Various Examples, Search Interest, and
-External References. It chooses the most substantial semantic page region
-rather than assuming the first `<article>` wrapper contains the entry, and
-uses Article JSON-LD as a bounded fallback when the visible page shell is
-sparse. This is extraction only: House does not execute site JavaScript, call a
-third-party scraping API, or log into Know Your Meme.
+KYM-specific search combines the public search-engine index with the site's
+own public discovery surfaces:
+
+- Confirmed-entry feed: `https://knowyourmeme.com/memes.rss`
+- Submission feed: `https://knowyourmeme.com/memes/submissions.rss`
+- Newsfeed: `https://knowyourmeme.com/newsfeed.rss`
+- Recent-content sitemap: `https://knowyourmeme.com/sitemap.xml`
+
+Feed and sitemap parsing is bounded, deduplicates canonical URLs, validates
+that every returned URL belongs to Know Your Meme, and carries publication or
+last-modified timestamps where supplied. These are supplemental recent indexes,
+not a complete historical database; the search-engine index remains important
+for older entries. House does not crawl the very large confirmed-entry sitemap
+or use KYM's `/search` path, which the site's published robots.txt disallows.
+
+The page reader recognizes both ordinary and sensitive entry routes, including
+`/sensitive/memes/{slug}`. It extracts status, type, year, origin, region,
+tags, additional references, added/updated metadata, and the text of named
+article sections when available. It uses the most substantial semantic page
+region rather than assuming the first `<article>` wrapper contains the entry,
+and uses Article JSON-LD as a bounded fallback when the visible page shell is
+sparse.
+
+A transient 502/503/504 response gets one bounded retry. Persistent 403/429
+responses and access challenges are not bypassed. If the live page cannot be
+retrieved but the exact entry appears in an official feed, the reader returns
+a clearly marked `partial: true` RSS summary instead of pretending it has the
+full entry. Jarvis should use the canonical page URL for follow-up reading and
+treat the RSS summary as a lead, not a substitute for the entry's history.
+
+This is ordinary public-page/feed/sitemap retrieval: House does not execute
+site JavaScript, log into KYM, submit forms, or call a third-party scraping
+API.
 
 ## Design boundary
 
