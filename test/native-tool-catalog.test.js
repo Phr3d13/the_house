@@ -6,6 +6,7 @@ import {
   searchNativeToolDefinitions,
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
 
 test('House advertises one compact catalog tool and validates focused search', () => {
   assert.equal(HOUSE_TOOL_CATALOG_NAME, 'house_tool_catalog');
@@ -63,4 +64,10 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
   );
   assert.deepEqual(queriedCapabilities, ['house_web_read']);
   assert.deepEqual(enabledOnly.map(item => item.function.name), ['house_web_read']);
+});
+
+
+test('catalog discovery is classified as a repeatable read for interrupted-turn recovery', () => {
+  assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.effect_class, 'read_only');
+  assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.retry_requires_owner_review, false);
 });
