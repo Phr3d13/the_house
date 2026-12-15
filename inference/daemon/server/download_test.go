@@ -307,6 +307,29 @@ func TestDownloadChunkAcceptsExactWholeBlobWithoutRangeSupport(t *testing.T) {
 	}
 }
 
+func TestDownloadChunkAcceptsChunkedWholeBlobWithoutRangeSupport(t *testing.T) {
+	payload := []byte("complete")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := &blobDownload{Total: int64(len(payload))}
+	part := &blobDownloadPart{blobDownload: download, Size: int64(len(payload))}
+	var body bytes.Buffer
+	if err := download.downloadChunk(t.Context(), server.Client(), requestURL, &body, part); err != nil {
+		t.Fatalf("downloadChunk() error = %v, want nil for a complete chunked response", err)
+	}
+	if body.String() != string(payload) {
+		t.Fatalf("downloadChunk() wrote %q, want %q", body.String(), payload)
+	}
+}
+
 func TestPrepareResumesOnlyACompleteValidPartialPartition(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodHead {
