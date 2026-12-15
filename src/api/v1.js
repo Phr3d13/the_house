@@ -14,6 +14,7 @@ import {
 import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
 import { createResidentPrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
@@ -4297,7 +4298,17 @@ export class HouseAPI {
             let mutationAttempts = 0;
             return {
               available_capabilities: availableCapabilities,
-              capability_tools: this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
+              capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition()],
+              capability_catalog: (catalogRequest = {}, turnSignal = executionContext.signal) => {
+                if (turnSignal?.aborted) {
+                  throw turnSignal.reason || new Error('Turn cancelled before House tool discovery');
+                }
+                return this.toolExecutor.searchNativeToolDefinitions(
+                  residentId,
+                  availableCapabilities,
+                  catalogRequest,
+                );
+              },
               capability_executor: async (capability, args = {}, turnSignal = executionContext.signal, lifecycle = {}, callId = null) => {
                 if (!availableCapabilities.includes(capability)) {
                   return { success: false, error: `Native capability is not exposed to this resident: ${capability}` };
@@ -4339,7 +4350,7 @@ export class HouseAPI {
           ...(this.runtime?.adapterId === 'house-text' ? {
             tool_step_reporter: async step => {
               if (step?.turn_id !== turn.id || typeof step.call_id !== 'string' ||
-                  !RESIDENT_CAPABILITIES.includes(step.capability)) {
+                  (!RESIDENT_CAPABILITIES.includes(step.capability) && step.capability !== HOUSE_TOOL_CATALOG_NAME)) {
                 throw new Error('House rejected an invalid native tool journal record');
               }
               // The durable tool journal and conversation turn are the
