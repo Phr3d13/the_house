@@ -411,6 +411,21 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 	}
 
 	if err := g.Wait(); err != nil {
+		if errors.Is(err, errInvalidRangeResponse) {
+			// Do not preserve an offset that this registry response proved unsafe
+			// to resume from. Close the sparse file before removing it (notably
+			// required on Windows), then discard all chunk sidecars.
+			if closeErr := file.Close(); closeErr != nil {
+				return fmt.Errorf("%w; close partial blob before reset: %v", err, closeErr)
+			}
+			partPaths := make([]string, 0, len(b.Parts))
+			for _, part := range b.Parts {
+				partPaths = append(partPaths, part.Name())
+			}
+			if resetErr := b.discardPartialState(partPaths); resetErr != nil {
+				return fmt.Errorf("%w; reset invalid partial state: %v", err, resetErr)
+			}
+		}
 		return err
 	}
 
