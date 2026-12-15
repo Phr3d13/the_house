@@ -147,7 +147,7 @@ export function ensureHouseConfiguration(options = {}) {
 
   const initialKey = typeof env.HOUSE_OWNER_API_KEY === 'string' && env.HOUSE_OWNER_API_KEY
     ? env.HOUSE_OWNER_API_KEY : randomBytes(32).toString('base64url');
-  createPrivateFile(paths.serverPath, `# House owner credentials. Keep this file private.\nHOUSE_OWNER_API_KEY=${initialKey}\n`);
+  createPrivateFile(paths.serverPath, `# House credentials. Keep this file private.\nHOUSE_OWNER_API_KEY=${initialKey}\n`);
   const defaults = [
     '# House operational and managed inference settings. Context length is tokens.',
     ...Object.entries(HOUSE_OPERATIONAL_DEFAULTS).map(([key, value]) => `${key}=${value}`),
