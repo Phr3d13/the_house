@@ -8,7 +8,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 
 import { describeHostResourceStatus } from "./host-resource-status.js";
 import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
-import { searchManagedModelCatalog as rankManagedModelSuggestions } from "./managed-model-catalog-search.js";
+import { searchManagedModelCatalog as rankManagedModelSuggestions } from "../model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
