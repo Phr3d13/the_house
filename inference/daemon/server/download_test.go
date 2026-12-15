@@ -278,6 +278,31 @@ func TestDownloadChunkRejectsInvalidRangeResponses(t *testing.T) {
 	}
 }
 
+func TestDownloadChunkAcceptsExactWholeBlobWithoutRangeSupport(t *testing.T) {
+	payload := []byte("complete")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := &blobDownload{Total: int64(len(payload))}
+	part := &blobDownloadPart{blobDownload: download, Size: int64(len(payload))}
+	var body bytes.Buffer
+	if err := download.downloadChunk(t.Context(), server.Client(), requestURL, &body, part); err != nil {
+		t.Fatalf("downloadChunk() error = %v, want nil for exact full-blob response", err)
+	}
+	if body.String() != string(payload) || part.Completed.Load() != int64(len(payload)) {
+		t.Fatalf("downloadChunk() wrote %q and recorded %d bytes, want %q and %d",
+			body.String(), part.Completed.Load(), payload, len(payload))
+	}
+}
+
 func TestDownloadChunkReturnsWhenTransferCompletes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1")
