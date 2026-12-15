@@ -112,6 +112,6 @@ test('model store triage redacts credential assignments from retained logs', asy
   })();
 
   const serialized = JSON.stringify(triage.evidence.startup_and_filesystem_log_lines);
-  assert.match(serialized, /\\[REDACTED\\]/);
+  assert.ok(serialized.includes('[REDACTED]'));
   assert.doesNotMatch(serialized, /do-not-leak-this-value/);
 });
