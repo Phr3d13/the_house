@@ -81,7 +81,6 @@ test('model store triage separates resumable partial downloads from orphan blobs
 
 test('model store triage marks malformed partial sidecars without deleting them', async (t) => {
   const store = await createStore(t);
-  await writeFile(store.blobs, 'placeholder').catch(() => {});
   await writeFile(path.join(store.blobs, blobName + '-partial'), Buffer.alloc(100));
   const sidecarPath = path.join(store.blobs, blobName + '-partial-0');
   await writeFile(sidecarPath, '{"N":0,"Offset":0,"Size":100,"Completed":not-json');
