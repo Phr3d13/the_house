@@ -153,12 +153,13 @@ func (w transferWriteFailure) Write(data []byte) (int, error) {
 }
 
 func TestCopyPropagatesFileWriteFailures(t *testing.T) {
+	diskFull := errors.New("disk full")
 	for _, tc := range []struct {
 		name   string
 		writer io.Writer
 		want   error
 	}{
-		{name: "disk error", writer: transferWriteFailure{written: 0, err: errors.New("disk full")}, want: errors.New("disk full")},
+		{name: "disk error", writer: transferWriteFailure{written: 0, err: diskFull}, want: diskFull},
 		{name: "short write", writer: transferWriteFailure{written: 1}, want: io.ErrShortWrite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
