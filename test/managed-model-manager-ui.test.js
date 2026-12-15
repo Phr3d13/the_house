@@ -33,30 +33,30 @@ test('model manager observes House-owned pull jobs without tying them to the mod
   assert.match(client, /async function pullManagedModel/);
   assert.match(client, /refreshManagedModelPullStatus/);
   assert.match(client, /scheduleManagedModelPullPoll/);
-  assert.match(client, /inference\\/managed\\/models\\/pull/);
+  assert.match(client, /inference\/managed\/models\/pull/);
   assert.match(client, /managedModelPullJob/);
-  assert.match(client, /encodeURIComponent\\(job\\.id\\)\\}\\/cancel/);
+  assert.match(client, /encodeURIComponent\(job\.id\)\}\/cancel/);
   assert.match(client, /Closing this window or refreshing the page will not stop the download/);
-  const closeHandler = client.match(/function closeManagedModelManager\\(\\) \\{([\\s\\S]*?)\\n\\}/);
+  const closeHandler = client.match(/function closeManagedModelManager\(\) \{([\s\S]*?)\n\}/);
   assert.ok(closeHandler, 'missing Model Manager close handler');
   assert.doesNotMatch(closeHandler[1], /managedModelPull.*abort|abort.*managedModelPull/);
   assert.match(client, /modelManagerBtn/);
-  assert.match(server, /managedModelPullManager\\.stopAll/);
+  assert.match(server, /managedModelPullManager\.stopAll/);
   assert.match(server, /managedPullJobMatch/);
 });
 
 test('model recommendations can deep-link to the exact model tag in Model Manager', () => {
-  assert.match(client, /modelPrefillParams\\.get\\(\\"model\\"\\)/);
+  assert.match(client, /modelPrefillParams\.get\(\"model\"\)/);
   assert.match(client, /requestedModelPrefill/);
-  assert.match(client, /window\\.history\\.replaceState/);
+  assert.match(client, /window\.history\.replaceState/);
 });
 
 test('model suggestions rank identifier and family matches ahead of descriptive mentions', () => {
   assert.match(client, /rankManagedModelSuggestions/);
-  assert.match(client, /filterManagedCatalogLocally\\(query\\)/);
+  assert.match(client, /filterManagedCatalogLocally\(query\)/);
   assert.match(client, /managed-model-catalog-search/);
-  assert.match(server, /pathname === '\/src\/ui\/managed-model-catalog-search\\.js'/);
-  assert.match(server, /ui\\/managed-model-catalog-search\\.js/);
+  assert.match(server, /pathname === '\/src\/ui\/managed-model-catalog-search\.js'/);
+  assert.match(server, /ui\/managed-model-catalog-search\.js/);
 });
 
 test('model deletion is limited to managed Ollama and protects dependent models', () => {
