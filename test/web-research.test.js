@@ -126,6 +126,21 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
   assert.ok(tools.some(tool => tool.name === 'house_web_search'));
   assert.ok(tools.some(tool => tool.name === 'house_web_read'));
 
+  // The House-native runtime receives these same descriptions through its
+  // OpenAI-compatible tool definitions, not only through the SDK wrapper.
+  const nativeDefinitions = executor.getNativeToolDefinitions(
+    'resident-web', ['house_web_search', 'house_web_read'],
+  );
+  assert.equal(nativeDefinitions.length, 2);
+  assert.match(
+    nativeDefinitions.find(tool => tool.function.name === 'house_web_search').function.description,
+    /site="knowyourmeme.com"/,
+  );
+  assert.match(
+    nativeDefinitions.find(tool => tool.function.name === 'house_web_read').function.description,
+    /section_content/,
+  );
+
   const search = tools.find(tool => tool.name === 'house_web_search');
   assert.ok(search.parameters.properties.site);
   assert.match(search.description, /site="knowyourmeme.com"/);
