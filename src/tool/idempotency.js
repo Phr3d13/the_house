@@ -72,6 +72,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_read_dreaming_session: REPEATABLE_READ,
   house_web_search: REPEATABLE_READ,
   house_web_read: REPEATABLE_READ,
+  house_knowyourmeme: REPEATABLE_READ,
   house_workspace_list: REPEATABLE_READ,
   house_workspace_read: REPEATABLE_READ,
   house_workspace_read_image: REPEATABLE_READ,
