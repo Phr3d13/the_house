@@ -1236,35 +1236,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 }
 .contextual-approval-card p { color: var(--house-muted, #d0c4ad); }
 .contextual-approval-card pre { border-radius: var(--house-radius-xs); background: var(--house-bg, #171717); color: var(--house-text, #ddd); }
-.palette-library-control { position: relative; flex: 0 0 auto; }
-.palette-library-toggle { min-height: 36px; white-space: nowrap; }
-.palette-library-popover {
-  position: absolute; top: calc(100% + 10px); right: 0; z-index: 80;
-  width: min(560px, calc(100vw - 28px)); max-height: min(74vh, 760px);
-  overflow: auto; overscroll-behavior: contain; padding: 15px;
-  border: 1px solid var(--house-border, #444); border-radius: var(--house-radius-md, 15px);
-  background: var(--house-surface, #1a1a1a); color: var(--house-text, #e0e0e0);
-  box-shadow: var(--house-elevation-2, 0 18px 54px rgba(0,0,0,.3));
-  text-align: left;
-}
-.palette-library-panel { display: flex; flex-direction: column; gap: 11px; }
-.palette-library-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.palette-library-header strong { color: var(--house-text, #eee); font-size: 1rem; }
-.palette-library-close {
-  flex: 0 0 auto; width: 32px; height: 32px; border: 1px solid var(--house-border, #444);
-  border-radius: 8px; background: var(--house-bg, #151515); color: var(--house-text, #eee);
-  font-size: 1.25rem; line-height: 1; cursor: pointer;
-}
-.palette-library-panel > p { margin: 0; color: var(--house-muted, #aaa); font-size: .82rem; }
-.palette-library-entry, .resident-palette-library-entry {
-  padding: 12px 0; border-top: 1px solid var(--house-border, #444);
-}
-.palette-library-entry > strong, .resident-palette-library-entry > strong { display: block; color: var(--house-text, #eee); }
-.palette-library-entry > p, .resident-palette-library-entry > p { margin: 5px 0; }
-.palette-library-panel .contextual-approval-actions,
-.palette-library-panel .palette-review-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.palette-library-panel .palette-swatches,
-.palette-library-panel .palette-review-swatches { margin: 8px 0; }
+
 .palette-swatch, .palette-review-swatch { border: 1px solid var(--house-border, rgba(255,255,255,.35)); border-radius: 7px; }
 .resident-palette-review, .palette-review-card {
   border-color: var(--house-primary, #8b754b); border-radius: var(--house-radius-md);
