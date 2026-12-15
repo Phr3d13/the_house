@@ -20,6 +20,27 @@ function normalizedEvidenceIds(ids) {
   return [...new Set(Array.isArray(ids) ? ids : [])];
 }
 
+function sameTopLevelRecord(left, right) {
+  if (!left || typeof left !== 'object' || Array.isArray(left) ||
+      !right || typeof right !== 'object' || Array.isArray(right)) return false;
+  const normalize = value => Object.fromEntries(
+    Object.keys(value).sort().map(key => [key, value[key]]),
+  );
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+
+function assertExecutingMemoryLinkCall(storage, residentId, input, turnId, callId) {
+  const turn = storage.getConversationTurn?.(turnId) || null;
+  const call = storage.getConversationTurnToolCall?.(turnId, callId) || null;
+  if (!turn || turn.resident_id !== residentId || !call ||
+      call.capability !== 'house_link_memories' || call.status !== 'executing') {
+    throw new Error('Memory-link effect receipt requires the exact executing native House call');
+  }
+  if (!sameTopLevelRecord(call.arguments, input)) {
+    throw new Error('Memory-link effect receipt arguments do not match the exact journaled call');
+  }
+}
+
 export function residentOwnsExperience(storage, residentId, experienceId) {
   if (typeof residentId !== 'string' || !residentId || typeof experienceId !== 'string') return false;
   const separator = experienceId.indexOf(':');
@@ -263,30 +284,83 @@ export function manageResidentMemoryTags(storage, residentId, memoryId, action, 
 
 export function createResidentMemoryLink(storage, residentId, input = {}, {
   createdBy = 'resident',
+  turnId = null,
+  callId = null,
 } = {}) {
   const db = dbOf(storage);
+  const hasReceiptContext = turnId !== null || callId !== null;
+  if (hasReceiptContext &&
+      (typeof turnId !== 'string' || !turnId.trim() ||
+       typeof callId !== 'string' || !callId.trim())) {
+    throw new TypeError('Both the native House turn ID and tool call ID are required for a memory-link receipt');
+  }
+
+  if (hasReceiptContext) {
+    if (typeof storage.getMemoryLinkToolCallEffectReceipt !== 'function') {
+      const error = new Error('House cannot safely link memories without a durable native-call effect receipt');
+      error.not_executed = true;
+      throw error;
+    }
+    const priorReceipt = storage.getMemoryLinkToolCallEffectReceipt(turnId, callId);
+    if (priorReceipt) {
+      if (priorReceipt.resident_id !== residentId ||
+          priorReceipt.capability !== 'house_link_memories' ||
+          !sameTopLevelRecord(priorReceipt.effect?.requested_arguments, input) ||
+          priorReceipt.link_id !== priorReceipt.effect?.link_id) {
+        throw new Error('This native memory-link call already has a different durable effect receipt');
+      }
+      return listResidentMemoryLinks(storage, residentId, input.source_memory_id);
+    }
+  }
+
   const sourceId = input.source_memory_id;
   const targetId = input.target_memory_id;
   const relation = input.relation;
-  if (typeof sourceId !== 'string' || typeof targetId !== 'string' || sourceId === targetId) {
-    throw new TypeError('Two different memory IDs are required');
-  }
-  if (!MEMORY_RELATIONS.has(relation)) throw new TypeError('Unsupported memory relationship');
-  const source = getMemory(storage, sourceId, residentId);
-  const target = getMemory(storage, targetId, residentId);
-  if (!source || !target) throw new Error('Both memories must exist and belong to this resident');
-  const evidenceIds = input.evidence_ids === undefined
-    ? [] : validateResidentExperienceIds(storage, residentId, input.evidence_ids);
-  const evidenceRequired = new Set(['supports', 'contradicts', 'derived_from', 'refines', 'supersedes', 'caused_by', 'corroborates']);
-  if (evidenceRequired.has(relation) && evidenceIds.length === 0) {
-    throw new TypeError('This relationship type requires at least one verified resident-owned experience evidence ID');
-  }
-  const notes = typeof input.notes === 'string' ? input.notes.trim().slice(0, 2000) : '';
-  const confidence = input.confidence === undefined ? 1 : Number(input.confidence);
-  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) throw new TypeError('Confidence must be between 0 and 1');
-  db.exec('BEGIN IMMEDIATE');
+  let source;
+  let target;
+  let evidenceIds;
+  let notes;
+  let confidence;
   try {
-    db.prepare(
+    if (typeof sourceId !== 'string' || typeof targetId !== 'string' || sourceId === targetId) {
+      throw new TypeError('Two different memory IDs are required');
+    }
+    if (!MEMORY_RELATIONS.has(relation)) throw new TypeError('Unsupported memory relationship');
+    source = getMemory(storage, sourceId, residentId);
+    target = getMemory(storage, targetId, residentId);
+    if (!source || !target) throw new Error('Both memories must exist and belong to this resident');
+    evidenceIds = input.evidence_ids === undefined
+      ? [] : validateResidentExperienceIds(storage, residentId, input.evidence_ids);
+    const evidenceRequired = new Set(['supports', 'contradicts', 'derived_from', 'refines', 'supersedes', 'caused_by', 'corroborates']);
+    if (evidenceRequired.has(relation) && evidenceIds.length === 0) {
+      throw new TypeError('This relationship type requires at least one verified resident-owned experience evidence ID');
+    }
+    notes = typeof input.notes === 'string' ? input.notes.trim().slice(0, 2000) : '';
+    confidence = input.confidence === undefined ? 1 : Number(input.confidence);
+    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+      throw new TypeError('Confidence must be between 0 and 1');
+    }
+    if (hasReceiptContext) assertExecutingMemoryLinkCall(storage, residentId, input, turnId, callId);
+  } catch (error) {
+    if (hasReceiptContext) error.not_executed = true;
+    throw error;
+  }
+
+  try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    if (hasReceiptContext) error.not_executed = true;
+    throw error;
+  }
+  try {
+    // Recheck both the journal identity and resident-owned records under the
+    // same write lock as the link and receipt.
+    if (hasReceiptContext) assertExecutingMemoryLinkCall(storage, residentId, input, turnId, callId);
+    source = getMemory(storage, sourceId, residentId);
+    target = getMemory(storage, targetId, residentId);
+    if (!source || !target) throw new Error('Both memories must exist and belong to this resident');
+
+    const inserted = db.prepare(
       'INSERT OR IGNORE INTO memory_links ' +
       '(id, resident_id, source_memory_id, target_memory_id, relation, confidence, evidence_ids, notes, created_by) ' +
       'VALUES (:id, :resident_id, :source_id, :target_id, :relation, :confidence, :evidence, :notes, :created_by)'
@@ -298,9 +372,42 @@ export function createResidentMemoryLink(storage, residentId, input = {}, {
     if (relation === 'supersedes' && target.status !== 'superseded') {
       setMemoryStatusInTransaction(db, target, 'superseded', notes || ('Superseded by memory ' + sourceId), createdBy);
     }
+
+    if (hasReceiptContext) {
+      const link = db.prepare(
+        'SELECT id FROM memory_links WHERE resident_id = :resident_id AND ' +
+        'source_memory_id = :source_id AND target_memory_id = :target_id AND relation = :relation'
+      ).get({
+        ':resident_id': residentId, ':source_id': sourceId,
+        ':target_id': targetId, ':relation': relation,
+      });
+      if (!link) throw new Error('Memory-link transaction did not produce a durable relationship record');
+      const effect = {
+        version: 1,
+        link_id: link.id,
+        requested_arguments: { ...input },
+        inserted: Number(inserted.changes) > 0,
+      };
+      db.prepare(
+        'INSERT INTO house_memory_link_effect_receipts ' +
+        '(turn_id, call_id, resident_id, capability, link_id, effect_json) ' +
+        'VALUES (:turn_id, :call_id, :resident_id, \'house_link_memories\', :link_id, :effect_json)'
+      ).run({
+        ':turn_id': turnId,
+        ':call_id': callId,
+        ':resident_id': residentId,
+        ':link_id': link.id,
+        ':effect_json': JSON.stringify(effect),
+      });
+    }
     db.exec('COMMIT');
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch {}
+    let rollbackConfirmed = false;
+    try {
+      db.exec('ROLLBACK');
+      rollbackConfirmed = true;
+    } catch {}
+    if (hasReceiptContext && rollbackConfirmed) error.not_executed = true;
     throw error;
   }
   return listResidentMemoryLinks(storage, residentId, sourceId);
