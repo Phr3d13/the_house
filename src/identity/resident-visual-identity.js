@@ -155,7 +155,7 @@ export function duplicateResidentPalette(storage, residentId, paletteId, request
   return { entry, palette_library: library };
 }
 
-export function reviewResidentPalette(storage, residentId, proposalId, decision, reviewNote = '', actor = { kind: 'owner', subjectId: 'house-owner' }) {
+export function reviewResidentPalette(storage, residentId, proposalId, decision, reviewNote = '', actor = { kind: 'owner', subjectId: 'house-owner' }, options = {}) {
   if (!['approved', 'rejected'].includes(decision)) throw new Error('Decision must be approved or rejected');
   if (typeof reviewNote !== 'string' || reviewNote.length > 1000) throw new Error('Review note must be no longer than 1000 characters');
   const resident = storage.getResident(residentId);
@@ -185,8 +185,10 @@ export function reviewResidentPalette(storage, residentId, proposalId, decision,
     if (existingIndex >= 0) library[existingIndex] = entry;
     else library.push(entry);
     identity.palette_library = library;
-    identity.active_palette = { ...proposals[index].palette, approved_at: reviewedAt,
-      proposal_id: proposalId, library_palette_id: entry.id };
+    if (options.activate !== false) {
+      identity.active_palette = { ...proposals[index].palette, approved_at: reviewedAt,
+        proposal_id: proposalId, library_palette_id: entry.id };
+    }
   }
   state.visual_identity = identity;
   storage.updateResident(residentId, { state });
