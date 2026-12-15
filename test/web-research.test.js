@@ -675,6 +675,58 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
   assert.match(denied.message, /trusted principal/);
 });
 
+test('dedicated KYM lookup tries a second entry after recovering only a partial first result', async () => {
+  const requestedQueries = [];
+  const rss = '<rss><channel><title>Confirmed Entries</title>' +
+    '<item><title>Example Meme</title><link>https://knowyourmeme.com/memes/example-meme</link>' +
+    '<pubDate>Mon, 14 Dec 2026 18:30:00 GMT</pubDate>' +
+    '<description><![CDATA[Only a short feed summary.]]></description></item></channel></rss>';
+  const completeHtml = '<html><head><title>Example Meme Alternate | Know Your Meme</title></head><body><main>' +
+    '<h1>Example Meme Alternate</h1><h2>About</h2><p>This is the complete entry page.</p></main></body></html>';
+  const fetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com') {
+      requestedQueries.push(requested.searchParams.get('q'));
+      return new Response(
+        '<a class="result__a" href="https://knowyourmeme.com/memes/example-meme">Example Meme</a>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.hostname === 'www.bing.com') {
+      requestedQueries.push(requested.searchParams.get('q'));
+      return new Response(
+        '<li class="b_algo"><h2><a href="https://knowyourmeme.com/memes/example-meme-alternate">Example Meme Alternate</a></h2></li>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response(rss, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response('<urlset></urlset>', { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    if (requested.pathname === '/memes/example-meme') {
+      return new Response('Forbidden', { status: 403 });
+    }
+    if (requested.pathname === '/memes/example-meme-alternate') {
+      return new Response(completeHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    throw new Error('Unexpected KYM URL: ' + requested.href);
+  };
+
+  const result = await lookupKnowYourMeme('Example Meme', {
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+
+  assert.equal(result.found, true);
+  assert.equal(result.title, 'Example Meme Alternate | Know Your Meme');
+  assert.equal(result.lookup.complete_page, true);
+  assert.equal(result.lookup.candidates_checked, 2);
+  assert.match(result.content, /complete entry page/);
+  assert.deepEqual(requestedQueries, ['knowyourmeme Example Meme', 'knowyourmeme Example Meme']);
+});
+
 test('dedicated KYM lookup tries the site operator when keyword search finds only other KYM page types', async () => {
   const requestedQueries = [];
   const entryHtml = '<html><head><title>Obscure Meme | Know Your Meme</title></head><body><main>' +
