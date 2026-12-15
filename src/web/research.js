@@ -622,9 +622,17 @@ function extractTitle(html) {
 }
 
 function extractMetaDescription(html) {
-  const match = html.match(/<meta\b[^>]*(?:name|property)=["'](?:description|og:description)["'][^>]*>/i);
-  const content = match?.[0]?.match(/content=["']([\s\S]*?)["']/i)?.[1];
-  return content ? decodeEntities(content).replace(/\s+/g, ' ').trim().slice(0, 1000) : null;
+  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attributes = Object.create(null);
+    for (const attribute of match[0].matchAll(/([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+      attributes[attribute[1].toLowerCase()] = attribute[2] ?? attribute[3] ?? attribute[4] ?? '';
+    }
+    const name = String(attributes.name || attributes.property || '').toLowerCase();
+    if (name !== 'description' && name !== 'og:description') continue;
+    const content = String(attributes.content || '').trim();
+    if (content) return decodeEntities(content).replace(/\s+/g, ' ').trim().slice(0, 1000);
+  }
+  return null;
 }
 
 function extractLinks(html, baseUrl) {
@@ -706,7 +714,7 @@ function xmlTagValue(block, tagName) {
   const match = block.match(pattern);
   if (!match) return null;
   const value = match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-  return stripHtml(value).replace(/\s+/g, ' ').trim() || null;
+  return stripHtml(decodeEntities(value)).replace(/\s+/g, ' ').trim() || null;
 }
 
 function classifyKnowYourMemePath(pathname) {
@@ -728,7 +736,7 @@ export function parseKnowYourMemeFeed(xml, { limit = 30 } = {}) {
   const items = [];
   for (const match of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
     const block = match[1];
-    const rawUrl = xmlTagValue(block, 'link');
+    const rawUrl = xmlTagValue(block, 'link') || xmlTagValue(block, 'guid');
     const title = xmlTagValue(block, 'title');
     if (!rawUrl || !title) continue;
     let url;
@@ -828,6 +836,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
     throw new Error('Web search query must contain 2 to 300 characters');
   }
   const safeSite = normalizeSearchSite(site);
+  const isKymSearch = Boolean(safeSite && isKnowYourMemeHost(safeSite));
   const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_SEARCH_RESULTS)) : 8;
   // Search-engine site operators keep source selection on the search side;
   // resident-supplied hostnames never become network fetch destinations here.
@@ -842,7 +851,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
       const { response } = await fetchPublic(endpoint, { signal, fetchImpl, requestImpl, dnsLookup });
       const html = await readBoundedBody(response);
       let results = parser(html).slice(0, safeLimit);
-      if (safeSite === 'knowyourmeme.com') {
+      if (isKymSearch) {
         // KYM's own public RSS feeds supplement the search index for recent
         // confirmed/submitted entries and newsfeed items. They are an official
         // site-published discovery source, not a third-party scraping service.
@@ -874,7 +883,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
           query: query.trim(),
           ...(safeSite ? { site: safeSite } : {}),
           provider,
-          ...(safeSite === 'knowyourmeme.com' ? {
+          ...(isKymSearch ? {
             source_strategy: 'public search index supplemented by official Know Your Meme RSS feeds',
           } : {}),
           results,
@@ -887,7 +896,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
       lastError = error;
     }
   }
-  if (safeSite === 'knowyourmeme.com') {
+  if (isKymSearch) {
     try {
       const feedMatches = await searchKnowYourMemeFeeds(query.trim(), {
         signal, fetchImpl, requestImpl, dnsLookup,
