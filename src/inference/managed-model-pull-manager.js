@@ -335,6 +335,8 @@ export class ManagedModelPullManager {
       job.updated_at = this.now();
       this.#schedulePersist();
       reader = response.body.getReader();
+      // Do not count endpoint and response setup time as a stalled progress stream.
+      job.last_progress_at = this.now();
       const decoder = new TextDecoder();
       let pending = '';
 
