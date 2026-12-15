@@ -1074,12 +1074,20 @@ async function searchKnowYourMemeEntries(query, options = {}) {
   ];
   const otherKymResults = new Map();
   let lastError = null;
+  const throwIfAborted = () => {
+    if (options.signal?.aborted) {
+      throw options.signal.reason instanceof Error
+        ? options.signal.reason
+        : new Error('Know Your Meme lookup cancelled');
+    }
+  };
   const feedPromise = searchKnowYourMemeFeeds(baseQuery, options).then(
     items => ({ items, error: null }),
     error => ({ items: [], error }),
   );
 
   for (const strategy of strategies) {
+    throwIfAborted();
     const encoded = encodeURIComponent(strategy.query);
     const providerAttempts = await Promise.allSettled(providers.map(async ([provider, endpoint, parser]) => {
       const { response } = await fetchPublic(endpoint + encoded, options);
@@ -1091,6 +1099,7 @@ async function searchKnowYourMemeEntries(query, options = {}) {
       };
     }));
 
+    throwIfAborted();
     const candidates = new Map();
     const successfulProviders = [];
     for (const attempt of providerAttempts) {
@@ -1122,6 +1131,7 @@ async function searchKnowYourMemeEntries(query, options = {}) {
     // substitute for searching the full historical web index. Fetch them only
     // once and reuse the results if the site: fallback is needed.
     const feedResult = await feedPromise;
+    throwIfAborted();
     if (feedResult.error) lastError = feedResult.error;
     for (const item of feedResult.items.filter(candidate =>
       candidate.page_type === 'meme_entry' &&
