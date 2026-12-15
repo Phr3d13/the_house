@@ -3345,7 +3345,7 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
     }
     const details = document.createElement("p");
     details.className = "palette-review-details";
-    details.textContent = "This resident-authored palette will not become active unless you approve it.";
+    details.textContent = "Approval saves this palette to the permanent library. You can apply it now or keep it inactive.";
     const actions = document.createElement("div");
     actions.className = "palette-review-actions";
     const approve = document.createElement("button");
@@ -3354,35 +3354,45 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
     const reject = document.createElement("button");
     reject.className = "btn btn-secondary";
     reject.textContent = "Decline";
+    const saveOnly = document.createElement("button");
+    saveOnly.className = "btn btn-secondary";
+    saveOnly.textContent = "Save to library only";
     const status = document.createElement("div");
     status.className = "palette-review-status";
-    actions.append(approve, reject);
+    actions.append(approve, saveOnly, reject);
     card.append(title, rationale, swatches, details, actions, status);
 
-    const decide = async decision => {
+    const decide = async (decision, activate = true) => {
         approve.disabled = true;
+        saveOnly.disabled = true;
         reject.disabled = true;
-        status.textContent = decision === "approved" ? "Approving…" : "Declining…";
+        status.textContent = decision === "approved"
+            ? (activate ? "Approving and applying…" : "Saving to palette library…")
+            : "Declining…";
         try {
             const response = await apiFetch(
                 `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity/proposals/${encodeURIComponent(proposal.id)}/decision`,
-                { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }
+                { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(decision === "approved" ? { activate } : {}) }) }
             );
             const result = await response.json().catch(() => ({}));
             if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
-            status.textContent = decision === "approved" ? "Palette approved and applied." : "Palette declined.";
+            status.textContent = decision === "approved"
+                ? (activate ? "Palette approved, saved, and applied." : "Palette saved to library; active theme unchanged.")
+                : "Palette declined.";
             card.classList.add("is-reviewed");
-            if (decision === "approved" && residentId === selectedResidentId && revision === residentSelectionRevision) {
+            if (decision === "approved" && activate && residentId === selectedResidentId && revision === residentSelectionRevision) {
                 applyResidentPalette(result.data?.active_palette || null);
             }
             window.setTimeout(() => card.remove(), 2500);
         } catch (error) {
             status.textContent = `Could not save decision: ${error.message}`;
             approve.disabled = false;
+            saveOnly.disabled = false;
             reject.disabled = false;
         }
     };
-    approve.addEventListener("click", () => void decide("approved"));
+    approve.addEventListener("click", () => void decide("approved", true));
+    saveOnly.addEventListener("click", () => void decide("approved", false));
     reject.addEventListener("click", () => void decide("rejected"));
     if (residentId === selectedResidentId && revision === residentSelectionRevision) {
         chatContainer.querySelector(".chat-empty-state")?.remove();
