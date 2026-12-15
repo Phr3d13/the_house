@@ -126,7 +126,7 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.activities.at(-1).details.run_id, result.session_id);
 
   const second = await coordinator.runIfDue('resident-a');
-  assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed' });
+  assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed', experience_count: 0 });
 });
 
 test('resident-initiated dreaming bypasses scheduled autonomy, interval, and experience thresholds', async () => {
