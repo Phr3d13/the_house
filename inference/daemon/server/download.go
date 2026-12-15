@@ -33,8 +33,8 @@ import (
 const maxRetries = 6
 
 var (
-	errMaxRetriesExceeded   = errors.New("max retries exceeded")
-	errPartStalled          = errors.New("part stalled")
+	errMaxRetriesExceeded    = errors.New("max retries exceeded")
+	errPartStalled           = errors.New("part stalled")
 	errInvalidRangeResponse = errors.New("invalid ranged download response")
 	errMaxRedirectsExceeded = errors.New("maximum redirects exceeded (10) for directURL")
 )
@@ -482,10 +482,11 @@ func validateDownloadRangeResponse(resp *http.Response, start, end, total int64)
 	}
 
 	contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
-	if !strings.HasPrefix(contentRange, "bytes ") {
+	rangeFields := strings.Fields(contentRange)
+	if len(rangeFields) != 2 || !strings.EqualFold(rangeFields[0], "bytes") {
 		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
 	}
-	rangeAndTotal := strings.SplitN(strings.TrimPrefix(contentRange, "bytes "), "/", 2)
+	rangeAndTotal := strings.SplitN(rangeFields[1], "/", 2)
 	if len(rangeAndTotal) != 2 || rangeAndTotal[1] == "*" {
 		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
 	}
