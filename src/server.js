@@ -86,6 +86,7 @@ async function getUiClientVersion() {
 function watchUiAssets(onChange) {
   const directories = [
     resolve(SERVER_SOURCE_DIR, '..'),
+    SERVER_SOURCE_DIR,
     resolve(SERVER_SOURCE_DIR, 'ui'),
   ];
   let lastVersion = null;
