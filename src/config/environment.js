@@ -299,6 +299,90 @@ function validateOperationalSettings(values, env = process.env) {
   return values;
 }
 
+function writeServerSecrets(serverPath, updates) {
+  const existing = readFileSync(serverPath, 'utf8');
+  const updateLines = new Map(Object.entries(updates).map(([key, value]) => [
+    key,
+    value ? `${key}=${JSON.stringify(value)}` : null,
+  ]));
+  const seen = new Set();
+  const lines = [];
+  for (const line of existing.split(/\r?\n/)) {
+    const match = line.match(/^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=/);
+    if (!match || !updateLines.has(match[1])) {
+      lines.push(line);
+      continue;
+    }
+    seen.add(match[1]);
+    const replacement = updateLines.get(match[1]);
+    if (replacement !== null) lines.push(replacement);
+  }
+  for (const [key, replacement] of updateLines) {
+    if (!seen.has(key) && replacement !== null) lines.push(replacement);
+  }
+  const temporaryPath = join(dirname(serverPath), `.${basename(serverPath)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  let descriptor;
+  try {
+    descriptor = openSync(temporaryPath, 'wx', 0o600);
+    writeFileSync(descriptor, lines.join('\\n').replace(/\\n*$/, '\\n'), 'utf8');
+    if (process.platform !== 'win32') fchmodSync(descriptor, 0o600);
+    closeSync(descriptor);
+    descriptor = undefined;
+    renameSync(temporaryPath, serverPath);
+    secureFile(serverPath);
+  } catch (error) {
+    if (descriptor !== undefined) closeSync(descriptor);
+    try { unlinkSync(temporaryPath); } catch {}
+    throw new Error(`Unable to persist House secrets: ${error.message}`, { cause: error });
+  }
+}
+
+/**
+ * Store external service credentials separately from non-secret operational
+ * settings. The server.env file is private (0600) and is never exposed to the
+ * browser. Only credential-presence metadata belongs in House Settings.
+ */
+export function createHouseSecretStore(options = {}) {
+  const env = options.env ?? process.env;
+  const paths = resolveHouseConfigPaths(options);
+  const readFileSecrets = () => {
+    try {
+      secureFile(paths.serverPath);
+      return parseEnvironmentFile(readFileSync(paths.serverPath, 'utf8'), paths.serverPath);
+    } catch (error) {
+      if (error.code === 'ENOENT') return {};
+      throw error;
+    }
+  };
+  const getOllamaDbApiKey = () => {
+    const environmentValue = typeof env.HOUSE_OLLAMADB_API_KEY === 'string'
+      ? env.HOUSE_OLLAMADB_API_KEY.trim() : '';
+    return environmentValue || String(readFileSecrets().HOUSE_OLLAMADB_API_KEY || '').trim();
+  };
+  const getStatus = () => ({
+    ollamadb_api_key_configured: Boolean(getOllamaDbApiKey()),
+  });
+  const update = updates => {
+    if (!updates || typeof updates !== 'object' || Array.isArray(updates) ||
+        Object.keys(updates).some(key => key !== 'ollamadb_api_key')) {
+      throw new TypeError('Unsupported House secret setting');
+    }
+    if (updates.ollamadb_api_key === undefined) return getStatus();
+    if (typeof updates.ollamadb_api_key !== 'string') {
+      throw new TypeError('OllamaDB API key must be text');
+    }
+    const value = updates.ollamadb_api_key.trim();
+    if (value.length > 512 || /[\\x00-\\x1f\\x7f]/.test(value)) {
+      throw new TypeError('OllamaDB API key must be no longer than 512 characters and contain no control characters');
+    }
+    writeServerSecrets(paths.serverPath, { HOUSE_OLLAMADB_API_KEY: value });
+    if (value) env.HOUSE_OLLAMADB_API_KEY = value;
+    else delete env.HOUSE_OLLAMADB_API_KEY;
+    return getStatus();
+  };
+  return { getStatus, getOllamaDbApiKey, update, serverPath: paths.serverPath };
+}
+
 function writeOperationalSettings(settingsPath, updates) {
   const existing = readFileSync(settingsPath, 'utf8');
   const updateLines = new Map(Object.entries(updates).map(([key, value]) => [
@@ -510,5 +594,6 @@ export function loadHouseConfiguration(options = {}) {
   // legacy environment values such as 1, yes, or on after validation.
   env.HOUSE_TLS_ENABLED = String(settings.server_https_enabled);
   env.HOUSE_COOKIE_SECURE = String(settings.server_secure_cookies);
-  return { ...paths, server, settings, settingsStore };
+  const secretStore = createHouseSecretStore({ ...options, configPath: paths.serverPath });
+  return { ...paths, server, settings, settingsStore, secretStore };
 }
