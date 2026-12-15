@@ -109,6 +109,8 @@ export class OllamaDaemonSupervisor {
     this.spawnError = null;
     this.childError = null;
     this.stderrTail = '';
+    this.lastStartupStage = null;
+    this.startedAt = null;
     this.startPromise = null;
     this.stopPromise = null;
 
@@ -234,6 +236,8 @@ export class OllamaDaemonSupervisor {
   #writeDaemonLine(label, rawLine) {
     const line = String(rawLine).trim();
     if (!line) return;
+    const stageMatch = line.match(/startup stage (?:started|completed|skipped|progress|summary).*?stage[=:]"?([a-z0-9_]+)/i);
+    if (stageMatch) this.lastStartupStage = stageMatch[1];
     if (label === 'stderr') {
       this.stderrTail = (this.stderrTail + line + '\n').slice(-MAX_CAPTURED_STDERR_CHARS);
       console.warn('[House inference daemon] ' + line);
@@ -318,9 +322,15 @@ export class OllamaDaemonSupervisor {
         this.exitPromise,
       ]);
     }
+    const elapsed = this.startedAt ? Date.now() - this.startedAt : this.startupTimeoutMs;
+    const pid = Number.isInteger(this.child?.pid) ? this.child.pid : 'unknown';
+    const stage = this.lastStartupStage || 'no startup stage reported';
+    const alive = !this.exitResult && !this.spawnError;
     throw new Error(
       'The House inference daemon did not become healthy within ' +
-      this.startupTimeoutMs + 'ms (' + lastFailure + ').',
+      this.startupTimeoutMs + 'ms (' + lastFailure + '). ' +
+      'Startup diagnostics: elapsed=' + elapsed + 'ms, pid=' + pid +
+      ', child_alive=' + alive + ', last_stage=' + stage + '.',
     );
   }
 
@@ -337,6 +347,8 @@ export class OllamaDaemonSupervisor {
   async #start() {
     this.state = 'starting';
     this.stderrTail = '';
+    this.lastStartupStage = null;
+    this.startedAt = Date.now();
     try {
       const accessMode = this.platform === 'win32' ? constants.F_OK : constants.X_OK;
       try {
@@ -392,7 +404,15 @@ export class OllamaDaemonSupervisor {
           [error, cleanupError],
           'House inference daemon startup failed and its child process could not be confirmed stopped',
         );
-        combined.houseInferenceSupervisor = this;
+        // Never attach the live supervisor: it owns the full child environment,
+        // which may contain API keys and other credentials.
+        combined.diagnostics = Object.freeze({
+          state: this.state,
+          pid: Number.isInteger(this.child?.pid) ? this.child.pid : null,
+          lastStartupStage: this.lastStartupStage,
+          elapsedMs: this.startedAt ? Date.now() - this.startedAt : null,
+          childAlive: Boolean(this.child && !this.exitResult && !this.spawnError),
+        });
         throw combined;
       }
       throw error;
