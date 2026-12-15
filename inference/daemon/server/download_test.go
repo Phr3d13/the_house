@@ -378,6 +378,26 @@ func TestPrepareResumesOnlyACompleteValidPartialPartition(t *testing.T) {
 	})
 }
 
+func TestPrepareRejectsUnknownBlobSizeInsteadOfCreatingAnEmptyBlob(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	download := &blobDownload{Name: filepath.Join(t.TempDir(), "blob"), Digest: "sha256:" + strings.Repeat("c", 64)}
+	err = download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true})
+	if err == nil || !strings.Contains(err.Error(), "invalid Content-Length") {
+		t.Fatalf("Prepare() error = %v, want an invalid Content-Length error", err)
+	}
+	if len(download.Parts) != 0 {
+		t.Fatalf("Prepare() created %d parts without a known blob size", len(download.Parts))
+	}
+}
+
 func TestBlobDownloadFinishUnblocksWaitersOnPrepareFailure(t *testing.T) {
 	download := &blobDownload{done: make(chan struct{})}
 	waiterResult := make(chan error, 1)
