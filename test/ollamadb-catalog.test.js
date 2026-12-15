@@ -15,6 +15,7 @@ function jsonResponse(value, status = 200, headers = {}) {
 
 test('OllamaDB family/tag records normalize to pullable Ollama identifiers', () => {
   const model = normalizeOllamaDbModel({
+    name: 'qwen3',
     family: 'qwen3',
     tag: '8b',
     params: 8_000_000_000,
