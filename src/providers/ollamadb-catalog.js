@@ -203,6 +203,11 @@ export class OllamaDbCatalog {
     };
   }
 
+  async refresh(options = {}) {
+    await this.refreshIfStale({ force: options.force === true });
+    return this.getCatalog({ refresh: false });
+  }
+
   refreshIfStale(options = {}) {
     if (this.refreshPromise) return this.refreshPromise;
     const last = this.lastRefreshedAt ? Date.parse(this.lastRefreshedAt) : 0;
