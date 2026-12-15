@@ -1270,12 +1270,21 @@ func PullModel(ctx context.Context, name string, runner string, regOpts *registr
 
 	skipVerify := make(map[string]bool)
 	for _, layer := range layers {
-		cacheHit, err := downloadBlob(ctx, downloadOpts{
+		opts := downloadOpts{
 			n:       n,
 			digest:  layer.Digest,
 			regOpts: regOpts,
 			fn:      fn,
-		})
+		}
+		cacheHit, err := downloadBlob(ctx, opts)
+		if errors.Is(err, errDigestMismatch) {
+			// The partial download has been removed by run(). Retry once so a
+			// transient bad CDN response does not force the owner to restart
+			// the entire model pull manually.
+			slog.Warn("downloaded blob failed SHA-256 verification; retrying once", "digest", layer.Digest)
+			fn(api.ProgressResponse{Status: fmt.Sprintf("retrying %s", layer.Digest[7:19])})
+			cacheHit, err = downloadBlob(ctx, opts)
+		}
 		if err != nil {
 			return err
 		}
