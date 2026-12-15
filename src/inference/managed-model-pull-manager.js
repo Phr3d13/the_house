@@ -247,6 +247,9 @@ export class ManagedModelPullManager {
     let streamCompleted = false;
     let sawSuccess = false;
     try {
+      if (controller.signal.aborted) {
+        throw new DOMException('The operation was aborted', 'AbortError');
+      }
       const endpoint = this.getEndpoint();
       if (!endpoint?.baseUrl) throw new Error('The House-managed Ollama daemon is not running.');
 
