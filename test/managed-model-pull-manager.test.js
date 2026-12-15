@@ -54,6 +54,23 @@ test('managed pull consumes Ollama progress as a persisted House-owned job', asy
   assert.equal(status.latest_job.status, 'succeeded');
 });
 
+test('Ollama digest errors are retained verbatim on the failed job', async t => {
+  const directory = await createDirectory(t);
+  const digestError = 'digest mismatch, file must be downloaded again: want sha256:expected, got sha256:actual';
+  const manager = new ManagedModelPullManager({
+    persistencePath: join(directory, 'pulls.json'),
+    getEndpoint: () => endpoint,
+    fetchImpl: async () => new Response(
+      '{"error":' + JSON.stringify(digestError) + '}\\n',
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    ),
+  });
+
+  const started = await manager.start('qwen3:32b');
+  const failed = await waitForJob(manager, started.id, job => job?.status === 'failed');
+  assert.equal(failed.error, digestError);
+});
+
 test('a House restart marks interrupted pulls and preserves retry guidance', async t => {
   const directory = await createDirectory(t);
   const persistencePath = join(directory, 'nested', 'pulls.json');
