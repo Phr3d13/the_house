@@ -33,6 +33,7 @@ export class ManagedModelPullManager {
     this.onError = options.onError || (error => console.warn('[House model manager] Could not persist pull state:', error));
     this.jobs = [];
     this.controllers = new Map();
+    this.tasks = new Map();
     this.readyPromise = null;
     this.persistPromise = Promise.resolve();
     this.persistTimer = null;
@@ -124,8 +125,47 @@ export class ManagedModelPullManager {
 
     // The browser only receives this job record. The pull and its Ollama
     // response stream are owned and consumed by this server-side task.
-    void this.#run(job.id);
+    const task = this.#run(job.id);
+    this.tasks.set(job.id, task);
+    void task.finally(() => {
+      if (this.tasks.get(job.id) === task) this.tasks.delete(job.id);
+    });
     return this.#snapshot(job);
+  }
+
+  async stopAll(options = {}) {
+    await this.ensureReady();
+    const timeoutMs = options.timeoutMs ?? 30_000;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+      throw new TypeError('Managed model pull shutdown timeout must be a positive safe integer');
+    }
+
+    const activeJobs = this.jobs.filter(job => ACTIVE_STATES.has(job.status));
+    if (!activeJobs.length) return this.getStatus();
+
+    for (const job of activeJobs) {
+      job.status = 'cancelling';
+      job.updated_at = this.now();
+      this.controllers.get(job.id)?.abort();
+    }
+    await this.#persistNow();
+
+    const tasks = activeJobs.map(job => this.tasks.get(job.id)).filter(Boolean);
+    let timeout;
+    try {
+      await Promise.race([
+        Promise.all(tasks),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error(
+            `Timed out after ${timeoutMs}ms waiting for Ollama model pulls to cancel cleanly`,
+          )), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    return this.getStatus();
   }
 
   async cancel(id) {
