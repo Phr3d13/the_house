@@ -3048,3 +3048,64 @@ test('native text runtime distinguishes a verified House user from the owner', a
   assert.doesNotMatch(system, /verified House owner/);
   await runtime.stop();
 });
+
+
+test('native runtime does not repeat the same catalog discovery query during one turn', async () => {
+  const calls = [];
+  const journal = [];
+  let catalogLookups = 0;
+  const webSearchDefinition = {
+    type: 'function',
+    function: {
+      name: 'house_web_search',
+      description: 'Search public web sources.',
+      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
+    },
+  };
+  const broker = {
+    async execute(request, options) {
+      calls.push(request);
+      await options.onDispatch?.();
+      if (calls.length <= 2) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: `catalog-repeat-${calls.length}`,
+            name: HOUSE_TOOL_CATALOG_NAME,
+            arguments: { query: 'find current meme references' },
+          },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I used the original discovery result and finished.' },
+        });
+      }
+      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 2 ? 'tool_calls' : 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-catalog-repeat' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-catalog-repeat',
+    resident_id: 'resident-catalog-repeat',
+    conversation_id: 'conversation-catalog-repeat',
+    house_context: houseContext('resident-catalog-repeat', 'conversation-catalog-repeat'),
+    input: { role: 'user', content: 'Tell me a joke about memes.' },
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
+    available_capabilities: ['house_web_search'],
+    capability_catalog: async () => { catalogLookups += 1; return [webSearchDefinition]; },
+    capability_executor: async () => ({ success: true, data: { results: [] } }),
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: execution.context,
+  });
+  assert.equal(result.content, 'I used the original discovery result and finished.');
+  assert.equal(catalogLookups, 1, 'the same catalog query should only reach House discovery once');
+  assert.equal(calls.length, 3);
+  assert.equal(journal.some(step => step.capability === HOUSE_TOOL_CATALOG_NAME && step.status === 'not_executed'), true);
+  await runtime.stop();
+});
