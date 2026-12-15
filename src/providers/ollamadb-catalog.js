@@ -238,8 +238,12 @@ export class OllamaDbCatalog {
       });
       if (!response.ok) {
         if (response.status === 429) {
-          const retryAfter = Number(response.headers.get('retry-after'));
+          const retryAfter = Number(response.headers?.get?.('retry-after'));
           this.retryAfterAt = this.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 60_000);
+          throw new Error('OllamaDB rate limit reached; cached model results will be used until Retry-After expires');
+        }
+        if (response.status === 401 || response.status === 403) {
+          throw new Error('OllamaDB rejected the saved API key; check the credential in House Settings');
         }
         throw new Error('OllamaDB request failed with HTTP ' + response.status);
       }
