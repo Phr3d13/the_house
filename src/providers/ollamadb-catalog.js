@@ -196,7 +196,9 @@ export class OllamaDbCatalog {
     return {
       configured: Boolean(apiKey),
       key_format_valid: !apiKey || apiKey.startsWith('odb_'),
-      model_count: this.popularModels.length,
+      model_count: this.popularModels.length + this.recentModels.length,
+      popular_model_count: this.popularModels.length,
+      recent_model_count: this.recentModels.length,
       cached_search_count: Object.keys(this.searches).length,
       catalog_updated_at: this.catalogUpdatedAt,
       cache_updated_at: this.lastRefreshedAt,
@@ -328,6 +330,7 @@ export class OllamaDbCatalog {
       throw new Error('OllamaDB returned no valid popular model records');
     }
     this.popularModels = popularModels;
+    this.lastError = null;
 
     // A second bounded index gives newly published models a chance to appear
     // before popularity counts catch up. Preserve the previous recent index if
@@ -352,7 +355,6 @@ export class OllamaDbCatalog {
     }
 
     this.lastRefreshedAt = new Date(this.now()).toISOString();
-    if (!this.lastError) this.lastError = null;
     const responseUpdatedAt = extractUpdatedAt(payload);
     if (responseUpdatedAt) this.catalogUpdatedAt = responseUpdatedAt;
     await this.#persist();
