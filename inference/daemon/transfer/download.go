@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -455,8 +457,20 @@ func (d *downloader) copy(ctx context.Context, cancel context.CancelCauseFunc, d
 		nr, err := src.Read(buf)
 		if nr > 0 {
 			lastRead.Store(time.Now().UnixNano())
-			dst.Write(buf[:nr])
-			h.Write(buf[:nr])
+			written, writeErr := dst.Write(buf[:nr])
+			if writeErr != nil {
+				return n.Load(), writeErr
+			}
+			if written != nr {
+				return n.Load(), io.ErrShortWrite
+			}
+			hashed, hashErr := h.Write(buf[:nr])
+			if hashErr != nil {
+				return n.Load(), hashErr
+			}
+			if hashed != nr {
+				return n.Load(), io.ErrShortWrite
+			}
 			d.progress.add(int64(nr))
 			n.Add(int64(nr))
 		}
