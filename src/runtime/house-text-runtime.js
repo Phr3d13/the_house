@@ -1276,6 +1276,9 @@ export class HouseTextResidentRuntime {
           : null;
         const invocationCalls = [];
         const invocationContent = [];
+        // Freeze what the provider actually saw. Catalog discoveries made while
+        // processing this response apply only to the next inference request.
+        const invocationExposedNames = new Set(exposedToolNames);
         const turnHasImages = messages.some(message => Array.isArray(message.images) && message.images.length > 0);
         if (turnHasImages && !residentVisionRouting && !visionHandoff) {
           visionHandoff = await this.broker.prepareVisionHandoff({
@@ -1523,7 +1526,7 @@ export class HouseTextResidentRuntime {
           const conversationalCharacters = messages.filter(message =>
             ['user', 'assistant'].includes(message.role) && !Array.isArray(message.tool_calls))
             .reduce((sum, message) => sum + (message.content?.length || 0), 0);
-          const toolSchemaCharacters = JSON.stringify(activeModelHandoff && !activeModelHandoff.supportsTools ? [] : tools).length;
+          const toolSchemaCharacters = JSON.stringify(activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions()).length;
           const totalTextCharacters = messages.reduce((sum, message) => sum +
             (message.content?.length || 0) +
             (Array.isArray(message.tool_calls) ? JSON.stringify(message.tool_calls).length : 0), 0);
@@ -1559,7 +1562,7 @@ export class HouseTextResidentRuntime {
           messages,
           options: inferenceOptions,
           ...(continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
-          tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : tools,
+          tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions(),
           deadline_at: deadlineAt,
           signal: turnSignal,
         }, {
@@ -1866,7 +1869,7 @@ export class HouseTextResidentRuntime {
           // that the capability was never executed.
           const currentInvocationText = invocationContent.join('');
           const currentlyExposedTools = activeModelHandoff && !activeModelHandoff.supportsTools
-            ? new Set() : exposedToolNames;
+            ? new Set() : invocationExposedNames;
           if (pendingNarratedToolCallRecovery) {
             const capability = pendingNarratedToolCallRecovery;
             const correction = '\n\nI said I would call ' + capability +
@@ -1947,7 +1950,7 @@ export class HouseTextResidentRuntime {
           if (turnSignal.aborted) {
             throw turnSignal.reason || new Error('House turn cancelled before capability execution');
           }
-          const capabilityResult = await executeCapabilityCall(call);
+          const capabilityResult = await executeCapabilityCall(call, invocationExposedNames);
           const runtimeControl = capabilityResult?.runtime_control;
           if (runtimeControl?.action === 'handoff') {
             if (!runtimeControl.model?.provider_id || !runtimeControl.model?.model_id) throw new Error('House returned an invalid model handoff selection');
