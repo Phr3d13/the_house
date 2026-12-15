@@ -177,6 +177,56 @@ async function waitForManagedPull(baseUrl, id, headers) {
   throw new Error('Timed out waiting for House model pull to finish');
 }
 
+test('managed model pull cancellation is an explicit owner API action', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const normalFetch = attachManagedDaemon(server);
+  const originalFetch = server.managedInferenceFetch;
+  let requestStarted;
+  const requestStartedPromise = new Promise(resolve => { requestStarted = resolve; });
+  server.managedInferenceFetch = async (url, options = {}) => {
+    if (new URL(url).pathname === '/api/pull') {
+      requestStarted();
+      const stream = new ReadableStream({
+        start(controller) {
+          options.signal.addEventListener('abort', () => {
+            controller.error(new DOMException('The operation was aborted', 'AbortError'));
+          }, { once: true });
+        },
+      });
+      return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } });
+    }
+    return originalFetch(url, options);
+  };
+  assert.ok(normalFetch);
+
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
+  const started = await fetch(baseUrl + '/api/v1/inference/managed/models/pull', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ model: 'qwen3:32b' }),
+  });
+  assert.equal(started.status, 202);
+  const startResult = await started.json();
+  const jobId = startResult.data.job.id;
+  await requestStartedPromise;
+
+  const statusBeforeCancel = await fetch(
+    baseUrl + '/api/v1/inference/managed/models/pull/' + encodeURIComponent(jobId),
+    { headers },
+  );
+  assert.equal((await statusBeforeCancel.json()).data.job.status, 'pulling');
+
+  const cancelled = await fetch(
+    baseUrl + '/api/v1/inference/managed/models/pull/' + encodeURIComponent(jobId) + '/cancel',
+    { method: 'POST', headers },
+  );
+  assert.equal(cancelled.status, 200);
+  assert.equal((await cancelled.json()).data.job.status, 'cancelling');
+
+  const terminal = await waitForManagedPull(baseUrl, jobId, headers);
+  assert.equal(terminal.status, 'cancelled');
+});
+
 test('managed model pull starts a persistent House-owned job and exposes Ollama progress', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const calls = attachManagedDaemon(server);
