@@ -2840,6 +2840,18 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
       },
     },
   };
+  const disabledWorkspaceWriteDefinition = {
+    type: 'function',
+    function: {
+      name: 'house_workspace_write',
+      description: 'Create, update, or delete files in the workspace.',
+      parameters: {
+        type: 'object',
+        properties: { operation: { type: 'string' }, path: { type: 'string' } },
+        required: ['operation', 'path'],
+      },
+    },
+  };
   const broker = {
     async execute(request, options) {
       calls.push({
@@ -2892,7 +2904,9 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
     capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
     capability_catalog: async args => {
       assert.equal(args.query, 'search the web for current documentation');
-      return [webSearchDefinition];
+      // Even a faulty discovery source must not expose a tool absent from
+      // the resident's already-filtered House capability set.
+      return [webSearchDefinition, disabledWorkspaceWriteDefinition];
     },
     capability_executor: async (name, args, _signal, lifecycle) => {
       executions.push({ name, args });
@@ -2914,6 +2928,8 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
   assert.equal(first.content, 'I searched the web and found the documentation.');
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   assert.deepEqual(calls[1].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  assert.equal(calls[1].tools.some(tool => tool.function.name === 'house_workspace_write'), false);
+  assert.deepEqual(journal[2].result.data.discovered_tool_names, ['house_web_search']);
   assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
   assert.ok(calls[1].messages.some(message =>
     message.role === 'tool' && message.tool_call_id === 'catalog-call-1' &&
