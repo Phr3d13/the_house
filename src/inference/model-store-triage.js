@@ -21,6 +21,7 @@ const DEFAULT_MAX_ENTRIES = 100_000;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_LOG_BYTES = 512 * 1024;
 const MAX_EVIDENCE_LINES = 60;
+const MAX_PARTIAL_SIDECAR_BYTES = 64 * 1024;
 const LOG_FILES = Object.freeze([
   'inference.log', 'inference.log.1', 'inference.log.2', 'inference.log.3', 'inference.log.4',
   'house.log', 'house.log.1', 'house.log.2', 'house.log.3', 'house.log.4',
@@ -87,11 +88,98 @@ async function inspectDirectory(directoryPath) {
   }
 }
 
+async function inspectPartialGroups(directoryPath, files) {
+  const groups = new Map();
+  for (const [name, metadata] of files) {
+    const base = name.match(/^sha256[-:]([a-f0-9]{64})-partial$/i);
+    const sidecar = name.match(/^sha256[-:]([a-f0-9]{64})-partial-([0-9]+)$/i);
+    if (!base && !sidecar) continue;
+    const hex = (base || sidecar)[1].toLowerCase();
+    let group = groups.get(hex);
+    if (!group) {
+      group = {
+        digest: 'sha256:' + hex,
+        canonical_blob_name: 'sha256-' + hex,
+        sparse_partial_file: null,
+        sidecars: [],
+        parts: [],
+      };
+      groups.set(hex, group);
+    }
+    if (base) group.sparse_partial_file = { name, ...metadata };
+    else group.sidecars.push({ name, number_from_filename: Number(sidecar[2]), ...metadata });
+  }
+
+  for (const group of groups.values()) {
+    let malformedSidecarCount = 0;
+    const parsed = [];
+    for (const sidecar of group.sidecars) {
+      if (sidecar.size_bytes > MAX_PARTIAL_SIDECAR_BYTES) {
+        malformedSidecarCount += 1;
+        continue;
+      }
+      try {
+        const value = JSON.parse(await readFile(path.join(directoryPath, sidecar.name), 'utf8'));
+        if (!isRecord(value) ||
+            !Number.isSafeInteger(value.N) ||
+            !Number.isSafeInteger(value.Offset) ||
+            !Number.isSafeInteger(value.Size) ||
+            !Number.isSafeInteger(value.Completed) ||
+            value.N < 0 || value.Offset < 0 || value.Size <= 0 ||
+            value.Completed < 0 || value.Completed > value.Size ||
+            value.N !== sidecar.number_from_filename) {
+          malformedSidecarCount += 1;
+          continue;
+        }
+        parsed.push({
+          name: sidecar.name,
+          part_number: value.N,
+          offset_bytes: value.Offset,
+          part_size_bytes: value.Size,
+          completed_bytes: value.Completed,
+          sidecar_size_bytes: sidecar.size_bytes,
+          modified_at: sidecar.modified_at,
+        });
+      } catch {
+        malformedSidecarCount += 1;
+      }
+    }
+
+    parsed.sort((a, b) => a.offset_bytes - b.offset_bytes || a.part_number - b.part_number);
+    let expectedOffset = 0;
+    let contiguous = parsed.length > 0;
+    for (let index = 0; index < parsed.length; index += 1) {
+      const part = parsed[index];
+      if (part.part_number !== index || part.offset_bytes !== expectedOffset) contiguous = false;
+      expectedOffset = part.offset_bytes + part.part_size_bytes;
+    }
+    const sparseSize = group.sparse_partial_file?.size_bytes ?? null;
+    group.parts = parsed;
+    group.part_count = parsed.length;
+    group.completed_bytes = parsed.reduce((sum, part) => sum + part.completed_bytes, 0);
+    group.declared_total_bytes = parsed.reduce((sum, part) => sum + part.part_size_bytes, 0);
+    group.sparse_partial_size_bytes = sparseSize;
+    group.malformed_sidecar_count = malformedSidecarCount;
+    group.latest_modified_at = [
+      group.sparse_partial_file?.modified_at,
+      ...group.sidecars.map(part => part.modified_at),
+    ].filter(Boolean).sort().at(-1) || null;
+    group.local_state_status = malformedSidecarCount > 0 || parsed.length !== group.sidecars.length
+      ? 'malformed_sidecar_metadata'
+      : !group.sparse_partial_file ? 'missing_sparse_partial_file'
+        : parsed.length === 0 ? 'missing_part_metadata'
+          : !contiguous || expectedOffset !== sparseSize ? 'inconsistent_partition_metadata'
+            : 'structurally_consistent_candidate';
+    group.note = 'Local metadata shape only. Ollama performs an additional registry HEAD and range-state validation before it resumes.';
+  }
+  return groups;
+}
+
 async function scanBlobs(blobsDirectory, maxEntries) {
   const directory = await inspectDirectory(blobsDirectory);
   if (!directory.available) return {
     available: false, reason: directory.reason, path: directory.path,
-    files: new Map(), entries_scanned: 0, truncated: false,
+    files: new Map(), partial_groups: new Map(), entries_scanned: 0, truncated: false,
   };
 
   const files = new Map();
@@ -120,10 +208,12 @@ async function scanBlobs(blobsDirectory, maxEntries) {
       // A file may disappear while the read-only inventory is running.
     }
   }
+  const partialGroups = await inspectPartialGroups(directory.path, files);
   return {
     available: true,
     path: directory.path,
     files,
+    partial_groups: partialGroups,
     entries_scanned: entriesScanned,
     file_count: files.size,
     total_bytes: totalBytes,
@@ -132,13 +222,13 @@ async function scanBlobs(blobsDirectory, maxEntries) {
   };
 }
 
-async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
+async function scanManifests(manifestsDirectory, blobFiles, partialGroups = new Map(), options = {}) {
   const directory = await inspectDirectory(manifestsDirectory);
   if (!directory.available) return {
     available: false, reason: directory.reason, path: directory.path,
     manifest_count: 0, entries_scanned: 0, truncated: false,
     invalid_manifests: [], missing_blobs: [], size_mismatches: [],
-    legacy_blob_names: [], manifests: [],
+    legacy_blob_names: [], partial_groups: [], manifests: [],
   };
 
   const maxManifests = options.maxManifests ?? DEFAULT_MAX_MANIFESTS;
@@ -265,6 +355,11 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
           missingBlobs.push({
             manifest: relative, kind: reference.kind,
             digest: reference.digest, expected_size_bytes: expectedSize,
+            partial_download: partialGroups.get(digest.hex) ? {
+              local_state_status: partialGroups.get(digest.hex).local_state_status,
+              completed_bytes: partialGroups.get(digest.hex).completed_bytes,
+              declared_total_bytes: partialGroups.get(digest.hex).declared_total_bytes,
+            } : null,
           });
           continue;
         }
@@ -285,9 +380,14 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
   }
 
   const referencedBlobNames = new Set([...referencedCanonical, ...referencedLegacy]);
+  const partialArtifactNames = new Set();
+  for (const group of partialGroups.values()) {
+    if (group.sparse_partial_file?.name) partialArtifactNames.add(group.sparse_partial_file.name);
+    for (const sidecar of group.sidecars) partialArtifactNames.add(sidecar.name);
+  }
   const orphanBlobs = [];
   for (const [name, metadata] of blobFiles) {
-    if (!referencedBlobNames.has(name)) orphanBlobs.push({ name, ...metadata });
+    if (!partialArtifactNames.has(name) && !referencedBlobNames.has(name)) orphanBlobs.push({ name, ...metadata });
   }
   const legacyBlobCount = [...blobFiles.keys()].filter(name => /^sha256:[a-f0-9]{64}$/i.test(name)).length;
   return {
@@ -303,6 +403,7 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
     legacy_blob_reference_count: legacyBlobReferenceCount,
     invalid_manifests: invalidManifests.slice(0, 100),
     missing_blobs: missingBlobs.slice(0, 100),
+    partial_groups: [...partialGroups.values()].slice(0, 100),
     size_mismatches: sizeMismatches.slice(0, 100),
     legacy_blob_names: legacyBlobNames.slice(0, 100),
     orphan_blob_count: orphanBlobs.length,
@@ -408,7 +509,7 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
     new RegExp('last_stage=' + stage + '\\b', 'i').test(item.line));
   const linesMatching = expression => stageLines.filter(item => expression.test(item.line));
 
-  if (manifestScan.available && manifestScan.invalid_manifests.length) {
+  if (manifestScan.available && manifestScan.invalid_manifest_count > 0) {
     hypotheses.push({
       id: 'invalid_manifests',
       confidence: 'high',
@@ -417,7 +518,7 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
       interpretation: 'This is a concrete store-structure defect. It does not by itself prove that this defect caused the startup hang, but it warrants investigation before using the store.',
     });
   }
-  if (manifestScan.available && manifestScan.missing_blobs.length) {
+  if (manifestScan.available && manifestScan.missing_blob_reference_count > 0) {
     hypotheses.push({
       id: 'missing_manifest_blobs',
       confidence: 'high',
@@ -426,7 +527,7 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
       interpretation: 'This is a concrete manifest/blob inconsistency and can explain model loading or pull problems. It is stronger evidence than an orphan blob, which may be harmless.',
     });
   }
-  if (manifestScan.available && manifestScan.size_mismatches.length) {
+  if (manifestScan.available && manifestScan.size_mismatch_count > 0) {
     hypotheses.push({
       id: 'blob_size_mismatch',
       confidence: 'high',
@@ -436,7 +537,7 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
     });
   }
 
-  if (manifestScan.available && manifestScan.legacy_blob_names.length) {
+  if (manifestScan.available && manifestScan.legacy_blob_reference_count > 0) {
     const fixBlobsStall = hasStage('fix_blobs') || linesMatching(/last_stage=fix_blobs|stage[=:]"?fix_blobs\b/i).length > 0;
     hypotheses.push({
       id: 'legacy_blob_name_migration',
@@ -446,6 +547,26 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
       interpretation: fixBlobsStall
         ? 'The old store contains migration work and the retained logs place startup at fix_blobs. This is the strongest available explanation for the startup stall, although slow filesystem metadata operations or a rename error may be the underlying cause.'
         : 'Legacy filenames are valid migration candidates, but their presence alone does not prove that migration caused the stall.',
+    });
+  }
+
+  const partialGroups = manifestScan.available ? manifestScan.partial_groups || [] : [];
+  if (partialGroups.length) {
+    const referencedPartials = partialGroups.filter(group =>
+      (manifestScan.missing_blobs || []).some(item =>
+        item.digest === group.digest && item.partial_download));
+    hypotheses.push({
+      id: 'resumable_partial_download_artifacts',
+      confidence: 'medium',
+      conclusion: 'Ollama resumable partial-download files are present in the model store.',
+      evidence: {
+        partial_group_count: partialGroups.length,
+        referenced_by_manifest_count: referencedPartials.length,
+        structurally_consistent_count: partialGroups.filter(group =>
+          group.local_state_status === 'structurally_consistent_candidate').length,
+        samples: partialGroups.slice(0, 12),
+      },
+      interpretation: 'Ollama deliberately retains partial blob and numbered sidecar files after interrupted transfers so a later pull can resume. These are not completed blobs and are not, by themselves, evidence of corruption. A manifest that references the digest while only partial files exist is an incomplete model dependency. Do not remove partial files while a pull is active; Ollama can validate and resume them, or discard inconsistent state itself.',
     });
   }
 
@@ -556,6 +677,7 @@ export function createModelStoreTriager(options = {}) {
     const manifestScan = await scanManifests(
       path.join(store.path, 'manifests'),
       blobScan.files,
+      blobScan.partial_groups,
       { maxManifests: maxManifestFiles, maxEntries },
     );
     const hypotheses = inferHypotheses(manifestScan, blobScan, pullHistory, logEvidence);
@@ -590,6 +712,10 @@ export function createModelStoreTriager(options = {}) {
         legacy_blob_name_count: manifestScan.legacy_blob_names.length,
         unreferenced_blob_count: manifestScan.orphan_blob_count ?? null,
         unreferenced_blob_bytes: manifestScan.orphan_blob_bytes ?? null,
+        partial_download_group_count: blobScan.partial_groups?.size ?? null,
+        partial_download_artifact_bytes: [...(blobScan.partial_groups?.values?.() || [])]
+          .reduce((sum, group) => sum + (group.sparse_partial_size_bytes || 0) +
+            group.sidecars.reduce((partSum, part) => partSum + (part.size_bytes || 0), 0), 0),
         zero_byte_blob_count: blobScan.zero_byte_files ?? null,
         retained_pull_job_count: pullHistory.jobs.length,
         successful_pull_job_count: successfulJobs.length,
@@ -623,6 +749,7 @@ export function createModelStoreTriager(options = {}) {
         missing_blobs: manifestScan.missing_blobs,
         size_mismatches: manifestScan.size_mismatches,
         legacy_blob_names: manifestScan.legacy_blob_names,
+        partial_downloads: manifestScan.partial_groups,
       },
       limitations: [
         'Blob contents were not read or cryptographically hashed; same-size blobs are not proven to match their SHA-256 names.',
