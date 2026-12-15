@@ -7,7 +7,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { searchManagedModelCatalog } from '../ui/managed-model-catalog-search.js';
+import { searchManagedModelCatalog } from '../model-catalog-search.js';
 
 const API_BASE_URL = 'https://ollamadb.dev/api/v1';
 const CACHE_VERSION = 1;
