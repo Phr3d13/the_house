@@ -155,19 +155,47 @@ test('managed model removal refuses loaded or assigned models and deletes an unu
   assert.ok(calls.some(call => call.pathname === '/api/delete' && call.body?.model === 'qwen3:3b'));
 });
 
-test('managed model pull streams Ollama progress through the authenticated House API', async (t) => {
+async function waitForManagedPull(baseUrl, id, headers) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const response = await fetch(baseUrl + '/api/v1/inference/managed/models/pull/' + encodeURIComponent(id), { headers });
+    const result = await response.json();
+    if (!response.ok || result.success !== true) throw new Error(result.error || 'Could not read model pull job');
+    if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(result.data.job.status)) {
+      return result.data.job;
+    }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('Timed out waiting for House model pull to finish');
+}
+
+test('managed model pull starts a persistent House-owned job and exposes Ollama progress', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const calls = attachManagedDaemon(server);
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
   const response = await fetch(baseUrl + '/api/v1/inference/managed/models/pull', {
     method: 'POST',
-    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ model: 'qwen3.5:4b' }),
   });
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /application\/x-ndjson/);
-  const body = await response.text();
-  assert.match(body, /"status":"downloading"/);
-  assert.match(body, /"status":"success"/);
+  assert.equal(response.status, 202);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.job.model, 'qwen3.5:4b');
+  assert.ok(result.data.job.id);
+
+  const completed = await waitForManagedPull(baseUrl, result.data.job.id, headers);
+  assert.equal(completed.status, 'succeeded');
+  assert.equal(completed.progress.status, 'success');
+  assert.equal(completed.progress.digest, 'sha256:abc');
   assert.ok(calls.some(call => call.pathname === '/api/pull' && call.body?.model === 'qwen3.5:4b'));
-  assert.equal(server.managedModelPullActive, false);
+
+  const statusResponse = await fetch(baseUrl + '/api/v1/inference/managed/models/pull', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  const status = await statusResponse.json();
+  assert.equal(status.success, true);
+  assert.equal(status.data.active_job, null);
+  assert.equal(status.data.latest_job.status, 'succeeded');
+  assert.equal(server.managedModelPullManager.hasActivePull(), false);
 });
