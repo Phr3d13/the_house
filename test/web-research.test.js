@@ -345,7 +345,7 @@ test('public web search supplements KYM search-engine results with official RSS 
   });
   assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'site:knowyourmeme.com Example Meme origin spread');
   assert.equal(result.site, 'knowyourmeme.com');
-  assert.equal(result.source_strategy, 'public search index supplemented by official Know Your Meme RSS feeds');
+  assert.equal(result.source_strategy, 'public search index supplemented by official Know Your Meme RSS feeds and recent sitemap');
   assert.equal(result.results.length, 2);
   assert.ok(result.results.some(item => item.url === 'https://knowyourmeme.com/memes/example-meme'));
   assert.ok(result.results.some(item => item.url === 'https://knowyourmeme.com/memes/example-meme-origin-notes'));
@@ -431,4 +431,52 @@ test('Know Your Meme reader uses an exact official RSS summary when a page is un
   assert.match(page.content, /A feed summary only/);
   assert.match(page.content, /not the complete entry/);
   assert.equal(page.knowyourmeme.complete_entry_available, false);
+});
+
+
+test('site-scoped search rejects off-domain results when a provider relaxes the site: operator', async () => {
+  const requestedProviders = [];
+  const emptyRss = '<rss><channel><title>Empty</title></channel></rss>';
+  const emptySitemap = '<urlset></urlset>';
+  const fetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com') {
+      requestedProviders.push('duckduckgo');
+      return new Response(
+        '<a class="result__a" href="https://reddit.com/r/memes/example">External Discussion</a>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.hostname === 'www.bing.com') {
+      requestedProviders.push('bing');
+      return new Response(
+        '<li class="b_algo"><h2><a href="https://knowyourmeme.com/memes/example-meme">Example Meme</a></h2><p>On-site result</p></li>' +
+        '<li class="b_algo"><h2><a href="https://reddit.com/r/memes/example">External Discussion</a></h2><p>Off-site result</p></li>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response(emptyRss, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response(emptySitemap, { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    throw new Error('Unexpected test URL: ' + requested.href);
+  };
+
+  const result = await searchPublicWeb('Example Meme origin', {
+    site: 'knowyourmeme.com',
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+
+  assert.deepEqual(requestedProviders, ['duckduckgo', 'bing']);
+  assert.equal(result.provider, 'bing');
+  assert.deepEqual(result.results.map(item => item.url), [
+    'https://knowyourmeme.com/memes/example-meme',
+  ]);
+  assert.ok(result.results.every(item =>
+    new URL(item.url).hostname === 'knowyourmeme.com' ||
+    new URL(item.url).hostname.endsWith('.knowyourmeme.com')
+  ));
 });
