@@ -1646,6 +1646,12 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
         <div class="form-group"><label class="form-label" for="inferenceKvCacheType">KV cache quantization</label><select class="form-input" id="inferenceKvCacheType"><option value="f16">f16 (full precision)</option><option value="q8_0">q8_0 (8-bit)</option><option value="q4_0">q4_0 (4-bit)</option></select><small style="color:#888">Lower-bit caches use less memory, with possible quality/performance trade-offs.</small></div>
         <div class="form-group"><label class="form-label" for="inferenceParallelRequests">Parallel model requests</label><input class="form-input" id="inferenceParallelRequests" type="number" min="1" max="16" step="1"><small style="color:#888">How many inference requests the managed daemon may process concurrently. Higher values can increase memory use.</small></div>
         </section>
+        <section class="capability-section" aria-labelledby="modelCatalogHeading">
+        <h3 class="form-label" id="modelCatalogHeading">Model catalog</h3>
+        <p style="color:#888;font-size:.84rem;line-height:1.5;margin:0 0 14px">OllamaDB provides model search and autocomplete in the Model Manager. The API key is stored in House's private server.env file and is never sent back to the browser.</p>
+        <div class="form-group"><label class="form-label" for="ollamaDbApiKey">OllamaDB API key</label><input class="form-input" id="ollamaDbApiKey" type="password" maxlength="512" autocomplete="new-password" autocapitalize="none" spellcheck="false" placeholder="Leave blank to keep the saved key"></div>
+        <div class="form-group"><label class="form-label" for="clearOllamaDbApiKey"><input id="clearOllamaDbApiKey" type="checkbox" style="margin-right:8px;accent-color:var(--house-link,#4a90d9)">Remove the saved OllamaDB API key</label><small id="ollamaDbApiKeyStatus" style="color:#888">No API key configured. Model catalog suggestions will be unavailable until one is saved.</small></div>
+        </section>
         <section class="capability-section" aria-labelledby="houseNetworkHeading">
         <h3 class="form-label" id="houseNetworkHeading">Network &amp; HTTPS listener</h3>
         <p style="color:#888;font-size:.84rem;line-height:1.5;margin:0 0 14px">These settings control how House Core listens for connections. Changes require a House restart. TLS files stay on this machine; only their paths are stored here.</p>
