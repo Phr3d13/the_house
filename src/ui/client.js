@@ -948,21 +948,46 @@ function mergeManagedCatalogModels(models) {
     managedCatalogModels = [...merged.values()].slice(-500);
 }
 
+function managedCatalogMatchRank(model, needle) {
+    const identifier = String(model.identifier || "").toLowerCase();
+    const unqualifiedIdentifier = identifier.slice(identifier.lastIndexOf("/") + 1);
+    const nameParts = unqualifiedIdentifier.split(/[-_.:/]+/).filter(Boolean);
+    if (identifier === needle) return 0;
+    if (identifier.startsWith(needle) || unqualifiedIdentifier.startsWith(needle)) return 1;
+    if (nameParts.some(part => part.startsWith(needle))) return 2;
+    if (identifier.includes(needle)) return 3;
+
+    const family = String(model.family || "").toLowerCase();
+    const tag = String(model.tag || "").toLowerCase();
+    if (family === needle || family.startsWith(needle)) return 4;
+    if (tag === needle || tag.startsWith(needle)) return 5;
+    if (family.includes(needle) || tag.includes(needle)) return 6;
+
+    if (String(model.description || "").toLowerCase().includes(needle)) return 7;
+    if (String(model.quantization || "").toLowerCase().includes(needle) ||
+        (Array.isArray(model.capability) && model.capability.some(value =>
+            typeof value === "string" && value.toLowerCase().includes(needle)))) return 8;
+    return Number.POSITIVE_INFINITY;
+}
+
 function filterManagedCatalogLocally(query) {
     const needle = query.trim().toLowerCase();
     if (needle.length < 2) return [];
-    return managedCatalogModels.filter(model => [
-        model.identifier, model.family, model.tag, model.description,
-        model.quantization, ...(Array.isArray(model.capability) ? model.capability : []),
-    ].some(value => typeof value === "string" && value.toLowerCase().includes(needle)))
+    return managedCatalogModels
+        .map(model => ({ model, rank: managedCatalogMatchRank(model, needle) }))
+        .filter(entry => Number.isFinite(entry.rank))
         .sort((a, b) => {
-            const aName = a.identifier.toLowerCase();
-            const bName = b.identifier.toLowerCase();
-            const aPrefix = aName.startsWith(needle) ? 0 : 1;
-            const bPrefix = bName.startsWith(needle) ? 0 : 1;
-            const popularity = (Number(b.pulls) || 0) - (Number(a.pulls) || 0);
-            return aPrefix - bPrefix || popularity || aName.localeCompare(bName);
-        }).slice(0, 12);
+            // A matching model name is more useful than a popular model that
+            // merely mentions the query in its description (for example,
+            // DeepSeek distill variants mentioning Qwen as their base model).
+            const relevance = a.rank - b.rank;
+            const popularity = (Number(b.model.pulls) || 0) - (Number(a.model.pulls) || 0);
+            const aName = String(a.model.identifier || "").toLowerCase();
+            const bName = String(b.model.identifier || "").toLowerCase();
+            return relevance || popularity || aName.localeCompare(bName);
+        })
+        .slice(0, 12)
+        .map(entry => entry.model);
 }
 
 function hideManagedModelSuggestions() {
