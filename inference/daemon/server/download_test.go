@@ -438,6 +438,52 @@ func TestWaitForDownloadRetryStopsOnCancellation(t *testing.T) {
 	}
 }
 
+func TestInvalidRangeResponseDiscardsClassicPartialResumeState(t *testing.T) {
+	const total = int64(6)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "5")
+		w.Header().Set("Content-Range", "bytes 1-5/6")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("wrong"))
+	}))
+	defer cdn.Close()
+
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", fmt.Sprint(total))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, cdn.URL, http.StatusTemporaryRedirect)
+	}))
+	defer registry.Close()
+
+	digest := "sha256:" + strings.Repeat("d", 64)
+	requestURL, err := url.Parse(registry.URL + "/v2/library/test/blobs/" + digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobPath := filepath.Join(t.TempDir(), digest)
+	download := &blobDownload{Name: blobPath, Digest: digest}
+	if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(download.Parts) != 1 {
+		t.Fatalf("Prepare() created %d parts, want one", len(download.Parts))
+	}
+
+	err = download.run(t.Context(), requestURL, &registryOptions{Insecure: true})
+	if !errors.Is(err, errInvalidRangeResponse) {
+		t.Fatalf("run() error = %v, want errInvalidRangeResponse", err)
+	}
+	if _, err := os.Stat(blobPath + "-partial"); !os.IsNotExist(err) {
+		t.Fatalf("unsafe partial blob remains after invalid range response: %v", err)
+	}
+	if _, err := os.Stat(blobPath + "-partial-0"); !os.IsNotExist(err) {
+		t.Fatalf("unsafe part metadata remains after invalid range response: %v", err)
+	}
+}
+
 func TestDownloadChunkReturnsWhenTransferCompletes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1")
