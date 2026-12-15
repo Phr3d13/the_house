@@ -144,7 +144,7 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
   const search = tools.find(tool => tool.name === 'house_web_search');
   assert.ok(search.parameters.properties.site);
   assert.match(search.description, /Search the public internet/);
-  assert.match(search.description, /hostname and its subdomains/);
+  assert.match(search.description, /domain and its subdomains/);
   assert.match(search.parameters.properties.query.description, /Natural-language keywords/i);
   assert.match(search.parameters.properties.site.description, /hostname restriction/i);
   const searchResult = JSON.parse((await search.execute('web-search', {
