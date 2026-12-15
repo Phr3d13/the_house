@@ -150,6 +150,7 @@ export class HouseAPI {
   constructor(storage, options = {}) {
     this.storage = storage;
     this.operationalSettings = options.operationalSettings || null;
+    this.secretSettings = options.secretSettings || null;
     this.inferenceScheduler = options.inferenceScheduler || null;
     const configuredConversationTimeout = options.conversationTurnTimeoutMs ??
       Number(process.env.HOUSE_CONVERSATION_TURN_TIMEOUT_MS ?? 0);
@@ -494,7 +495,8 @@ export class HouseAPI {
       inference_idle_timeout_ms: this.runtime?.broker?.idleTimeoutMs ?? 30 * 60 * 1000,
       max_concurrent_inference: this.inferenceScheduler?.maxConcurrent ?? 1,
     };
-    return { success: true, data: { ...data, ...operational }, timestamp: new Date().toISOString() };
+    const secretStatus = this.secretSettings?.getStatus?.() || {};
+    return { success: true, data: { ...data, ...operational, ...secretStatus }, timestamp: new Date().toISOString() };
   }
   updateHouseSettings(body = {}) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -506,6 +508,7 @@ export class HouseAPI {
       'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
       'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
       'inference_num_parallel_requests', 'inference_model_store_directory',
+      'ollamadb_api_key',
       'terminal_hud_enabled',
       'terminal_hud_layout',
       'terminal_hud_server_pane_percent',
@@ -534,6 +537,9 @@ export class HouseAPI {
     if (body.owner_display_name !== undefined &&
         (typeof body.owner_display_name !== 'string' || body.owner_display_name.trim().length > 60))
       return { success: false, error: 'owner_display_name must be text no longer than 60 characters', timestamp: new Date().toISOString() };
+    if (body.ollamadb_api_key !== undefined &&
+        (typeof body.ollamadb_api_key !== 'string' || body.ollamadb_api_key.trim().length > 512 || /[\\x00-\\x1f\\x7f]/.test(body.ollamadb_api_key)))
+      return { success: false, error: 'ollamadb_api_key must be text no longer than 512 characters and contain no control characters', timestamp: new Date().toISOString() };
     const ranges = {
       server_port: [1, 65535],
       conversation_turn_timeout_ms: [0, 24 * 60 * 60 * 1000],
@@ -607,7 +613,7 @@ export class HouseAPI {
     if (body.terminal_hud_timestamp_format !== undefined && !['local', 'iso', 'none'].includes(body.terminal_hud_timestamp_format)) {
       return { success: false, error: 'terminal_hud_timestamp_format must be local, iso, or none', timestamp: new Date().toISOString() };
     }
-    const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'default_model'));
+    const operationalUpdates = Object.fromEntries(Object.entries(body).filter(([key]) => !['default_model', 'ollamadb_api_key'].includes(key)));
     let operational;
     try {
       operational = Object.keys(operationalUpdates).length
@@ -633,9 +639,20 @@ export class HouseAPI {
       this.inferenceScheduler.setMaxConcurrent(operational.max_concurrent_inference);
     }
     if (Object.keys(operational).length) this.onOperationalSettingsUpdated?.(operational, operationalUpdates);
+    let secretStatus = this.secretSettings?.getStatus?.() || {};
+    if (body.ollamadb_api_key !== undefined) {
+      if (!this.secretSettings?.update) {
+        return { success: false, error: 'House secret storage is unavailable; the OllamaDB API key was not saved', timestamp: new Date().toISOString() };
+      }
+      try {
+        secretStatus = this.secretSettings.update({ ollamadb_api_key: body.ollamadb_api_key });
+      } catch (error) {
+        return { success: false, error: error.message, timestamp: new Date().toISOString() };
+      }
+    }
     const restartRequired = ['server_bind_address', 'server_port', 'server_https_enabled', 'server_secure_cookies', 'server_tls_key_file', 'server_tls_cert_file']
       .some(key => body[key] !== undefined);
-    return { success: true, data: { ...data, ...operational }, restart_required: restartRequired, timestamp: new Date().toISOString() };
+    return { success: true, data: { ...data, ...operational, ...secretStatus }, restart_required: restartRequired, timestamp: new Date().toISOString() };
   }
   async listAvailableModels() {
     try { return { success: true, data: await this.runtime.listAvailableModels(), timestamp: new Date().toISOString() }; }
