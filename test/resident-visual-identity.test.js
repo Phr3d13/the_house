@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import {
   proposeResidentPalette, getResidentVisualIdentity, reviewResidentPalette,
-  activateResidentPalette, setResidentPaletteFavorite, duplicateResidentPalette,
+  activateResidentPalette, setResidentPaletteFavorite, duplicateResidentPalette, updateResidentPalette,
 } from '../src/identity/resident-visual-identity.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
@@ -157,25 +157,36 @@ test('approved palettes can be saved without activation, favorited, restored, an
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
   t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const legacyApproved = {
+    id: 'legacy-approved-proposal', palette: { ...palette, name: 'Legacy Palette' },
+    status: 'approved', created_at: '2026-12-10T00:00:00.000Z',
+    reviewed_at: '2026-12-11T00:00:00.000Z', review_note: null,
+  };
   const resident = storage.createResident({
     id: 'visual-identity-library', name: 'Palette Library',
-    system_prompt: 'Test resident', state: {},
+    system_prompt: 'Test resident', state: { visual_identity: { proposals: [legacyApproved] } },
   });
   const proposal = proposeResidentPalette(storage, resident.id, palette);
   const saved = reviewResidentPalette(storage, resident.id, proposal.id, 'approved', '', { kind: 'user', subjectId: 'user-a' }, { activate: false });
   assert.equal(saved.proposal.status, 'approved');
   assert.equal(saved.active_palette, null, 'save-only approval must not change the active palette');
-  assert.equal(saved.palette_library.length, 1);
-  assert.equal(saved.palette_library[0].palette.name, 'Midnight Library');
-  assert.deepEqual(saved.palette_library[0].approved_by, { kind: 'user', id: 'user-a' });
-  const paletteId = saved.palette_library[0].id;
+  assert.equal(saved.palette_library.length, 2, 'a new approval must carry earlier approved proposals into the library');
+  assert.equal(saved.palette_library.some(item => item.palette.name === 'Legacy Palette'), true);
+  const savedEntry = saved.palette_library.find(item => item.proposal_id === proposal.id);
+  assert.equal(savedEntry.palette.name, 'Midnight Library');
+  assert.deepEqual(savedEntry.approved_by, { kind: 'user', id: 'user-a' });
+  const paletteId = savedEntry.id;
   const favorite = setResidentPaletteFavorite(storage, resident.id, paletteId, true);
   assert.equal(favorite.entry.favorite, true);
+  const updated = updateResidentPalette(storage, resident.id, paletteId, {
+    ...savedEntry.palette, name: 'Midnight Library - Warmer', accent: '#d39b32',
+  });
+  assert.equal(updated.entry.palette.name, 'Midnight Library - Warmer');
   const duplicate = duplicateResidentPalette(storage, resident.id, paletteId, 'Midnight Library - Variant');
   assert.equal(duplicate.entry.palette.name, 'Midnight Library - Variant');
-  assert.equal(duplicate.palette_library.length, 2);
+  assert.equal(duplicate.palette_library.length, 3);
   const restored = activateResidentPalette(storage, resident.id, paletteId);
-  assert.equal(restored.active_palette.name, 'Midnight Library');
+  assert.equal(restored.active_palette.name, 'Midnight Library - Warmer');
   assert.equal(restored.active_palette.library_palette_id, paletteId);
-  assert.equal(getResidentVisualIdentity(storage, resident.id).palette_library.length, 2);
+  assert.equal(getResidentVisualIdentity(storage, resident.id).palette_library.length, 3);
 });
