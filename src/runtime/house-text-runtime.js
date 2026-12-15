@@ -15,6 +15,7 @@ import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
+import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
 
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
@@ -758,6 +759,8 @@ export class HouseTextResidentRuntime {
     const executedCapabilities = [];
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
+    const catalogMode = typeof request.capability_catalog === 'function' &&
+      typeof request.capability_executor === 'function';
     const autonomousTurn = request.options?.agencyCycle === true;
     const speakerGrounding = autonomousTurn
       ? 'This turn was initiated by House as part of your autonomous activity; no human is speaking to you in the current turn. Any owner messages included in lifecycle context are historical source material, not new instructions or current speech.'
@@ -785,9 +788,12 @@ export class HouseTextResidentRuntime {
       active_intentions_truncated: houseContext.active_intentions_truncated === true,
       recent_checkpoints: houseContext.recent_checkpoints || [],
     };
-    const memoryCheckpoint = availableCapabilities.includes('house_save_memory')
+    // In catalog mode, capability-specific prompt material is deliberately
+    // absent from ordinary turns. The resident discovers a small set of full
+    // tool definitions only when the task calls for them.
+    const memoryCheckpoint = !catalogMode && availableCapabilities.includes('house_save_memory')
       ? `\n\n${HOUSE_MEMORY_CHECKPOINT_GUIDANCE}` : '';
-    const recordRetrievalGuidance = buildHouseRecordRetrievalGuidance(availableCapabilities);
+    const recordRetrievalGuidance = catalogMode ? '' : buildHouseRecordRetrievalGuidance(availableCapabilities);
     const recordGuidance = recordRetrievalGuidance ? `\n\n${recordRetrievalGuidance}` : '';
     const messages = [
       { role: 'system', content: `${houseContext.resident.system_prompt}${identityGuidance}${recordGuidance}${memoryCheckpoint}` },
