@@ -1,12 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import sqlite from 'node:sqlite';
 import { DreamingCoordinator } from '../src/agency/dreaming-coordinator.js';
 
 function makeStorage({ events, settings = { enabled: true } }) {
+  const db = new sqlite.Database(':memory:');
+  db.exec(`
+    CREATE TABLE memory_dreaming_cursors (
+      resident_id TEXT PRIMARY KEY NOT NULL,
+      last_event_at TEXT,
+      last_event_id TEXT,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE memory_dreaming_runs (
+      id TEXT PRIMARY KEY NOT NULL,
+      resident_id TEXT NOT NULL,
+      trigger TEXT NOT NULL,
+      status TEXT NOT NULL,
+      source_count INTEGER NOT NULL DEFAULT 0,
+      first_event_at TEXT,
+      last_event_at TEXT,
+      last_event_id TEXT,
+      stage_results TEXT NOT NULL DEFAULT '[]',
+      error TEXT,
+      started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      finished_at TEXT
+    );
+  `);
   const memories = [];
   const activities = [];
   let currentSettings = { ...settings };
   return {
+    db,
     memories,
     activities,
     addAgencyActivity(activity) { activities.push(activity); return activity; },
