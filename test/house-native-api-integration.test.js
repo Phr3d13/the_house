@@ -11,7 +11,6 @@ import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
-import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
 
 function createFakeInferenceAdapter() {
