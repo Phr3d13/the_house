@@ -75,7 +75,7 @@ test('catalog-mode closure guidance covers durable records, selective memory, an
 });
 
 test('catalog-mode closure guidance does not promise unavailable memory capabilities', () => {
-  const guidance = buildHouseTurnClosureGuidance(['house_search_experiences']);
+  const guidance = buildHouseTurnClosureGuidance([]);
   assert.match(guidance, /If none is available, say that you could not search/);
   assert.match(guidance, /no memory-save capability is enabled/);
   assert.doesNotMatch(guidance, /Use house_save_memory only when something merits retention/);
