@@ -160,7 +160,9 @@ test('live chat updates preserve DOM nodes and skip unchanged snapshot work', ()
   assert.ok(html.includes('.live-stream-message[data-render-mode="plain"] .message-content { white-space: pre-wrap; }'));
   assert.ok(client.includes('if (changedOnly && !stream.snapshotRenderPending) continue;'));
   assert.ok(client.includes('renderActiveStreamsForResident(residentId, { changedOnly: true })'));
-  assert.ok(client.includes('insertionAnchor.nextElementSibling !== notice'));
+  assert.ok(liveRenderer.includes('const alreadyInOrder = stream.elements.every(element => {'));
+  assert.ok(liveRenderer.includes('if (!alreadyInOrder) {'),
+    'stream nodes should only be repositioned when their turn order is actually wrong');
   assert.ok(client.includes('if (notice.textContent !== noticeText) notice.textContent = noticeText;'));
   assert.ok(client.includes('threadSignature !== conversationThreadOptionsSignature'));
   assert.ok(client.includes('targetSignature !== conversationTargetOptionsSignature'));
