@@ -246,3 +246,38 @@ test('House daemon supervisor retains and reports the PID when forced exit canno
   assert.equal(supervisor.getStatus().state, 'stopped');
   assert.equal(supervisor.getStatus().pid, null);
 });
+
+
+test('House daemon startup timeout reports the last daemon startup stage without exposing its environment', async () => {
+  const child = makeChild({ exitOnTerm: false, exitOnKill: true });
+  const secret = 'sentinel-secret-do-not-leak';
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: { HOUSE_OWNER_API_KEY: secret, HOUSE_OLLAMADB_API_KEY: secret },
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    selectPort: async () => 41244,
+    spawnImpl: () => {
+      setImmediate(() => child.stderr.emit('data',
+        Buffer.from('time=... level=INFO msg="startup stage started" stage="fix_blobs"\\n'));
+      return child;
+    },
+    fetchImpl: async () => { throw Object.assign(new Error('request timed out'), { name: 'AbortError' }); },
+    startupTimeoutMs: 20,
+    requestTimeoutMs: 2,
+    shutdownTimeoutMs: 1,
+    forceShutdownTimeoutMs: 100,
+    pollIntervalMs: 1,
+  });
+
+  await assert.rejects(supervisor.start(), error => {
+    const rendered = error.stack + JSON.stringify(error);
+    assert.match(error.message, /last_stage=fix_blobs/);
+    assert.match(error.message, /child_alive=true/);
+    assert.equal(rendered.includes(secret), false);
+    assert.equal(Object.hasOwn(error, 'houseInferenceSupervisor'), false);
+    return true;
+  });
+});
