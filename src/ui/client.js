@@ -1076,6 +1076,7 @@ async function refreshManagedCatalog(force = false) {
         if (!response.ok || result.success !== true) throw new Error(result.error || "Could not load the model catalog");
         const data = result.data || {};
         mergeManagedCatalogModels(data.popular_models);
+        mergeManagedCatalogModels(data.recent_models);
         const status = data.status || {};
         if (!status.configured) {
             managedModelCatalogStatus.textContent = managedCatalogModels.length
@@ -1192,7 +1193,10 @@ async function refreshManagedModels() {
 
 async function openManagedModelManager() {
     managedModelManagerModal.classList.remove("hidden");
-    await Promise.all([refreshManagedModels(), refreshManagedCatalog(true)]);
+    // Populate from disk cache immediately. Refresh the online indexes after
+    // the cached results are already available for autocomplete.
+    await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
+    void refreshManagedCatalog(true);
 }
 
 async function removeManagedModel(model) {
