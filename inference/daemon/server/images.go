@@ -1276,25 +1276,25 @@ func PullModel(ctx context.Context, name string, runner string, regOpts *registr
 			regOpts: regOpts,
 			fn:      fn,
 		}
-		verified, err := downloadBlob(ctx, opts)
+		safeToSkipVerify, err := downloadBlob(ctx, opts)
 		if errors.Is(err, errDigestMismatch) {
 			// The partial download has been removed by run(). Retry once so a
 			// transient bad CDN response does not force the owner to restart
 			// the entire model pull manually.
 			slog.Warn("downloaded blob failed SHA-256 verification; retrying once", "digest", layer.Digest)
 			fn(api.ProgressResponse{Status: fmt.Sprintf("retrying %s", layer.Digest[7:19])})
-			verified, err = downloadBlob(ctx, opts)
+			safeToSkipVerify, err = downloadBlob(ctx, opts)
 		}
 		if err != nil {
 			return err
 		}
-		// Downloaded blobs are verified before promotion; existing cache
-		// entries retain the established verified-blob behavior. Preserve
-		// the unverified state if multiple manifest entries share a digest.
+		// Fresh downloads are hashed before promotion. Existing cache hits
+		// retain the historical cache-hit shortcut. Preserve a required final
+		// verification if any repeated manifest reference needs one.
 		if existing, ok := skipVerify[layer.Digest]; !ok {
-			skipVerify[layer.Digest] = verified
+			skipVerify[layer.Digest] = safeToSkipVerify
 		} else {
-			skipVerify[layer.Digest] = existing && verified
+			skipVerify[layer.Digest] = existing && safeToSkipVerify
 		}
 		delete(deleteMap, layer.Digest)
 	}
