@@ -35,10 +35,18 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const messagesPerConversation = boundedInteger(options.messages_per_conversation, 20, 1, 200);
   const activityLimit = boundedInteger(options.activity_limit, 200, 1, 2000);
   const checkpointLimit = boundedInteger(options.checkpoint_limit, 200, 1, 2000);
+  const sortOrder = options.sort === 'asc' ? 'asc' : 'desc';
+  const afterAt = typeof options.after_occurred_at === 'string' && options.after_occurred_at.trim()
+    ? Date.parse(options.after_occurred_at) : NaN;
+  const afterId = typeof options.after_event_id === 'string' ? options.after_event_id : '';
+  const cursorOptions = Number.isFinite(afterAt)
+    ? { after_occurred_at: options.after_occurred_at, after_event_id: afterId }
+    : {};
   const conversations = storage.listConversations(residentId, {
     includeAutonomy: true,
     limit: conversationLimit,
     offset: 0,
+    ...cursorOptions,
   });
   const candidates = [];
   const sourceCounts = { conversations: 0, messages: 0, agency_activity: 0, checkpoints: 0 };
@@ -59,10 +67,15 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       }));
       sourceCounts.conversations++;
     }
-    const messageCount = storage.countConversationMessages(conversation.id);
-    const messageOffset = Math.max(messageCount - messagesPerConversation, 0);
+    const messageCount = storage.countConversationMessages(conversation.id, cursorOptions);
+    const messageOffset = Number.isFinite(afterAt)
+      ? 0 : Math.max(messageCount - messagesPerConversation, 0);
     if (messageCount > messagesPerConversation) messagesTruncated = true;
-    const messages = storage.listConversationMessages(conversation.id, { limit: messagesPerConversation, offset: messageOffset });
+    const messages = storage.listConversationMessages(conversation.id, {
+      limit: messagesPerConversation,
+      offset: messageOffset,
+      ...cursorOptions,
+    });
     for (const message of messages) {
       candidates.push(event({
         id: `message:${message.id}`,
@@ -79,7 +92,10 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     }
   }
 
-  for (const activity of storage.listAgencyActivity(residentId, { limit: activityLimit, offset: 0 })) {
+  const activities = storage.listAgencyActivity(residentId, {
+    limit: activityLimit, offset: 0, ...cursorOptions,
+  });
+  for (const activity of activities) {
     candidates.push(event({
       id: `activity:${activity.id}`,
       resident_id: residentId,
@@ -99,7 +115,10 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     sourceCounts.agency_activity++;
   }
 
-  for (const checkpoint of storage.listWorkCheckpoints(residentId, { limit: checkpointLimit, offset: 0 })) {
+  const checkpoints = storage.listWorkCheckpoints(residentId, {
+    limit: checkpointLimit, offset: 0, ...cursorOptions,
+  });
+  for (const checkpoint of checkpoints) {
     candidates.push(event({
       id: `checkpoint:${checkpoint.id}`,
       resident_id: residentId,
@@ -122,16 +141,27 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     sourceCounts.checkpoints++;
   }
 
-  candidates.sort((a, b) => String(b.occurred_at || '').localeCompare(String(a.occurred_at || '')));
+  candidates.sort((a, b) => {
+    const timeOrder = String(a.occurred_at || '').localeCompare(String(b.occurred_at || ''));
+    return (sortOrder === 'asc' ? timeOrder : -timeOrder) || a.id.localeCompare(b.id) * (sortOrder === 'asc' ? 1 : -1);
+  });
+  const cursorFiltered = Number.isFinite(afterAt)
+    ? candidates.filter(item => {
+      if (!item.occurred_at) return false;
+      const eventAt = Date.parse(item.occurred_at);
+      if (!Number.isFinite(eventAt)) return false;
+      return eventAt > afterAt || (eventAt === afterAt && afterId && item.id.localeCompare(afterId) > 0);
+    })
+    : candidates;
   return {
     resident_id: residentId,
-    events: candidates.slice(offset, offset + limit),
-    total: candidates.length,
+    events: cursorFiltered.slice(offset, offset + limit),
+    total: cursorFiltered.length,
     limit,
     offset,
     source_counts: sourceCounts,
     truncated_sources: messagesTruncated || conversations.length >= conversationLimit ||
-      sourceCounts.agency_activity >= activityLimit || sourceCounts.checkpoints >= checkpointLimit,
+      activities.length >= activityLimit || checkpoints.length >= checkpointLimit,
     retrieval_bounds: { conversations: conversationLimit, messages_per_conversation: messagesPerConversation, agency_activity: activityLimit, checkpoints: checkpointLimit },
   };
 }

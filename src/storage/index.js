@@ -880,7 +880,11 @@ export class DatabaseStorage {
    */
   getMemory(id) {
     const row = this.db.prepare(
-      `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
+      `SELECT id, resident_id, type, content, metadata, status, revision,
+        datetime(created_at) as created_at, datetime(updated_at) as updated_at,
+        (SELECT json_group_array(t.name) FROM memory_tags t
+          JOIN memory_tag_assignments a ON a.tag_id = t.id
+          WHERE a.memory_id = memories.id AND a.resident_id = memories.resident_id) AS tags_json
        FROM memories WHERE id = :id`
     ).get({ ':id': id });
 
@@ -889,6 +893,7 @@ export class DatabaseStorage {
     return {
       ...row,
       metadata: JSON.parse(row.metadata),
+      tags: row.tags_json ? JSON.parse(row.tags_json) : [],
     };
   }
 
@@ -898,11 +903,15 @@ export class DatabaseStorage {
    */
   getMemoryForResident(id, residentId) {
     const row = this.db.prepare(
-      `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
+      `SELECT id, resident_id, type, content, metadata, status, revision,
+        datetime(created_at) as created_at, datetime(updated_at) as updated_at,
+        (SELECT json_group_array(t.name) FROM memory_tags t
+          JOIN memory_tag_assignments a ON a.tag_id = t.id
+          WHERE a.memory_id = memories.id AND a.resident_id = memories.resident_id) AS tags_json
        FROM memories WHERE id = :id AND resident_id = :resident_id`
     ).get({ ':id': id, ':resident_id': residentId });
     if (!row) return null;
-    return { ...row, metadata: JSON.parse(row.metadata) };
+    return { ...row, metadata: JSON.parse(row.metadata), tags: row.tags_json ? JSON.parse(row.tags_json) : [] };
   }
 
   /**
@@ -915,18 +924,34 @@ export class DatabaseStorage {
    * @returns {Object[]} Memories
    */
   listMemories(resident_id, options = {}) {
-    const { type, search, limit = 50, offset = 0 } = options;
+    const { type, search, status = null, limit = 50, offset = 0 } = options;
     const conditions = ['resident_id = :resident_id'];
     const params = { ':resident_id': resident_id, ':limit': limit, ':offset': offset };
+    if (status && status !== 'all') {
+      const requested = String(status).split(',').filter(value =>
+        ['active', 'disputed', 'archived', 'deleted', 'superseded'].includes(value));
+      if (!requested.length) throw new TypeError('Invalid memory status filter');
+      conditions.push('status IN (' + requested.map((_, index) => ':status' + index).join(', ') + ')');
+      requested.forEach((value, index) => { params[':status' + index] = value; });
+    } else if (!status) {
+      conditions.push("status IN ('active','disputed')");
+    }
     if (type) { conditions.push('type = :type'); params[':type'] = type; }
     if (typeof search === 'string' && search.trim()) {
       // Literal matching: '%' and '_' in user queries are not wildcards.
-      conditions.push('(instr(lower(content), lower(:search)) > 0 OR instr(lower(metadata), lower(:search)) > 0)');
+      conditions.push('(instr(lower(content), lower(:search)) > 0 OR instr(lower(metadata), lower(:search)) > 0 OR EXISTS (' +
+        'SELECT 1 FROM memory_tags t JOIN memory_tag_assignments a ON a.tag_id = t.id ' +
+        'WHERE a.memory_id = memories.id AND a.resident_id = memories.resident_id ' +
+        'AND instr(lower(t.name), lower(:search)) > 0))');
       params[':search'] = search.trim();
     }
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
     const rows = this.db.prepare(
-      `SELECT id, resident_id, type, content, metadata, datetime(created_at) as created_at
+      `SELECT id, resident_id, type, content, metadata, status, revision,
+         datetime(created_at) as created_at, datetime(updated_at) as updated_at,
+         (SELECT json_group_array(t.name) FROM memory_tags t
+           JOIN memory_tag_assignments a ON a.tag_id = t.id
+           WHERE a.memory_id = memories.id AND a.resident_id = memories.resident_id) AS tags_json
        FROM memories
        ${whereClause}
        ORDER BY created_at DESC
@@ -936,6 +961,7 @@ export class DatabaseStorage {
     return rows.map((row) => ({
       ...row,
       metadata: JSON.parse(row.metadata),
+      tags: row.tags_json ? JSON.parse(row.tags_json) : [],
     }));
   }
 
@@ -1472,18 +1498,31 @@ export class DatabaseStorage {
       ':resident_id': resident_id,
       ':include_autonomy': includeAutonomy ? 1 : 0,
     };
+    let cursorClause = '';
+    const hasCursor = typeof options?.after_occurred_at === 'string' &&
+      Number.isFinite(Date.parse(options.after_occurred_at));
+    if (hasCursor) {
+      params[':after_occurred_at'] = options.after_occurred_at;
+      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+        params[':after_event_id'] = options.after_event_id;
+        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('conversation:' || id) > :after_event_id))";
+      } else {
+        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+      }
+    }
     let pagination = '';
     if (options?.limit !== undefined) {
-      params[':limit'] = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
+      params[':limit'] = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 1000);
       params[':offset'] = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
       pagination = ' LIMIT :limit OFFSET :offset';
     }
+    const order = hasCursor ? " ORDER BY created_at ASC, ('conversation:' || id) ASC" : ' ORDER BY created_at DESC';
     const rows = this.db.prepare(
       `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations
        WHERE resident_id = :resident_id
-         AND (:include_autonomy = 1 OR kind = 'chat')
-       ORDER BY created_at DESC` + pagination
+         AND (:include_autonomy = 1 OR kind = 'chat')` + cursorClause + order + pagination
     ).all(params);
     // Keep normal chat records backward-compatible while allowing internal
     // autonomy conversations to be identified by House-owned callers.
@@ -1648,26 +1687,48 @@ export class DatabaseStorage {
    */
   listConversationMessages(conversation_id, options = {}) {
     const { limit = 50, offset = 0 } = options;
-
+    const params = { ':conversation_id': conversation_id, ':limit': limit, ':offset': offset };
+    let cursorClause = '';
+    const hasCursor = typeof options.after_occurred_at === 'string' &&
+      Number.isFinite(Date.parse(options.after_occurred_at));
+    if (hasCursor) {
+      params[':after_occurred_at'] = options.after_occurred_at;
+      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+        params[':after_event_id'] = options.after_event_id;
+        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))";
+      } else {
+        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+      }
+    }
+    const order = hasCursor ? " ORDER BY created_at ASC, ('message:' || id) ASC" : ' ORDER BY created_at ASC, rowid ASC';
     return this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
-       FROM conversation_messages WHERE conversation_id = :conversation_id
-       ORDER BY created_at ASC, rowid ASC LIMIT :limit OFFSET :offset`
-    ).all({
-      ':conversation_id': conversation_id,
-      ':limit': limit,
-      ':offset': offset,
-    }).map(row => ({
+       FROM conversation_messages WHERE conversation_id = :conversation_id` + cursorClause +
+       order + ' LIMIT :limit OFFSET :offset'
+    ).all(params).map(row => ({
       ...row,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
       attachments: this.listConversationMessageAttachments(row.id),
     }));
   }
 
-  countConversationMessages(conversation_id) {
+  countConversationMessages(conversation_id, options = {}) {
+    const params = { ':conversation_id': conversation_id };
+    let cursorClause = '';
+    if (typeof options.after_occurred_at === 'string' && Number.isFinite(Date.parse(options.after_occurred_at))) {
+      params[':after_occurred_at'] = options.after_occurred_at;
+      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+        params[':after_event_id'] = options.after_event_id;
+        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))";
+      } else {
+        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+      }
+    }
     const row = this.db.prepare(
-      'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id'
-    ).get({ ':conversation_id': conversation_id });
+      'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id' + cursorClause
+    ).get(params);
     return Number(row?.count || 0);
   }
 
@@ -3023,11 +3084,25 @@ export class DatabaseStorage {
 
   listAgencyActivity(residentId, options = {}) {
     const { limit = 100, offset = 0 } = options;
-    return this.db.prepare(`
-      SELECT * FROM house_agency_activity WHERE resident_id = :resident_id
-      ORDER BY created_at DESC LIMIT :limit OFFSET :offset
-    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset })
-      .map(row => ({ ...row, details: JSON.parse(row.details) }));
+    const params = { ':resident_id': residentId, ':limit': limit, ':offset': offset };
+    let cursorClause = '';
+    const hasCursor = typeof options.after_occurred_at === 'string' &&
+      Number.isFinite(Date.parse(options.after_occurred_at));
+    if (hasCursor) {
+      params[':after_occurred_at'] = options.after_occurred_at;
+      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+        params[':after_event_id'] = options.after_event_id;
+        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('activity:' || id) > :after_event_id))";
+      } else {
+        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+      }
+    }
+    const order = hasCursor ? " ORDER BY created_at ASC, ('activity:' || id) ASC" : ' ORDER BY created_at DESC';
+    return this.db.prepare(
+      'SELECT * FROM house_agency_activity WHERE resident_id = :resident_id' + cursorClause + order +
+      ' LIMIT :limit OFFSET :offset'
+    ).all(params).map(row => ({ ...row, details: JSON.parse(row.details) }));
   }
 
   createWorkRun(input) {
@@ -3426,21 +3501,37 @@ export class DatabaseStorage {
       status, limit = 100, offset = 0,
       exclude_recovered = false, exclude_work_runs = false,
     } = options;
-    return this.db.prepare(`
-      SELECT id FROM house_work_checkpoints
-      WHERE resident_id = :resident_id
-        AND (:status IS NULL OR status = :status)
-        AND (:exclude_recovered = 0 OR recovery_continuation_id IS NULL)
-        AND (:exclude_work_runs = 0 OR work_run_id IS NULL)
-      ORDER BY updated_at DESC, rowid DESC LIMIT :limit OFFSET :offset
-    `).all({
+    const params = {
       ':resident_id': residentId,
       ':status': status || null,
       ':exclude_recovered': exclude_recovered ? 1 : 0,
       ':exclude_work_runs': exclude_work_runs ? 1 : 0,
       ':limit': limit,
       ':offset': offset,
-    }).map(row => this.getWorkCheckpoint(row.id));
+    };
+    let cursorClause = '';
+    const hasCursor = typeof options.after_occurred_at === 'string' &&
+      Number.isFinite(Date.parse(options.after_occurred_at));
+    if (hasCursor) {
+      params[':after_occurred_at'] = options.after_occurred_at;
+      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+        params[':after_event_id'] = options.after_event_id;
+        cursorClause = " AND (datetime(COALESCE(updated_at, created_at)) > datetime(:after_occurred_at) OR " +
+          "(datetime(COALESCE(updated_at, created_at)) = datetime(:after_occurred_at) AND ('checkpoint:' || id) > :after_event_id))";
+      } else {
+        cursorClause = ' AND datetime(COALESCE(updated_at, created_at)) > datetime(:after_occurred_at)';
+      }
+    }
+    const order = hasCursor
+      ? " ORDER BY updated_at ASC, ('checkpoint:' || id) ASC"
+      : ' ORDER BY updated_at DESC, rowid DESC';
+    return this.db.prepare(
+      'SELECT id FROM house_work_checkpoints WHERE resident_id = :resident_id ' +
+      'AND (:status IS NULL OR status = :status) ' +
+      'AND (:exclude_recovered = 0 OR recovery_continuation_id IS NULL) ' +
+      'AND (:exclude_work_runs = 0 OR work_run_id IS NULL)' + cursorClause + order +
+      ' LIMIT :limit OFFSET :offset'
+    ).all(params).map(row => this.getWorkCheckpoint(row.id));
   }
 
   updateWorkCheckpoint(id, updates = {}) {

@@ -784,3 +784,34 @@ test('dedicated KYM lookup tries the site operator when keyword search finds onl
   assert.equal(requestedQueries.filter(query => query === 'site:knowyourmeme.com Obscure Meme').length, 2);
   assert.ok(result.lookup.candidates_found >= 1);
 });
+
+
+test('dedicated Know Your Meme lookup rejects an unrelated meme entry instead of returning a zero-relevance match', async () => {
+  const unrelatedHtml = '<a class="result__a" href="https://knowyourmeme.com/memes/tim-sweeney-hate">Tim Sweeney Hate</a>';
+  const emptyRss = '<rss><channel><title>Empty</title></channel></rss>';
+  const fetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com') {
+      return new Response(unrelatedHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (requested.hostname === 'www.bing.com') {
+      return new Response('', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response(emptyRss, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response('<urlset></urlset>', { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    throw new Error('Unexpected KYM lookup URL: ' + requested.href);
+  };
+
+  const result = await lookupKnowYourMeme('I Understood That Reference', {
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+
+  assert.equal(result.found, false);
+  assert.equal(result.candidates_found, 0);
+  assert.match(result.note, /No Know Your Meme meme-entry page was found/);
+});

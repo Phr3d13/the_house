@@ -18,6 +18,7 @@ function searchableText(record) {
     record?.type,
     record?.kind,
     record?.source,
+    Array.isArray(record?.tags) ? record.tags.join(' ') : null,
     JSON.stringify(record?.metadata || {}),
   ].filter(Boolean).join(' ').toLocaleLowerCase().normalize('NFKC');
 }

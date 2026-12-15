@@ -1987,11 +1987,20 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
     <div class="modal hidden" id="memoryPalaceModal" role="dialog" aria-modal="true" aria-labelledby="memoryPalaceTitle">
         <div class="modal-content palace-modal-content">
             <div class="modal-header"><h2 class="modal-title" id="memoryPalaceTitle">Memory Palace</h2><button class="close-btn" id="closeMemoryPalaceBtn" aria-label="Close Memory Palace">&times;</button></div>
-            <p class="palace-intro">A resident's saved memories, arranged as shelves. Original conversations and experiences remain in House history; these are durable memory records derived from them.</p>
+            <p class="palace-intro">Resident memories are versioned and evidence-linked. Revisions, disputes, archives, and deletions preserve prior versions; original experiences remain in House history.</p>
             <div class="palace-toolbar">
                 <input class="form-input" id="memoryPalaceSearch" type="search" placeholder="Search this resident's memories…" maxlength="200" />
                 <button class="btn btn-secondary" id="memoryPalaceSearchBtn">Search</button>
                 <button class="btn btn-secondary" id="memoryPalaceClearBtn">Clear</button>
+                <select class="form-input" id="memoryPalaceStatusFilter" aria-label="Memory status filter">
+                    <option value="active,disputed">Active &amp; disputed</option>
+                    <option value="active">Active only</option>
+                    <option value="disputed">Disputed only</option>
+                    <option value="archived">Archived</option>
+                    <option value="deleted">Deleted</option>
+                    <option value="superseded">Superseded</option>
+                    <option value="all">All statuses</option>
+                </select>
             </div>
             <div class="palace-status" id="memoryPalaceStatus" role="status" aria-live="polite">Select a resident to explore their memories.</div>
             <div class="palace-layout">

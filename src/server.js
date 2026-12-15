@@ -2443,14 +2443,78 @@ export class HouseServer {
         }
       }
 
-      // Resident-scoped memory access. The resident ID is part of the
-      // resource path and storage applies it in the SQL predicate as well.
+      // Resident-scoped memory access. Reads respect resident grants; memory
+      // governance through the owner UI is explicitly owner-only. Resident-side
+      // edits use the authenticated resident capability tools instead.
       {
+        const accessAllowed = residentId =>
+          principal?.kind === 'owner' ||
+          (principal?.kind === 'user' && this.storage.isHouseUserGrantedResident(principal.subjectId, residentId));
+        const requireOwner = () => principal?.kind === 'owner';
+
+        const historyMatch = path.match(/^residents\/([^/]+)\/memories\/([^/]+)\/history$/);
+        if (historyMatch && method === 'GET') {
+          const [, residentId, memoryId] = historyMatch;
+          if (!accessAllowed(residentId)) return { statusCode: 404, body: { success: false, error: 'Memory not found' } };
+          return { statusCode: 200, body: this.api.getResidentMemoryHistory(memoryId, residentId) };
+        }
+
+        const tagsMatch = path.match(/^residents\/([^/]+)\/memories\/([^/]+)\/tags$/);
+        if (tagsMatch && method === 'POST') {
+          const [, residentId, memoryId] = tagsMatch;
+          if (!requireOwner()) return { statusCode: 403, body: { success: false, error: 'Owner access is required to change memory organization' } };
+          const result = this.api.manageResidentMemoryTags(residentId, memoryId, body?.action, body?.tags || []);
+          return { statusCode: result.success ? 200 : 400, body: result };
+        }
+
+        const statusMatch = path.match(/^residents\/([^/]+)\/memories\/([^/]+)\/status$/);
+        if (statusMatch && method === 'POST') {
+          const [, residentId, memoryId] = statusMatch;
+          if (!requireOwner()) return { statusCode: 403, body: { success: false, error: 'Owner access is required to change memory status' } };
+          if (!['active', 'disputed', 'archived', 'deleted'].includes(body?.status)) {
+            return { statusCode: 400, body: { success: false, error: 'Unsupported memory status' } };
+          }
+          const result = this.api.setResidentMemoryStatus(memoryId, residentId, body.status, body.reason);
+          return { statusCode: result.success ? 200 : 400, body: result };
+        }
+
         const match = path.match(/^residents\/([^/]+)\/memories\/([^/]+)$/);
         if (match) {
           const [, residentId, memoryId] = match;
+          if (!accessAllowed(residentId)) return { statusCode: 404, body: { success: false, error: 'Memory not found' } };
           if (method === 'GET') return { statusCode: 200, body: this.api.getMemory(memoryId, residentId) };
-          if (method === 'DELETE') return { statusCode: 200, body: this.api.deleteMemory(memoryId, residentId) };
+          if (method === 'PUT') {
+            if (!requireOwner()) return { statusCode: 403, body: { success: false, error: 'Owner access is required to revise a memory' } };
+            const result = this.api.updateResidentMemory(memoryId, residentId, body || {});
+            return { statusCode: result.success ? 200 : 400, body: result };
+          }
+          if (method === 'DELETE') {
+            if (!requireOwner()) return { statusCode: 403, body: { success: false, error: 'Owner access is required to delete a memory' } };
+            const result = this.api.setResidentMemoryStatus(memoryId, residentId, 'deleted', 'Owner moved this memory to the deleted state.');
+            return { statusCode: result.success ? 200 : 400, body: result };
+          }
+        }
+
+        const retractLinkMatch = path.match(/^residents\/([^/]+)\/memory-links\/([^/]+)\/retract$/);
+        if (retractLinkMatch && method === 'POST') {
+          const [, residentId, linkId] = retractLinkMatch;
+          if (!requireOwner()) return { statusCode: 403, body: { success: false, error: 'Owner access is required to retract memory relationships' } };
+          const result = this.api.retractResidentMemoryLink(residentId, linkId, body?.reason);
+          return { statusCode: result.success ? 200 : 400, body: result };
+        }
+
+        const memoryLinksMatch = path.match(/^residents\/([^/]+)\/memory-links$/);
+        if (memoryLinksMatch) {
+          const residentId = memoryLinksMatch[1];
+          if (!accessAllowed(residentId)) return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          if (method === 'GET') {
+            return { statusCode: 200, body: this.api.listResidentMemoryLinks(residentId, query.memory_id || null) };
+          }
+          if (method === 'POST') {
+            if (!requireOwner()) return { statusCode: 403, body: { success: false, error: 'Owner access is required to link memories' } };
+            const result = this.api.createResidentMemoryLink(residentId, body || {});
+            return { statusCode: result.success ? 201 : 400, body: result };
+          }
         }
       }
 
@@ -2775,23 +2839,24 @@ export class HouseServer {
         }
       }
 
-      // Memories (must come before general residents/ route)
+      // Memory list and graph discovery are resident-scoped.
       if (path.startsWith('residents/') && path.includes('/memories')) {
-        // Extract resident ID from path: residents/{id}/memories
         const match = path.match(/^residents\/([^/]+)\/memories$/);
-        if (match) {
+        if (match && method === 'GET') {
           const residentId = match[1];
-          if (method === 'GET') {
-            return {
-              statusCode: 200,
-              body: this.api.listMemories(residentId, {
-                type: query.type,
-                search: query.search,
-                limit: parseInt(query.limit) || 50,
-                offset: parseInt(query.offset) || 0,
-              }),
-            };
-          }
+          const allowed = principal?.kind === 'owner' ||
+            (principal?.kind === 'user' && this.storage.isHouseUserGrantedResident(principal.subjectId, residentId));
+          if (!allowed) return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          return {
+            statusCode: 200,
+            body: this.api.listMemories(residentId, {
+              type: query.type,
+              status: query.status,
+              search: query.search,
+              limit: parseInt(query.limit) || 50,
+              offset: parseInt(query.offset) || 0,
+            }),
+          };
         }
       }
 
@@ -3037,11 +3102,15 @@ export class HouseServer {
 
       if (path.startsWith('memories/')) {
         const id = path.substring(9); // Extract ID (length of 'memories/')
+        if (principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'Owner access is required for unscoped memory access' } };
+        }
         if (method === 'GET') {
           return { statusCode: 200, body: this.api.getMemory(id) };
         }
         if (method === 'DELETE') {
-          return { statusCode: 200, body: this.api.deleteMemory(id) };
+          const result = this.api.deleteMemory(id, null, 'Owner moved this memory to the deleted state.');
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
 

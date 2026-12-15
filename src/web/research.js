@@ -1053,7 +1053,11 @@ function scoreKymEntryCandidate(item, query) {
   else if (normalizedTitle.includes(normalizedQuery) || slug.includes(normalizedQuery)) score += 600;
   if (terms.length) {
     const matches = terms.filter(term => normalizedTitle.includes(term) || slug.includes(term)).length;
-    score += Math.round((matches / terms.length) * 250);
+    // Require at least one meaningful title/slug term to match. Search-engine
+    // relevance and feed descriptions alone are not enough to trust an entry.
+    if (matches > 0) score += 100 + Math.round((matches / terms.length) * 250);
+  } else if (normalizedTitle === normalizedQuery || slug === normalizedQuery) {
+    score += 1000;
   }
   return score;
 }
@@ -1156,6 +1160,7 @@ async function searchKnowYourMemeEntries(query, options = {}) {
         search_rank: index + 1,
         match_score: scoreKymEntryCandidate(item, baseQuery),
       }))
+      .filter(item => item.match_score >= 100)
       .sort((a, b) => b.match_score - a.match_score || a.search_rank - b.search_rank)
       .slice(0, 10);
 

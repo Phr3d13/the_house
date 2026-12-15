@@ -8,6 +8,10 @@ import { HouseAPI } from '../src/api/v1.js';
 import { runDreaming } from '../src/agency/dreaming.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
+import {
+  getMemoryDreamingCursor, startMemoryDreamingRun,
+  finishMemoryDreamingRun, listMemoryDreamingRuns,
+} from '../src/memory/lifecycle.js';
 
 test('memory writes validate House memory schema and resident ownership', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-memory-boundary-'));
@@ -30,8 +34,12 @@ test('memory writes validate House memory schema and resident ownership', async 
   assert.equal(api.getMemory(memoryId, '00000000-0000-4000-8000-00000000000b').success, false);
   assert.equal(api.deleteMemory(memoryId, '00000000-0000-4000-8000-00000000000b').success, false);
   assert.equal(storage.getMemory(memoryId).content, 'A private fact');
-  assert.equal(api.deleteMemory(memoryId, residentA.id).success, true);
-  assert.equal(storage.getMemory(memoryId), null);
+  const deleted = api.deleteMemory(memoryId, residentA.id, 'The owner confirmed this memory is false.');
+  assert.equal(deleted.success, true);
+  assert.equal(deleted.data.status, 'deleted');
+  assert.equal(storage.getMemory(memoryId).content, 'A private fact',
+    'soft deletion preserves the original content for audit and recovery');
+  assert.equal(storage.getMemory(memoryId).status, 'deleted');
 });
 
 test('initial resident provisioning is joined by deletion and late runtime is cleaned up', async () => {
@@ -237,6 +245,21 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
     system_prompt: 'Test',
     state: {},
   });
+  const sourceConversation = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000041',
+    resident_id: resident.id,
+    summary: 'The owner asked for concise direct technical instructions.',
+  });
+  const sourceMessage = storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000051',
+    conversation_id: sourceConversation.id,
+    role: 'user',
+    content: 'Please use concise, direct technical instructions.',
+  });
+  const sourceExperienceIds = [
+    `conversation:${sourceConversation.id}`,
+    `message:${sourceMessage.id}`,
+  ];
   const executor = new ToolExecutor({ storage });
   const result = await executor.executeResidentCapability(
     resident.id,
@@ -245,7 +268,7 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
       content: 'The owner prefers concise, direct technical instructions.',
       type: 'preference',
       reason: 'The resident judged this stable preference useful for future conversations.',
-      source_experience_ids: ['experience-owner-preference-1', 'experience-project-decision-2'],
+      source_experience_ids: sourceExperienceIds,
     },
     createResidentPrincipal(resident.id),
     null,
@@ -261,9 +284,237 @@ test('resident memory-save capability persists an owned, provenance-labeled Memo
   assert.equal(result.data.metadata.conversation_id, 'conversation-source');
   assert.equal(result.data.metadata.turn_id, 'turn-source');
   assert.equal(result.data.metadata.source_message_id, 'message-source');
-  assert.deepEqual(result.data.metadata.source_experience_ids, ['experience-owner-preference-1', 'experience-project-decision-2']);
+  assert.deepEqual(result.data.metadata.source_experience_ids, sourceExperienceIds);
   assert.equal(storage.listMemories(resident.id, {}).length, 1);
   assert.equal(storage.listAgencyActivity(resident.id, {}).some(item =>
     item.activity_type === 'note' && item.details.event_type === 'memory_saved' && item.details.memory_id === result.data.id
   ), true);
+});
+
+
+test('resident memory governance verifies evidence and preserves a complete revision and relationship history', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-governance-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000061', name: 'Memory Resident', system_prompt: 'Test', state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000062', name: 'Other Resident', system_prompt: 'Test', state: {},
+  });
+  const chat = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000063', resident_id: resident.id, summary: 'Meme attribution review',
+  });
+  const evidence = storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000064', conversation_id: chat.id,
+    role: 'user', content: 'The meme source should be checked against the original reference.',
+  });
+  const otherChat = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000065', resident_id: other.id, summary: 'Private other resident evidence',
+  });
+  const otherEvidence = storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000066', conversation_id: otherChat.id,
+    role: 'user', content: 'This evidence belongs to another resident.',
+  });
+  const evidenceId = \`message:\${evidence.id}\`;
+  const otherEvidenceId = \`message:\${otherEvidence.id}\`;
+
+  const oldMemory = storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000067', resident_id: resident.id,
+    type: 'fact', content: 'The meme reference is from the wrong film.',
+    metadata: { source: 'resident-directed' },
+  });
+  const correctedMemory = storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000068', resident_id: resident.id,
+    type: 'fact', content: 'The verified reference is from the correct film.',
+    metadata: { source: 'resident-directed' },
+  });
+  const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
+
+  const invalidEvidence = await executor.executeResidentCapability(
+    resident.id, 'house_save_memory',
+    { content: 'This provenance must be rejected.', source_experience_ids: ['message:invented-id'] },
+    principal,
+  );
+  assert.equal(invalidEvidence.success, false);
+
+  const crossResidentEvidence = await executor.executeResidentCapability(
+    resident.id, 'house_update_memory',
+    { memory_id: oldMemory.id, content: 'Cross-resident evidence is invalid.', reason: 'test', source_experience_ids: [otherEvidenceId] },
+    principal,
+  );
+  assert.equal(crossResidentEvidence.success, false);
+
+  const update = await executor.executeResidentCapability(
+    resident.id, 'house_update_memory',
+    { memory_id: oldMemory.id, content: 'The meme attribution was incorrect; the verified entry names the correct film.', reason: 'Checked the original reference.', source_experience_ids: [evidenceId] },
+    principal,
+  );
+  assert.equal(update.success, true);
+  assert.equal(update.data.revision, 2);
+  assert.equal(update.data.content.includes('verified entry'), true);
+
+  const history = await executor.executeResidentCapability(
+    resident.id, 'house_read_memory_history', { memory_id: oldMemory.id }, principal,
+  );
+  assert.equal(history.success, true);
+  assert.equal(history.data.length, 2);
+  assert.equal(history.data[0].content, update.data.content);
+  assert.equal(history.data[1].content, 'The meme reference is from the wrong film.');
+
+  const tags = await executor.executeResidentCapability(
+    resident.id, 'house_manage_memory_tags',
+    { memory_id: oldMemory.id, action: 'add', tags: ['people-lore', 'verified-reference'] }, principal,
+  );
+  assert.deepEqual(tags.data.sort(), ['people-lore', 'verified-reference']);
+  const tagSearch = await executor.executeResidentCapability(
+    resident.id, 'house_search_memories', { query: 'verified-reference', limit: 10 }, principal,
+  );
+  assert.equal(tagSearch.success, true);
+  assert.ok(tagSearch.data.matches.some(item => item.id === oldMemory.id));
+
+  const relatedLink = await executor.executeResidentCapability(
+    resident.id, 'house_link_memories',
+    {
+      source_memory_id: oldMemory.id,
+      target_memory_id: correctedMemory.id,
+      relation: 'related_to',
+      notes: 'These records concern the same meme attribution review.',
+    }, principal,
+  );
+  assert.equal(relatedLink.success, true);
+  const graphSearch = await executor.executeResidentCapability(
+    resident.id, 'house_search_memories',
+    { query: 'meme attribution incorrect', limit: 10 }, principal,
+  );
+  assert.equal(graphSearch.success, true);
+  assert.ok(graphSearch.data.related_memories.some(item => item.id === correctedMemory.id));
+  assert.equal(graphSearch.data.graph_expansion.hops, 1);
+
+  const missingEvidence = await executor.executeResidentCapability(
+    resident.id, 'house_link_memories',
+    { source_memory_id: correctedMemory.id, target_memory_id: oldMemory.id, relation: 'supersedes' },
+    principal,
+  );
+  assert.equal(missingEvidence.success, false);
+
+  const link = await executor.executeResidentCapability(
+    resident.id, 'house_link_memories',
+    {
+      source_memory_id: correctedMemory.id,
+      target_memory_id: oldMemory.id,
+      relation: 'supersedes',
+      evidence_ids: [evidenceId],
+      notes: 'The original attribution was corrected after inspecting the reference.',
+    }, principal,
+  );
+  assert.equal(link.success, true);
+  assert.equal(storage.getMemoryForResident(oldMemory.id, resident.id).status, 'superseded');
+
+  const listedLinks = await executor.executeResidentCapability(
+    resident.id, 'house_list_memory_links', { memory_id: oldMemory.id }, principal,
+  );
+  assert.equal(listedLinks.success, true);
+  const supersedingLink = listedLinks.data.find(item => item.relation === 'supersedes');
+  assert.ok(supersedingLink);
+  const retracted = await executor.executeResidentCapability(
+    resident.id, 'house_retract_memory_link',
+    { link_id: supersedingLink.id, reason: 'The source attribution was re-evaluated.' },
+    principal,
+  );
+  assert.equal(retracted.success, true);
+  assert.equal(storage.getMemoryForResident(oldMemory.id, resident.id).status, 'active',
+    'retracting the final superseding edge restores the older memory through a new revision');
+  const retractionHistory = await executor.executeResidentCapability(
+    resident.id, 'house_read_memory_history', { memory_id: oldMemory.id }, principal,
+  );
+  assert.equal(retractionHistory.data[0].status, 'active');
+  assert.ok(retractionHistory.data.some(item => item.status === 'superseded'));
+  assert.ok(retracted.data.some(item => item.id === supersedingLink.id && item.status === 'retracted'));
+
+  const dispute = await executor.executeResidentCapability(
+    resident.id, 'house_dispute_memory',
+    { memory_id: correctedMemory.id, reason: 'A second source is still needed.' }, principal,
+  );
+  assert.equal(dispute.success, true);
+  assert.equal(dispute.data.status, 'disputed');
+
+  const archive = await executor.executeResidentCapability(
+    resident.id, 'house_archive_memory',
+    { memory_id: correctedMemory.id, reason: 'Keep it out of active recall while reviewing.' }, principal,
+  );
+  assert.equal(archive.success, true);
+  assert.equal(archive.data.status, 'archived');
+
+  const restore = await executor.executeResidentCapability(
+    resident.id, 'house_restore_memory',
+    { memory_id: correctedMemory.id, reason: 'The review is complete.' }, principal,
+  );
+  assert.equal(restore.success, true);
+  assert.equal(restore.data.status, 'active');
+
+  const otherResidentRead = await executor.executeResidentCapability(
+    other.id, 'house_read_memory_history', { memory_id: oldMemory.id }, createResidentPrincipal(other.id),
+  );
+  assert.equal(otherResidentRead.success, false);
+});
+
+
+test('durable Dreaming cursors advance only after a completed run', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-dreaming-cursor-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000091',
+    name: 'Dreaming Cursor Resident', system_prompt: 'Test', state: {},
+  });
+  const firstEvents = [
+    { id: 'message:first', occurred_at: '2026-12-10 10:00:00' },
+    { id: 'message:second', occurred_at: '2026-12-10 11:00:00' },
+  ];
+
+  startMemoryDreamingRun(storage, {
+    id: 'dream-run-partial', residentId: resident.id, trigger: 'manual', events: firstEvents,
+  });
+  finishMemoryDreamingRun(storage, {
+    id: 'dream-run-partial', residentId: resident.id, status: 'partial',
+    events: firstEvents, stageResults: [{ stage: 'reflect', status: 'failed' }],
+  });
+  assert.equal(getMemoryDreamingCursor(storage, resident.id), null);
+
+  startMemoryDreamingRun(storage, {
+    id: 'dream-run-completed', residentId: resident.id, trigger: 'manual', events: firstEvents,
+  });
+  const completed = finishMemoryDreamingRun(storage, {
+    id: 'dream-run-completed', residentId: resident.id, status: 'completed',
+    events: firstEvents, stageResults: [{ stage: 'reflect', status: 'completed' }],
+    timelineTruncated: true,
+  });
+  assert.equal(completed.status, 'completed');
+  assert.deepEqual(
+    getMemoryDreamingCursor(storage, resident.id) && {
+      last_event_at: getMemoryDreamingCursor(storage, resident.id).last_event_at,
+      last_event_id: getMemoryDreamingCursor(storage, resident.id).last_event_id,
+    },
+    { last_event_at: firstEvents[1].occurred_at, last_event_id: firstEvents[1].id },
+  );
+
+  startMemoryDreamingRun(storage, {
+    id: 'dream-run-failed', residentId: resident.id, trigger: 'scheduled', events: [
+      { id: 'message:third', occurred_at: '2026-12-10 12:00:00' },
+    ],
+  });
+  finishMemoryDreamingRun(storage, {
+    id: 'dream-run-failed', residentId: resident.id, status: 'failed',
+    events: [{ id: 'message:third', occurred_at: '2026-12-10 12:00:00' }],
+    error: 'synthetic failure',
+  });
+  assert.equal(getMemoryDreamingCursor(storage, resident.id).last_event_id, 'message:second');
+  const runs = listMemoryDreamingRuns(storage, resident.id);
+  assert.deepEqual(runs.map(run => run.status).sort(), ['completed', 'failed', 'partial']);
+  assert.equal(runs.find(run => run.id === 'dream-run-completed').stage_results.timeline_truncated, true);
 });

@@ -13,6 +13,7 @@ import {
 } from '../types/index.js';
 import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
+import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
 import { createResidentPrincipal } from '../security/authorization.js';
@@ -3397,7 +3398,7 @@ export class HouseAPI {
    * @returns {Object} Memories
    */
   listMemories(resident_id, query = {}) {
-    const { type, limit = 50, offset = 0 } = query;
+    const { type, status, limit = 50, offset = 0 } = query;
     const search = typeof query.search === 'string' ? query.search.trim().slice(0, 200) : '';
 
     // Check if resident exists
@@ -3413,6 +3414,7 @@ export class HouseAPI {
     const memories = this.storage.listMemories(resident_id, {
       type,
       search,
+      status,
       limit: Math.min(Math.max(Number.parseInt(limit, 10) || 50, 1), 200),
       offset: Math.max(Number.parseInt(offset, 10) || 0, 0),
     });
@@ -3430,21 +3432,87 @@ export class HouseAPI {
    * @param {string} id - Memory ID
    * @returns {Object} Success or error
    */
-  deleteMemory(id, residentId = null) {
-    const deleted = residentId ? this.storage.deleteMemoryForResident(id, residentId) : this.storage.deleteMemory(id);
-
-    if (!deleted) {
+  deleteMemory(id, residentId = null, reason = 'Owner moved this memory to the deleted state.') {
+    const memory = residentId
+      ? this.storage.getMemoryForResident(id, residentId)
+      : this.storage.getMemory(id);
+    if (!memory) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Memory not found',
         timestamp: new Date().toISOString(),
       });
     }
+    return this.setResidentMemoryStatus(
+      id, residentId || memory.resident_id, 'deleted', reason,
+    );
+  }
 
+  updateResidentMemory(id, residentId, body = {}) {
+    try {
+      const updated = reviseResidentMemory(this.storage, residentId, id, {
+        ...(body.content === undefined ? {} : { content: body.content }),
+        ...(body.type === undefined ? {} : { type: body.type }),
+        ...(body.source_experience_ids === undefined ? {} : { source_experience_ids: body.source_experience_ids }),
+      }, { reason: body.reason, createdBy: 'owner' });
+      return ApiResponseSchema.parse({ success: true, data: updated, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not revise memory', timestamp: new Date().toISOString() });
+    }
+  }
+
+  setResidentMemoryStatus(id, residentId, status, reason) {
+    try {
+      const updated = setResidentMemoryStatusRecord(this.storage, residentId, id, status, reason, { createdBy: 'owner' });
+      return ApiResponseSchema.parse({ success: true, data: updated, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not change memory status', timestamp: new Date().toISOString() });
+    }
+  }
+
+  getResidentMemoryHistory(id, residentId) {
+    const history = getResidentMemoryHistoryRecord(this.storage, residentId, id);
     return ApiResponseSchema.parse({
-      success: true,
+      success: history !== null,
+      ...(history === null ? { error: 'Memory not found' } : { data: history }),
       timestamp: new Date().toISOString(),
     });
+  }
+
+  createResidentMemoryLink(residentId, body = {}) {
+    try {
+      const data = createResidentMemoryLinkRecord(this.storage, residentId, body, { createdBy: 'owner' });
+      return ApiResponseSchema.parse({ success: true, data, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not link memories', timestamp: new Date().toISOString() });
+    }
+  }
+
+  listResidentMemoryLinks(residentId, memoryId = null) {
+    try {
+      const data = listResidentMemoryLinksRecord(this.storage, residentId, memoryId);
+      return ApiResponseSchema.parse({ success: true, data, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not list memory links', timestamp: new Date().toISOString() });
+    }
+  }
+
+  manageResidentMemoryTags(residentId, memoryId, action, tags = []) {
+    try {
+      const data = manageResidentMemoryTagsRecord(this.storage, residentId, memoryId, action, tags);
+      return ApiResponseSchema.parse({ success: true, data, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not manage memory tags', timestamp: new Date().toISOString() });
+    }
+  }
+
+  retractResidentMemoryLink(residentId, linkId, reason) {
+    try {
+      const data = retractResidentMemoryLinkRecord(this.storage, residentId, linkId, reason, { createdBy: 'owner' });
+      return ApiResponseSchema.parse({ success: true, data, timestamp: new Date().toISOString() });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not retract memory relationship', timestamp: new Date().toISOString() });
+    }
   }
 
   // ==================== Conversation API ====================

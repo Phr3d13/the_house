@@ -12,6 +12,7 @@ import { runDreaming } from './dreaming.js';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
+import { getMemoryDreamingCursor, startMemoryDreamingRun, finishMemoryDreamingRun } from '../memory/lifecycle.js';
 
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
@@ -227,25 +228,33 @@ export class DreamingCoordinator {
         next_retry_at: new Date(nextRetryAt).toISOString(),
       };
     }
-    // The normal interval is measured from the last completed reflection, not
-    // the last attempt. A failed provider call must not suppress dreaming for
-    // a full day.
-    if (trigger === 'scheduled' && Number.isFinite(lastDreamed) &&
-        now.getTime() - lastDreamed < this.minIntervalMs) {
-      return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
-    }
-
+    // Use a durable event cursor when available. Legacy residents fall back
+    // to the old last_dreamed_at timestamp until their first successful run.
+    const dreamCursor = getMemoryDreamingCursor(this.storage, residentId);
+    const cursorAt = dreamCursor?.last_event_at || settings?.last_dreamed_at || null;
+    const cursorId = dreamCursor?.last_event_id || '';
     const timeline = buildResidentExperienceTimeline(this.storage, residentId, {
       limit: this.maxRecords,
       offset: 0,
+      sort: 'asc',
+      after_occurred_at: cursorAt,
+      after_event_id: cursorId,
+      conversation_limit: 1000,
+      messages_per_conversation: 100,
+      activity_limit: 2000,
+      checkpoint_limit: 2000,
     });
     if (!timeline) return { status: 'skipped', reason: 'resident_not_found' };
-    const experiences = timeline.events
-      .filter(event => !Number.isFinite(lastDreamed) ||
-        (event.occurred_at && timestampMs(event.occurred_at) > lastDreamed))
-      .map(boundedEvent);
+    const experiences = timeline.events.map(boundedEvent);
 
     if (trigger === 'scheduled' && experiences.length < this.minExperiences) {
+      // A successful run may have processed only one bounded slice. If work
+      // remains above the threshold, it is processed on the next due cycle
+      // regardless of the minimum interval. When only a small tail remains,
+      // retain the normal cadence rather than spinning on tiny batches.
+      if (Number.isFinite(lastDreamed) && now.getTime() - lastDreamed < this.minIntervalMs) {
+        return { status: 'skipped', reason: 'minimum_interval_not_elapsed', experience_count: experiences.length };
+      }
       return {
         status: 'skipped',
         reason: 'not_enough_new_experience',
@@ -270,6 +279,7 @@ export class DreamingCoordinator {
     signal?.addEventListener('abort', abortFromCaller, { once: true });
     if (signal?.aborted) abortFromCaller();
     this.active.set(residentId, controller);
+    let dreamRunStarted = false;
     const recordActivity = (status, summary, details = {}) => {
       try {
         this.storage.addAgencyActivity?.({
@@ -289,6 +299,10 @@ export class DreamingCoordinator {
     });
 
     try {
+      startMemoryDreamingRun(this.storage, {
+        id: sessionId, residentId, trigger, events: experiences,
+      });
+      dreamRunStarted = true;
       if (trigger === 'scheduled') {
         const latest = this.storage.getResidentAutonomySettings(residentId) || {};
         const priorFailures = Number.isSafeInteger(latest.last_dream_failure_count)
@@ -402,6 +416,16 @@ export class DreamingCoordinator {
         last_dream_desire_count: desires.length,
         last_dream_desire_error: desireError,
       });
+      finishMemoryDreamingRun(this.storage, {
+        id: sessionId,
+        residentId,
+        status: reflectionFailed ? 'partial' : 'completed',
+        events: experiences,
+        stageResults,
+        timelineTruncated: timeline.truncated_sources,
+        error: reflectionFailed ? reflectionErrors.map(item => item.error).join('; ') : null,
+      });
+      dreamRunStarted = false;
       recordActivity(reflectionErrors.length ? 'partial' : 'completed', `Resident ${trigger} dreaming reflection pass ${reflectionErrors.length ? 'partially completed' : 'completed'}`, {
         experience_count: result.source_count,
         memory_count: result.memory_count,
@@ -424,9 +448,25 @@ export class DreamingCoordinator {
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
+      const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
+      if (dreamRunStarted) {
+        try {
+          finishMemoryDreamingRun(this.storage, {
+            id: sessionId,
+            residentId,
+            status: failureStatus,
+            events: experiences,
+            stageResults,
+            timelineTruncated: timeline.truncated_sources,
+            error: error.message,
+          });
+          dreamRunStarted = false;
+        } catch (runRecordError) {
+          console.error('[House dreaming] Could not persist failed run outcome:', runRecordError.message);
+        }
+      }
       houseDebug.error('dreaming', 'run_failed', error, { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, stages: stageResults });
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
-      const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
       const failedAt = this.now();
       const failureCount = Math.min(30,
         (Number.isSafeInteger(latest.last_dream_failure_count) ? latest.last_dream_failure_count : 0) + 1);

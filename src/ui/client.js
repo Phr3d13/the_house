@@ -5882,40 +5882,203 @@ const memoryPalaceClearBtn = document.getElementById("memoryPalaceClearBtn");
 const memoryPalaceStatus = document.getElementById("memoryPalaceStatus");
 const memoryPalaceShelves = document.getElementById("memoryPalaceShelves");
 const memoryPalaceDetail = document.getElementById("memoryPalaceDetail");
+const memoryPalaceStatusFilter = document.getElementById("memoryPalaceStatusFilter");
 const memoryShelfNames = {
     fact: "Knowledge", preference: "Preferences", goal: "Intentions",
     task: "Tasks", working_note: "Working Notes & Reflections",
     conversation_entry: "Conversation Memories"
 };
+let activePalaceMemory = null;
+
+function palaceElement(tag, className, textContent) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (textContent !== undefined && textContent !== null) element.textContent = String(textContent);
+    return element;
+}
+
+async function palaceRequest(path, options = {}) {
+    const response = await apiFetch(path, { cache: "no-store", ...options });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || "Memory operation failed");
+    return result.data;
+}
+
+function palaceAction(label, handler, variant = "btn-secondary") {
+    const button = palaceElement("button", "btn " + variant, label);
+    button.type = "button";
+    button.addEventListener("click", () => Promise.resolve(handler()).catch(error => {
+        memoryPalaceStatus.textContent = "Memory action failed: " + error.message;
+    }));
+    return button;
+}
+
+async function showPalaceHistory(memory) {
+    const path = API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) +
+        "/memories/" + encodeURIComponent(memory.id) + "/history";
+    const history = await palaceRequest(path);
+    const panel = palaceElement("section", "palace-history");
+    panel.appendChild(palaceElement("h4", "", "Revision history"));
+    for (const revision of history) {
+        const entry = palaceElement("article", "palace-history-entry");
+        entry.append(
+            palaceElement("strong", "", "Revision " + revision.revision + " · " + revision.status),
+            palaceElement("small", "", (revision.created_at || "Unknown date") + " · " + revision.created_by + " · " + revision.change_kind),
+            palaceElement("p", "palace-detail-content", revision.content),
+            palaceElement("small", "", revision.change_reason || "No change reason recorded")
+        );
+        panel.appendChild(entry);
+    }
+    memoryPalaceDetail.appendChild(panel);
+}
+
+async function showPalaceLinks(memory) {
+    const path = API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) +
+        "/memory-links?memory_id=" + encodeURIComponent(memory.id);
+    const links = await palaceRequest(path);
+    const panel = palaceElement("section", "palace-links");
+    panel.appendChild(palaceElement("h4", "", "Memory relationships"));
+    if (!links.length) panel.appendChild(palaceElement("p", "palace-detail-meta", "No relationships recorded."));
+    for (const link of links) {
+        const isSource = link.source_memory_id === memory.id;
+        const entry = palaceElement("article", "palace-history-entry");
+        entry.append(
+            palaceElement("strong", "", link.relation + " · " + link.status),
+            palaceElement("p", "palace-detail-content", isSource ? link.target_content : link.source_content),
+            palaceElement("small", "", [link.notes, link.evidence_ids?.length ? "Evidence: " + link.evidence_ids.join(", ") : null].filter(Boolean).join(" · "))
+        );
+        if (currentAccessRole === "owner" && link.status === "active") {
+            entry.appendChild(palaceAction("Retract relationship", async () => {
+                const reason = window.prompt("Why should this relationship be retracted?");
+                if (!reason || !reason.trim()) return;
+                await palaceRequest(API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) +
+                    "/memory-links/" + encodeURIComponent(link.id) + "/retract", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ reason })
+                });
+                memoryPalaceDetail.replaceChildren();
+                await showPalaceLinks(memory);
+                memoryPalaceStatus.textContent = "Relationship retracted. Any superseded memory with no remaining active superseding link was restored.";
+            }));
+        }
+        panel.appendChild(entry);
+    }
+    memoryPalaceDetail.appendChild(panel);
+}
+
+async function palaceChangeStatus(memory, status, reason) {
+    const path = API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) +
+        "/memories/" + encodeURIComponent(memory.id) + "/status";
+    await palaceRequest(path, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, reason })
+    });
+    activePalaceMemory = null;
+    await loadMemoryPalace();
+}
 
 function showPalaceMemory(memory) {
+    activePalaceMemory = memory;
     memoryPalaceDetail.replaceChildren();
-    const heading = document.createElement("h3");
-    heading.textContent = memory.metadata?.dreaming_type
-        ? `Reflection · ${memory.metadata.dreaming_type}`
-        : (memoryShelfNames[memory.type] || memory.type);
-    const content = document.createElement("p");
-    content.className = "palace-detail-content";
-    content.textContent = memory.content;
-    const meta = document.createElement("div");
-    meta.className = "palace-detail-meta";
+    const heading = palaceElement("h3", "", memory.metadata?.dreaming_type
+        ? "Reflection · " + memory.metadata.dreaming_type
+        : (memoryShelfNames[memory.type] || memory.type));
+    const status = palaceElement("span", "palace-memory-status", memory.status || "active");
+    const content = palaceElement("p", "palace-detail-content", memory.content);
+    const meta = palaceElement("div", "palace-detail-meta");
     const details = [
-        `Saved: ${memory.created_at || "unknown"}`,
-        memory.metadata?.source ? `Source: ${memory.metadata.source}` : null,
-        Array.isArray(memory.metadata?.source_ids) ? `Experience references: ${memory.metadata.source_ids.join(", ")}` : null
+        "Saved: " + (memory.created_at || "unknown"),
+        "Updated: " + (memory.updated_at || memory.created_at || "unknown"),
+        "Revision: " + (memory.revision || 1),
+        memory.metadata?.source ? "Source: " + memory.metadata.source : null,
+        Array.isArray(memory.metadata?.source_experience_ids) ? "Evidence: " + memory.metadata.source_experience_ids.join(", ") : null,
+        Array.isArray(memory.metadata?.source_ids) ? "Dreaming sources: " + memory.metadata.source_ids.join(", ") : null,
+        Array.isArray(memory.tags) && memory.tags.length ? "Tags: " + memory.tags.join(", ") : null
     ].filter(Boolean);
-    meta.textContent = details.join("\\n");
-    memoryPalaceDetail.append(heading, content, meta);
+    meta.textContent = details.join("\n");
+    memoryPalaceDetail.append(heading, status, content, meta);
+
+    const actions = palaceElement("div", "palace-memory-actions");
+    actions.appendChild(palaceAction("Relationships", () => showPalaceLinks(memory)));
+    actions.appendChild(palaceAction("Revision history", () => showPalaceHistory(memory)));
+    if (currentAccessRole === "owner") {
+        if (memory.status !== "deleted" && memory.status !== "superseded") {
+            actions.appendChild(palaceAction("Revise", async () => {
+                const nextContent = window.prompt("Corrected memory content:", memory.content);
+                if (nextContent === null || !nextContent.trim()) return;
+                const reason = window.prompt("Why is this memory changing?");
+                if (reason === null || !reason.trim()) return;
+                const path = API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) + "/memories/" + encodeURIComponent(memory.id);
+                await palaceRequest(path, {
+                    method: "PUT", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ content: nextContent.trim(), reason })
+                });
+                activePalaceMemory = null;
+                await loadMemoryPalace();
+                memoryPalaceStatus.textContent = "Memory revised. The previous version remains in history.";
+            }));
+            actions.appendChild(palaceAction("Manage tags", async () => {
+                const existing = (memory.tags || []).join(", ");
+                const value = window.prompt("Tags (comma-separated):", existing);
+                if (value === null) return;
+                const tags = value.split(",").map(item => item.trim()).filter(Boolean);
+                const path = API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) + "/memories/" + encodeURIComponent(memory.id) + "/tags";
+                const current = (memory.tags || []).map(tag => tag.toLowerCase());
+                const next = tags.map(tag => tag.toLowerCase());
+                const add = tags.filter(tag => !current.includes(tag.toLowerCase()));
+                const remove = (memory.tags || []).filter(tag => !next.includes(tag.toLowerCase()));
+                if (add.length) await palaceRequest(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "add", tags: add }) });
+                if (remove.length) await palaceRequest(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remove", tags: remove }) });
+                activePalaceMemory = null;
+                await loadMemoryPalace();
+                memoryPalaceStatus.textContent = "Memory tags updated.";
+            }));
+            actions.appendChild(palaceAction("Link memory", async () => {
+                const target = window.prompt("Target memory ID:");
+                if (!target || !target.trim()) return;
+                const relation = window.prompt("Relationship (supports, contradicts, derived_from, refines, supersedes, related_to, part_of, caused_by, corroborates, expands):", "related_to");
+                if (!relation) return;
+                const notes = window.prompt("Optional explanation:", "") || "";
+                await palaceRequest(API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) + "/memory-links", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ source_memory_id: memory.id, target_memory_id: target.trim(), relation: relation.trim(), notes })
+                });
+                await showPalaceLinks(memory);
+            }));
+        }
+        if (memory.status === "active") {
+            actions.appendChild(palaceAction("Dispute", async () => {
+                const reason = window.prompt("Why is this memory disputed?");
+                if (reason && reason.trim()) await palaceChangeStatus(memory, "disputed", reason);
+            }));
+            actions.appendChild(palaceAction("Archive", async () => {
+                if (window.confirm("Archive this memory? It will remain preserved but leave ordinary recall.")) {
+                    await palaceChangeStatus(memory, "archived", "Archived from the owner Memory Palace.");
+                }
+            }));
+            actions.appendChild(palaceAction("Delete", async () => {
+                if (window.confirm("Move this memory to Deleted? Its revision history will be retained.")) {
+                    await palaceChangeStatus(memory, "deleted", "Moved to Deleted from the owner Memory Palace.");
+                }
+            }, "btn-danger"));
+        } else if (["disputed", "archived", "deleted"].includes(memory.status)) {
+            actions.appendChild(palaceAction("Restore", async () => {
+                const reason = window.prompt("Why should this memory return to active recall?");
+                if (reason && reason.trim()) await palaceChangeStatus(memory, "active", reason);
+            }));
+        }
+    }
+    memoryPalaceDetail.appendChild(actions);
 }
 
 function renderMemoryPalace(memories) {
     memoryPalaceShelves.replaceChildren();
-    memoryPalaceDetail.innerHTML = '<h3>Memory details</h3><p class="palace-detail-content">Choose a memory from a shelf to inspect it.</p>';
+    memoryPalaceDetail.replaceChildren(
+        palaceElement("h3", "", "Memory details"),
+        palaceElement("p", "palace-detail-content", "Choose a memory to inspect its content, evidence, history, and relationships.")
+    );
     if (!memories.length) {
-        const empty = document.createElement("div");
-        empty.className = "palace-empty";
-        empty.textContent = "No memories match this view yet. Saved resident memories will appear here.";
-        memoryPalaceShelves.appendChild(empty);
+        memoryPalaceShelves.appendChild(palaceElement("div", "palace-empty", "No memories match this view yet."));
         return;
     }
     const groups = new Map();
@@ -5925,19 +6088,13 @@ function renderMemoryPalace(memories) {
         groups.get(key).push(memory);
     }
     for (const [type, items] of groups) {
-        const shelf = document.createElement("section");
-        shelf.className = "palace-shelf";
-        const title = document.createElement("h3");
-        title.textContent = memoryShelfNames[type] || type;
-        shelf.appendChild(title);
+        const shelf = palaceElement("section", "palace-shelf");
+        shelf.appendChild(palaceElement("h3", "", memoryShelfNames[type] || type));
         for (const memory of items) {
-            const button = document.createElement("button");
+            const button = palaceElement("button", "palace-memory");
             button.type = "button";
-            button.className = "palace-memory";
-            const text = document.createElement("span");
-            text.textContent = memory.content.length > 180 ? `${memory.content.slice(0, 177)}…` : memory.content;
-            const date = document.createElement("small");
-            date.textContent = memory.created_at || "Date unavailable";
+            const text = palaceElement("span", "", memory.content.length > 180 ? memory.content.slice(0, 177) + "…" : memory.content);
+            const date = palaceElement("small", "", (memory.status || "active") + " · rev " + (memory.revision || 1) + " · " + (memory.updated_at || memory.created_at || "Date unavailable"));
             button.append(text, date);
             button.addEventListener("click", () => showPalaceMemory(memory));
             shelf.appendChild(button);
@@ -5949,30 +6106,31 @@ function renderMemoryPalace(memories) {
 async function loadMemoryPalace() {
     if (!selectedResidentId) { memoryPalaceStatus.textContent = "Select a resident first."; return; }
     const resident = residents.find(item => item.id === selectedResidentId);
-    memoryPalaceStatus.textContent = `Exploring ${resident?.name || "resident"}'s memory shelves…`;
+    memoryPalaceStatus.textContent = "Exploring " + (resident?.name || "resident") + "'s memory shelves…";
     memoryPalaceShelves.replaceChildren();
     try {
         const params = new URLSearchParams({ limit: "200" });
         const search = memoryPalaceSearch.value.trim();
         if (search) params.set("search", search);
-        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(selectedResidentId)}/memories?${params}`, { cache: "no-store" });
-        const result = await response.json();
-        if (!response.ok || !result.success) throw new Error(result.error || "Could not load resident memories");
-        const memories = Array.isArray(result.data) ? result.data : [];
+        const status = memoryPalaceStatusFilter?.value || "active,disputed";
+        if (status) params.set("status", status);
+        const result = await palaceRequest(API_BASE_URL + "/residents/" + encodeURIComponent(selectedResidentId) + "/memories?" + params, { cache: "no-store" });
+        const memories = Array.isArray(result) ? result : [];
         renderMemoryPalace(memories);
-        memoryPalaceStatus.textContent = `${memories.length} memory record(s) · ${resident?.name || "Resident"}'s private palace`;
+        memoryPalaceStatus.textContent = memories.length + " memory record(s) · " + (resident?.name || "Resident") + "'s private palace";
     } catch (error) {
-        memoryPalaceStatus.textContent = `Memory Palace unavailable: ${error.message}`;
+        memoryPalaceStatus.textContent = "Memory Palace unavailable: " + error.message;
     }
 }
 function openMemoryPalace() {
     if (!selectedResidentId) return;
     memoryPalaceModal.classList.remove("hidden");
     memoryPalaceSearch.value = "";
+    if (memoryPalaceStatusFilter) memoryPalaceStatusFilter.value = "active,disputed";
+    activePalaceMemory = null;
     void loadMemoryPalace();
 }
 function closeMemoryPalace() { memoryPalaceModal.classList.add("hidden"); }
-
 /**
  * Initialize the UI
  */
@@ -6250,6 +6408,7 @@ async function init() {
     memoryPalaceSearchBtn.addEventListener("click", () => void loadMemoryPalace());
     memoryPalaceClearBtn.addEventListener("click", () => { memoryPalaceSearch.value = ""; void loadMemoryPalace(); });
     memoryPalaceSearch.addEventListener("keydown", event => { if (event.key === "Enter") void loadMemoryPalace(); });
+    memoryPalaceStatusFilter?.addEventListener('change', () => void loadMemoryPalace());
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
     modelManagerBtn?.addEventListener("click", () => openManagedModelManager().catch(error => {
         managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;

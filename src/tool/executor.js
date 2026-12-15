@@ -18,6 +18,11 @@ import {
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
+import {
+  validateResidentExperienceIds, reviseResidentMemory, setResidentMemoryStatus,
+  getResidentMemoryHistory, createResidentMemoryLink, listResidentMemoryLinks,
+  manageResidentMemoryTags, listResidentMemoryTags, listMemoryDreamingRuns, retractResidentMemoryLink,
+} from '../memory/lifecycle.js';
 import { proposeResidentPalette, validateResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 import {
@@ -520,8 +525,9 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
+      (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list');
     const authorization = authorize(
       principal,
@@ -749,13 +755,16 @@ export class ToolExecutor {
       } else if (capability === 'house_list_memories') {
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 50)) : 20;
         const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
-        const page = this.storage.listMemories(residentId, { limit: limit + 1, offset })
+        const status = typeof args.status === 'string' ? args.status : null;
+        const page = this.storage.listMemories(residentId, { limit: limit + 1, offset, status })
           .filter(memory => memory && memory.resident_id === residentId);
         const hasMore = page.length > limit;
         data = {
           memories: page.slice(0, limit).map(memory => ({
             id: memory.id, type: memory.type, content: String(memory.content || '').slice(0, 3000),
-            created_at: memory.created_at || null, metadata: memory.metadata || {},
+            status: memory.status || 'active', revision: memory.revision || 1,
+            created_at: memory.created_at || null, updated_at: memory.updated_at || memory.created_at || null,
+            tags: memory.tags || [], metadata: memory.metadata || {},
           })),
           limit, offset, has_more: hasMore, next_offset: hasMore ? offset + limit : null,
         };
@@ -767,19 +776,59 @@ export class ToolExecutor {
         // Search a bounded but broad resident-scoped candidate set, then rank
         // individual query terms instead of requiring one exact substring.
         const candidates = this.storage.listMemories(residentId, { limit: 1000, offset: 0 })
-          .filter(memory => memory && memory.resident_id === residentId);
+          .filter(memory => memory && memory.resident_id === residentId && (!memory.status || memory.status === 'active'))
+          .map(memory => ({ ...memory, tags: listResidentMemoryTags(this.storage, residentId, memory.id) }));
         const matches = rankHouseRecords(candidates, args.query.trim(), { limit });
+        // One-hop graph expansion: lexical hits are the only starting points.
+        // Neighbors are resident-scoped, active-edge-only, deduplicated, and capped.
+        const related = new Map();
+        const relationshipEdges = [];
+        const lexicalMatchIds = new Set(matches.map(item => item.id));
+        for (const match of matches.slice(0, Math.min(matches.length, 8))) {
+          const links = listResidentMemoryLinks(this.storage, residentId, match.id)
+            .filter(link => link.status === 'active')
+            .slice(0, 8);
+          for (const link of links) {
+            relationshipEdges.push(link);
+            const neighborId = link.source_memory_id === match.id
+              ? link.target_memory_id : link.source_memory_id;
+            if (related.has(neighborId) || lexicalMatchIds.has(neighborId)) continue;
+            const neighbor = this.storage.getMemoryForResident(neighborId, residentId);
+            if (!neighbor || neighbor.status !== 'active') continue;
+            related.set(neighborId, {
+              id: neighbor.id, type: neighbor.type,
+              content: String(neighbor.content || '').slice(0, 3000),
+              status: neighbor.status || 'active', revision: neighbor.revision || 1,
+              created_at: neighbor.created_at || null, updated_at: neighbor.updated_at || neighbor.created_at || null,
+              tags: listResidentMemoryTags(this.storage, residentId, neighbor.id),
+              metadata: neighbor.metadata || {},
+              related_to_memory_id: match.id,
+              relation: link.source_memory_id === match.id ? link.relation : 'inverse:' + link.relation,
+              notes: link.notes || '',
+            });
+            if (related.size >= 20) break;
+          }
+          if (related.size >= 20) break;
+        }
         data = {
           matches: matches.map(memory => ({
             id: memory.id, type: memory.type, content: String(memory.content || '').slice(0, 3000),
-            created_at: memory.created_at || null, metadata: memory.metadata || {},
+            status: memory.status || 'active', revision: memory.revision || 1,
+            created_at: memory.created_at || null, updated_at: memory.updated_at || memory.created_at || null,
+            tags: memory.tags || [], metadata: memory.metadata || {},
             relevance: memory.relevance,
+            relationships: relationshipEdges.filter(link =>
+              link.source_memory_id === memory.id || link.target_memory_id === memory.id
+            ),
           })),
+          related_memories: [...related.values()],
+          relationship_edges: relationshipEdges.slice(0, 100),
+          graph_expansion: { hops: 1, max_seed_memories: Math.min(matches.length, 8), max_related_memories: 20 },
           searched_memories: candidates.length,
           truncated: candidates.length >= 1000,
           note: candidates.length >= 1000
-            ? 'Search examined the 1000 most recent memory records; older records may not be included.'
-            : 'Search examined all available memory records for this resident.',
+            ? 'Search examined the 1000 most recent active memory records; older records may not be included. One-hop related memories are separately bounded.'
+            : 'Search examined all available active memory records for this resident, then added bounded one-hop related memories.',
         };
       } else if (capability === 'house_search_experiences') {
         if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
@@ -1340,19 +1389,40 @@ export class ToolExecutor {
             memory_count: terminal?.details?.memory_count ?? null,
             event_count: events.length };
         }).sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')));
-        data = { sessions: sessions.slice(0, 100), truncated: activities.length >= 1000 || sessions.length > 100 };
+        const durableRuns = listMemoryDreamingRuns(this.storage, residentId, 100);
+        const durableIds = new Set(durableRuns.map(run => run.id));
+        const legacySessions = sessions.filter(session => !durableIds.has(session.session_id));
+        data = {
+          sessions: [
+            ...durableRuns.map(run => ({
+              session_id: run.id, trigger: run.trigger, status: run.status,
+              started_at: run.started_at, finished_at: run.finished_at,
+              experience_count: run.source_count,
+              memory_count: null,
+              last_event_at: run.last_event_at,
+              last_event_id: run.last_event_id,
+              timeline_truncated: Boolean(run.stage_results?.timeline_truncated),
+              durable: true,
+            })),
+            ...legacySessions,
+          ].slice(0, 100),
+          truncated: activities.length >= 1000 || sessions.length > 100 || durableRuns.length >= 100,
+        };
       } else if (capability === 'house_read_dreaming_session') {
         if (typeof args.session_id !== 'string' || !args.session_id.trim()) throw new Error('session_id is required');
         const recentActivity = this.storage.listAgencyActivity(residentId, { limit: 1000, offset: 0 });
         const activities = recentActivity
           .filter(item => item.activity_type === 'note' && item.details?.source === 'house-dreaming' &&
             (item.details.run_id === args.session_id || (!item.details.run_id && item.id === args.session_id)));
-        if (!activities.length) {
+        const durableRun = listMemoryDreamingRuns(this.storage, residentId, 100)
+          .find(item => item.id === args.session_id) || null;
+        if (!activities.length && !durableRun) {
           throw new Error(recentActivity.length >= 1000
             ? 'Dreaming session was not found in the 1000 most recent agency activity records; older history may be outside the inspection window'
             : 'Dreaming session not found for this resident');
         }
         data = { session_id: args.session_id, truncated: recentActivity.length >= 1000,
+          run: durableRun,
           events: activities.map(item => ({
             id: item.id, status: item.status, summary: item.summary, created_at: item.created_at,
             details: item.details,
@@ -1370,6 +1440,43 @@ export class ToolExecutor {
         if (data?.status === 'cancelled') {
           throw new Error(data.error || 'Resident-initiated dreaming was cancelled');
         }
+      } else if (capability === 'house_update_memory') {
+        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        optionalText(args, 'reason', 2000);
+        if (!args.reason?.trim()) throw new Error('A reason is required when revising a memory');
+        if (args.source_experience_ids !== undefined) validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
+        data = reviseResidentMemory(this.storage, residentId, args.memory_id, {
+          ...(args.content === undefined ? {} : { content: args.content }),
+          ...(args.type === undefined ? {} : { type: args.type }),
+          ...(args.source_experience_ids === undefined ? {} : { source_experience_ids: args.source_experience_ids }),
+        }, { reason: args.reason, createdBy: 'resident' });
+      } else if (capability === 'house_dispute_memory' || capability === 'house_archive_memory' ||
+                 capability === 'house_delete_memory' || capability === 'house_restore_memory') {
+        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        optionalText(args, 'reason', 2000);
+        if (!args.reason?.trim()) throw new Error('A reason is required for this memory lifecycle change');
+        const status = capability === 'house_dispute_memory' ? 'disputed'
+          : capability === 'house_archive_memory' ? 'archived'
+          : capability === 'house_delete_memory' ? 'deleted' : 'active';
+        data = setResidentMemoryStatus(this.storage, residentId, args.memory_id, status, args.reason, { createdBy: 'resident' });
+      } else if (capability === 'house_read_memory_history') {
+        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        data = getResidentMemoryHistory(this.storage, residentId, args.memory_id);
+        if (data === null) throw new Error('Memory not found');
+      } else if (capability === 'house_link_memories') {
+        data = createResidentMemoryLink(this.storage, residentId, args, { createdBy: 'resident' });
+      } else if (capability === 'house_retract_memory_link') {
+        if (typeof args.link_id !== 'string' || !args.link_id.trim()) throw new Error('link_id is required');
+        optionalText(args, 'reason', 2000);
+        if (!args.reason?.trim()) throw new Error('A reason is required when retracting a memory relationship');
+        data = retractResidentMemoryLink(this.storage, residentId, args.link_id, args.reason, { createdBy: 'resident' });
+      } else if (capability === 'house_list_memory_links') {
+        if (args.memory_id !== undefined && (typeof args.memory_id !== 'string' || !args.memory_id.trim())) throw new Error('memory_id must be a non-empty string');
+        data = listResidentMemoryLinks(this.storage, residentId, args.memory_id || null);
+      } else if (capability === 'house_manage_memory_tags') {
+        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        const action = args.action || 'list';
+        data = manageResidentMemoryTags(this.storage, residentId, args.memory_id, action, args.tags || []);
       } else if (capability === 'house_save_memory') {
         if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
           throw new Error('Memory content is required and must be at most 12000 characters');
@@ -1379,6 +1486,9 @@ export class ToolExecutor {
             (!Array.isArray(args.source_experience_ids) || args.source_experience_ids.length > 20 ||
               args.source_experience_ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 200))) {
           throw new Error('source_experience_ids must contain at most 20 non-empty experience IDs');
+        }
+        if (Array.isArray(args.source_experience_ids) && args.source_experience_ids.length) {
+          validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
         }
         const memoryType = args.type ?? 'working_note';
         if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
@@ -2050,13 +2160,14 @@ export class ToolExecutor {
           },
           required: ['meme'],
         }],
-      ['house_list_memories', 'Browse your saved House memories without needing a search phrase. Use pagination to inspect older records. Results include memory IDs, dates, types, and provenance metadata. This searches saved memories only, not conversation history.', {
+      ['house_list_memories', 'Browse your saved memories without a search phrase. Use pagination and status to inspect active, disputed, archived, deleted, or superseded records. Results include memory IDs, revision numbers, tags, and provenance metadata. This searches saved memories only, not conversation history.', {
         type: 'object', properties: {
           limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Number of memories to return; defaults to 20.' },
           offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Number of newest memories to skip; use next_offset from the previous result.' },
+          status: { type: 'string', enum: ['active', 'disputed', 'archived', 'deleted', 'superseded', 'all'], description: 'Optional lifecycle filter. Omit to browse active and disputed memories.' },
         },
       }],
-      ['house_search_memories', 'Search your saved House memory records using multiple keywords and relevance ranking; exact phrase matches rank higher, but query words need not be adjacent. Results include provenance metadata. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. Memories are not automatically placed in your prompt; search deliberately when relevant. Search is lexical, not semantic, and bounded to the 1000 most recent records.', {
+      ['house_search_memories', 'Search your active saved House memories using multiple keywords, including structured tags. Exact phrase matches rank higher, but query words need not be adjacent. Results include provenance, revision state, and a bounded one-hop expansion through your typed memory relationships. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. Memories are not automatically placed in your prompt; search deliberately when relevant. Search is lexical, not embedding/vector semantic search, and bounded to the 1000 most recent active memories.', {
         type: 'object', properties: {
           query: { type: 'string', minLength: 2, maxLength: 200, description: 'A topic or several meaningful keywords.' },
           limit: { type: 'integer', minimum: 1, maximum: 20 },
@@ -2080,8 +2191,70 @@ export class ToolExecutor {
       ['house_read_dreaming_session', 'Read the recorded lifecycle events and outcome details for one of your own dreaming sessions by session_id.', {
         type: 'object', properties: { session_id: { type: 'string', minLength: 1 } }, required: ['session_id'],
       }],
-      ['house_dream', 'Begin a bounded reflection session over your own recent House experiences. This is resident-initiated: it does not require scheduled autonomy to be enabled, does not wait for the automatic dreaming interval, and may run with fewer experiences than scheduled dreaming. It reflects only experiences not already covered by your last successful dream. House records the session and its outcome. You may conclude that no durable memory is warranted; dreaming does not require creating a memory.', {
+      ['house_dream', 'Begin a bounded reflection session over your own unprocessed House experiences. This is resident-initiated and does not require scheduled autonomy. House keeps a durable per-resident event cursor and run journal; only a fully completed reflection advances the cursor. Partial, failed, and cancelled runs remain inspectable and are retried without losing their source slice. You may conclude that no durable memory is warranted.', {
         type: 'object', properties: {},
+      }],
+      ['house_update_memory', 'Revise one of your existing memories without erasing its prior version. Supply a clear reason. Earlier content, metadata, status, and evidence remain inspectable in memory history.', {
+        type: 'object', properties: {
+          memory_id: { type: 'string', minLength: 1 },
+          content: { type: 'string', minLength: 1, maxLength: 12000 },
+          type: { type: 'string', enum: ['fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry'] },
+          reason: { type: 'string', minLength: 1, maxLength: 2000 },
+          source_experience_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, maxItems: 20 },
+        }, required: ['memory_id', 'reason'],
+      }],
+      ['house_dispute_memory', 'Mark one of your memories as disputed when its accuracy or interpretation is uncertain. This excludes it from ordinary active-memory search but preserves its content and revision history.', {
+        type: 'object', properties: {
+          memory_id: { type: 'string', minLength: 1 },
+          reason: { type: 'string', minLength: 1, maxLength: 2000 },
+        }, required: ['memory_id', 'reason'],
+      }],
+      ['house_archive_memory', 'Archive a memory you no longer want in ordinary recall. Its content, links, tags, evidence, and revisions remain available for later inspection or restoration.', {
+        type: 'object', properties: {
+          memory_id: { type: 'string', minLength: 1 },
+          reason: { type: 'string', minLength: 1, maxLength: 2000 },
+        }, required: ['memory_id', 'reason'],
+      }],
+      ['house_delete_memory', 'Move one of your memories to the deleted state. This is a reversible soft deletion, not physical erasure; original content and revision history remain in House storage.', {
+        type: 'object', properties: {
+          memory_id: { type: 'string', minLength: 1 },
+          reason: { type: 'string', minLength: 1, maxLength: 2000 },
+        }, required: ['memory_id', 'reason'],
+      }],
+      ['house_restore_memory', 'Restore a disputed, archived, or soft-deleted memory to active recall. A superseded memory cannot be restored while its superseding relationship remains active.', {
+        type: 'object', properties: {
+          memory_id: { type: 'string', minLength: 1 },
+          reason: { type: 'string', minLength: 1, maxLength: 2000 },
+        }, required: ['memory_id', 'reason'],
+      }],
+      ['house_read_memory_history', 'Read the immutable revision history for one of your memories, including prior content, status, change reason, actor, and evidence IDs.', {
+        type: 'object', properties: { memory_id: { type: 'string', minLength: 1 } }, required: ['memory_id'],
+      }],
+      ['house_retract_memory_link', 'Retract one of your memory relationships. The reason is retained on the edge. If this removes the last active superseding relationship, the previously superseded memory returns to active recall with a new revision.', {
+        type: 'object', properties: {
+          link_id: { type: 'string', minLength: 1 },
+          reason: { type: 'string', minLength: 1, maxLength: 2000 },
+        }, required: ['link_id', 'reason'],
+      }],
+      ['house_link_memories', 'Create a relationship between two of your memories. Use supports, contradicts, derived_from, refines, supersedes, related_to, part_of, caused_by, corroborates, or expands. Evidence IDs, when supplied, are checked against your canonical House experiences. A supersedes link marks the target memory superseded while retaining its history.', {
+        type: 'object', properties: {
+          source_memory_id: { type: 'string', minLength: 1 },
+          target_memory_id: { type: 'string', minLength: 1 },
+          relation: { type: 'string', enum: ['supports', 'contradicts', 'derived_from', 'refines', 'supersedes', 'related_to', 'part_of', 'caused_by', 'corroborates', 'expands'] },
+          confidence: { type: 'number', minimum: 0, maximum: 1 },
+          notes: { type: 'string', maxLength: 2000 },
+          evidence_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, maxItems: 20 },
+        }, required: ['source_memory_id', 'target_memory_id', 'relation'],
+      }],
+      ['house_list_memory_links', 'List your relationships between memories. Supply memory_id to inspect only links connected to one memory.', {
+        type: 'object', properties: { memory_id: { type: 'string', minLength: 1 } },
+      }],
+      ['house_manage_memory_tags', 'Manage your own memory tags. Use add or remove with 1-20 tags; use list to inspect tags assigned to a memory. Tags are House-owned and searchable.', {
+        type: 'object', properties: {
+          memory_id: { type: 'string', minLength: 1 },
+          action: { type: 'string', enum: ['add', 'remove', 'list'] },
+          tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 40 }, minItems: 1, maxItems: 20 },
+        }, required: ['memory_id', 'action'],
       }],
       ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Always honor an explicit owner request to remember something. Otherwise save only durable, reliable, novel information with clear future usefulness (such as stable preferences, ongoing project decisions, consequential experiences, or reusable lessons). Do not save routine conversation, temporary details, speculation, duplicates, or sensitive personal information without explicit permission. Store a concise takeaway, not a transcript. Include why it will matter later. Never claim success unless this tool succeeds.', {
         type: 'object', properties: {
