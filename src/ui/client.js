@@ -740,6 +740,10 @@ const clearOllamaDbApiKeyCheckbox = document.getElementById("clearOllamaDbApiKey
 const ollamaDbApiKeyStatus = document.getElementById("ollamaDbApiKeyStatus");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
+clearOllamaDbApiKeyCheckbox.addEventListener("change", () => {
+    ollamaDbApiKeyInput.disabled = clearOllamaDbApiKeyCheckbox.checked;
+    if (clearOllamaDbApiKeyCheckbox.checked) ollamaDbApiKeyInput.value = "";
+});
 const terminalHudDefaults = {
     terminal_hud_enabled: false,
     terminal_hud_layout: "stacked",
@@ -883,6 +887,7 @@ async function openSettings() {
     houseTlsCertFileInput.value = result.data.server_tls_cert_file || "";
     ollamaDbApiKeyInput.value = "";
     clearOllamaDbApiKeyCheckbox.checked = false;
+    ollamaDbApiKeyInput.disabled = false;
     ollamaDbApiKeyInput.placeholder = result.data.ollamadb_api_key_configured
         ? "A key is saved. Enter a new key to replace it, or leave blank to keep it."
         : "Paste your OllamaDB API key";
