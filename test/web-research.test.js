@@ -354,19 +354,19 @@ test('Know Your Meme metadata parser handles compact inline labels and pages wit
 });
 
 
-test('Know Your Meme reader retries one transient gateway failure but does not retry a persistent 403', async () => {
+test('Know Your Meme reader retries transient gateway failures up to three attempts but does not retry a persistent 403', async () => {
   let calls = 0;
   const html = '<html><body><main><h1>Retry Meme</h1><h2>About</h2><p>Readable after retry.</p></main></body></html>';
   const fetchImpl = async () => {
     calls += 1;
-    if (calls === 1) return new Response('temporarily unavailable', { status: 503 });
+    if (calls < 3) return new Response('temporarily unavailable', { status: 503 });
     return new Response(html, { status: 200, headers: { 'content-type': 'text/html' } });
   };
   const page = await readPublicWeb('https://knowyourmeme.com/memes/retry-meme', {
     fetchImpl,
     dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
   });
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.match(page.content, /Readable after retry/);
 
   let forbiddenPageCalls = 0;
