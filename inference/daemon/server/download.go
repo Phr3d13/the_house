@@ -364,6 +364,47 @@ func sameRegistryOrigin(a, b *url.URL) bool {
 	return port(a) == port(b)
 }
 
+// validateDownloadRangeResponse rejects servers and intermediaries that ignore or
+// misstate a Range request. Copying a 200/full-body response into an offset
+// writer can silently assemble a corrupt blob which only fails much later at
+// whole-file SHA-256 verification.
+func validateDownloadRangeResponse(resp *http.Response, start, end, total int64) error {
+	if resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("unexpected status code %d for byte range %d-%d (want %d)", resp.StatusCode, start, end, http.StatusPartialContent)
+	}
+
+	contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
+	if !strings.HasPrefix(contentRange, "bytes ") {
+		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+	}
+	rangeAndTotal := strings.SplitN(strings.TrimPrefix(contentRange, "bytes "), "/", 2)
+	if len(rangeAndTotal) != 2 || rangeAndTotal[1] == "*" {
+		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+	}
+	bounds := strings.SplitN(rangeAndTotal[0], "-", 2)
+	if len(bounds) != 2 {
+		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+	}
+	actualStart, startErr := strconv.ParseInt(bounds[0], 10, 64)
+	actualEnd, endErr := strconv.ParseInt(bounds[1], 10, 64)
+	actualTotal, totalErr := strconv.ParseInt(rangeAndTotal[1], 10, 64)
+	if startErr != nil || endErr != nil || totalErr != nil || actualStart < 0 ||
+		actualEnd < actualStart || actualTotal <= actualEnd {
+		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+	}
+	if actualStart != start || actualEnd != end {
+		return fmt.Errorf("unexpected Content-Range %q (want bytes %d-%d/%d)", contentRange, start, end, total)
+	}
+	if total > 0 && actualTotal != total {
+		return fmt.Errorf("unexpected Content-Range total %d (want %d)", actualTotal, total)
+	}
+	expectedLength := end - start + 1
+	if resp.ContentLength >= 0 && resp.ContentLength != expectedLength {
+		return fmt.Errorf("unexpected ranged response length %d (want %d)", resp.ContentLength, expectedLength)
+	}
+	return nil
+}
+
 func (b *blobDownload) downloadChunk(ctx context.Context, client *http.Client, requestURL *url.URL, w io.Writer, part *blobDownloadPart) error {
 	g, ctx := errgroup.WithContext(ctx)
 	attemptStarted := time.Now()
@@ -381,6 +422,12 @@ func (b *blobDownload) downloadChunk(ctx context.Context, client *http.Client, r
 			return err
 		}
 		defer resp.Body.Close()
+
+		start := part.StartsAt()
+		end := part.StopsAt() - 1
+		if err := validateDownloadRangeResponse(resp, start, end, b.Total); err != nil {
+			return err
+		}
 
 		n, err := io.CopyN(w, io.TeeReader(resp.Body, part), part.Size-part.Completed.Load())
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.ErrUnexpectedEOF) {
