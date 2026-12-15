@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  HOUSE_TOOL_CATALOG_DEFINITION,
+  HOUSE_TOOL_CATALOG_NAME,
+  searchNativeToolDefinitions,
+} from '../src/tool/native-tool-catalog.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+
+test('House advertises one compact catalog tool and validates focused search', () => {
+  assert.equal(HOUSE_TOOL_CATALOG_NAME, 'house_tool_catalog');
+  assert.deepEqual(
+    Object.keys(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties).sort(),
+    ['limit', 'query'],
+  );
+  assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.required, ['query']);
+  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /Discovery does not grant permission/);
+  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/);
+});
+
+test('catalog search ranks relevant enabled tools and never returns tools outside the permission-filtered input', () => {
+  const definitions = [
+    {
+      type: 'function',
+      function: {
+        name: 'house_workspace_search',
+        description: 'Search text inside the owner-configured workspace root.',
+        parameters: { type: 'object', properties: { query: { type: 'string' } } },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'house_web_search',
+        description: 'Search publicly indexed web sources for current information.',
+        parameters: { type: 'object', properties: { query: { type: 'string' } } },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'house_web_read',
+        description: 'Read and extract content from a public web page URL.',
+        parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      },
+    },
+  ];
+
+  const matches = searchNativeToolDefinitions(definitions, 'search the web for current sources', 1);
+  assert.deepEqual(matches.map(item => item.function.name), ['house_web_search']);
+
+  const executor = Object.create(ToolExecutor.prototype);
+  let queriedCapabilities = null;
+  executor.getNativeToolDefinitions = (_residentId, capabilities) => {
+    queriedCapabilities = capabilities;
+    return definitions.filter(item => capabilities.includes(item.function.name));
+  };
+
+  const enabledOnly = executor.searchNativeToolDefinitions(
+    'resident-catalog-test',
+    ['house_web_read'],
+    { query: 'read a web page', limit: 12 },
+  );
+  assert.deepEqual(queriedCapabilities, ['house_web_read']);
+  assert.deepEqual(enabledOnly.map(item => item.function.name), ['house_web_read']);
+});
