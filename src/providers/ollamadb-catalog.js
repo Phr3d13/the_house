@@ -42,23 +42,25 @@ function normalizeCapabilities(value) {
 
 export function normalizeOllamaDbModel(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  const identifier = asText(
-    item.identifier ?? item.model_identifier ?? item.name ?? item.model,
+  const family = asText(item.family ?? item.model_family, 255);
+  const tag = asText(item.tag ?? item.model_tag, 128);
+  const suppliedIdentifier = asText(
+    item.identifier ?? item.model_identifier ?? item.name ?? item.model ?? item.full_name ?? item.model_name,
     255,
   );
+  const identifier = suppliedIdentifier || (family ? (tag ? `${family}:${tag}` : family) : null);
   if (!identifier || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(identifier) ||
       identifier.split('/').some(part => part === '..')) return null;
 
-  const family = asText(item.family ?? item.model_family, 255) ||
-    identifier.split(':')[0];
+  const normalizedFamily = family || identifier.split(':')[0];
   const params = asNumber(item.params ?? item.parameters ?? item.parameter_count ?? item.params_count);
   const size = asNumber(item.size ?? item.size_bytes ?? item.download_size);
   const contextLength = asNumber(item.context_length ?? item.context ?? item.context_window);
   const capability = normalizeCapabilities(item.capability ?? item.capabilities);
   return {
     identifier,
-    family,
-    tag: asText(item.tag, 128) || (identifier.includes(':') ? identifier.slice(identifier.indexOf(':') + 1) : 'latest'),
+    family: normalizedFamily,
+    tag: tag || (identifier.includes(':') ? identifier.slice(identifier.indexOf(':') + 1) : 'latest'),
     description: asText(item.description, 1200),
     params,
     size,
