@@ -76,8 +76,12 @@ test('owner capability revocation persists and disables already-issued resident 
   const residentTools = initialInventory.data.filter(item => item.access_layer === 'resident_tool');
   assert.equal(residentTools.length, RESIDENT_CAPABILITIES.length,
     'every registered resident capability should appear in the resident tool inventory');
-  assert.equal(initialInventory.data.length, RESIDENT_CAPABILITIES.length + 2,
-    'inventory also includes the two House-managed capability descriptors');
+  assert.equal(initialInventory.data.length, RESIDENT_CAPABILITIES.length + 3,
+    'inventory includes House-managed image inspection, model selection, and tool catalog descriptors');
+  const toolCatalog = initialInventory.data.find(item => item.capability === 'house_tool_catalog');
+  assert.equal(toolCatalog.access_layer, 'house_managed');
+  assert.equal(toolCatalog.registered, true);
+  assert.equal(toolCatalog.requires_owner_approval, false);
   assert.ok(residentTools.every(item => item.registered));
   assert.equal(initialInventory.data.find(item => item.capability === 'house_create_goal').exposed_to_session, true);
   assert.equal(initialInventory.data.find(item => item.capability === 'house_model_inventory').exposed_to_session, false);
