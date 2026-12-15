@@ -243,7 +243,7 @@ test('Know Your Meme reader extracts entry facts and named research sections fro
   const fetchImpl = async () => new Response(html, {
     status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
   });
-  const page = await readPublicWeb('https://knowyourmeme.com/sensitive/memes/example-meme', { fetchImpl });
+  const page = await readPublicWeb('https://knowyourmeme.com/sensitive/memes/example-meme', { fetchImpl, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] });
   assert.match(page.content, /It first appeared on Reddit in 2023/);
   assert.deepEqual(page.knowyourmeme.types, ['Image Macro', 'Viral Video']);
   assert.equal(page.knowyourmeme.status, 'Confirmed');
@@ -268,7 +268,7 @@ test('Know Your Meme reader can fall back to Article JSON-LD when the HTML page 
   const fetchImpl = async () => new Response(html, {
     status: 200, headers: { 'content-type': 'text/html' },
   });
-  const page = await readPublicWeb('https://knowyourmeme.com/memes/structured-meme', { fetchImpl });
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/structured-meme', { fetchImpl, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] });
   assert.equal(page.knowyourmeme.structured_body_used, true);
   assert.match(page.content, /It began on a public forum/);
   assert.deepEqual(page.knowyourmeme.sections, ['About', 'Origin']);
@@ -323,7 +323,7 @@ test('Know Your Meme metadata parser handles compact inline labels and pages wit
   const fetchImpl = async () => new Response(html, {
     status: 200, headers: { 'content-type': 'text/html' },
   });
-  const page = await readPublicWeb('https://knowyourmeme.com/memes/compact-meme', { fetchImpl });
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/compact-meme', { fetchImpl, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] });
   assert.equal(page.knowyourmeme.status, 'Confirmed');
   assert.deepEqual(page.knowyourmeme.types, ['Image Macro', 'Catchphrase']);
   assert.equal(page.knowyourmeme.year, '2020');
@@ -340,18 +340,27 @@ test('Know Your Meme reader retries one transient gateway failure but does not r
     if (calls === 1) return new Response('temporarily unavailable', { status: 503 });
     return new Response(html, { status: 200, headers: { 'content-type': 'text/html' } });
   };
-  const page = await readPublicWeb('https://knowyourmeme.com/memes/retry-meme', { fetchImpl });
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/retry-meme', {
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
   assert.equal(calls, 2);
   assert.match(page.content, /Readable after retry/);
 
-  let forbiddenCalls = 0;
+  let forbiddenPageCalls = 0;
   await assert.rejects(readPublicWeb('https://knowyourmeme.com/memes/blocked-meme', {
-    fetchImpl: async () => {
-      forbiddenCalls += 1;
-      return new Response('Forbidden', { status: 403 });
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async url => {
+      if (String(url).endsWith('/memes/blocked-meme')) {
+        forbiddenPageCalls += 1;
+        return new Response('Forbidden', { status: 403 });
+      }
+      return new Response('<rss><channel><title>Empty</title></channel></rss>', {
+        status: 200, headers: { 'content-type': 'application/rss+xml' },
+      });
     },
   }), /HTTP 403/);
-  assert.equal(forbiddenCalls, 1);
+  assert.equal(forbiddenPageCalls, 1);
 });
 
 test('Know Your Meme reader uses an exact official RSS summary when a page is unavailable', async () => {
