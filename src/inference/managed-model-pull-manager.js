@@ -295,7 +295,7 @@ export class ManagedModelPullManager {
       job.updated_at = job.finished_at;
       job.progress = { ...job.progress, status: 'success', completed: job.progress.total ?? job.progress.completed };
     } catch (error) {
-      const wasCancelled = controller.signal.aborted || error?.name === 'AbortError';
+      const wasCancelled = controller.signal.aborted;
       if (!wasCancelled && !streamCompleted) controller.abort();
       if (wasCancelled) {
         job.status = 'cancelled';
