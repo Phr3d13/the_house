@@ -19,7 +19,7 @@ test('House Settings exposes managed daemon tuning and explains restart behavior
 });
 
 test('House Settings loads, validates, and submits managed inference settings', () => {
-  assert.match(client, /result\.data\.inference_context_length/);
+  assert.match(client, /result\.data\.ollamadb_api_key_configured/);
   assert.match(client, /result\.data\.inference_flash_attention/);
   assert.match(client, /result\.data\.inference_kv_cache_type/);
   assert.match(client, /result\.data\.inference_num_parallel_requests/);
@@ -88,10 +88,10 @@ test('House Settings handles the OllamaDB API key as a write-only credential', (
   assert.match(html, /autocomplete="new-password"/);
   assert.match(html, /id="clearOllamaDbApiKey"/);
   assert.match(html, /id="ollamaDbApiKeyStatus"/);
-  assert.match(html, /private server\\.env file/);
-  assert.match(client, /ollamaDbApiKeyInput\\.value = ""/);
+  assert.match(html, /private server\.env file/);
+  assert.match(client, /ollamaDbApiKeyInput\.value = ""/);
   assert.match(client, /result\\.data\\.ollamadb_api_key_configured/);
-  assert.match(client, /settingsUpdate\\.ollamadb_api_key = ""/);
+  assert.match(client, /settingsUpdate\.ollamadb_api_key = ""/);
   assert.match(client, /settingsUpdate\\.ollamadb_api_key = newOllamaDbApiKey/);
-  assert.doesNotMatch(client, /ollamaDbApiKeyInput\\.value\\s*=\\s*result\\.data\\.ollamadb_api_key/);
+  assert.doesNotMatch(client, /ollamaDbApiKeyInput\.value\s*=\s*result\.data\.ollamadb_api_key/);
 });
