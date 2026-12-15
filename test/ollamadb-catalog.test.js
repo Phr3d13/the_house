@@ -118,6 +118,7 @@ test('OllamaDB catalog uses Bearer auth, reads list response data, searches tags
   assert.equal(saved.popular_models[0].family, 'llama3.2');
   assert.equal(saved.recent_models[0].family, 'qwen3.5');
   assert.equal(saved.searches.qwen3.models[0].tag, '4b');
+  assert.equal(saved.searches.qwen3.catalog_revision, saved.catalog_revision);
 });
 
 test('OllamaDB cache remains available without a configured key or network', async t => {
