@@ -196,6 +196,17 @@ func (b *blobDownload) Run(ctx context.Context, requestURL *url.URL, opts *regis
 	b.finish(b.run(ctx, requestURL, opts))
 }
 
+func waitForDownloadRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func newBackoff(maxBackoff time.Duration) func(ctx context.Context) error {
 	var n int
 	return func(ctx context.Context) error {
@@ -306,7 +317,9 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 				case err != nil:
 					sleep := time.Second * time.Duration(math.Pow(2, float64(try)))
 					slog.Info(fmt.Sprintf("%s part %d attempt %d failed: %v, retrying in %s", b.Digest[7:19], part.N, try, err, sleep))
-					time.Sleep(sleep)
+					if err := waitForDownloadRetry(inner, sleep); err != nil {
+						return err
+					}
 					continue
 				default:
 					return nil
