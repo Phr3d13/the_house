@@ -241,6 +241,32 @@ export class HouseServer {
       fetchImpl: (...args) => this.managedInferenceFetch(...args),
       getEndpoint: () => this.#getManagedInferenceEndpoint(),
       onError: error => console.warn('[House model manager] Could not persist pull state:', error.message),
+      progressStallTimeoutMs: Number(process.env.HOUSE_MODEL_PULL_STALL_TIMEOUT_MS ?? 180_000),
+      onEvent: event => {
+        const job = event?.job || {};
+        const progress = job.progress || {};
+        const total = Number(progress.total);
+        const completed = Number(progress.completed);
+        const percent = Number.isFinite(total) && total > 0 && Number.isFinite(completed)
+          ? ` (${(completed / total * 100).toFixed(1)}%)`
+          : '';
+        const status = String(progress.status || job.status || event?.type || 'unknown');
+        const messages = {
+          started: `Starting Ollama pull for ${job.model || 'unknown model'}.`,
+          progress: `Ollama pull ${job.model || 'unknown model'}: ${status}${percent}.`,
+          succeeded: `Ollama pull completed for ${job.model || 'unknown model'}.`,
+          cancelled: `Ollama pull cancelled for ${job.model || 'unknown model'}.`,
+          failed: `Ollama pull failed for ${job.model || 'unknown model'}: ${job.error || 'No error details reported.'}`,
+        };
+        const message = '[House model manager] ' + (messages[event?.type] || `Ollama pull event: ${status}.`);
+        const level = event?.type === 'failed' ? 'error' : event?.type === 'cancelled' ? 'warn' : 'info';
+        if (this.terminalHud?.active) {
+          this.terminalHud.addLog('server', message, level);
+        } else {
+          const output = level === 'error' ? console.error : level === 'warn' ? console.warn : console.info;
+          output(message);
+        }
+      },
     });
     this.ollamaDbCatalog = options.ollamaDbCatalog || new OllamaDbCatalog({
       apiKeyProvider: () => this.api.secretSettings?.getOllamaDbApiKey?.() || '',
@@ -413,6 +439,8 @@ export class HouseServer {
       },
     });
     this.terminalHud.updateSettings?.(houseConfiguration.settingsStore.get());
+    this.terminalHudLogsReplayed = false;
+    this.startLogCaptureSince = null;
   }
 
   /**
@@ -700,6 +728,7 @@ export class HouseServer {
     }
 
     this.shutdownRequested = false;
+    this.startLogCaptureSince = Date.now();
     if (this.fileLoggingEnabled) {
       this.fileLogger?.install?.();
       const logPaths = this.fileLogger?.getPaths?.();
@@ -1209,7 +1238,30 @@ export class HouseServer {
     // Start only in an interactive terminal when the owner has enabled it.
     // Background/service launches retain standard stdout/stderr logging.
     try {
-      this.terminalHud?.start?.();
+      if (!this.terminalHudLogsReplayed) {
+        const recentLogs = this.fileLoggingEnabled
+          ? this.fileLogger?.getRecentLogs?.({
+            limit: this.terminalHud?.settings?.terminal_hud_scrollback_lines ?? 300,
+            since: this.startLogCaptureSince,
+          }) || []
+          : [];
+        for (const record of recentLogs) {
+          this.terminalHud?.addLog?.(record.channel, record.message, record.level, {
+            persist: false,
+            timestamp: record.timestamp,
+          });
+        }
+        this.terminalHudLogsReplayed = true;
+      }
+      const hudStarted = this.terminalHud?.start?.();
+      if (hudStarted) {
+        this.terminalHud.addLog?.(
+          'server',
+          '[House terminal HUD] Main House log stream attached.',
+          'info',
+          { persist: false },
+        );
+      }
     } catch (error) {
       // A presentation failure must never turn a successful House startup into
       // a server failure. Restore plain logging and continue.
