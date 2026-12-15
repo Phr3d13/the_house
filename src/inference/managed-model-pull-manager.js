@@ -96,7 +96,8 @@ export class ManagedModelPullManager {
     return {
       active_job: this.#snapshot(activeJob),
       latest_job: this.#snapshot(this.jobs[0] || null),
-      jobs: this.jobs.slice(0, 5).map(job => this.#snapshot(job)),
+      // Expose the full retained window so the owner can inspect earlier attempts.
+      jobs: this.jobs.map(job => this.#snapshot(job)),
     };
   }
 
