@@ -129,7 +129,7 @@ export class ManagedModelPullManager {
     this.tasks.set(job.id, task);
     void task.finally(() => {
       if (this.tasks.get(job.id) === task) this.tasks.delete(job.id);
-    });
+    }).catch(error => this.onError(error));
     return this.#snapshot(job);
   }
 
