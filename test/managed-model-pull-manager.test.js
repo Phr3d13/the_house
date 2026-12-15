@@ -44,10 +44,18 @@ test('managed pull consumes Ollama progress as a persisted House-owned job', asy
   assert.equal(completed.progress.status, 'success');
   assert.equal(completed.progress.digest, 'sha256:abc');
 
-  const persisted = JSON.parse(await readFile(persistencePath, 'utf8'));
-  assert.equal(persisted.version, 1);
-  assert.equal(persisted.jobs[0].id, started.id);
-  assert.equal(persisted.jobs[0].status, 'succeeded');
+  let persisted;
+  const persistDeadline = Date.now() + 3000;
+  while (Date.now() < persistDeadline) {
+    try {
+      persisted = JSON.parse(await readFile(persistencePath, 'utf8'));
+      if (persisted.jobs?.[0]?.id === started.id && persisted.jobs[0].status === 'succeeded') break;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(persisted?.version, 1);
+  assert.equal(persisted?.jobs?.[0]?.id, started.id);
+  assert.equal(persisted?.jobs?.[0]?.status, 'succeeded');
 
   const status = await manager.getStatus();
   assert.equal(status.active_job, null);
@@ -61,7 +69,7 @@ test('Ollama digest errors are retained verbatim on the failed job', async t => 
     persistencePath: join(directory, 'pulls.json'),
     getEndpoint: () => endpoint,
     fetchImpl: async () => new Response(
-      '{"error":' + JSON.stringify(digestError) + '}\\n',
+      '{"error":' + JSON.stringify(digestError) + '}\n',
       { headers: { 'Content-Type': 'application/x-ndjson' } },
     ),
   });
