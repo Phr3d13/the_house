@@ -588,13 +588,13 @@ test('dedicated Know Your Meme lookup finds and reads an entry in one call', asy
   assert.equal(found.lookup.search_strategy, 'knowyourmeme_keyword');
   assert.match(found.content, /four-panel comic meme/);
   assert.match(found.knowyourmeme.section_content[1].content, /published in 2008/);
-  assert.deepEqual(requestedSearchQueries, ['knowyourmeme Loss']);
+  assert.deepEqual(requestedSearchQueries, ['knowyourmeme Loss', 'knowyourmeme Loss']);
   assert.equal(pageRequests, 1);
 
   const direct = await lookupKnowYourMeme('https://knowyourmeme.com/memes/loss', options);
   assert.equal(direct.found, true);
   assert.equal(direct.lookup.exact_url, true);
-  assert.equal(requestedSearchQueries.length, 1);
+  assert.equal(requestedSearchQueries.length, 2);
   assert.equal(pageRequests, 2);
   await assert.rejects(
     lookupKnowYourMeme('https://example.com/memes/loss', options),
@@ -612,6 +612,9 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
         '<a class="result__a" href="https://knowyourmeme.com/memes/test-meme">Test Meme</a>',
         { status: 200, headers: { 'content-type': 'text/html' } },
       );
+    }
+    if (requested.hostname === 'www.bing.com') {
+      return new Response('', { status: 200, headers: { 'content-type': 'text/html' } });
     }
     if (requested.pathname.endsWith('.rss')) {
       return new Response('<rss><channel><title>Empty</title></channel></rss>', {
@@ -670,4 +673,62 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
     createResidentPrincipal('other-resident'),
   ).catch(error => error);
   assert.match(denied.message, /trusted principal/);
+});
+
+test('dedicated KYM lookup tries the site operator when keyword search finds only other KYM page types', async () => {
+  const requestedQueries = [];
+  const entryHtml = '<html><head><title>Obscure Meme | Know Your Meme</title></head><body><main>' +
+    '<h1>Obscure Meme</h1><h2>About</h2><p>The meme entry was successfully opened.</p></main></body></html>';
+  const emptyRss = '<rss><channel><title>Empty</title></channel></rss>';
+  const emptySitemap = '<urlset></urlset>';
+  const fetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com') {
+      const query = requested.searchParams.get('q');
+      requestedQueries.push(query);
+      if (query.startsWith('knowyourmeme ')) {
+        return new Response(
+          '<a class="result__a" href="https://knowyourmeme.com/news/obscure-meme-update">Obscure Meme update</a>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        );
+      }
+      return new Response(
+        '<a class="result__a" href="https://knowyourmeme.com/memes/obscure-meme">Obscure Meme</a>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.hostname === 'www.bing.com') {
+      const query = requested.searchParams.get('q');
+      requestedQueries.push(query);
+      return new Response(
+        query.startsWith('knowyourmeme ')
+          ? '<li class="b_algo"><h2><a href="https://knowyourmeme.com/news/obscure-meme-update">Obscure Meme update</a></h2></li>'
+          : '',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response(emptyRss, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response(emptySitemap, { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    if (requested.pathname === '/memes/obscure-meme') {
+      return new Response(entryHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    throw new Error('Unexpected KYM lookup URL: ' + requested.href);
+  };
+
+  const result = await lookupKnowYourMeme('Obscure Meme', {
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+
+  assert.equal(result.found, true);
+  assert.equal(result.lookup.search_strategy, 'site_operator_fallback');
+  assert.equal(result.url, 'https://knowyourmeme.com/memes/obscure-meme');
+  assert.match(result.content, /successfully opened/);
+  assert.equal(requestedQueries.filter(query => query === 'knowyourmeme Obscure Meme').length, 2);
+  assert.equal(requestedQueries.filter(query => query === 'site:knowyourmeme.com Obscure Meme').length, 2);
+  assert.ok(result.lookup.candidates_found >= 1);
 });
