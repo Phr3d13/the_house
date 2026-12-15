@@ -1208,6 +1208,12 @@ function renderManagedModelPull(job) {
     const progress = job.progress && typeof job.progress === "object" ? job.progress : {};
     const parts = [job.model, progress.status || job.status];
     if (progress.digest) parts.push(String(progress.digest).slice(0, 19));
+    if (isManagedModelPullActive(job) && job.last_progress_at) {
+        const lastProgressAt = Date.parse(job.last_progress_at);
+        if (Number.isFinite(lastProgressAt)) {
+            parts.push('last update ' + new Date(lastProgressAt).toLocaleTimeString());
+        }
+    }
     const total = Number(progress.total);
     const completed = Number(progress.completed);
     if (Number.isFinite(total) && total > 0 && Number.isFinite(completed) && completed >= 0) {
