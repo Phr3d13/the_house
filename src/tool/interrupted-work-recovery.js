@@ -52,6 +52,7 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
     const item = itemsById.get(checkpoint.work_item_id);
     if (!item || item.type !== 'self_directed' ||
         typeof item.id !== 'string' || !item.id.startsWith('resume-awake:') ||
+        item.source_id !== item.id || item.payload?.work_run_id ||
         item.payload?.reason !== 'resume_awake_lifecycle' ||
         !['failed', 'cancelled'].includes(item.status)) {
       continue;
