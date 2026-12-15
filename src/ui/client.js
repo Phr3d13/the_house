@@ -3405,18 +3405,27 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
 }
 
 function renderResidentPaletteLibrary(entries, residentId, revision) {
-    chatContainer.querySelector(".resident-palette-library")?.remove();
+    const wasOpen = paletteLibraryToggle?.getAttribute("aria-expanded") === "true";\n    paletteLibraryPopover?.replaceChildren();
     const library = Array.isArray(entries) ? entries : [];
-    if (!library.length || residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
+    const available = library.length > 0 && residentId === selectedResidentId && revision === residentSelectionRevision;\n    if (paletteLibraryToggle) paletteLibraryToggle.hidden = !available;\n    if (!available) {\n        setPaletteLibraryPopoverOpen(false);\n        return;\n    }
 
     const panel = document.createElement("section");
-    panel.className = "message system resident-palette-library";
+    panel.className = "palette-library-panel resident-palette-library";
     const heading = document.createElement("strong");
     heading.textContent = "Palette library";
     const description = document.createElement("p");
     description.className = "palette-review-details";
     description.textContent = "Approved palettes are kept here independently of the currently active palette.";
-    panel.append(heading, description);
+    const header = document.createElement("div");
+    header.className = "palette-library-header";
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "palette-library-close";
+    closeButton.textContent = "×";
+    closeButton.setAttribute("aria-label", "Close palette library");
+    closeButton.addEventListener("click", () => setPaletteLibraryPopoverOpen(false));
+    header.append(heading, closeButton);
+    panel.append(header, description);
 
     for (const entry of [...library].sort((a, b) =>
         Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) ||
@@ -3539,7 +3548,7 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
         row.append(name, rationale, provenance, swatches, actions, status);
         panel.appendChild(row);
     }
-    chatContainer.appendChild(panel);
+    paletteLibraryPopover.appendChild(panel);\n    setPaletteLibraryPopoverOpen(wasOpen);
 }
 
 /**
