@@ -171,6 +171,7 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 
 	validPartialState := len(partFilePaths) > 0
 	var restoredParts []*blobDownloadPart
+	seenPartNumbers := make(map[int]struct{}, len(partFilePaths))
 	if validPartialState {
 		for _, partFilePath := range partFilePaths {
 			part, readErr := b.readPart(partFilePath)
@@ -178,13 +179,19 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 				validPartialState = false
 				break
 			}
+			filePartNumber, numberErr := strconv.Atoi(strings.TrimPrefix(
+				filepath.Base(partFilePath), filepath.Base(b.Name)+"-partial-",
+			))
 			completed := part.Completed.Load()
-			if part.N < 0 || part.Offset < 0 || part.Size <= 0 ||
+			_, duplicatePartNumber := seenPartNumbers[part.N]
+			if numberErr != nil || filePartNumber != part.N || duplicatePartNumber ||
+				part.N < 0 || part.Offset < 0 || part.Size <= 0 ||
 				completed < 0 || completed > part.Size ||
 				part.Offset > b.Total || part.Size > b.Total-part.Offset {
 				validPartialState = false
 				break
 			}
+			seenPartNumbers[part.N] = struct{}{}
 			restoredParts = append(restoredParts, part)
 		}
 	}
