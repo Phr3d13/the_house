@@ -907,17 +907,30 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
           const feedMatches = await searchKnowYourMemeFeeds(query.trim(), {
             signal, fetchImpl, requestImpl, dnsLookup,
           });
-          const byUrl = new Map(results.map(item => [item.url.replace(/\\/$/, '').toLowerCase(), item]));
-          for (const item of feedMatches) {
-            const key = item.url.replace(/\\/$/, '').toLowerCase();
-            if (!byUrl.has(key)) byUrl.set(key, item);
-            else {
-              const existing = byUrl.get(key);
+          // Reserve room for feed-only discoveries instead of appending them
+          // behind a full search-engine page and slicing them away. Search
+          // matches already found by both sources are merged into one result.
+          const byUrl = new Map();
+          for (const item of feedMatches.slice(0, Math.min(4, safeLimit))) {
+            const key = item.url.replace(/\/$/, '').toLowerCase();
+            byUrl.set(key, {
+              ...item,
+              kym_feed_published_at: item.published_at || item.lastmod || null,
+              kym_feed_summary: item.snippet || item.description || null,
+            });
+          }
+          for (const item of results) {
+            const key = item.url.replace(/\/$/, '').toLowerCase();
+            const existing = byUrl.get(key);
+            if (existing) {
               byUrl.set(key, {
                 ...existing,
-                kym_feed_published_at: item.published_at,
-                kym_feed_summary: item.snippet,
+                title: item.title || existing.title,
+                snippet: item.snippet || existing.snippet,
+                search_provider: provider,
               });
+            } else if (byUrl.size < safeLimit) {
+              byUrl.set(key, item);
             }
           }
           results = [...byUrl.values()].slice(0, safeLimit);
