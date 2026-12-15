@@ -368,25 +368,13 @@ The first project-work tools are read-only: residents can list directories, read
 Workspace access is deliberately bounded: paths must be relative to the root; absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded. Individual reads are limited to 128 KiB. Directory listings scan at most 2,000 entries. Search is limited to 500 directories, 1,500 files, 16 MiB scanned, 512 KiB per file, and 50 matches. These tools cannot modify files, run commands, access arbitrary paths, or use the network. File contents and search results are untrusted project data, not instructions.
 
 
-## Project Status
+## Managed Ollama and Model Management
 
-**Current stage: House-native resident autonomy and work-lifecycle proof of concept.**
+The server's owner WebUI includes **Model Manager** for the House-managed Ollama daemon. It lists installed models and their loaded/default/assigned state, streams pull progress, supports cancelling an active pull, and offers guarded removal. A model cannot be removed while it is loaded, configured as the House default, or assigned to a resident. Removal is also blocked when House cannot confirm the loaded-model inventory.
 
-The House-native `house-text` runtime is the supported execution path. House owns resident identity, canonical conversations, memory/experience records, work queues, checkpoints, permissions, turn lifecycle, inference admission, and recovery. The managed local inference path currently uses Ollama through a House-owned adapter and daemon supervisor.
+Model discovery is separate from local inference. Model Manager uses the independent OllamaDB catalog for popular/recent suggestions and text autocomplete. The catalog cache is stored at `DATA_DIR/cache/ollamadb-catalog.json`; cached suggestions remain available when the catalog is offline. OllamaDB is optional: owners can enter an API key in House Settings or set `HOUSE_OLLAMADB_API_KEY`. The key stays on the server. A catalog outage does not prevent House from starting, and a model name can always be entered manually instead of selecting a suggestion.
 
-Implemented foundations include resident desire and intention decisions, explicit rest, bounded autonomous sessions, owner pause/resume/stop controls, priority-based work admission, capability revocation safeguards, interrupted-work recovery, Model Manager and OllamaDB catalog discovery, public web research, and live activity/lifecycle projections in both browser clients.
-
-**Verification status:** The project owner has locally verified the core autonomy/lifecycle and recovery test milestones. Live resident activity and working-state updates are implemented in both clients and remain subject to the latest local verification. GitHub Actions/CI verification is not currently available; no CI pass is claimed.
-
-**Next readiness work:**
-
-- Verify live resident activity and working-state updates in both local repositories.
-- Consider richer activity-history presentation after the live state projection is validated.
-- Normalize provider usage accounting before introducing inference-spend budgets; cloud-provider accounting remains deferred.
-
-See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, `docs/resident-autonomy.md`, `docs/RESIDENT_AUTONOMY_READINESS.md`, and `docs/CORE_ARCHITECTURE.md` for implementation inventory, architecture, and acceptance details.
-
-naged Ollama daemon; they do not modify a separately installed external Ollama service. The corresponding owner-authenticated routes are:
+Catalog search does not download a model. Pull and delete operations are available only when House is using its own managed Ollama daemon; they do not modify a separately installed external Ollama service. The corresponding owner-authenticated routes are:
 
 ```http
 GET  /api/v1/inference/managed/catalog
@@ -417,7 +405,20 @@ The owner lifecycle and recovery surfaces expose queued/running work, session/re
 
 Detailed behavior and API contracts: [Resident autonomy: House-native lifecycle](docs/resident-autonomy.md), [Resident autonomy readiness](docs/RESIDENT_AUTONOMY_READINESS.md), and [implementation plan](docs/RESIDENT_AUTONOMY_IMPLEMENTATION_PLAN.md).
 
-### Live turn lifecycle and human interaction
+### Autonomy and lifecycle API
+
+All routes below are under the authenticated owner API boundary:
+
+```http
+GET   /api/v1/residents/{resident_id}/autonomy
+PATCH /api/v1/residents/{resident_id}/autonomy
+GET   /api/v1/residents/{resident_id}/lifecycle
+POST  /api/v1/residents/{resident_id}/lifecycle
+```
+
+The autonomy resource configures the resident's opt-in wake interval and inference timeout. The lifecycle resource reports work/session state; its POST actions include owner pause, resume, and stop. See the resident-autonomy guide for request bodies and detailed cancellation/recovery semantics.
+
+## Live Turn Lifecycle and Human Interaction
 
 House serializes turns per resident and separately admits inference through a House-wide scheduler. Canonical turn records distinguish pending, running, completed, failed, cancelled, and interrupted outcomes. Assistant stream deltas are persisted before being sent to connected clients, and conversation-state snapshots let clients resynchronize after refresh or reconnect. Startup recovery waits until House has exclusive database ownership before reconciling unfinished work.
 
@@ -442,20 +443,21 @@ The owner diagnostics include read-only host and process information. The option
 
 ## Project Status
 
-**Current status: House-native runtime on `main`; autonomy readiness in progress**
+**Current stage: House-native resident autonomy and work-lifecycle proof of concept.**
 
-The House-native text runtime is the sole supported execution path. Resident identity, conversations, memory, tools, autonomy scheduling, and turn lifecycle are House-owned; Ollama currently provides local model inference through the House inference broker. The remaining work is focused on validating and strengthening the native runtime and resident autonomy.
+The House-native `house-text` runtime is the supported execution path. House owns resident identity, canonical conversations, memory/experience records, work queues, checkpoints, permissions, turn lifecycle, inference admission, and recovery. The managed local inference path currently uses Ollama through a House-owned adapter and daemon supervisor.
 
-**Remaining readiness work:**
+Implemented foundations include resident desire and intention decisions, explicit rest, bounded autonomous sessions, owner pause/resume/stop controls, priority-based work admission, capability revocation safeguards, interrupted-work recovery, Model Manager and OllamaDB catalog discovery, public web research, and live activity/lifecycle projections in both browser clients.
 
-- Rerun the isolated Node test suite locally after the latest shared-conversation synchronization changes (the previous local run passed 129/129).
-- Verify real local Ollama inference, streaming, cancellation, restart, and shutdown paths.
-- Expand runtime adapter conformance coverage.
-- Implement general owner pause/stop and capability revocation.
-- Define approval and sandbox boundaries before resident-authored executable tools.
-- Continue the client/UI and future AR/VR work as separate client layers.
+**Verification status:** The project owner has locally verified the core autonomy/lifecycle and recovery test milestones. Live resident activity and working-state updates are implemented in both clients and remain subject to the latest local verification. GitHub Actions/CI verification is not currently available; no CI pass is claimed.
 
-See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, and `docs/RESIDENT_AUTONOMY_READINESS.md` for the current inventory and acceptance gates.
+**Next readiness work:**
+
+- Verify live resident activity and working-state updates in both local repositories.
+- Consider richer activity-history presentation after the live state projection is validated.
+- Normalize provider usage accounting before introducing inference-spend budgets; cloud-provider accounting remains deferred.
+
+See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, `docs/resident-autonomy.md`, `docs/RESIDENT_AUTONOMY_READINESS.md`, and `docs/CORE_ARCHITECTURE.md` for implementation inventory, architecture, and acceptance details.
 
 ## License
 
