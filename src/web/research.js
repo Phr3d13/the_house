@@ -911,7 +911,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
     ? [
       {
         name: 'knowyourmeme_keyword',
-        query: /\\bknowyourmeme\\b/i.test(query.trim())
+        query: /\bknowyourmeme\b/i.test(query.trim())
           ? query.trim()
           : `knowyourmeme ${query.trim()}`,
       },
@@ -952,7 +952,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
             for (const item of feedMatches
               .filter(item => isSearchResultOnSite(item.url, safeSite))
               .slice(0, Math.min(4, safeLimit))) {
-              const key = item.url.replace(/\\/$/, '').toLowerCase();
+              const key = item.url.replace(/\/$/, '').toLowerCase();
               byUrl.set(key, {
                 ...item,
                 kym_feed_published_at: item.published_at || item.lastmod || null,
@@ -960,7 +960,7 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
               });
             }
             for (const item of results) {
-              const key = item.url.replace(/\\/$/, '').toLowerCase();
+              const key = item.url.replace(/\/$/, '').toLowerCase();
               const existing = byUrl.get(key);
               if (existing) {
                 byUrl.set(key, {
