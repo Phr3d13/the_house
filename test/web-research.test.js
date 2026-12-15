@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { parseDuckDuckGo, parseBing, parseKnowYourMemeFeed, searchPublicWeb, readPublicWeb } from '../src/web/research.js';
+import { parseDuckDuckGo, parseBing, parseKnowYourMemeFeed, parseKnowYourMemeSitemap, searchPublicWeb, readPublicWeb } from '../src/web/research.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
@@ -44,6 +44,19 @@ test('Know Your Meme official RSS parser extracts safe entry URLs, summaries, an
   assert.equal(feed.items[0].page_type, 'meme_entry');
   assert.equal(feed.items[0].published_at, '2026-12-14T18:30:00.000Z');
   assert.equal(feed.items[0].snippet, 'A public summary of the meme.');
+});
+
+test('Know Your Meme recent sitemap parser extracts only safe KYM URLs and last-modified metadata', () => {
+  const xml = '<?xml version="1.0"?><urlset>' +
+    '<url><loc>https://knowyourmeme.com/sensitive/memes/recent-entry</loc>' +
+    '<lastmod>2026-12-13T10:00:00+00:00</lastmod></url>' +
+    '<url><loc>https://example.com/external-entry</loc><lastmod>2026-12-13</lastmod></url>' +
+    '</urlset>';
+  const sitemap = parseKnowYourMemeSitemap(xml);
+  assert.equal(sitemap.items.length, 1);
+  assert.equal(sitemap.items[0].slug, 'recent-entry');
+  assert.equal(sitemap.items[0].page_type, 'meme_entry');
+  assert.equal(sitemap.items[0].lastmod, '2026-12-13T10:00:00.000Z');
 });
 
 test('web page reader extracts readable text, metadata, and links without executing page scripts', async () => {
