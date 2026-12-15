@@ -308,7 +308,7 @@ function writeServerSecrets(serverPath, updates) {
   const seen = new Set();
   const lines = [];
   for (const line of existing.split(/\r?\n/)) {
-    const match = line.match(/^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=/);
+    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);
     if (!match || !updateLines.has(match[1])) {
       lines.push(line);
       continue;
@@ -324,7 +324,7 @@ function writeServerSecrets(serverPath, updates) {
   let descriptor;
   try {
     descriptor = openSync(temporaryPath, 'wx', 0o600);
-    writeFileSync(descriptor, lines.join('\\n').replace(/\\n*$/, '\\n'), 'utf8');
+    writeFileSync(descriptor, lines.join('\n').replace(/\n*$/, '\n'), 'utf8');
     if (process.platform !== 'win32') fchmodSync(descriptor, 0o600);
     closeSync(descriptor);
     descriptor = undefined;
@@ -372,7 +372,7 @@ export function createHouseSecretStore(options = {}) {
       throw new TypeError('OllamaDB API key must be text');
     }
     const value = updates.ollamadb_api_key.trim();
-    if (value.length > 512 || /[\\x00-\\x1f\\x7f]/.test(value)) {
+    if (value.length > 512 || /[\x00-\x1f\x7f]/.test(value)) {
       throw new TypeError('OllamaDB API key must be no longer than 512 characters and contain no control characters');
     }
     writeServerSecrets(paths.serverPath, { HOUSE_OLLAMADB_API_KEY: value });
