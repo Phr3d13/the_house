@@ -735,6 +735,9 @@ const houseHttpsEnabledCheckbox = document.getElementById("houseHttpsEnabled");
 const houseSecureCookiesCheckbox = document.getElementById("houseSecureCookies");
 const houseTlsKeyFileInput = document.getElementById("houseTlsKeyFile");
 const houseTlsCertFileInput = document.getElementById("houseTlsCertFile");
+const ollamaDbApiKeyInput = document.getElementById("ollamaDbApiKey");
+const clearOllamaDbApiKeyCheckbox = document.getElementById("clearOllamaDbApiKey");
+const ollamaDbApiKeyStatus = document.getElementById("ollamaDbApiKeyStatus");
 let ownerDisplayName = "Owner";
 const houseSettingsStatus = document.getElementById("houseSettingsStatus");
 const terminalHudDefaults = {
@@ -878,7 +881,15 @@ async function openSettings() {
     houseSecureCookiesCheckbox.checked = result.data.server_secure_cookies === true;
     houseTlsKeyFileInput.value = result.data.server_tls_key_file || "";
     houseTlsCertFileInput.value = result.data.server_tls_cert_file || "";
-    houseSettingsStatus.textContent = "Settings are stored in the private settings.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
+    ollamaDbApiKeyInput.value = "";
+    clearOllamaDbApiKeyCheckbox.checked = false;
+    ollamaDbApiKeyInput.placeholder = result.data.ollamadb_api_key_configured
+        ? "A key is saved. Enter a new key to replace it, or leave blank to keep it."
+        : "Paste your OllamaDB API key";
+    ollamaDbApiKeyStatus.textContent = result.data.ollamadb_api_key_configured
+        ? "An OllamaDB API key is saved. The key itself is never returned to this page."
+        : "No API key configured. Model catalog suggestions will be unavailable until one is saved.";
+    houseSettingsStatus.textContent = "Non-secret settings are stored in settings.env. Credentials are stored separately in the private server.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
 }
 
@@ -1560,36 +1571,46 @@ async function saveSettings() {
     if (!Number.isInteger(parallelRequests) || parallelRequests < 1 || parallelRequests > 16) throw new Error("Parallel model requests must be between 1 and 16.");
     if (!Number.isInteger(listenerPort) || listenerPort < 1 || listenerPort > 65535) throw new Error("House listening port must be between 1 and 65535.");
     if (houseHttpsEnabledCheckbox.checked && (!houseTlsKeyFileInput.value.trim() || !houseTlsCertFileInput.value.trim())) throw new Error("HTTPS requires both TLS private key and certificate file paths.");
+    const settingsUpdate = {
+        default_model: defaultModelSelect.value,
+        owner_display_name: ownerDisplayNameInput.value.trim(),
+        conversation_turn_timeout_ms: turnMinutes * 60000,
+        inference_idle_timeout_ms: idleMinutes * 60000,
+        max_concurrent_inference: concurrency,
+        inference_context_length: contextLength,
+        inference_flash_attention: inferenceFlashAttentionCheckbox.checked,
+        inference_kv_cache_type: inferenceKvCacheTypeSelect.value,
+        inference_num_parallel_requests: parallelRequests,
+        inference_model_store_directory: inferenceModelStoreDirectoryInput.value.trim(),
+        server_bind_address: houseBindAddressInput.value.trim(),
+        server_port: listenerPort,
+        server_https_enabled: houseHttpsEnabledCheckbox.checked,
+        server_secure_cookies: houseSecureCookiesCheckbox.checked,
+        server_tls_key_file: houseTlsKeyFileInput.value.trim(),
+        server_tls_cert_file: houseTlsCertFileInput.value.trim()
+    };
+    const newOllamaDbApiKey = ollamaDbApiKeyInput.value.trim();
+    if (clearOllamaDbApiKeyCheckbox.checked) settingsUpdate.ollamadb_api_key = "";
+    else if (newOllamaDbApiKey) settingsUpdate.ollamadb_api_key = newOllamaDbApiKey;
     const response = await apiFetch(`${API_BASE_URL}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            default_model: defaultModelSelect.value,
-            owner_display_name: ownerDisplayNameInput.value.trim(),
-            conversation_turn_timeout_ms: turnMinutes * 60000,
-            inference_idle_timeout_ms: idleMinutes * 60000,
-            max_concurrent_inference: concurrency,
-            inference_context_length: contextLength,
-            inference_flash_attention: inferenceFlashAttentionCheckbox.checked,
-            inference_kv_cache_type: inferenceKvCacheTypeSelect.value,
-            inference_num_parallel_requests: parallelRequests,
-            inference_model_store_directory: inferenceModelStoreDirectoryInput.value.trim(),
-            server_bind_address: houseBindAddressInput.value.trim(),
-            server_port: listenerPort,
-            server_https_enabled: houseHttpsEnabledCheckbox.checked,
-            server_secure_cookies: houseSecureCookiesCheckbox.checked,
-            server_tls_key_file: houseTlsKeyFileInput.value.trim(),
-            server_tls_cert_file: houseTlsCertFileInput.value.trim()
-        })
+        body: JSON.stringify(settingsUpdate)
     });
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Could not save settings");
     ownerDisplayName = result.data.owner_display_name || "Owner";
+    const catalogCredentialChanged = Object.hasOwn(settingsUpdate, "ollamadb_api_key");
+    ollamaDbApiKeyInput.value = "";
+    clearOllamaDbApiKeyCheckbox.checked = false;
+    ollamaDbApiKeyStatus.textContent = result.data.ollamadb_api_key_configured
+        ? "An OllamaDB API key is saved. The key itself is never returned to this page."
+        : "No API key configured. Model catalog suggestions will be unavailable until one is saved.";
     for (const message of chatContainer.querySelectorAll(".message-speaker.owner-speaker")) {
         message.textContent = ownerDisplayName;
     }
     settingsModal.classList.add("hidden");
-    showSystemMessage("House settings saved. Network listener, HTTPS, and managed inference changes take effect after you restart House. Existing residents keep their assigned models.");
+    showSystemMessage("House settings saved." + (catalogCredentialChanged ? (result.data.ollamadb_api_key_configured ? " OllamaDB credential updated." : " OllamaDB credential removed.") : "") + " Network listener, HTTPS, and managed inference changes take effect after you restart House. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident = residents.find(item => item.id === selectedResidentId);
