@@ -2647,6 +2647,7 @@ test('orphaned resume-awake checkpoints remain reviewable when their exact turn 
   const workItem = {
     id: 'resume-awake:recovery-resident:2026-12-15T23:24:00.000Z',
     type: 'self_directed',
+    source_id: 'resume-awake:recovery-resident:2026-12-15T23:24:00.000Z',
     status: 'failed',
     active_attempt_key: attemptKey,
     last_attempt_key: attemptKey,
