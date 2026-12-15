@@ -16,6 +16,31 @@ let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
 
+const paletteLibraryToggle = document.getElementById("paletteLibraryToggle");
+const paletteLibraryPopover = document.getElementById("paletteLibraryPopover");
+
+function setPaletteLibraryPopoverOpen(open) {
+    if (!paletteLibraryToggle || !paletteLibraryPopover) return;
+    const expanded = Boolean(open) && !paletteLibraryToggle.hidden;
+    paletteLibraryToggle.setAttribute("aria-expanded", String(expanded));
+    paletteLibraryPopover.hidden = !expanded;
+}
+
+paletteLibraryToggle?.addEventListener("click", () => {
+    setPaletteLibraryPopoverOpen(paletteLibraryToggle.getAttribute("aria-expanded") !== "true");
+});
+
+document.addEventListener("pointerdown", event => {
+    if (paletteLibraryToggle?.contains(event.target) || paletteLibraryPopover?.contains(event.target)) return;
+    setPaletteLibraryPopoverOpen(false);
+});
+
+document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || paletteLibraryPopover?.hidden) return;
+    setPaletteLibraryPopoverOpen(false);
+    paletteLibraryToggle?.focus();
+});
+
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
@@ -3229,6 +3254,7 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
  * Select a resident and load their conversations
  */
 async function selectResident(residentId) {
+    setPaletteLibraryPopoverOpen(false);
     const revision = ++residentSelectionRevision;
     applyResidentPalette(null);
     setHumanInteractionEngaged(false);
@@ -3405,9 +3431,15 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
 }
 
 function renderResidentPaletteLibrary(entries, residentId, revision) {
-    const wasOpen = paletteLibraryToggle?.getAttribute("aria-expanded") === "true";\n    paletteLibraryPopover?.replaceChildren();
+    const wasOpen = paletteLibraryToggle?.getAttribute("aria-expanded") === "true";
+    paletteLibraryPopover?.replaceChildren();
     const library = Array.isArray(entries) ? entries : [];
-    const available = library.length > 0 && residentId === selectedResidentId && revision === residentSelectionRevision;\n    if (paletteLibraryToggle) paletteLibraryToggle.hidden = !available;\n    if (!available) {\n        setPaletteLibraryPopoverOpen(false);\n        return;\n    }
+    const available = library.length > 0 && residentId === selectedResidentId && revision === residentSelectionRevision;
+    if (paletteLibraryToggle) paletteLibraryToggle.hidden = !available;
+    if (!available) {
+        setPaletteLibraryPopoverOpen(false);
+        return;
+    }
 
     const panel = document.createElement("section");
     panel.className = "palette-library-panel resident-palette-library";
@@ -3548,7 +3580,8 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
         row.append(name, rationale, provenance, swatches, actions, status);
         panel.appendChild(row);
     }
-    paletteLibraryPopover.appendChild(panel);\n    setPaletteLibraryPopoverOpen(wasOpen);
+    paletteLibraryPopover.appendChild(panel);
+    setPaletteLibraryPopoverOpen(wasOpen);
 }
 
 /**

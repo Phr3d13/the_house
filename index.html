@@ -1081,7 +1081,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 
 .main { min-width: 0; min-height: 0; background: transparent; }
 .workspace-header {
-  position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  position: relative; z-index: 30; display: flex; align-items: center; justify-content: space-between;
   gap: 18px; min-height: 88px; padding: 15px clamp(18px, 3vw, 34px);
   border-bottom: 1px solid var(--house-border, #333); background: var(--house-surface, #1a1a1a);
 }
@@ -1098,7 +1098,8 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
   letter-spacing: -.035em; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap;
 }
 .workspace-heading p { margin-top: 3px; color: var(--house-muted, #888); font-size: .75rem; }
-.workspace-header-trailing { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }\n.palette-library-control { position: relative; flex: 0 0 auto; }
+.workspace-header-trailing { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.palette-library-control { position: relative; flex: 0 0 auto; }
 .palette-library-toggle { min-height: 36px; white-space: nowrap; }
 .palette-library-popover {
   position: absolute; top: calc(100% + 10px); right: 0; z-index: 80;
@@ -1263,7 +1264,8 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 .palette-library-panel .contextual-approval-actions,
 .palette-library-panel .palette-review-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .palette-library-panel .palette-swatches,
-.palette-library-panel .palette-review-swatches { margin: 8px 0; }\n.palette-swatch, .palette-review-swatch { border: 1px solid var(--house-border, rgba(255,255,255,.35)); border-radius: 7px; }
+.palette-library-panel .palette-review-swatches { margin: 8px 0; }
+.palette-swatch, .palette-review-swatch { border: 1px solid var(--house-border, rgba(255,255,255,.35)); border-radius: 7px; }
 .resident-palette-review, .palette-review-card {
   border-color: var(--house-primary, #8b754b); border-radius: var(--house-radius-md);
   background: var(--house-surface, #302a20); color: var(--house-text, #e2ded5);
@@ -1552,6 +1554,13 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     <p id="workspaceResidentMeta">Select a resident to begin</p>
                 </div>
                 <div class="workspace-header-trailing">
+                    <div class="palette-library-control">
+                        <button class="btn btn-secondary palette-library-toggle" id="paletteLibraryToggle"
+                            type="button" aria-haspopup="dialog" aria-expanded="false"
+                            aria-controls="paletteLibraryPopover" hidden>Palettes</button>
+                        <section class="palette-library-popover" id="paletteLibraryPopover"
+                            role="dialog" aria-label="Palette library" hidden></section>
+                    </div>
                     <div id="houseEventStreamStatus" class="house-event-stream-status" data-state="connecting"
                 role="status" aria-live="polite" title="Live message transport status">Live updates: connecting…</div>
                 </div>
