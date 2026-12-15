@@ -2595,6 +2595,51 @@ test('scheduler-generated resume-awake checkpoints close only when their exact a
   assert.deepEqual(visible.map(checkpoint => checkpoint.id), [ordinaryCheckpoint.id]);
 });
 
+test('owner recovery listing reconciles a real orphaned resume-awake work item', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, api, workStack } = harness;
+  const autoId = 'resume-awake:recovery-resident:2026-12-15T23:26:00.000Z';
+  const ordinaryId = 'self-directed:resident-requested-work';
+  await workStack.enqueue(resident.id, {
+    id: autoId,
+    type: 'self_directed',
+    source_id: autoId,
+    priority: 5,
+    payload: { reason: 'resume_awake_lifecycle' },
+  });
+  await workStack.enqueue(resident.id, {
+    id: ordinaryId,
+    type: 'self_directed',
+    source_id: ordinaryId,
+    priority: 3,
+    payload: { reason: 'resident_requested_work' },
+  });
+
+  const autoClaim = await workStack.claimNext(resident.id);
+  assert.equal(autoClaim.id, autoId);
+  await workStack.settle(resident.id, autoClaim.id, autoClaim.lease_id, 'failed', {
+    error: 'The scheduler attempt ended before a House turn was created.',
+  });
+  const ordinaryClaim = await workStack.claimNext(resident.id);
+  assert.equal(ordinaryClaim.id, ordinaryId);
+  await workStack.settle(resident.id, ordinaryClaim.id, ordinaryClaim.lease_id, 'failed', {
+    error: 'Ordinary resident work was interrupted.',
+  });
+
+  const autoCheckpoint = storage.getLatestWorkCheckpointForWorkItem(resident.id, autoId);
+  const ordinaryCheckpoint = storage.getLatestWorkCheckpointForWorkItem(resident.id, ordinaryId);
+  assert.equal(autoCheckpoint.status, 'interrupted');
+  assert.deepEqual(autoCheckpoint.source_event_ids, [autoId]);
+  assert.equal(autoCheckpoint.source_turn_id, null);
+  assert.equal(ordinaryCheckpoint.status, 'interrupted');
+
+  const recovery = api.listResidentWorkRecovery(resident.id);
+  assert.equal(recovery.success, true);
+  assert.deepEqual(recovery.data.map(item => item.checkpoint.id), [ordinaryCheckpoint.id]);
+  assert.equal(storage.getWorkCheckpoint(autoCheckpoint.id).status, 'abandoned');
+  assert.equal(storage.getWorkCheckpoint(ordinaryCheckpoint.id).status, 'interrupted');
+});
+
 test('orphaned resume-awake checkpoints remain reviewable when their exact turn exists or provenance is ambiguous', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation } = harness;
