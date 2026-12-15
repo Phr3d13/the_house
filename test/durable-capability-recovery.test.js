@@ -10,6 +10,7 @@ import {
   RECOVERY_ATTEMPT_CLASSIFICATIONS as CLASS,
 } from '../src/tool/recovery-coordinator.js';
 import { listResidentUnresolvedCapabilityOutcomes } from '../src/tool/capability-recovery.js';
+import { createResidentMemoryLink } from '../src/memory/lifecycle.js';
 
 const turn = {
   id: 'turn-recovery-evidence',
@@ -303,5 +304,105 @@ test('checkpoint mutation and its receipt commit atomically against the exact ex
       turn: { ...turn, id: currentTurn.id },
     }),
     CLASS.COMPLETED,
+  );
+});
+
+
+test('memory-link mutations reconcile from an exact atomic native-call receipt', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-link-recovery-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const resident = storage.createResident({
+    id: 'memory-link-recovery-resident',
+    name: 'Memory Link Recovery Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'memory-link-recovery-conversation',
+    resident_id: resident.id,
+  });
+  const source = storage.createMemory({
+    id: 'memory-link-source', resident_id: resident.id, type: 'fact',
+    content: 'The source memory.', metadata: { source: 'resident-directed' },
+  });
+  const target = storage.createMemory({
+    id: 'memory-link-target', resident_id: resident.id, type: 'fact',
+    content: 'The target memory.', metadata: { source: 'resident-directed' },
+  });
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'memory-link-recovery-attempt',
+    user_message: { id: 'memory-link-recovery-message', content: 'Link these two memories.' },
+  });
+  const sourceTurn = created.turn;
+  storage.startConversationTurn(sourceTurn.id);
+  const args = {
+    source_memory_id: source.id,
+    target_memory_id: target.id,
+    relation: 'related_to',
+    notes: 'A verified relationship.',
+  };
+  const call = {
+    turn_id: sourceTurn.id,
+    call_id: 'memory-link-call',
+    capability: 'house_link_memories',
+    arguments: args,
+  };
+  storage.recordConversationTurnToolCall({ ...call, status: 'requested' });
+  storage.recordConversationTurnToolCall({
+    turn_id: call.turn_id, call_id: call.call_id,
+    capability: call.capability, status: 'executing',
+  });
+
+  const linked = createResidentMemoryLink(storage, resident.id, args, {
+    createdBy: 'resident', turnId: sourceTurn.id, callId: call.call_id,
+  });
+  assert.ok(linked.some(link =>
+    link.source_memory_id === source.id &&
+    link.target_memory_id === target.id &&
+    link.relation === 'related_to'
+  ));
+
+  const receipt = storage.getMemoryLinkToolCallEffectReceipt(sourceTurn.id, call.call_id);
+  assert.ok(receipt);
+  assert.equal(receipt.capability, 'house_link_memories');
+  assert.equal(receipt.resident_id, resident.id);
+  assert.deepEqual(receipt.effect.requested_arguments, args);
+
+  storage.recordConversationTurnToolCall({
+    turn_id: call.turn_id, call_id: call.call_id,
+    status: 'uncertain', error: 'Simulated lost final tool result',
+  });
+  storage.failConversationTurn(sourceTurn.id, 'Simulated interrupted memory-link turn');
+  const terminalTurn = storage.getConversationTurn(sourceTurn.id);
+  const uncertainCall = storage.getConversationTurnToolCall(sourceTurn.id, call.call_id);
+
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(uncertainCall, null, { storage, turn: terminalTurn }),
+    CLASS.COMPLETED,
+  );
+  assert.equal(
+    requiresCapabilityRecoveryReview(uncertainCall, terminalTurn.status, null, {
+      storage, turn: terminalTurn,
+    }),
+    false,
+  );
+  assert.deepEqual(listResidentUnresolvedCapabilityOutcomes(storage, resident.id), []);
+
+  const mismatchedCall = {
+    ...uncertainCall,
+    arguments: { ...args, relation: 'contradicts' },
+  };
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(mismatchedCall, null, { storage, turn: terminalTurn }),
+    CLASS.UNKNOWN,
+    'a receipt for different arguments must never resolve this call',
   );
 });
