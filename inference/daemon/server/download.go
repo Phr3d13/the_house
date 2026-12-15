@@ -393,18 +393,18 @@ func validateDownloadRangeResponse(resp *http.Response, start, end, total int64)
 	}
 	rangeAndTotal := strings.SplitN(strings.TrimPrefix(contentRange, "bytes "), "/", 2)
 	if len(rangeAndTotal) != 2 || rangeAndTotal[1] == "*" {
-		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
 	}
 	bounds := strings.SplitN(rangeAndTotal[0], "-", 2)
 	if len(bounds) != 2 {
-		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
 	}
 	actualStart, startErr := strconv.ParseInt(bounds[0], 10, 64)
 	actualEnd, endErr := strconv.ParseInt(bounds[1], 10, 64)
 	actualTotal, totalErr := strconv.ParseInt(rangeAndTotal[1], 10, 64)
 	if startErr != nil || endErr != nil || totalErr != nil || actualStart < 0 ||
 		actualEnd < actualStart || actualTotal <= actualEnd {
-		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
 	}
 	if actualStart != start || actualEnd != end {
 		return fmt.Errorf("%w: unexpected Content-Range %q (want bytes %d-%d/%d)", errInvalidRangeResponse, contentRange, start, end, total)
