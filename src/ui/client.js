@@ -3316,6 +3316,7 @@ async function loadResidentPaletteProposals(residentId = selectedResidentId, rev
             if (renderedIds.has(proposal.id)) continue;
             renderResidentPaletteReview(proposal, residentId, revision);
         }
+        renderResidentPaletteLibrary(result.data?.palette_library || [], residentId, revision);
     } catch (error) {
         console.warn("Could not load resident palette proposals:", error.message);
     }
@@ -3344,7 +3345,7 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
     }
     const details = document.createElement("p");
     details.className = "palette-review-details";
-    details.textContent = "This resident-authored palette will not become active unless you approve it.";
+    details.textContent = "Approval saves this palette to the permanent library. You can apply it now or keep it inactive.";
     const actions = document.createElement("div");
     actions.className = "palette-review-actions";
     const approve = document.createElement("button");
@@ -3353,41 +3354,192 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
     const reject = document.createElement("button");
     reject.className = "btn btn-secondary";
     reject.textContent = "Decline";
+    const saveOnly = document.createElement("button");
+    saveOnly.className = "btn btn-secondary";
+    saveOnly.textContent = "Save to library only";
     const status = document.createElement("div");
     status.className = "palette-review-status";
-    actions.append(approve, reject);
+    actions.append(approve, saveOnly, reject);
     card.append(title, rationale, swatches, details, actions, status);
 
-    const decide = async decision => {
+    const decide = async (decision, activate = true) => {
         approve.disabled = true;
+        saveOnly.disabled = true;
         reject.disabled = true;
-        status.textContent = decision === "approved" ? "Approving…" : "Declining…";
+        status.textContent = decision === "approved"
+            ? (activate ? "Approving and applying…" : "Saving to palette library…")
+            : "Declining…";
         try {
             const response = await apiFetch(
                 `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity/proposals/${encodeURIComponent(proposal.id)}/decision`,
-                { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }
+                { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(decision === "approved" ? { activate } : {}) }) }
             );
             const result = await response.json().catch(() => ({}));
             if (!response.ok || !result.success) throw new Error(result.error || `Palette decision failed: ${response.status}`);
-            status.textContent = decision === "approved" ? "Palette approved and applied." : "Palette declined.";
+            status.textContent = decision === "approved"
+                ? (activate ? "Palette approved, saved, and applied." : "Palette saved to library; active theme unchanged.")
+                : "Palette declined.";
             card.classList.add("is-reviewed");
             if (decision === "approved" && residentId === selectedResidentId && revision === residentSelectionRevision) {
+                await loadResidentPaletteProposals(residentId, revision);
+            }
+            if (decision === "approved" && activate && residentId === selectedResidentId && revision === residentSelectionRevision) {
                 applyResidentPalette(result.data?.active_palette || null);
             }
             window.setTimeout(() => card.remove(), 2500);
         } catch (error) {
             status.textContent = `Could not save decision: ${error.message}`;
             approve.disabled = false;
+            saveOnly.disabled = false;
             reject.disabled = false;
         }
     };
-    approve.addEventListener("click", () => void decide("approved"));
+    approve.addEventListener("click", () => void decide("approved", true));
+    saveOnly.addEventListener("click", () => void decide("approved", false));
     reject.addEventListener("click", () => void decide("rejected"));
     if (residentId === selectedResidentId && revision === residentSelectionRevision) {
         chatContainer.querySelector(".chat-empty-state")?.remove();
         chatContainer.appendChild(card);
         chatContainer.scrollTop = chatContainer.scrollHeight;
     }
+}
+
+function renderResidentPaletteLibrary(entries, residentId, revision) {
+    chatContainer.querySelector(".resident-palette-library")?.remove();
+    const library = Array.isArray(entries) ? entries : [];
+    if (!library.length || residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
+
+    const panel = document.createElement("section");
+    panel.className = "message system resident-palette-library";
+    const heading = document.createElement("strong");
+    heading.textContent = "Palette library";
+    const description = document.createElement("p");
+    description.className = "palette-review-details";
+    description.textContent = "Approved palettes are kept here independently of the currently active palette.";
+    panel.append(heading, description);
+
+    for (const entry of [...library].sort((a, b) =>
+        Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) ||
+        String(b.approved_at || b.created_at || "").localeCompare(String(a.approved_at || a.created_at || "")))) {
+        const palette = entry.palette || {};
+        const row = document.createElement("div");
+        row.className = "resident-palette-library-entry";
+        const name = document.createElement("strong");
+        name.textContent = palette.name || "Unnamed palette";
+        const rationale = document.createElement("p");
+        rationale.className = "palette-review-details";
+        rationale.textContent = palette.rationale || "";
+        const provenance = document.createElement("p");
+        provenance.className = "palette-review-details";
+        const creator = entry.created_by || {};
+        const creatorName = creator.kind === "resident"
+            ? (residents.find(item => item.id === creator.id)?.name || "Resident")
+            : creator.kind === "user" ? "House user" : creator.kind === "owner" ? "House owner" : "Legacy palette";
+        const approvedAt = entry.approved_at || entry.created_at;
+        const approvedDate = approvedAt && Number.isFinite(Date.parse(approvedAt))
+            ? new Date(approvedAt).toLocaleDateString() : "approval date unavailable";
+        provenance.textContent = `Created by ${creatorName} · approved ${approvedDate}`;
+        const swatches = document.createElement("div");
+        swatches.className = "palette-review-swatches";
+        for (const field of ["primary", "accent", "background", "surface", "text", "muted", "user_message", "assistant_message", "border", "link"]) {
+            const color = palette[field];
+            if (!/^#[0-9a-f]{6}$/i.test(color || "")) continue;
+            const swatch = document.createElement("span");
+            swatch.className = "palette-review-swatch";
+            swatch.style.backgroundColor = color;
+            swatch.title = `${field.replaceAll("_", " ")}: ${color}`;
+            swatches.appendChild(swatch);
+        }
+        const actions = document.createElement("div");
+        actions.className = "palette-review-actions";
+        const status = document.createElement("span");
+        status.className = "palette-review-status";
+        const button = (label, action) => {
+            const control = document.createElement("button");
+            control.type = "button";
+            control.className = "btn btn-secondary";
+            control.textContent = label;
+            control.addEventListener("click", () => void action(control));
+            return control;
+        };
+        const request = async (control, action, body = {}) => {
+            control.disabled = true;
+            status.textContent = "Saving…";
+            try {
+                const response = await apiFetch(
+                    `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/visual-identity/library/${encodeURIComponent(entry.id)}/${action}`,
+                    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+                );
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok || !result.success) throw new Error(result.error || "Palette library action failed");
+                if (action === "activate") {
+                    applyResidentPalette(result.data?.active_palette || null);
+                    status.textContent = "Palette restored and applied.";
+                } else {
+                    status.textContent = action === "favorite" ? "Favorite updated."
+                        : action === "duplicate" ? "Palette duplicated." : "Palette variation saved.";
+                    await loadResidentPaletteProposals(residentId, revision);
+                }
+            } catch (error) {
+                status.textContent = error.message;
+                control.disabled = false;
+            }
+        };
+        const preview = button("Preview", control => {
+            let sample = row.querySelector(".resident-palette-preview");
+            if (sample) { sample.remove(); control.textContent = "Preview"; return; }
+            sample = document.createElement("div");
+            sample.className = "resident-palette-preview";
+            sample.style.cssText = `padding:10px;border-radius:8px;background:${palette.background || "#222"};color:${palette.text || "#fff"};border:1px solid ${palette.border || "#666"}`;
+            const sampleTitle = document.createElement("strong");
+            sampleTitle.textContent = palette.name || "Palette preview";
+            const sampleText = document.createElement("p");
+            sampleText.textContent = palette.rationale || "Preview only; your active theme has not changed.";
+            sample.style.setProperty("--preview-accent", palette.accent || palette.primary || "#888");
+            sample.append(sampleTitle, sampleText);
+            row.appendChild(sample);
+            control.textContent = "Hide preview";
+        });
+        const restore = button("Restore / apply", control => request(control, "activate"));
+        const favorite = button(entry.favorite ? "Unfavorite" : "Favorite", control =>
+            request(control, "favorite", { favorite: !entry.favorite }));
+        const duplicate = button("Duplicate", control => request(control, "duplicate"));
+        const customize = button("Customize", control => {
+            let editor = row.querySelector(".resident-palette-editor");
+            if (editor) { editor.remove(); control.textContent = "Customize"; return; }
+            editor = document.createElement("div");
+            editor.className = "resident-palette-editor";
+            const nameInput = document.createElement("input");
+            nameInput.type = "text"; nameInput.maxLength = 80; nameInput.value = palette.name || "";
+            nameInput.setAttribute("aria-label", "Palette name");
+            const rationaleInput = document.createElement("textarea");
+            rationaleInput.maxLength = 500; rationaleInput.value = palette.rationale || "";
+            rationaleInput.setAttribute("aria-label", "Palette rationale");
+            editor.append(nameInput, rationaleInput);
+            const colorInputs = {};
+            for (const field of ["primary", "accent", "background", "surface", "text", "muted", "user_message", "assistant_message", "border", "link"]) {
+                const label = document.createElement("label");
+                label.textContent = field.replaceAll("_", " ");
+                const input = document.createElement("input");
+                input.type = "color"; input.value = /^#[0-9a-f]{6}$/i.test(palette[field] || "") ? palette[field] : "#808080";
+                input.setAttribute("aria-label", label.textContent);
+                label.appendChild(input); editor.appendChild(label); colorInputs[field] = input;
+            }
+            const save = document.createElement("button");
+            save.type = "button"; save.className = "btn btn-primary"; save.textContent = "Save variation";
+            save.addEventListener("click", () => request(save, "update", {
+                name: nameInput.value, rationale: rationaleInput.value,
+                ...Object.fromEntries(Object.entries(colorInputs).map(([field, input]) => [field, input.value])),
+            }));
+            editor.appendChild(save);
+            row.appendChild(editor);
+            control.textContent = "Hide editor";
+        });
+        actions.append(preview, restore, favorite, duplicate, customize);
+        row.append(name, rationale, provenance, swatches, actions, status);
+        panel.appendChild(row);
+    }
+    chatContainer.appendChild(panel);
 }
 
 /**
@@ -4039,6 +4191,14 @@ function renderConversationMessages(messages, toolCalls = [], turnTimings = []) 
     for (const call of toolCalls) renderToolCallNotice(call);
 }
 
+function residentNameForToolCall(source) {
+    const residentId = typeof source === "string" ? source : source?.resident_id;
+    if (typeof residentId === "string") {
+        return residents.find(item => item.id === residentId)?.name || "Resident";
+    }
+    return typeof source?.resident_name === "string" ? source.resident_name : "Resident";
+}
+
 function renderToolCallNotice(call) {
     if (!call || typeof call.call_id !== "string" || typeof call.turn_id !== "string") return;
 
@@ -4066,19 +4226,20 @@ function renderToolCallNotice(call) {
     notice.dataset.toolCallId = call.call_id;
     notice.dataset.toolTurnId = call.turn_id;
     const capability = String(call.capability || "unknown capability");
+    const residentName = residentNameForToolCall(call);
     const target = typeof call.display_target === "string" && call.display_target.trim()
         ? call.display_target.trim()
         : "";
     const labels = {
-        awaiting_approval: `Jarvis requested ${capability}; waiting for approval.`,
-        requested: `Jarvis requested ${capability}.`,
-        executing: `Jarvis is using ${capability}.`,
-        succeeded: `Jarvis used ${capability}.`,
-        failed: `Jarvis tried ${capability}, but it failed.`,
-        not_executed: `Jarvis did not execute ${capability}.`,
-        uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
+        awaiting_approval: `${residentName} requested ${capability}; waiting for approval.`,
+        requested: `${residentName} requested ${capability}.`,
+        executing: `${residentName} is using ${capability}.`,
+        succeeded: `${residentName} used ${capability}.`,
+        failed: `${residentName} tried ${capability}, but it failed.`,
+        not_executed: `${residentName} did not execute ${capability}.`,
+        uncertain: `${residentName} used ${capability}; the outcome is uncertain.`,
     };
-    const summary = labels[call.status] || `Jarvis requested ${capability}; status: ${String(call.status || "unknown")}.`;
+    const summary = labels[call.status] || `${residentName} requested ${capability}; status: ${String(call.status || "unknown")}.`;
     const noticeText = target ? summary + " · " + target : summary;
     if (notice.textContent !== noticeText) notice.textContent = noticeText;
     const noticeTitle = call.error ? String(call.error) : "House tool record · " + (call.status || "unknown");
@@ -4779,6 +4940,7 @@ function renderLiveStreamNow(stream) {
 
     // Rebuild this turn's transient items in their conversational order:
     // assistant text, completed tool notices, then the next assistant text.
+    const residentName = residentNameForToolCall(stream.residentId);
     const items = [];
     stream.segments.forEach((segment, index) => {
         items.push({ kind: "assistant", index, text: segment });
@@ -4840,15 +5002,15 @@ function renderLiveStreamNow(stream) {
         if (item.kind === "tool") {
             const capability = String(item.notice.capability || "unknown capability");
             const labels = {
-                requested: `Jarvis requested ${capability}.`,
-                awaiting_approval: `Jarvis is waiting for approval to use ${capability}.`,
-                executing: `Jarvis is using ${capability}.`,
-                succeeded: `Jarvis used ${capability}.`,
-                failed: `Jarvis tried ${capability}, but it failed.`,
-                not_executed: `Jarvis did not execute ${capability}.`,
-                uncertain: `Jarvis used ${capability}; the outcome is uncertain.`,
+                requested: `${residentName} requested ${capability}.`,
+                awaiting_approval: `${residentName} is waiting for approval to use ${capability}.`,
+                executing: `${residentName} is using ${capability}.`,
+                succeeded: `${residentName} used ${capability}.`,
+                failed: `${residentName} tried ${capability}, but it failed.`,
+                not_executed: `${residentName} did not execute ${capability}.`,
+                uncertain: `${residentName} used ${capability}; the outcome is uncertain.`,
             };
-            const label = labels[item.notice.status] || `Jarvis requested ${capability}.`;
+            const label = labels[item.notice.status] || `${residentName} requested ${capability}.`;
             const target = typeof item.notice.displayTarget === "string" ? item.notice.displayTarget : "";
             const toolText = target ? `${label} · ${target}` : label;
             if (content && content.textContent !== toolText) content.textContent = toolText;

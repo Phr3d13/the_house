@@ -35,7 +35,14 @@ import {
   isMutatingResidentCapabilityInvocation,
 } from '../tool/action-limit.js';
 import { parseOwnerChatDebugCommand, OWNER_CHAT_DEBUG_HELP } from '../diagnostics/chat-commands.js';
-import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
+import {
+  getResidentVisualIdentity,
+  reviewResidentPalette,
+  activateResidentPalette,
+  setResidentPaletteFavorite,
+  duplicateResidentPalette,
+  updateResidentPalette,
+} from '../identity/resident-visual-identity.js';
 import {
   getRuntimeAssociation,
   setRuntimeAssociation,
@@ -1023,11 +1030,58 @@ export class HouseAPI {
   reviewResidentVisualPalette(residentId, proposalId, body = {}, actor = { kind: 'owner', subjectId: 'house-owner' }) {
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         !['approved', 'rejected'].includes(body.decision) ||
-        (body.review_note !== undefined && typeof body.review_note !== 'string')) {
+        (body.review_note !== undefined && typeof body.review_note !== 'string') ||
+        (body.activate !== undefined && typeof body.activate !== 'boolean')) {
       return { success: false, error: 'A valid approved/rejected decision is required', timestamp: new Date().toISOString() };
     }
     try {
-      const data = reviewResidentPalette(this.storage, residentId, proposalId, body.decision, body.review_note || '', actor);
+      const data = reviewResidentPalette(
+        this.storage, residentId, proposalId, body.decision, body.review_note || '', actor,
+        { activate: body.activate !== false },
+      );
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  activateResidentVisualPalette(residentId, paletteId) {
+    try {
+      const data = activateResidentPalette(this.storage, residentId, paletteId);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  setResidentVisualPaletteFavorite(residentId, paletteId, body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.favorite !== 'boolean') {
+      return { success: false, error: 'A boolean favorite value is required', timestamp: new Date().toISOString() };
+    }
+    try {
+      const data = setResidentPaletteFavorite(this.storage, residentId, paletteId, body.favorite);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  duplicateResidentVisualPalette(residentId, paletteId, body = {}, actor = { kind: 'owner', subjectId: 'house-owner' }) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        (body.name !== undefined && typeof body.name !== 'string')) {
+      return { success: false, error: 'Palette duplicate name must be text', timestamp: new Date().toISOString() };
+    }
+    try {
+      const data = duplicateResidentPalette(this.storage, residentId, paletteId, body.name || '', actor);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  updateResidentVisualPalette(residentId, paletteId, body = {}) {
+    try {
+      const data = updateResidentPalette(this.storage, residentId, paletteId, body);
       return { success: true, data, timestamp: new Date().toISOString() };
     } catch (error) {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
@@ -3953,6 +4007,8 @@ export class HouseAPI {
             source: actor?.kind === 'user' ? 'human_user' : (metadata?.source || 'house_api'),
             ...(actor?.kind === 'user' ? {
               sender: { kind: 'user', id: actor.subjectId, display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User' },
+            } : actor?.kind === 'owner' ? {
+              sender: { kind: 'owner', id: actor.subjectId || 'house-owner', display_name: 'House owner' },
             } : {}),
             created_at: timestamp,
           },
@@ -4267,6 +4323,19 @@ export class HouseAPI {
       const historicalImageContext = !images?.length && turnImages.length > 0
         ? { source: 'prior_owner_interaction', message_id: lifecycleImageMessageId }
         : null;
+      const requestedUserContent = content.trim() ? content : 'Please inspect the attached image.';
+      const persistedUserContent = typeof userMessage.content === 'string'
+        ? userMessage.content : requestedUserContent;
+      if (persistedUserContent !== requestedUserContent) {
+        // Preserve the exact persisted message as the runtime input, and log
+        // only lengths/IDs so this integrity diagnostic never leaks message text.
+        console.warn('[House conversation] Persisted user message differs from runtime handoff', {
+          turn_id: turn.id,
+          user_message_id: userMessage.id,
+          persisted_chars: persistedUserContent.length,
+          requested_chars: requestedUserContent.length,
+        });
+      }
       const executeAdmittedTurn = async (executionContext = {}) => {
         // House admission has completed and the adapter is about to receive
         // the turn. A crash from this point may have crossed a provider
@@ -4278,7 +4347,7 @@ export class HouseAPI {
           conversation_id,
           input: {
             role: 'user',
-            content: content.trim() ? content : 'Please inspect the attached image.',
+            content: persistedUserContent,
             ...(turnImages.length ? { images: turnImages } : {}),
             ...(historicalImageContext ? { image_context: historicalImageContext } : {}),
           },
@@ -4764,6 +4833,7 @@ export class HouseAPI {
       for (const call of persistedCalls || []) {
         toolCalls.push({
           turn_id: turn.id,
+          resident_id: turn.resident_id,
           user_message_id: turn.user_message_id,
           call_id: call.call_id,
           capability: call.capability,

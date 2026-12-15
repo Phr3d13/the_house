@@ -93,6 +93,15 @@ export function buildHouseResidentContext({
       historicalCycleSources.has(message.metadata?.source) &&
       typeof message.id === 'string')
     .map(message => message.id));
+  const currentMessage = typeof storage.getConversationMessage === 'function'
+    ? storage.getConversationMessage(currentMessageId) : null;
+  const rawCurrentSender = currentMessage?.conversation_id === conversationId &&
+    currentMessage.role === 'user' ? currentMessage.metadata?.sender : null;
+  const currentSender = rawCurrentSender && ['owner', 'user'].includes(rawCurrentSender.kind) &&
+    typeof rawCurrentSender.id === 'string'
+    ? { kind: rawCurrentSender.kind, id: boundedText(rawCurrentSender.id, 200),
+        display_name: boundedText(rawCurrentSender.display_name || 'House participant', 120), verified: true }
+    : null;
   let remainingHistoryChars = historyTotalChars;
   const history = [];
   for (const message of rawHistory || []) {
@@ -104,10 +113,24 @@ export function buildHouseResidentContext({
     if (remainingHistoryChars <= 0) break;
     const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
     if (!content) continue;
-    history.push({ role: message.role, content,
-      ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}) });
+    const rawSender = message.role === 'user' ? message.metadata?.sender : null;
+    const sender = rawSender && ['owner', 'user'].includes(rawSender.kind) && typeof rawSender.id === 'string'
+      ? { kind: rawSender.kind, id: boundedText(rawSender.id, 200),
+          display_name: boundedText(rawSender.display_name || 'House participant', 120), verified: true }
+      : null;
+    history.push({
+      ...(typeof message.id === 'string' ? { id: boundedText(message.id, 200) } : {}),
+      role: message.role, content,
+      ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}),
+      ...(sender ? { sender } : {}),
+    });
     remainingHistoryChars -= content.length;
   }
+  const conversationFocus = Object.freeze({
+    version: 1, lookback_messages: 12,
+    scoring_weights: Object.freeze({ key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10 }),
+    thread_states: Object.freeze(['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']),
+  });
   const goals = typeof storage.listGoals === 'function'
     ? storage.listGoals(residentId, { status: 'active', limit: goalLimit })
       .filter(goal => goal && goal.resident_id === residentId && goal.status === 'active')
@@ -271,6 +294,8 @@ export function buildHouseResidentContext({
     resident_system_prompt: boundedText(resident.system_prompt, 12000).length,
     conversation_summary: conversation.summary ? boundedText(conversation.summary, 4000).length : 0,
     conversation_history: JSON.stringify(history).length,
+    current_speaker: JSON.stringify(currentSender).length,
+    conversation_focus: JSON.stringify(conversationFocus).length,
     goals: JSON.stringify(goals).length,
     tasks: JSON.stringify(tasks).length,
     lifecycle_work: JSON.stringify(lifecycleWork).length,
@@ -301,6 +326,8 @@ export function buildHouseResidentContext({
       ...(conversation.summary ? { summary: boundedText(conversation.summary, 4000) } : {}),
     }),
     conversation_history: freezeRows(history),
+    current_speaker: currentSender ? Object.freeze(currentSender) : null,
+    conversation_focus: conversationFocus,
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
     lifecycle_work: lifecycleWork,
@@ -310,6 +337,8 @@ export function buildHouseResidentContext({
     recent_checkpoints: freezeRows(recentCheckpoints),
     included: Object.freeze({
       history_messages: history.length,
+      current_speaker_verified: Boolean(currentSender),
+      conversation_focus_messages: Math.min(history.length, conversationFocus.lookback_messages),
       goals: goals.length,
       tasks: tasks.length,
       active_intentions: activeIntentions.length,

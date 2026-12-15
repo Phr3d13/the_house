@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const ui = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
+const api = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
+
+test('server UI attributes persisted and live tool notices to their originating resident', () => {
+  assert.match(ui, /function residentNameForToolCall/);
+  assert.match(ui, /residentNameForToolCall\(call\)/);
+  assert.match(ui, /residentNameForToolCall\(stream\.residentId\)/);
+  assert.doesNotMatch(ui, /Jarvis (?:requested|used|is using|tried|did not execute|is waiting)/);
+  assert.match(api, /resident_id: turn\.resident_id/);
+  assert.match(api, /Persisted user message differs from runtime handoff/);
+  assert.match(api, /content: persistedUserContent/);
+  assert.doesNotMatch(api, /console\.warn\([^\n]*userMessage\.content/);
+});
+
+test('server UI exposes the complete resident palette library workflow', () => {
+  for (const label of ['Preview', 'Restore / apply', 'Favorite', 'Duplicate', 'Customize', 'Save variation', 'Save to library only']) {
+    assert.ok(ui.includes(label), `missing palette library control: ${label}`);
+  }
+  assert.match(ui, /visual-identity\/library/);
+  assert.match(ui, /created_by/);
+  assert.match(ui, /approvedDate/);
+  assert.match(ui, /Created by/);
+  assert.match(ui, /visual-identity\/proposals/);
+});
