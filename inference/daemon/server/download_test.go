@@ -46,6 +46,9 @@ func TestDownloadChunkRedirects(t *testing.T) {
 					http.Redirect(w, r, location, http.StatusTemporaryRedirect)
 					return
 				}
+				w.Header().Set("Content-Length", "1")
+				w.Header().Set("Content-Range", "bytes 0-0/1")
+				w.WriteHeader(http.StatusPartialContent)
 				w.Write([]byte("x"))
 			}))
 			t.Cleanup(server.Close)
@@ -166,6 +169,9 @@ func TestDownloadRedirect(t *testing.T) {
 	var hits atomic.Int32
 	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		w.Header().Set("Content-Length", "1")
+		w.Header().Set("Content-Range", "bytes 0-0/1")
+		w.WriteHeader(http.StatusPartialContent)
 		w.Write([]byte("x"))
 	}))
 	t.Cleanup(cdn.Close)
@@ -200,6 +206,7 @@ func BenchmarkDownloadChunkCompletion(b *testing.B) {
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(data)-1, len(data)))
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write(data)
 	}))
@@ -223,9 +230,58 @@ func BenchmarkDownloadChunkCompletion(b *testing.B) {
 	}
 }
 
+
+func TestDownloadChunkRejectsInvalidRangeResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		contentRange string
+	}{
+		{name: "range ignored", status: http.StatusOK},
+		{name: "wrong start", status: http.StatusPartialContent, contentRange: "bytes 0-1/6"},
+		{name: "wrong total", status: http.StatusPartialContent, contentRange: "bytes 2-3/7"},
+		{name: "unknown total", status: http.StatusPartialContent, contentRange: "bytes 2-3/*"},
+		{name: "malformed range", status: http.StatusPartialContent, contentRange: "not-a-range"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Range"); got != "bytes=2-3" {
+					t.Errorf("Range header = %q, want bytes=2-3", got)
+				}
+				if tc.contentRange != "" {
+					w.Header().Set("Content-Range", tc.contentRange)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte("ab"))
+			}))
+			defer server.Close()
+
+			requestURL, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			download := &blobDownload{
+				Name: filepath.Join(t.TempDir(), "blob"),
+				Total: 6,
+				Digest: "sha256:" + strings.Repeat("0", 64),
+			}
+			part := &blobDownloadPart{blobDownload: download, Offset: 2, Size: 2}
+			var body bytes.Buffer
+			err = download.downloadChunk(t.Context(), server.Client(), requestURL, &body, part)
+			if err == nil {
+				t.Fatal("downloadChunk() succeeded with an invalid range response")
+			}
+			if body.Len() != 0 || part.Completed.Load() != 0 {
+				t.Fatalf("invalid response wrote bytes: body=%q completed=%d", body.String(), part.Completed.Load())
+			}
+		})
+	}
+}
+
 func TestDownloadChunkReturnsWhenTransferCompletes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1")
+		w.Header().Set("Content-Range", "bytes 0-0/1")
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write([]byte{0})
 	}))
@@ -254,6 +310,7 @@ func TestDownloadChunkDetectsStallBeforeFirstByte(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(requestStarted)
 		w.Header().Set("Content-Length", "1")
+		w.Header().Set("Content-Range", "bytes 0-0/1")
 		w.WriteHeader(http.StatusPartialContent)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
