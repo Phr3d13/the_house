@@ -1221,6 +1221,7 @@ function renderManagedModelPull(job) {
     }
 
     if (job.status === "succeeded") {
+        if (managedModelNameInput.value.trim() === job.model) managedModelNameInput.value = "";
         managedModelPullProgressBar.value = 100;
         managedModelPullProgressLabel.textContent = `Downloaded ${job.model}.`;
         managedModelManagerStatus.textContent = `Model ${job.model} is installed in House Ollama.`;
@@ -1298,11 +1299,10 @@ async function openManagedModelManager() {
     managedModelManagerModal.classList.remove("hidden");
     // Ollama's pull belongs to House, not this modal or browser session.
     // Re-open by observing the persisted job rather than starting a new pull.
-    await Promise.all([
-        refreshManagedModels(),
-        refreshManagedCatalog(false),
-        refreshManagedModelPullStatus(),
-    ]);
+    await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
+    // Render the job after inventory refresh so its precise state/error remains
+    // the final status message shown in the manager.
+    await refreshManagedModelPullStatus();
     void refreshManagedCatalog(true);
     scheduleManagedModelPullPoll();
 }
