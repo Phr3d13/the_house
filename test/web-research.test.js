@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { parseDuckDuckGo, parseBing, parseKnowYourMemeFeed, parseKnowYourMemeSitemap, searchPublicWeb, readPublicWeb } from '../src/web/research.js';
+import { parseDuckDuckGo, parseBing, parseKnowYourMemeFeed, parseKnowYourMemeSitemap, searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../src/web/research.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
@@ -154,7 +154,7 @@ test('resident web capabilities are read-only, bounded, and resident-scoped', as
   assert.equal(searchResult.success, true);
   assert.equal(searchResult.data.site, 'knowyourmeme.com');
   assert.equal(new URL(requestedSearchUrl).searchParams.get('q'),
-    'site:knowyourmeme.com Example Meme origin');
+    'knowyourmeme Example Meme origin');\n  assert.equal(searchResult.data.search_strategy, 'knowyourmeme_keyword');
 
   const read = tools.find(tool => tool.name === 'house_web_read');
   assert.match(read.description, /section_content/);
@@ -528,4 +528,144 @@ test('KYM search falls back to the site operator only after the plain keyword qu
   assert.equal(result.provider, 'duckduckgo');
   assert.equal(result.search_strategy, 'site_operator_fallback');
   assert.equal(result.results[0].url, 'https://knowyourmeme.com/memes/old-entry');
+});
+
+
+test('dedicated Know Your Meme lookup finds and reads an entry in one call', async () => {
+  const requestedSearchQueries = [];
+  let pageRequests = 0;
+  const entryHtml = '<html><head><title>Loss | Know Your Meme</title>' +
+    '<meta name="description" content="The Loss comic meme."></head><body><main>' +
+    '<h1>Loss</h1><p>Meme Status: Confirmed</p><p>Type: Comic</p><p>Year: 2008</p>' +
+    '<h2>About</h2><p>Loss is a four-panel comic meme.</p>' +
+    '<h2>Origin</h2><p>The comic was published in 2008.</p>' +
+    '<h2>Spread</h2><p>It became a widely referenced meme.</p>' +
+    '</main></body></html>';
+  const fetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com') {
+      requestedSearchQueries.push(requested.searchParams.get('q'));
+      return new Response(
+        '<a class="result__a" href="https://knowyourmeme.com/memes/loss">Loss | Know Your Meme</a>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.hostname === 'www.bing.com') {
+      requestedSearchQueries.push(requested.searchParams.get('q'));
+      return new Response('', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response('<rss><channel><title>Empty</title></channel></rss>', {
+        status: 200, headers: { 'content-type': 'application/rss+xml' },
+      });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response('<urlset></urlset>', {
+        status: 200, headers: { 'content-type': 'application/xml' },
+      });
+    }
+    if (requested.pathname === '/memes/loss') {
+      pageRequests += 1;
+      return new Response(entryHtml, {
+        status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    }
+    throw new Error('Unexpected KYM test URL: ' + requested.href);
+  };
+  const options = {
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  };
+
+  const found = await lookupKnowYourMeme('Loss', options);
+  assert.equal(found.found, true);
+  assert.equal(found.title, 'Loss | Know Your Meme');
+  assert.equal(found.knowyourmeme.page_type, 'meme_entry');
+  assert.equal(found.lookup.exact_url, false);
+  assert.equal(found.lookup.complete_page, true);
+  assert.equal(found.lookup.search_strategy, 'knowyourmeme_keyword');
+  assert.match(found.content, /four-panel comic meme/);
+  assert.match(found.knowyourmeme.section_content[1].content, /published in 2008/);
+  assert.deepEqual(requestedSearchQueries, ['knowyourmeme Loss']);
+  assert.equal(pageRequests, 1);
+
+  const direct = await lookupKnowYourMeme('https://knowyourmeme.com/memes/loss', options);
+  assert.equal(direct.found, true);
+  assert.equal(direct.lookup.exact_url, true);
+  assert.equal(requestedSearchQueries.length, 1);
+  assert.equal(pageRequests, 2);
+  await assert.rejects(
+    lookupKnowYourMeme('https://example.com/memes/loss', options),
+    /HTTPS Know Your Meme meme-entry URL/,
+  );
+});
+
+test('house_knowyourmeme is exposed as a read-only resident capability', async () => {
+  const entryHtml = '<html><head><title>Test Meme | Know Your Meme</title></head><body><main>' +
+    '<h1>Test Meme</h1><h2>About</h2><p>A test meme entry.</p></main></body></html>';
+  const webFetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com') {
+      return new Response(
+        '<a class="result__a" href="https://knowyourmeme.com/memes/test-meme">Test Meme</a>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response('<rss><channel><title>Empty</title></channel></rss>', {
+        status: 200, headers: { 'content-type': 'application/rss+xml' },
+      });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response('<urlset></urlset>', {
+        status: 200, headers: { 'content-type': 'application/xml' },
+      });
+    }
+    if (requested.pathname === '/memes/test-meme') {
+      return new Response(entryHtml, {
+        status: 200, headers: { 'content-type': 'text/html' },
+      });
+    }
+    throw new Error('Unexpected KYM tool URL: ' + requested.href);
+  };
+  let enabled = true;
+  const storage = {
+    getResident: id => id === 'resident-kym' ? { id, name: 'Jarvis', status: 'active' } : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === 'resident-kym' && capability === 'house_knowyourmeme' && enabled,
+    addAgencyActivity: () => {},
+  };
+  const executor = new ToolExecutor({
+    storage, webFetchImpl,
+    webDnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  const tools = executor.getSDKTools('resident-kym');
+  const tool = tools.find(candidate => candidate.name === 'house_knowyourmeme');
+  assert.ok(tool);
+  assert.match(tool.description, /single read-only lookup/);
+  assert.equal(Object.keys(tool.parameters.properties).join(','), 'meme');
+
+  const native = executor.getNativeToolDefinitions('resident-kym', ['house_knowyourmeme']);
+  assert.equal(native.length, 1);
+  assert.match(native[0].function.description, /searches KYM/);
+  assert.match(native[0].function.description, /returns the first complete entry page/);
+
+  const result = JSON.parse((await tool.execute('kym-lookup', { meme: 'Test Meme' })).content[0].text);
+  assert.equal(result.success, true);
+  assert.equal(result.data.found, true);
+  assert.equal(result.data.knowyourmeme.page_type, 'meme_entry');
+  assert.match(result.data.content, /A test meme entry/);
+
+  enabled = false;
+  const revoked = JSON.parse((await tool.execute('kym-revoked', { meme: 'Test Meme' })).content[0].text);
+  assert.equal(revoked.success, false);
+  assert.match(revoked.error, /revoked/);
+
+  const denied = await executor.executeResidentCapability(
+    'resident-kym',
+    'house_knowyourmeme',
+    { meme: 'Test Meme' },
+    createResidentPrincipal('other-resident'),
+  ).catch(error => error);
+  assert.match(denied.message, /trusted principal/);
 });
