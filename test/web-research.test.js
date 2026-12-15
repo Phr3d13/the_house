@@ -343,7 +343,7 @@ test('public web search supplements KYM search-engine results with official RSS 
     fetchImpl,
     dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
   });
-  assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'site:knowyourmeme.com Example Meme origin spread');
+  assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'knowyourmeme Example Meme origin spread');\n  assert.equal(result.search_strategy, 'knowyourmeme_keyword');
   assert.equal(result.site, 'knowyourmeme.com');
   assert.equal(result.source_strategy, 'public search index supplemented by official Know Your Meme RSS feeds and recent sitemap');
   assert.equal(result.results.length, 2);
@@ -434,7 +434,7 @@ test('Know Your Meme reader uses an exact official RSS summary when a page is un
 });
 
 
-test('site-scoped search rejects off-domain results when a provider relaxes the site: operator', async () => {
+test('KYM keyword search rejects off-domain results when providers include unrelated sites', async () => {
   const requestedProviders = [];
   const emptyRss = '<rss><channel><title>Empty</title></channel></rss>';
   const emptySitemap = '<urlset></urlset>';
@@ -479,4 +479,53 @@ test('site-scoped search rejects off-domain results when a provider relaxes the 
     new URL(item.url).hostname === 'knowyourmeme.com' ||
     new URL(item.url).hostname.endsWith('.knowyourmeme.com')
   ));
+});
+
+
+test('KYM search falls back to the site operator only after the plain keyword query misses', async () => {
+  const requestedQueries = [];
+  const emptyRss = '<rss><channel><title>Empty</title></channel></rss>';
+  const emptySitemap = '<urlset></urlset>';
+  const fetchImpl = async url => {
+    const requested = new URL(String(url));
+    if (requested.hostname === 'html.duckduckgo.com' || requested.hostname === 'www.bing.com') {
+      const q = requested.searchParams.get('q');
+      requestedQueries.push(q);
+      if (q.startsWith('knowyourmeme ')) {
+        return new Response(
+          '<li class="b_algo"><h2><a href="https://reddit.com/r/memes/example">Unrelated</a></h2></li>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        );
+      }
+      if (requested.hostname === 'html.duckduckgo.com') {
+        return new Response(
+          '<a class="result__a" href="https://knowyourmeme.com/memes/old-entry">Old Meme Entry</a>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        );
+      }
+      return new Response('', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (requested.pathname.endsWith('.rss')) {
+      return new Response(emptyRss, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
+    if (requested.pathname === '/sitemap.xml') {
+      return new Response(emptySitemap, { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    throw new Error('Unexpected test URL: ' + requested.href);
+  };
+
+  const result = await searchPublicWeb('Old Meme', {
+    site: 'knowyourmeme.com',
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+
+  assert.deepEqual(requestedQueries, [
+    'knowyourmeme Old Meme',
+    'knowyourmeme Old Meme',
+    'site:knowyourmeme.com Old Meme',
+  ]);
+  assert.equal(result.provider, 'duckduckgo');
+  assert.equal(result.search_strategy, 'site_operator_fallback');
+  assert.equal(result.results[0].url, 'https://knowyourmeme.com/memes/old-entry');
 });
