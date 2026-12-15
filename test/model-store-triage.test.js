@@ -97,3 +97,21 @@ test('model store triage marks malformed partial sidecars without deleting them'
   assert.equal(partial.local_state_status, 'malformed_sidecar_metadata');
   assert.equal(partial.malformed_sidecar_count, 1);
 });
+
+
+test('model store triage redacts credential assignments from retained logs', async (t) => {
+  const store = await createStore(t);
+  const logs = path.join(store.root, 'logs');
+  await mkdir(logs, { recursive: true });
+  await writeFile(path.join(logs, 'inference.log'),
+    'downloading sha256:abcdef HOUSE_OLLAMADB_API_KEY=do-not-leak-this-value\n');
+
+  const triage = await createModelStoreTriager({
+    storeDirectory: store.root,
+    logDirectory: logs,
+  })();
+
+  const serialized = JSON.stringify(triage.evidence.startup_and_filesystem_log_lines);
+  assert.match(serialized, /\\[REDACTED\\]/);
+  assert.doesNotMatch(serialized, /do-not-leak-this-value/);
+});
