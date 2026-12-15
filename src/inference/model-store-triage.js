@@ -22,6 +22,8 @@ const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_LOG_BYTES = 512 * 1024;
 const MAX_EVIDENCE_LINES = 60;
 const MAX_PARTIAL_SIDECAR_BYTES = 64 * 1024;
+const MAX_PARTIAL_SIDECARS_TO_READ = 10_000;
+const MAX_PARTIAL_METADATA_BYTES = 16 * 1024 * 1024;
 const LOG_FILES = Object.freeze([
   'inference.log', 'inference.log.1', 'inference.log.2', 'inference.log.3', 'inference.log.4',
   'house.log', 'house.log.1', 'house.log.2', 'house.log.3', 'house.log.4',
@@ -63,6 +65,8 @@ async function inspectDirectory(directoryPath) {
 
 async function inspectPartialGroups(directoryPath, files) {
   const groups = new Map();
+  let sidecarsRead = 0;
+  let sidecarBytesRead = 0;
   for (const [name, metadata] of files) {
     const base = name.match(/^sha256[-:]([a-f0-9]{64})-partial$/i);
     const sidecar = name.match(/^sha256[-:]([a-f0-9]{64})-partial-([0-9]+)$/i);
@@ -85,8 +89,16 @@ async function inspectPartialGroups(directoryPath, files) {
 
   for (const group of groups.values()) {
     let malformedSidecarCount = 0;
+    let metadataTruncated = false;
     const parsed = [];
     for (const sidecar of group.sidecars) {
+      if (sidecarsRead >= MAX_PARTIAL_SIDECARS_TO_READ ||
+          sidecarBytesRead + sidecar.size_bytes > MAX_PARTIAL_METADATA_BYTES) {
+        metadataTruncated = true;
+        continue;
+      }
+      sidecarsRead += 1;
+      sidecarBytesRead += sidecar.size_bytes;
       if (sidecar.size_bytes > MAX_PARTIAL_SIDECAR_BYTES) {
         malformedSidecarCount += 1;
         continue;
@@ -133,16 +145,19 @@ async function inspectPartialGroups(directoryPath, files) {
     group.declared_total_bytes = parsed.reduce((sum, part) => sum + part.part_size_bytes, 0);
     group.sparse_partial_size_bytes = sparseSize;
     group.malformed_sidecar_count = malformedSidecarCount;
+    group.metadata_scan_truncated = metadataTruncated;
     group.latest_modified_at = [
       group.sparse_partial_file?.modified_at,
       ...group.sidecars.map(part => part.modified_at),
     ].filter(Boolean).sort().at(-1) || null;
-    group.local_state_status = malformedSidecarCount > 0 || parsed.length !== group.sidecars.length
-      ? 'malformed_sidecar_metadata'
-      : !group.sparse_partial_file ? 'missing_sparse_partial_file'
-        : parsed.length === 0 ? 'missing_part_metadata'
-          : !contiguous || expectedOffset !== sparseSize ? 'inconsistent_partition_metadata'
-            : 'structurally_consistent_candidate';
+    group.local_state_status = metadataTruncated
+      ? 'partial_metadata_scan_truncated'
+      : malformedSidecarCount > 0 || parsed.length !== group.sidecars.length
+        ? 'malformed_sidecar_metadata'
+        : !group.sparse_partial_file ? 'missing_sparse_partial_file'
+          : parsed.length === 0 ? 'missing_part_metadata'
+            : !contiguous || expectedOffset !== sparseSize ? 'inconsistent_partition_metadata'
+              : 'structurally_consistent_candidate';
     group.note = 'Local metadata shape only. Ollama performs an additional registry HEAD and range-state validation before it resumes.';
   }
   return groups;
@@ -637,7 +652,9 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
 }
 
 export function createModelStoreTriager(options = {}) {
-  const storeDirectory = options.storeDirectory || null;
+  const storeDirectory = typeof options.storeDirectory === 'string' && options.storeDirectory.trim()
+    ? path.resolve(options.storeDirectory)
+    : null;
   const pullHistoryPath = options.pullHistoryPath || null;
   const logDirectory = options.logDirectory || null;
   const maxManifestFiles = Number.isSafeInteger(options.maxManifestFiles)
