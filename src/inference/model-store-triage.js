@@ -483,7 +483,7 @@ async function readHouseLogEvidence(logDirectory) {
       filesRead.push({ name: fileName, size_bytes: stat.size, bytes_read: actualBytesRead });
       for (const line of text.split(/\r?\n/)) {
         if (!line) continue;
-        if (!/(startup stage|startup diagnostics|startup timed out|model manager|ollama pull|digest mismatch|unexpected eof|no space left|permission denied|read-only file system|input\/output error|fix_blobs|prune_split_model|ordinary_pruning|manifest|rename)/i.test(line)) continue;
+        if (!/(startup stage|startup diagnostics|startup timed out|model manager|ollama pull|pulling manifest|downloading|part stalled|retrying|partial|cancel|abort|failed|error|digest mismatch|unexpected eof|no space left|permission denied|read-only file system|input\/output error|fix_blobs|prune_split_model|ordinary_pruning|manifest|rename)/i.test(line)) continue;
         if (evidence.length >= MAX_EVIDENCE_LINES) break;
         evidence.push({ file: fileName, line: redactLogLine(line) });
       }
@@ -499,6 +499,21 @@ async function readHouseLogEvidence(logDirectory) {
     files: filesRead,
     evidence_lines: evidence,
   };
+}
+
+function correlatePartialPullJobs(partialGroups, pullHistory) {
+  for (const group of partialGroups.values()) {
+    group.house_pull_jobs = pullHistory.jobs
+      .filter(job => String(job.progress?.digest || '').toLowerCase() === group.digest)
+      .map(job => ({
+        model: job.model,
+        status: job.status,
+        created_at: job.created_at || null,
+        finished_at: job.finished_at || null,
+        progress_status: job.progress?.status || null,
+        error: String(job.error || '').slice(0, 500) || null,
+      }));
+  }
 }
 
 function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
@@ -674,6 +689,7 @@ export function createModelStoreTriager(options = {}) {
       readPullHistory(pullHistoryPath),
       readHouseLogEvidence(logDirectory),
     ]);
+    correlatePartialPullJobs(blobScan.partial_groups || new Map(), pullHistory);
     const manifestScan = await scanManifests(
       path.join(store.path, 'manifests'),
       blobScan.files,
