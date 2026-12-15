@@ -81,3 +81,17 @@ test('server WebUI provides a live-preview terminal HUD configurator', () => {
   assert.match(client, /key === "terminal_hud_refresh_ms"/);
   assert.match(client, /method: "PATCH"/);
 });
+
+
+test('House Settings handles the OllamaDB API key as a write-only credential', () => {
+  assert.match(html, /id="ollamaDbApiKey" type="password"/);
+  assert.match(html, /autocomplete="new-password"/);
+  assert.match(html, /id="clearOllamaDbApiKey"/);
+  assert.match(html, /id="ollamaDbApiKeyStatus"/);
+  assert.match(html, /private server\\.env file/);
+  assert.match(client, /ollamaDbApiKeyInput\\.value = ""/);
+  assert.match(client, /result\\.data\\.ollamadb_api_key_configured/);
+  assert.match(client, /settingsUpdate\\.ollamadb_api_key = ""/);
+  assert.match(client, /settingsUpdate\\.ollamadb_api_key = newOllamaDbApiKey/);
+  assert.doesNotMatch(client, /ollamaDbApiKeyInput\\.value\\s*=\\s*result\\.data\\.ollamadb_api_key/);
+});
