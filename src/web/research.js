@@ -358,20 +358,21 @@ function waitForRetry(ms, signal = null) {
   });
 }
 
-// KYM occasionally returns a transient gateway failure while serving an
-// otherwise public entry. Retry one 502/503/504 once, with the same URL and
-// ordinary headers. Persistent 403/429 responses and access challenges are
-// not bypassed.
+// KYM occasionally returns transient gateway failures while serving otherwise
+// public pages and feeds. Allow three total attempts with short bounded
+// backoff. Persistent 403/429 responses and access challenges are not bypassed.
 async function fetchKnowYourMemePage(url, options = {}) {
-  try {
-    return await fetchPublic(url, options);
-  } catch (error) {
-    if (![502, 503, 504].includes(error?.httpStatus) || options.signal?.aborted) {
-      throw error;
+  const delays = [400, 900];
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await fetchPublic(url, options);
+    } catch (error) {
+      const retryable = [502, 503, 504].includes(error?.httpStatus);
+      if (!retryable || attempt === 2 || options.signal?.aborted) throw error;
+      await waitForRetry(delays[attempt], options.signal);
     }
-    await waitForRetry(400, options.signal);
-    return fetchPublic(url, options);
   }
+  throw new Error('Know Your Meme request failed after bounded retries');
 }
 
 function safeCodePoint(value) {
