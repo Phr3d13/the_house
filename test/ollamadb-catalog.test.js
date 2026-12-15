@@ -121,6 +121,39 @@ test('OllamaDB catalog uses Bearer auth, reads list response data, searches tags
   assert.equal(saved.searches.qwen3.catalog_revision, saved.catalog_revision);
 });
 
+test('OllamaDB search ranks direct family matches before distillations before applying its result limit', async () => {
+  const distills = Array.from({ length: 25 }, (_, index) => ({
+    family: 'deepseek-r1',
+    tag: `8b-qwen-distill-${index}`,
+    params: 8_000_000_000,
+    pulls: 1_000_000 - index,
+    description: 'DeepSeek distill based on Qwen',
+  }));
+  const catalog = new OllamaDbCatalog({
+    apiKeyProvider: () => 'odb_test_key',
+    requestIntervalMs: 0,
+    fetchImpl: async url => {
+      const parsed = new URL(url);
+      assert.equal(parsed.pathname, '/api/v1/models');
+      assert.equal(parsed.searchParams.get('search'), 'qwen');
+      return jsonResponse({
+        data: [
+          ...distills,
+          { family: 'qwen3', tag: '4b', params: 4_000_000_000, pulls: 1 },
+        ],
+        total_count: 26,
+        limit: 40,
+        skip: 0,
+      });
+    },
+  });
+
+  const result = await catalog.search('qwen');
+  assert.equal(result.models.length, 25);
+  assert.equal(result.models[0].identifier, 'qwen3:4b');
+  assert.ok(result.models.slice(1).every(model => model.family === 'deepseek-r1'));
+});
+
 test('OllamaDB cache remains available without a configured key or network', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-ollamadb-offline-'));
   const cachePath = join(directory, 'catalog.json');
