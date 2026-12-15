@@ -1125,7 +1125,7 @@ export class HouseTextResidentRuntime {
           return { success: false, error: message };
         }
 
-        const discoveredTools = [];
+        const discoveredToolNames = [];
         for (const definition of Array.isArray(discoveredDefinitions) ? discoveredDefinitions : []) {
           const name = definition?.function?.name;
           if (definition?.type !== 'function' ||
@@ -1135,21 +1135,17 @@ export class HouseTextResidentRuntime {
               typeof definition.function.parameters !== 'object') continue;
           activeToolDefinitions.set(name, definition);
           exposedToolNames.add(name);
-          discoveredTools.push({
-            name,
-            description: String(definition.function.description || '').slice(0, 420),
-          });
+          discoveredToolNames.push(name);
         }
 
         const result = {
           success: true,
           data: {
             query: call.arguments.query,
-            matches: discoveredTools,
-            discovered_tool_names: discoveredTools.map(tool => tool.name),
-            instruction: discoveredTools.length
-              ? 'The matching function definitions are now supplied for your next inference step. Invoke the exact function you need there, then inspect its result.'
-              : 'No enabled House tools matched that query. Try a different task description or capability name.',
+            discovered_tools: discoveredToolNames,
+            instruction: discoveredToolNames.length
+              ? 'The full function definitions for these tools are supplied on your next inference step. Choose the one you need, invoke it, and inspect its result.'
+              : 'No enabled House tools matched that query. Try a different task description or exact capability name.',
           },
         };
         await reportToolStep({ status: 'succeeded', result });
