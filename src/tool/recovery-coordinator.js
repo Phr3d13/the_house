@@ -219,6 +219,14 @@ export function classifyDurableHouseMutationOutcome(storage, turn, call) {
 export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null, context = {}) {
   if (!call || typeof call !== 'object') return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
 
+  // An atomic House receipt is stronger than a contradictory later assertion:
+  // it proves this exact memory-link call committed its database transaction.
+  if (call.capability === 'house_link_memories' &&
+      classifyDurableHouseMutationOutcome(context.storage, context.turn, call) ===
+        RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED) {
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  }
+
   if (latestOwnerReview?.decision === 'confirmed_applied') {
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
   }
