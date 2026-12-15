@@ -13,6 +13,7 @@ import { inspectResidentRecoveryOperation, listResidentRecoveryOperations, listR
 import {
   isCheckpointCurrentWorkAttempt,
   listResidentInterruptedWorkCheckpoints,
+  reconcileOrphanedAutoResumeCheckpoints,
   resolveCheckpointSourceTurn,
 } from './interrupted-work-recovery.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -944,6 +945,7 @@ export class ToolExecutor {
           throw markNotExecuted(new Error('Interrupted-work action must be list or resume'));
         }
         const lifecycle = this.workStack.list(residentId);
+        reconcileOrphanedAutoResumeCheckpoints(this.storage, residentId, lifecycle);
         const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
         const inspectCheckpoint = checkpoint => {
           const item = lifecycle.items.find(entry => entry.id === checkpoint.work_item_id) || null;
