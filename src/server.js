@@ -196,6 +196,8 @@ export class HouseServer {
     this.signalHandlers = null;
     this.startPromise = null;
     this.shutdownRequested = false;
+    this.shutdownSignalCount = 0;
+    this.forceExitImpl = options.forceExitImpl || (code => process.exit(code));
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
     // Runtime integration (House-native runtime)
@@ -633,9 +635,31 @@ export class HouseServer {
    */
   #installSignalHandlers() {
     if (this.signalHandlers) return;
+    this.shutdownSignalCount = 0;
     const handleSignal = async signal => {
-      this.shutdownRequested = true;
+      this.shutdownSignalCount += 1;
       console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
+
+      // A repeated interrupt is an explicit request to stop waiting. Graceful
+      // shutdown keeps the database open when an owned process cannot be
+      // confirmed stopped; the owner still needs a reliable way to exit.
+      if (this.shutdownSignalCount > 1) {
+        const exitCode = signal === 'SIGTERM' ? 143 : 130;
+        const daemonStatus =
+          this.runtime?.inferenceDaemonSupervisor?.getStatus?.() ||
+          this.orphanedInferenceSupervisor?.getStatus?.();
+        console.error(
+          `[House server] Received a second interrupt; forcing process exit (${exitCode}). ` +
+          (Number.isInteger(daemonStatus?.pid)
+            ? `The managed inference daemon's last known PID is ${daemonStatus.pid} and may remain running.`
+            : 'An owned child process or unfinished operation may remain.'),
+        );
+        try { this.terminalHud?.stop?.(); } catch {}
+        this.forceExitImpl(exitCode);
+        return;
+      }
+
+      this.shutdownRequested = true;
       try {
         // A signal can arrive while storage/runtime initialization is still
         // in progress. Wait for startup to reach its safe boundary before
