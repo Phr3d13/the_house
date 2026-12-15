@@ -424,4 +424,12 @@ test('memory-link mutations reconcile from an exact atomic native-call receipt',
     CLASS.UNKNOWN,
     'a receipt for different arguments must never resolve this call',
   );
+  assert.equal(
+    classifyCapabilityRecoveryAttempt({
+      ...uncertainCall,
+      call_id: 'pre-receipt-legacy-call',
+    }, null, { storage, turn: terminalTurn }),
+    CLASS.UNKNOWN,
+    'pre-receipt memory links without durable provenance remain owner-reviewable',
+  );
 });
