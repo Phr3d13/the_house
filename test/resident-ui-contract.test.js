@@ -21,5 +21,8 @@ test('server UI exposes the complete resident palette library workflow', () => {
     assert.ok(ui.includes(label), `missing palette library control: ${label}`);
   }
   assert.match(ui, /visual-identity\/library/);
+  assert.match(ui, /created_by/);
+  assert.match(ui, /approvedDate/);
+  assert.match(ui, /Created by/);
   assert.match(ui, /visual-identity\/proposals/);
 });
