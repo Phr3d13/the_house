@@ -9,6 +9,7 @@
  */
 import {
   lstat,
+  open,
   opendir,
   readFile,
   realpath,
@@ -153,6 +154,10 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
   let entriesScanned = 0;
   let manifestCount = 0;
   let referencesScanned = 0;
+  let invalidManifestCount = 0;
+  let missingBlobReferenceCount = 0;
+  let sizeMismatchCount = 0;
+  let legacyBlobReferenceCount = 0;
   let truncated = false;
 
   while (pending.length) {
@@ -198,6 +203,7 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
       };
       if (stat.size > MAX_MANIFEST_BYTES) {
         manifest.error = 'manifest_exceeds_1_mib';
+        invalidManifestCount += 1;
         invalidManifests.push({ path: relative, reason: manifest.error, size_bytes: stat.size });
         manifests.push(manifest);
         continue;
@@ -209,6 +215,7 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
       } catch (error) {
         manifest.error = error instanceof SyntaxError ? 'invalid_json' :
           error.code === 'EACCES' ? 'permission_denied' : 'read_failed';
+        invalidManifestCount += 1;
         invalidManifests.push({ path: relative, reason: manifest.error });
         manifests.push(manifest);
         continue;
@@ -228,6 +235,7 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
         const digest = digestParts(reference.digest);
         if (!digest) {
           manifestValid = false;
+          invalidManifestCount += 1;
           invalidManifests.push({
             path: relative,
             reason: 'unsupported_or_invalid_digest',
@@ -246,12 +254,14 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
         if (!canonicalStat && legacyStat) {
           referencedLegacy.add(legacy);
           manifest.legacy_blob_count += 1;
+          legacyBlobReferenceCount += 1;
           legacyBlobNames.push({ manifest: relative, digest: reference.digest, legacy_name: legacy });
           continue;
         }
         if (!canonicalStat) {
           manifestValid = false;
           manifest.missing_blob_count += 1;
+          missingBlobReferenceCount += 1;
           missingBlobs.push({
             manifest: relative, kind: reference.kind,
             digest: reference.digest, expected_size_bytes: expectedSize,
@@ -261,6 +271,7 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
         if (expectedSize !== null && canonicalStat.size_bytes !== expectedSize) {
           manifestValid = false;
           manifest.size_mismatch_count += 1;
+          sizeMismatchCount += 1;
           sizeMismatches.push({
             manifest: relative, kind: reference.kind, digest: reference.digest,
             expected_size_bytes: expectedSize, actual_size_bytes: canonicalStat.size_bytes,
@@ -286,6 +297,10 @@ async function scanManifests(manifestsDirectory, blobFiles, options = {}) {
     entries_scanned: entriesScanned,
     references_scanned: referencesScanned,
     truncated,
+    invalid_manifest_count: invalidManifestCount,
+    missing_blob_reference_count: missingBlobReferenceCount,
+    size_mismatch_count: sizeMismatchCount,
+    legacy_blob_reference_count: legacyBlobReferenceCount,
     invalid_manifests: invalidManifests.slice(0, 100),
     missing_blobs: missingBlobs.slice(0, 100),
     size_mismatches: sizeMismatches.slice(0, 100),
@@ -352,10 +367,19 @@ async function readHouseLogEvidence(logDirectory) {
       const stat = await lstat(absolute);
       if (!stat.isFile() || stat.isSymbolicLink()) continue;
       const bytes = Math.min(stat.size, MAX_LOG_BYTES);
-      const handle = await readFile(absolute);
-      const text = handle.subarray(Math.max(0, handle.length - bytes)).toString('utf8');
-      bytesRead += Math.min(handle.length, bytes);
-      filesRead.push({ name: fileName, size_bytes: stat.size, bytes_read: Math.min(handle.length, bytes) });
+      const fileHandle = await open(absolute, 'r');
+      let text;
+      let actualBytesRead = 0;
+      try {
+        const buffer = Buffer.alloc(bytes);
+        const result = await fileHandle.read(buffer, 0, bytes, Math.max(0, stat.size - bytes));
+        actualBytesRead = result.bytesRead;
+        text = buffer.subarray(0, result.bytesRead).toString('utf8');
+      } finally {
+        await fileHandle.close();
+      }
+      bytesRead += actualBytesRead;
+      filesRead.push({ name: fileName, size_bytes: stat.size, bytes_read: actualBytesRead });
       for (const line of text.split(/\r?\n/)) {
         if (!line) continue;
         if (!/(startup stage|startup diagnostics|startup timed out|model manager|ollama pull|digest mismatch|unexpected eof|no space left|permission denied|read-only file system|input\/output error|fix_blobs|prune_split_model|ordinary_pruning|manifest|rename)/i.test(line)) continue;
