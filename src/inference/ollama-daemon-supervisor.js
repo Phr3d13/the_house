@@ -421,14 +421,26 @@ export class OllamaDaemonSupervisor {
       let outcome = await this.#waitForExit(this.shutdownTimeoutMs);
       if (!outcome) {
         console.warn('[House inference] Daemon did not exit after SIGTERM; terminating only the child process House launched.');
-        try { child.kill('SIGKILL'); } catch { /* retain ownership if exit cannot be confirmed */ }
+        let forceSignalError = null;
+        try {
+          if (child.kill('SIGKILL') === false) {
+            forceSignalError = new Error('ChildProcess.kill returned false for SIGKILL');
+          }
+        } catch (error) {
+          forceSignalError = error;
+        }
         outcome = await this.#waitForExit(this.forceShutdownTimeoutMs);
       }
       if (!outcome) {
         this.state = 'failed';
+        const pid = Number.isInteger(child.pid) ? String(child.pid) : 'unknown';
+        const diagnostic = this.childError?.message || forceSignalError?.message;
+        const detail = diagnostic ? ' Last child-process error: ' + diagnostic : '';
         throw new Error(
-          'House could not confirm that its inference daemon process stopped. ' +
-          'The process handle is retained; retry House shutdown rather than starting another daemon.',
+          'House could not confirm that its inference daemon process stopped (PID ' + pid + ').' +
+          detail +
+          ' The process handle is retained; retry House shutdown rather than starting another daemon.',
+          { cause: this.childError || forceSignalError || undefined },
         );
       }
     }
