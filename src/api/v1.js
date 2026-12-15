@@ -22,6 +22,7 @@ import {
   isCheckpointCurrentWorkAttempt,
   isCheckpointAwaitingOwnerFollowThrough,
   listResidentInterruptedWorkCheckpoints,
+  reconcileOrphanedAutoResumeCheckpoints,
   resolveCheckpointSourceTurn,
 } from '../tool/interrupted-work-recovery.js';
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
@@ -1936,6 +1937,7 @@ export class HouseAPI {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     }
     const lifecycle = this.workStack?.list?.(residentId) || { items: [], owner_paused: false };
+    reconcileOrphanedAutoResumeCheckpoints(this.storage, residentId, lifecycle);
     const checkpoints = listResidentInterruptedWorkCheckpoints(
       this.storage,
       residentId,
