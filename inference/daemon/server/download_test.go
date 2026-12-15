@@ -306,6 +306,46 @@ func TestDownloadChunkAcceptsExactWholeBlobWithoutRangeSupport(t *testing.T) {
 	}
 }
 
+func TestBlobDownloadFinishUnblocksWaitersOnPrepareFailure(t *testing.T) {
+	download := &blobDownload{done: make(chan struct{})}
+	waiterResult := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	go func() {
+		waiterResult <- download.Wait(ctx, func(api.ProgressResponse) {})
+	}()
+	select {
+	case <-time.After(20 * time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal("waiter context expired before preparation failure was reported")
+	}
+
+	prepareErr := errors.New("could not read partial download metadata")
+	download.finish(prepareErr)
+	select {
+	case err := <-waiterResult:
+		if !errors.Is(err, prepareErr) {
+			t.Fatalf("Wait() error = %v, want %v", err, prepareErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shared blob waiter remained blocked after preparation failed")
+	}
+}
+
+func TestWaitForDownloadRetryStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	started := time.Now()
+	err := waitForDownloadRetry(ctx, 5*time.Second)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("waitForDownloadRetry() error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("retry wait took %v after cancellation, want it to return promptly", elapsed)
+	}
+}
+
 func TestDownloadChunkReturnsWhenTransferCompletes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1")
