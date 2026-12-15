@@ -898,42 +898,46 @@ export class HouseTextResidentRuntime {
       ? request.capability_tools
       : availableCapabilities.filter(name => Object.hasOwn(HOUSE_NATIVE_TOOLS, name))
         .map(name => HOUSE_NATIVE_TOOLS[name]);
-    const tools = typeof capabilityExecutor === 'function'
+    const initialTools = typeof capabilityExecutor === 'function'
       ? requestedTools.filter(tool =>
           tool?.type === 'function' &&
           typeof tool.function?.name === 'string' &&
-          availableCapabilities.includes(tool.function.name)
+          (catalogMode
+            ? tool.function.name === HOUSE_TOOL_CATALOG_NAME
+            : availableCapabilities.includes(tool.function.name))
         )
       : [];
-    const exposedToolNames = new Set(tools.map(tool => tool.function.name));
+    // The map is local to this turn. Catalog discovery may add permission-
+    // filtered definitions for later inference invocations, but never mutates
+    // resident grants or carries tool schemas into the next turn.
+    const activeToolDefinitions = new Map(initialTools.map(tool => [tool.function.name, tool]));
+    const exposedToolNames = new Set(activeToolDefinitions.keys());
+    const getExposedToolDefinitions = () => [...activeToolDefinitions.values()];
 
-    // Models sometimes narrate an intended tool call as ordinary prose and
-    // then terminate the turn without ever invoking it. Make the execution
-    // contract explicit whenever House has actually supplied callable tools.
-    // This is guidance, not a substitute for validating and executing calls
-    // through the normal House capability boundary below.
-    if (tools.length) {
+    if (initialTools.length) {
       messages.splice(2, 0, {
         role: 'system',
-        content: [
-          'HOUSE TOOL-USE CONTRACT:',
-          'The function tools supplied with this request are real, executable House capabilities.',
-          'When a task requires one of them, invoke the function; do not merely describe, announce, simulate, or promise that you will use it.',
-          'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
-          'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
-          'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
-          'Do not conflate interrupted-work checkpoints, long-running work runs, saved memories, experience history, documents, and unresolved capability/provider outcomes. Each is a distinct House record source; follow the specific retrieval guidance and tool definitions rather than searching documents for non-documents.',
-          'Recovery IDs are distinct: turn_id identifies a House conversation turn, request_id identifies a provider inference request, and call_id identifies a capability call. For provider uncertainty, inspect the turn and use house_resolve_provider_outcome with both its exact turn_id and request_id as separate named fields; their string values can happen to match. Omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Never substitute one ID type for another.',
-          'Never infer that a provider is idle from warm-lease expiry, missing output, an absent local process, or model reasoning. confirmed_provider_idle requires independent owner verification and the explicit owner approval prompt. unable_to_determine and deferred leave the provider safety hold in place.',
-          'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read. Large text files are read in bounded chunks: the first read defaults to 32 KiB; when has_more is true, continue with the same path and the exact next_offset_bytes as offset_bytes. Never restart at byte zero or guess an offset. house_workspace_search results include offset_bytes so you can jump to a matching section without loading the whole file. When reading several chunks, extract concise findings into a running summary as you go; House may compact older tool exchanges to control context growth.',
-          residentVisionRouting
-            ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
-            : 'House automatically inspects current-turn image attachments before your assigned model responds. The original image bytes are retained only in a bounded, turn-local ephemeral cache; they are not added to chat history, tool results, or the journal. You may request another vision-capable model for a second opinion, and House will attach the same image bytes to that handoff. If inspection failed, you may retry with a different vision model. The cache is destroyed when the turn finishes or is cancelled. Workspace images are different and use house_workspace_read_image.',
-          'When you judge that another model would materially improve a task, inspect house_model_inventory if available, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. Use excluded_capabilities for requirements such as “not a vision model” (pass ["vision"]); provider capability names are exact, such as “completion” and “tools”. Capability-based selection will choose a different model from your assignment. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
-          'You remain on the selected model until you call house_return_to_assigned_model or the turn ends. Return when specialist work is complete and your assigned model is suitable for continuing. A handoff does not change your identity, memories, conversation, or assigned model.',
-          'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
-          'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
-        ].join('\n'),
+        content: catalogMode
+          ? 'HOUSE TOOL CATALOG: The House tool catalog is your entry point to additional capabilities. Search it when a task genuinely benefits from a House tool. Matching tool definitions will be supplied on the next inference step; invoke only functions actually supplied there. A discovery result is not permission: House checks each capability and any required owner approval again when it executes. Never claim a tool ran unless you actually invoked it and inspected its result.'
+          : [
+              'HOUSE TOOL-USE CONTRACT:',
+              'The function tools supplied with this request are real, executable House capabilities.',
+              'When a task requires one of them, invoke the function; do not merely describe, announce, simulate, or promise that you will use it.',
+              'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
+              'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
+              'Never invent tool results. If the required function is not present in the supplied tools, say that it is unavailable rather than pretending to execute it.',
+              'Do not conflate interrupted-work checkpoints, long-running work runs, saved memories, experience history, documents, and unresolved capability/provider outcomes. Each is a distinct House record source; follow the specific retrieval guidance and tool definitions rather than searching documents for non-documents.',
+              'Recovery IDs are distinct: turn_id identifies a House conversation turn, request_id identifies a provider inference request, and call_id identifies a capability call. For provider uncertainty, inspect the turn and use house_resolve_provider_outcome with both its exact turn_id and request_id as separate named fields; their string values can happen to match. Omit request_id only for a legacy untracked dispatch. For capability uncertainty, use house_resolve_recovery_operation with the exact call_id. Never substitute one ID type for another.',
+              'Never infer that a provider is idle from warm-lease expiry, missing output, an absent local process, or model reasoning. confirmed_provider_idle requires independent owner verification and the explicit owner approval prompt. unable_to_determine and deferred leave the provider safety hold in place.',
+              'Workspace file reading is split by content type: use house_workspace_read for UTF-8 text files and house_workspace_read_image for PNG, JPEG, or WebP images. Do not send image paths to house_workspace_read. Large text files are read in bounded chunks: the first read defaults to 32 KiB; when has_more is true, continue with the same path and the exact next_offset_bytes as offset_bytes. Never restart at byte zero or guess an offset. house_workspace_search results include offset_bytes so you can jump to a matching section without loading the whole file. When reading several chunks, extract concise findings into a running summary as you go; House may compact older tool exchanges to control context growth.',
+              residentVisionRouting
+                ? 'Images are held by House until you request a model handoff with required_capabilities ["vision"]. Do not claim to have inspected them before the handoff succeeds. House attaches pending images to the selected vision-capable model.'
+                : 'House automatically inspects current-turn image attachments before your assigned model responds. The original image bytes are retained only in a bounded, turn-local ephemeral cache; they are not added to chat history, tool results, or the journal. You may request another vision-capable model for a second opinion, and House will attach the same image bytes to that handoff. If inspection failed, you may retry with a different vision model. The cache is destroyed when the turn finishes or is cancelled. Workspace images are different and use house_workspace_read_image.',
+              'When you judge that another model would materially improve a task, inspect house_model_inventory if available, then use house_request_model_handoff with an exact installed provider/model or required_capabilities. Use excluded_capabilities for requirements such as “not a vision model” (pass ["vision"]); provider capability names are exact, such as “completion” and “tools”. Capability-based selection will choose a different model from your assignment. The House validates the choice and preserves your assigned model with a bounded warm lease when possible. The next inference invocation uses the selected model; this is not merely a warm lease.',
+              'You remain on the selected model until you call house_return_to_assigned_model or the turn ends. Return when specialist work is complete and your assigned model is suitable for continuing. A handoff does not change your identity, memories, conversation, or assigned model.',
+              'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
+              'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
+            ].join('\n'),
       });
     }
     const inferenceOptions = {};
