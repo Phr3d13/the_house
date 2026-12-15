@@ -8,7 +8,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 
 import { describeHostResourceStatus } from "./host-resource-status.js";
 import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
-import { searchManagedModelCatalog } from "./managed-model-catalog-search.js";
+import { searchManagedModelCatalog as rankManagedModelSuggestions } from "./managed-model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
@@ -952,7 +952,7 @@ function mergeManagedCatalogModels(models) {
 }
 
 function filterManagedCatalogLocally(query) {
-    return searchManagedModelCatalog(managedCatalogModels, query, 12);
+    return rankManagedModelSuggestions(managedCatalogModels, query, 12);
 }
 
 function hideManagedModelSuggestions() {
@@ -1044,7 +1044,10 @@ async function searchManagedModelCatalog(query, sequence) {
         }
         const data = result.data || {};
         mergeManagedCatalogModels(data.models);
-        renderManagedModelSuggestions(data.models || [], query, data.source || "cache");
+        // Rank live results and cached suggestions together. The catalog
+        // provider's relevance/popularity order must not override exact
+        // model-name matches in the UI.
+        renderManagedModelSuggestions(filterManagedCatalogLocally(query), query, data.source || "cache");
         if (data.error) managedModelCatalogStatus.textContent += ` Catalog refresh unavailable: ${data.error}`;
         if (data.rate_limited) managedModelCatalogStatus.textContent += " Online search is rate-limited; showing cached matches.";
         if (data.status?.key_format_valid === false) {
