@@ -20,6 +20,25 @@ test('House advertises one compact catalog tool and validates focused search', (
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/);
 });
 
+
+test('house_save_memory exposes the experience provenance field accepted by its executor', () => {
+  const executor = new ToolExecutor({
+    storage: { getResident: residentId => ({ id: residentId, status: 'active' }) },
+  });
+  const definition = executor.getNativeToolDefinitions(
+    'resident-memory-schema-test',
+    ['house_save_memory'],
+  ).find(item => item.function.name === 'house_save_memory');
+
+  assert.ok(definition);
+  assert.deepEqual(definition.function.parameters.properties.source_experience_ids, {
+    type: 'array',
+    items: { type: 'string', minLength: 1, maxLength: 200 },
+    maxItems: 20,
+    description: 'Exact IDs of supporting House experience records returned by House retrieval tools. Omit when the supporting IDs are unknown.',
+  });
+});
+
 test('catalog search ranks relevant enabled tools and never returns tools outside the permission-filtered input', () => {
   const definitions = [
     {
