@@ -1678,10 +1678,13 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             <section class="capability-section" aria-labelledby="pullHouseModelHeading">
                 <h3 class="form-label" id="pullHouseModelHeading">Download a model</h3>
                 <form id="managedModelPullForm" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;align-items:end">
-                    <div class="form-group" style="margin:0">
+                    <div class="form-group" style="margin:0;position:relative">
                         <label class="form-label" for="managedModelName">Ollama model name</label>
-                        <input class="form-input" id="managedModelName" type="text" maxlength="255" autocomplete="off" spellcheck="false" placeholder="qwen3.5:4b" required>
-                        <small style="color:#888">Use a model name or tag, for example qwen3.5:4b or namespace/model:tag.</small>
+                        <input class="form-input" id="managedModelName" type="text" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Start typing a model name…" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="managedModelSuggestions">
+                        <small style="color:#888">Suggestions come from the cached OllamaDB catalog and are refreshed when Model Manager opens. You can still enter an exact Ollama model name.</small>
+                        <div id="managedModelSuggestions" hidden role="listbox" aria-label="OllamaDB model suggestions" style="position:absolute;z-index:60;top:100%;left:0;right:0;max-height:300px;overflow:auto;background:var(--house-surface);border:1px solid var(--house-border);border-radius:8px;box-shadow:0 10px 30px #0008"></div>
+                        <div id="managedModelCatalogStatus" role="status" aria-live="polite" style="font-size:.78rem;color:#888;margin-top:5px">Loading cached model catalog…</div>
+                        <div id="managedModelSelectionDetails" hidden style="font-size:.8rem;color:var(--house-muted);margin-top:6px;line-height:1.45"></div>
                     </div>
                     <button class="btn btn-primary" id="managedModelPullBtn" type="submit">Pull model</button>
                 </form>
@@ -1696,7 +1699,10 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             <section class="capability-section" aria-labelledby="installedHouseModelsHeading">
                 <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
                     <h3 class="form-label" id="installedHouseModelsHeading" style="margin:0">Installed models</h3>
-                    <button class="btn btn-secondary" id="refreshManagedModelsBtn" type="button">Refresh</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                        <button class="btn btn-secondary" id="refreshManagedCatalogBtn" type="button">Refresh catalog</button>
+                        <button class="btn btn-secondary" id="refreshManagedModelsBtn" type="button">Refresh installed</button>
+                    </div>
                 </div>
                 <div id="managedModelList" class="capability-list" aria-live="polite" style="margin-top:12px">
                     <span style="color:#888">Loading House models…</span>
