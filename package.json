@@ -10,6 +10,7 @@
     "smoke:ollama-native": "node scripts/ollama-native-smoke.js",
     "smoke:ollama-native-conversation": "node scripts/ollama-native-conversation-smoke.js",
     "test": "node scripts/run-tests.js",
+    "test:timings": "node scripts/run-tests.js --timings",
     "test:watch": "node scripts/run-tests.js --watch",
     "smoke:ollama-native-capability": "node scripts/ollama-native-capability-smoke.js"
   },

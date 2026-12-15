@@ -22,9 +22,11 @@ if (testFiles.length === 0) {
 }
 
 const watch = process.argv.includes('--watch');
+const timings = process.argv.includes('--timings');
 const args = [
   '--test',
   '--test-concurrency=1',
+  ...(timings ? ['--test-reporter=spec'] : []),
   ...(watch ? ['--watch'] : []),
   ...testFiles,
 ];

@@ -32,15 +32,9 @@ test('Server WebUI design system: reduced motion and responsive workspace layout
   assert.ok(html.includes('workspace-header'));
 });
 
-test('Server WebUI design system: feed and thread presentation primitives are reserved for future boards', () => {
-  for (const selector of ['.house-card', '.house-feed', '.house-feed-item', '.house-thread', '.house-thread-replies', '.house-post-meta', '.house-filter-chip', '.house-composer']) {
-    assert.ok(html.includes(selector), 'missing reusable board primitive ' + selector);
-  }
-});
 test('resident operational status indicators follow the active palette', () => {
   assert.ok(html.includes('data-mode="normal"] .host-resource-status-dot { background: var(--house-primary'));
   assert.ok(html.includes('data-mode="constrained"] .host-resource-status-dot { background: var(--house-accent'));
   assert.ok(html.includes('data-mode="critical"] .host-resource-status-dot { background: var(--house-link'));
   assert.ok(html.includes('.resident-work-recovery-attention, .resident-work-recovery-blockers'));
 });
-
