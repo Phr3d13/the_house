@@ -205,6 +205,55 @@ func TestTransferDigests(t *testing.T) {
 	}
 }
 
+func TestInvalidResumeRangeDiscardsPartialTransfer(t *testing.T) {
+	const partial = "stale-prefix"
+	blob := Blob{
+		Digest: "sha256:" + strings.Repeat("d", 64),
+		Size: resumeThreshold + 1,
+	}
+	clientDir := t.TempDir()
+	dest := filepath.Join(clientDir, digestToPath(blob.Digest))
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest+".tmp", []byte(partial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
+			// resolve() performs an initial GET to discover the final URL.
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if got := r.Header.Get("Range"); got != "bytes="+strconv.Itoa(len(partial))+"-" {
+			t.Errorf("Range header = %q, want resume at byte %d", got, len(partial))
+		}
+		w.Header().Set("Content-Range", "bytes 0-10/"+strconv.FormatInt(blob.Size, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("wrong-range"))
+	}))
+	defer server.Close()
+
+	d := &downloader{
+		client:       server.Client(),
+		baseURL:      server.URL,
+		destDir:      clientDir,
+		repository:   "library/test",
+		userAgent:    "test",
+		stallTimeout: time.Second,
+		progress:     newProgressTracker(blob.Size, nil),
+		speeds:       &speedTracker{},
+	}
+	err := d.download(t.Context(), blob)
+	if !errors.Is(err, errInvalidRangeResponse) {
+		t.Fatalf("download() error = %v, want errInvalidRangeResponse", err)
+	}
+	if _, err := os.Stat(dest + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("invalid resume data remains on disk: %v", err)
+	}
+}
+
 func TestDownload(t *testing.T) {
 	// Create test blobs on "server"
 	serverDir := t.TempDir()
