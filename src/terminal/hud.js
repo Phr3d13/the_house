@@ -222,21 +222,28 @@ export class TerminalHud {
     }
   }
 
-  addLog(channel, message, level = 'info') {
+  addLog(channel, message, level = 'info', options = {}) {
     if (!['server', 'inference'].includes(channel)) return false;
-    try { this.onLog?.({ channel, message: cleanTerminalText(message), level }); } catch {}
+    const cleanMessage = cleanTerminalText(message);
+    if (options.persist !== false) {
+      try { this.onLog?.({ channel, message: cleanMessage, level }); } catch {}
+    }
     const severity = LOG_LEVELS[level] ?? LOG_LEVELS.info;
     const threshold = LOG_LEVELS[this.settings.terminal_hud_log_level] ?? LOG_LEVELS.info;
     if (severity < threshold) return false;
 
-    const lines = cleanTerminalText(message).split('\n');
+    const lines = cleanMessage.split('\n');
+    const requestedTimestamp = options.timestamp == null ? null : new Date(options.timestamp);
+    const at = requestedTimestamp && Number.isFinite(requestedTimestamp.getTime())
+      ? requestedTimestamp
+      : new Date();
     for (const line of lines) {
       if (!line && lines.length === 1) continue;
       const truncationSuffix = ' … [truncated]';
       const boundedLine = line.length > MAX_LOG_LINE_CHARS
         ? line.slice(0, MAX_LOG_LINE_CHARS - truncationSuffix.length) + truncationSuffix
         : line;
-      this.logs[channel].push({ at: new Date(), level, message: boundedLine });
+      this.logs[channel].push({ at, level, message: boundedLine });
     }
     const excess = this.logs[channel].length - this.settings.terminal_hud_scrollback_lines;
     if (excess > 0) {
