@@ -129,6 +129,7 @@ export class OllamaDbCatalog {
     this.retryAfterAt = 0;
     this.keyedRequestTimes = [];
     this.lastKeyedRequestAt = 0;
+    this.keyedRequestQueue = Promise.resolve();
     this.refreshPromise = null;
     this.persistPromise = Promise.resolve();
     this.initialized = false;
@@ -248,15 +249,33 @@ export class OllamaDbCatalog {
     }
   }
 
-  #canMakeKeyedRequest() {
-    const now = this.now();
-    this.keyedRequestTimes = this.keyedRequestTimes.filter(time => now - time < 60_000);
-    if (now < this.retryAfterAt) return false;
-    if (this.keyedRequestTimes.length >= this.maxKeyedRequestsPerMinute) return false;
-    if (now - this.lastKeyedRequestAt < this.requestIntervalMs) return false;
-    this.lastKeyedRequestAt = now;
-    this.keyedRequestTimes.push(now);
-    return true;
+  async #acquireKeyedRequestSlot() {
+    let release;
+    const previous = this.keyedRequestQueue;
+    this.keyedRequestQueue = new Promise(resolve => { release = resolve; });
+    await previous.catch(() => {});
+    try {
+      let now = this.now();
+      this.keyedRequestTimes = this.keyedRequestTimes.filter(time => now - time < 60_000);
+      if (this.keyedRequestTimes.length >= this.maxKeyedRequestsPerMinute) return false;
+
+      const waitMs = Math.max(
+        0,
+        this.lastKeyedRequestAt + this.requestIntervalMs - now,
+        this.retryAfterAt - now,
+      );
+      if (waitMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(waitMs, 60_000)));
+        now = this.now();
+        this.keyedRequestTimes = this.keyedRequestTimes.filter(time => now - time < 60_000);
+      }
+      if (now < this.retryAfterAt || this.keyedRequestTimes.length >= this.maxKeyedRequestsPerMinute) return false;
+      this.lastKeyedRequestAt = now;
+      this.keyedRequestTimes.push(now);
+      return true;
+    } finally {
+      release();
+    }
   }
 
   async #refreshPopular() {
@@ -274,7 +293,7 @@ export class OllamaDbCatalog {
     const upstreamUpdatedAt = extractUpdatedAt(meta);
     if (upstreamUpdatedAt) this.catalogUpdatedAt = upstreamUpdatedAt;
 
-    if (!this.#canMakeKeyedRequest()) {
+    if (!await this.#acquireKeyedRequestSlot()) {
       await this.#persist();
       return this.#status();
     }
@@ -321,7 +340,7 @@ export class OllamaDbCatalog {
       };
     }
 
-    if (!this.#canMakeKeyedRequest()) {
+    if (!await this.#acquireKeyedRequestSlot()) {
       return {
         search,
         models: this.#mergeModels(local, cached?.models || []).slice(0, 25),
