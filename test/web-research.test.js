@@ -344,7 +344,8 @@ test('public web search supplements KYM search-engine results with official RSS 
     fetchImpl,
     dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
   });
-  assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'knowyourmeme Example Meme origin spread');\n  assert.equal(result.search_strategy, 'knowyourmeme_keyword');
+  assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'knowyourmeme Example Meme origin spread');
+  assert.equal(result.search_strategy, 'knowyourmeme_keyword');
   assert.equal(result.site, 'knowyourmeme.com');
   assert.equal(result.source_strategy, 'public search index supplemented by official Know Your Meme RSS feeds and recent sitemap');
   assert.equal(result.results.length, 2);
