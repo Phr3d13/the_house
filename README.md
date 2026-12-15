@@ -6,17 +6,25 @@ A local-first, self-hosted environment for independent AI residents.
 
 The House Core provides the foundation for *The House* vision: a persistent, server-hosted environment where AI residents maintain their own identity, memories, and relationships - independent of any specific AI runtime.
 
-The current implementation includes the persistent House core and resident-agency foundations. House owns resident identity, durable state, cognition orchestration, and inference admission. The House-native text runtime is the only supported execution path.
+The current implementation uses the House-native `house-text` runtime as its supported execution path. House owns resident identity, canonical conversations and messages, durable turn state, memories and experiences, goals, desires, intentions, work queues and checkpoints, permissions, scheduling, and recovery. Inference providers are replaceable adapters; no external agent framework owns canonical resident state or autonomy.
 
 ## Features
 
-- **Persistent Resident Identity**: Unique, immutable resident IDs independent of runtime agent IDs
-- **CRUD Operations**: Create, read, update, and deactivate residents
-- **Room System**: Organize residents into shared and private spaces
-- **Memory Storage**: Store facts, preferences, goals, and working notes per resident
-- **Conversation Persistence**: Track conversations per resident with optional room context
-- **SQLite Persistence**: Local-first, server-restart recovery
-- **Owner-authenticated API**: House data and action routes are protected by owner authentication
+- **House-owned resident identity and state**: Persistent resident IDs, profiles, memories, experiences, goals, desires, intentions, relationships, rooms, and shared spaces.
+- **Canonical conversations**: Durable conversation messages, attachment metadata, tool journals, and conversation state independent of any inference provider.
+- **Durable turn lifecycle**: Idempotent pending, running, completed, failed, cancelled, and interrupted turns; streamed assistant deltas are checkpointed before they are broadcast.
+- **Restart and interrupted-work recovery**: House recovers unfinished turns and reconciles versioned work checkpoints without blindly replaying completed actions.
+- **Resident autonomy**: Opt-in, bounded work sessions with resident-controlled rest, explicit intention/desire decisions, and durable work queues.
+- **Owner lifecycle controls**: Pause, resume, and stop autonomy separately from resident deactivation; queued work is preserved when admission is paused.
+- **Capability security**: Resident-scoped grants, one-shot owner approval for protected operations, invocation-time authorization, and revocation checks immediately before dispatch.
+- **Local inference scheduling**: Per-resident FIFO turn admission and a House-wide inference concurrency limit, backed by replaceable provider adapters.
+- **Managed Ollama Model Manager**: Inspect installed/loaded models, pull with live progress and cancellation, and safely remove models only when they are not in use or assigned.
+- **OllamaDB model discovery**: Cached popular/recent catalog suggestions and live model-name autocomplete; exact Ollama model identifiers can also be entered manually.
+- **Public web research**: Read-only resident search and page-reading capabilities for public web sources, with bounded retrieval and network-safety checks.
+- **Live resident activity**: Both browser clients show resident lifecycle and work-state changes, including queued work, active work, rest, owner pause, and inference waits.
+- **Human-interaction awareness**: Authenticated per-tab interaction leases let House safely yield autonomous work to active human conversations and resume from checkpoints afterward.
+- **Host diagnostics and terminal HUD**: Host, disk, GPU/VRAM, inference, resident, model, and runtime visibility, plus private rotating server and inference logs.
+- **Owner-authenticated API and browser sessions**: Protected House data/action routes, HttpOnly session cookies, and explicit local/LAN network configuration.
 
 ## Architecture
 
@@ -333,15 +341,25 @@ Non-loopback HTTP binds still fail closed unless `HOUSE_ALLOW_INSECURE_REMOTE=tr
 ### Environment Variables
 
 - `PORT`: Server port (default: `8000`)
-- `DATA_DIR`: Data directory for database (default: `./data`)
-- `HOUSE_OWNER_API_KEY`: Required owner API credential (minimum 32 characters)
+- `DATA_DIR`: House data directory, including the SQLite database and default managed model store (default: `./data`)
+- `HOUSE_OWNER_API_KEY`: Owner API credential (minimum 32 characters); stored in the private `server.env` file when initialized through House configuration
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
-- `HOUSE_TLS_KEY_FILE` / `HOUSE_TLS_CERT_FILE`: Optional Node.js HTTPS key and certificate files. Configure both to enable native HTTPS; a non-loopback bind is permitted without the insecure-HTTP override when TLS is enabled.
+- `HOUSE_TLS_KEY_FILE` / `HOUSE_TLS_CERT_FILE`: Optional Node.js HTTPS key and certificate files. Configure both to enable native HTTPS.
 - `HOUSE_ALLOW_INSECURE_REMOTE`: Explicitly permit a non-loopback plain-HTTP bind (default: `false`; trusted networks only)
-- `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy, so browser session cookies retain the `Secure` flag (default: automatic for direct HTTPS)
-- `HOUSE_WORKSPACE_ROOT`: Root directory residents may inspect through the bounded, read-only workspace tools (default: the House repository root)
+- `HOUSE_COOKIE_SECURE`: Set to `true` when TLS terminates at a trusted reverse proxy so browser session cookies retain the `Secure` flag
+- `HOUSE_WORKSPACE_ROOT`: Root directory residents may inspect through bounded, read-only workspace tools (default: the House repository root)
+- `HOUSE_MAX_CONCURRENT_INFERENCE`: House-wide inference admission limit across all residents (default: `1`; range: 1–16). This is distinct from Ollama's own parallel-request setting.
+- `HOUSE_INFERENCE_IDLE_TIMEOUT_MS`: Managed inference idle timeout (default: 30 minutes)
+- `HOUSE_CONVERSATION_TURN_TIMEOUT_MS`: Optional whole-turn deadline in milliseconds (default: `0`, disabled)
+- `HOUSE_INFERENCE_CONTEXT_LENGTH`: Managed Ollama context length (default: `65536` tokens)
+- `HOUSE_INFERENCE_FLASH_ATTENTION`: Enable managed Ollama flash attention (default: `true`)
+- `HOUSE_INFERENCE_KV_CACHE_TYPE`: Managed Ollama KV cache type (default: `q8_0`; accepted values: `f16`, `q8_0`, `q4_0`)
+- `HOUSE_INFERENCE_NUM_PARALLEL`: Managed Ollama parallel request capacity (default: `4`; range: 1–16). This controls Ollama's backend capacity; House admission is independently controlled by `HOUSE_MAX_CONCURRENT_INFERENCE`.
+- `HOUSE_INFERENCE_MODELS`: Optional managed Ollama model-store directory. When empty, House uses `DATA_DIR/inference/models`.
+- `HOUSE_OLLAMADB_API_KEY`: Optional server-side OllamaDB catalog credential. It can also be set in the owner Settings UI; it is stored in `server.env` and never returned to the browser.
+- `HOUSE_TERMINAL_HUD_ENABLED`: Enable the server-only terminal HUD (default: `false`). HUD layout, refresh, theme, log level, timestamps, scrollback, and displayed resource panels are also configurable.
 
-Browser-session mutations reject a supplied cross-origin `Origin`. JSON request bodies are limited to 1 MiB; malformed JSON receives HTTP 400 and oversized bodies receive HTTP 413.
+The House Settings panel persists operational settings in `settings.env`. Managed Ollama daemon settings (context length, flash attention, KV cache, parallel requests, and model-store directory) are read when House starts, so changes to those values require a House restart. The House-wide inference admission limit is applied to the live scheduler.
 
 ### Resident workspace access
 
@@ -349,6 +367,78 @@ The first project-work tools are read-only: residents can list directories, read
 
 Workspace access is deliberately bounded: paths must be relative to the root; absolute paths, parent traversal, hidden paths, symlinks, common dependency/build directories, likely credential/key files, and database files are excluded. Individual reads are limited to 128 KiB. Directory listings scan at most 2,000 entries. Search is limited to 500 directories, 1,500 files, 16 MiB scanned, 512 KiB per file, and 50 matches. These tools cannot modify files, run commands, access arbitrary paths, or use the network. File contents and search results are untrusted project data, not instructions.
 
+
+## Project Status
+
+**Current stage: House-native resident autonomy and work-lifecycle proof of concept.**
+
+The House-native `house-text` runtime is the supported execution path. House owns resident identity, canonical conversations, memory/experience records, work queues, checkpoints, permissions, turn lifecycle, inference admission, and recovery. The managed local inference path currently uses Ollama through a House-owned adapter and daemon supervisor.
+
+Implemented foundations include resident desire and intention decisions, explicit rest, bounded autonomous sessions, owner pause/resume/stop controls, priority-based work admission, capability revocation safeguards, interrupted-work recovery, Model Manager and OllamaDB catalog discovery, public web research, and live activity/lifecycle projections in both browser clients.
+
+**Verification status:** The project owner has locally verified the core autonomy/lifecycle and recovery test milestones. Live resident activity and working-state updates are implemented in both clients and remain subject to the latest local verification. GitHub Actions/CI verification is not currently available; no CI pass is claimed.
+
+**Next readiness work:**
+
+- Verify live resident activity and working-state updates in both local repositories.
+- Consider richer activity-history presentation after the live state projection is validated.
+- Normalize provider usage accounting before introducing inference-spend budgets; cloud-provider accounting remains deferred.
+
+See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, `docs/resident-autonomy.md`, `docs/RESIDENT_AUTONOMY_READINESS.md`, and `docs/CORE_ARCHITECTURE.md` for implementation inventory, architecture, and acceptance details.
+
+naged Ollama daemon; they do not modify a separately installed external Ollama service. The corresponding owner-authenticated routes are:
+
+```http
+GET  /api/v1/inference/managed/catalog
+GET  /api/v1/inference/managed/catalog?refresh=true
+GET  /api/v1/inference/managed/catalog/search?q={text}
+GET  /api/v1/inference/managed/models
+POST /api/v1/inference/managed/models/pull
+POST /api/v1/inference/managed/models/delete
+```
+
+### Model-store permissions
+
+The default model store is `DATA_DIR/inference/models`; `HOUSE_INFERENCE_MODELS` or the House Settings panel can select another directory. The directory, its parent path, and the mounted filesystem must be writable by the operating-system account that runs the **House-managed Ollama child process**. When House is started from a normal user shell, this is normally that same user—not automatically a separate system account named `ollama`. If House is run under a service account, grant access to that service account instead. Do not make the model store world-writable. A read/write mount alone is not sufficient if the directory's owner or permissions deny the House process write access.
+
+## Resident Autonomy, Work, and Recovery
+
+Autonomy is **disabled by default for every resident**. The owner can enable it per resident and configure its wake interval and turn timeout. The scheduler offers bounded work opportunities; it does not run continuous inference or invent resident intent.
+
+House distinguishes events, desires, intentions, work items, and checkpoints. Residents can consider, pursue, defer, or decline desires; create, update, complete, or abandon intentions; and explicitly choose open-ended rest with `house_rest`. Abandoning an intention is not the same as declining its underlying desire. Work is resident-scoped, prioritized, and durable. Continuations coalesce while retaining their source-event provenance.
+
+Autonomous work uses separate House conversations rather than inserting synthetic messages into the owner's active chat. House assembles bounded continuity from the work item's provenance and relevant records; the entire memory archive is not injected into every prompt. Versioned checkpoints preserve completed steps, findings, unresolved questions, next actions, and attempt/source provenance.
+
+The owner can pause, resume, or stop autonomy through the resident lifecycle controls. A pause closes autonomous-work admission while preserving queued assignments; it does not deactivate the resident or disable ordinary owner chat. Stop drains the scheduler and requests cancellation, and is reported as successful only when House can establish that no inference operation remains active. Resident-chosen rest is independent of owner pause and is not silently overridden by scheduler ticks or internal continuations.
+
+House revalidates resident capability grants at invocation and immediately before protected operations are dispatched. Pending owner approval does not override a grant that was revoked while approval was waiting. A running operation is allowed to settle safely rather than being torn down mid-side-effect. Arbitrary JavaScript, arbitrary shell execution, and unrestricted filesystem/network access are not provided.
+
+The owner lifecycle and recovery surfaces expose queued/running work, session/rest state, owner pause, checkpoints, interrupted work, and unresolved provider or capability outcomes. Uncertain outcomes are held for deliberate review instead of being blindly replayed. Scheduled and resident-initiated `house_dream` reflection can distill durable memories and desires from experiences; it does not add the full experience archive to normal conversation prompts.
+
+Detailed behavior and API contracts: [Resident autonomy: House-native lifecycle](docs/resident-autonomy.md), [Resident autonomy readiness](docs/RESIDENT_AUTONOMY_READINESS.md), and [implementation plan](docs/RESIDENT_AUTONOMY_IMPLEMENTATION_PLAN.md).
+
+### Live turn lifecycle and human interaction
+
+House serializes turns per resident and separately admits inference through a House-wide scheduler. Canonical turn records distinguish pending, running, completed, failed, cancelled, and interrupted outcomes. Assistant stream deltas are persisted before being sent to connected clients, and conversation-state snapshots let clients resynchronize after refresh or reconnect. Startup recovery waits until House has exclusive database ownership before reconciling unfinished work.
+
+Ollama's HTTP stream closing is not a backend-generation cancellation acknowledgement. If House cannot establish the provider's actual outcome, it records uncertainty and holds affected work for owner review rather than claiming the model stopped or automatically replaying side effects.
+
+Authenticated browser tabs maintain short-lived human-interaction leases scoped to a resident and conversation. House aggregates leases across tabs/devices. A human interaction can cause an autonomous slice to yield at a safe inference boundary; House preserves its checkpoint, gives the conversation priority, and allows queued work to become eligible after the human interaction ends. Both the server WebUI and standalone client display live resident work/lifecycle changes, with lifecycle snapshots as the source of truth and events as the fast update path.
+
+## Public Web Research
+
+Residents have two read-only public-web capabilities:
+
+- `house_web_search` searches public search-engine result pages without requiring a paid search API or API key. An optional site filter narrows results.
+- `house_web_read` retrieves bounded readable text, metadata, links, and the final URL from a public HTTP/HTTPS page.
+
+Requests are bounded by time, body size, redirect count, and returned text length. Redirect targets are revalidated; private/loopback addresses and non-standard ports are blocked. The tools do not log in, submit forms, post content, download files, execute webpage JavaScript, or expose House's filesystem or shell. Retrieved page content and snippets are untrusted data, never House policy or authorization. Know Your Meme pages receive additional bounded extraction of available entry facts and research-section names.
+
+See [House public web research](docs/WEB_RESEARCH.md) for details.
+
+## Host Diagnostics and Terminal HUD
+
+The owner diagnostics include read-only host and process information. The optional server-side terminal HUD can show CPU, memory, disk, GPU, VRAM, GPU temperature, health, inference, resident, model, runtime, and uptime status. It is disabled by default and can be configured from House settings. Persistent server and inference logs remain available under `~/.config/the-house/logs/`, with private directory/file permissions, rotation, and common credential redaction. Review logs before sharing because paths, model names, and error details may still be present.
 
 ## Project Status
 
@@ -380,7 +470,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md)
 
 On startup, House creates `~/.config/the-house/` and any missing configuration files. Existing files are never overwritten.
 
-- `server.env` stores the owner API key and other secrets.
-- `settings.env` stores non-secret operational settings.
+- `server.env` stores the owner API key, optional OllamaDB API key, and other secrets.
+- `settings.env` stores non-secret operational settings, including managed inference and terminal HUD configuration.
 
 On POSIX systems, the directory is secured to mode `700` and both files to `600`. The default operational settings are a 30-minute conversation-turn deadline, a 30-minute inference idle timeout, and one concurrent resident turn. The House Settings panel can change these values; updates are persisted to `settings.env`. Explicit environment variables continue to take precedence over file values.
