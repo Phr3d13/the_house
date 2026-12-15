@@ -2536,6 +2536,7 @@ test('scheduler-generated resume-awake checkpoints close only when their exact a
   const autoWorkItem = {
     id: 'resume-awake:recovery-resident:2026-12-15T23:23:26.016Z',
     type: 'self_directed',
+    source_id: 'resume-awake:recovery-resident:2026-12-15T23:23:26.016Z',
     status: 'failed',
     active_attempt_key: autoAttemptKey,
     last_attempt_key: autoAttemptKey,
