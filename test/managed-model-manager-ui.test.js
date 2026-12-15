@@ -57,6 +57,7 @@ test('model manager suggests cached catalog matches while typing and enriches th
   assert.match(client, /setTimeout\(\(\) =>/);
   assert.match(client, /inference\/managed\/catalog\/search\?q=/);
   assert.match(client, /refreshManagedCatalog\(true\)/);
+  assert.match(client, /mergeManagedCatalogModels\(data\.recent_models\)/);
   assert.match(client, /selectManagedCatalogModel/);
   assert.match(client, /managedModelMetadataLine/);
   assert.match(client, /managedModelSearchController\?\.abort\(\)/);
