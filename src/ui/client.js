@@ -4258,8 +4258,8 @@ function renderMessage(message) {
 }
 
 /**
- * Render the canonical message sequence, then place persisted tool-use notices
- * immediately after the user message that initiated each House turn.
+ * Render the canonical message sequence, then place one expandable tool-use
+ * group after each originating user message.
  */
 function renderConversationMessages(messages, toolCalls = [], turnTimings = []) {
     for (const timing of turnTimings) applyHouseTurnTiming(timing);
@@ -4275,67 +4275,132 @@ function residentNameForToolCall(source) {
     return typeof source?.resident_name === "string" ? source.resident_name : "Resident";
 }
 
-function renderToolCallNotice(call) {
-    if (!call || typeof call.call_id !== "string" || typeof call.turn_id !== "string") return;
-
-    // A live stream owns its notice while that turn is being rendered. Updating
-    // the stream's model avoids creating a second, disconnected history bubble.
-    const liveStream = liveTurnStreams.get(call.turn_id);
-    const liveNotice = liveStream?.toolNotices?.find(item => item.callId === call.call_id);
-    if (liveNotice) {
-        liveNotice.capability = call.capability || liveNotice.capability;
-        liveNotice.status = call.status || liveNotice.status;
-        liveNotice.displayTarget = call.display_target || liveNotice.displayTarget || "";
-        renderLiveStream(liveStream);
-        for (const duplicate of chatContainer.querySelectorAll(".tool-use-notice")) {
-            if (duplicate.dataset.toolCallId === call.call_id &&
-                !duplicate.classList.contains("live-tool-notice")) duplicate.remove();
-        }
-        return;
-    }
-
-    const existing = [...chatContainer.querySelectorAll(".tool-use-notice")]
-        .find(element => element.dataset.toolCallId === call.call_id &&
-            !element.classList.contains("live-tool-notice"));
-    const notice = existing || document.createElement("div");
-    notice.className = "message system tool-use-notice";
-    notice.dataset.toolCallId = call.call_id;
-    notice.dataset.toolTurnId = call.turn_id;
+function describeToolUseCall(call, residentName) {
     const capability = String(call.capability || "unknown capability");
-    const residentName = residentNameForToolCall(call);
-    const target = typeof call.display_target === "string" && call.display_target.trim()
-        ? call.display_target.trim()
-        : "";
     const labels = {
-        awaiting_approval: `${residentName} requested ${capability}; waiting for approval.`,
         requested: `${residentName} requested ${capability}.`,
+        awaiting_approval: `${residentName} is waiting for approval to use ${capability}.`,
         executing: `${residentName} is using ${capability}.`,
         succeeded: `${residentName} used ${capability}.`,
         failed: `${residentName} tried ${capability}, but it failed.`,
         not_executed: `${residentName} did not execute ${capability}.`,
         uncertain: `${residentName} used ${capability}; the outcome is uncertain.`,
     };
-    const summary = labels[call.status] || `${residentName} requested ${capability}; status: ${String(call.status || "unknown")}.`;
-    const noticeText = target ? summary + " · " + target : summary;
-    if (notice.textContent !== noticeText) notice.textContent = noticeText;
-    const noticeTitle = call.error ? String(call.error) : "House tool record · " + (call.status || "unknown");
-    if (notice.title !== noticeTitle) notice.title = noticeTitle;
+    return labels[call.status] || `${residentName} requested ${capability}; status: ${String(call.status || "unknown")}.`;
+}
 
-    // Never guess at the location of a tool call. If the originating prompt
-    // has not arrived yet, keep the notice out of the transcript; the next
-    // canonical render will retry once its anchor exists.
-    const userMessage = [...chatContainer.querySelectorAll(".message[data-message-id]")]
-        .find(element => element.dataset.messageId === call.user_message_id);
-    if (!userMessage) {
-        notice.remove();
+function renderToolUseGroupElement(group, calls, residentName) {
+    const orderedCalls = [...calls].sort((left, right) => {
+        const leftTime = Date.parse(left.created_at || "");
+        const rightTime = Date.parse(right.created_at || "");
+        if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
+            return leftTime - rightTime;
+        }
+        return (left._houseOrder ?? 0) - (right._houseOrder ?? 0);
+    });
+    const latest = orderedCalls.at(-1);
+    if (!latest) {
+        group.remove();
         return;
     }
 
-    const priorNotices = [...chatContainer.querySelectorAll(".tool-use-notice")]
-        .filter(element => element !== notice &&
-            element.dataset.toolTurnId === call.turn_id);
-    const insertionAnchor = priorNotices.at(-1) || userMessage;
-    if (insertionAnchor.nextElementSibling !== notice) insertionAnchor.after(notice);
+    group.classList.add("tool-use-group");
+    group.dataset.toolCallId = latest.call_id || latest.callId || "";
+    if (latest.turn_id) group.dataset.toolTurnId = latest.turn_id;
+    group.title = latest.error ? String(latest.error) : "Tool activity · latest call";
+
+    let summary = group.querySelector("summary");
+    if (!summary) summary = document.createElement("summary");
+    summary.className = "tool-use-group-summary";
+    summary.replaceChildren();
+
+    const latestLabel = document.createElement("span");
+    latestLabel.className = "tool-use-group-latest";
+    latestLabel.textContent = describeToolUseCall(latest, residentName);
+    const count = document.createElement("span");
+    count.className = "tool-use-group-count";
+    count.textContent = orderedCalls.length === 1 ? "1 call" : `${orderedCalls.length} calls`;
+    summary.setAttribute("aria-label", `${latestLabel.textContent}. ${count.textContent}. Expand to inspect tool activity.`);
+    summary.append(latestLabel, count);
+
+    let callList = group.querySelector(".tool-use-group-calls");
+    if (!callList) callList = document.createElement("div");
+    callList.className = "tool-use-group-calls";
+    callList.replaceChildren();
+    for (const call of [...orderedCalls].reverse()) {
+        const row = document.createElement("div");
+        row.className = "tool-use-call";
+        row.dataset.status = String(call.status || "unknown");
+
+        const label = document.createElement("div");
+        label.className = "tool-use-call-label";
+        label.textContent = describeToolUseCall(call, residentName);
+        row.appendChild(label);
+
+        const rawTarget = call.display_target || call.displayTarget || "";
+        const target = typeof rawTarget === "string" ? rawTarget.trim() : "";
+        if (target) {
+            const targetLine = document.createElement("div");
+            targetLine.className = "tool-use-call-target";
+            targetLine.textContent = target;
+            row.appendChild(targetLine);
+        }
+        if (call.error) {
+            const errorLine = document.createElement("div");
+            errorLine.className = "tool-use-call-error";
+            errorLine.textContent = String(call.error);
+            row.appendChild(errorLine);
+        }
+        callList.appendChild(row);
+    }
+
+    group.replaceChildren(summary, callList);
+}
+
+function renderToolCallNotice(call) {
+    if (!call || typeof call.call_id !== "string" || typeof call.turn_id !== "string") return;
+
+    const liveStream = liveTurnStreams.get(call.turn_id);
+    const liveNotice = liveStream?.toolNotices?.find(item => item.callId === call.call_id);
+    if (liveNotice) {
+        liveNotice.capability = call.capability || liveNotice.capability;
+        liveNotice.status = call.status || liveNotice.status;
+        liveNotice.displayTarget = call.display_target || liveNotice.displayTarget || "";
+        liveNotice.error = call.error || liveNotice.error || null;
+        renderLiveStream(liveStream);
+        for (const duplicate of chatContainer.querySelectorAll(".tool-use-group")) {
+            if (duplicate.dataset.toolTurnId === call.turn_id &&
+                !duplicate.classList.contains("live-tool-notice")) duplicate.remove();
+        }
+        return;
+    }
+
+    const existingGroup = [...chatContainer.querySelectorAll(".tool-use-group")]
+        .find(element => element.dataset.toolTurnId === call.turn_id &&
+            !element.classList.contains("live-tool-notice"));
+    const userMessage = [...chatContainer.querySelectorAll(".message[data-message-id]")]
+        .find(element => element.dataset.messageId === call.user_message_id);
+    if (!userMessage) {
+        existingGroup?.remove();
+        return;
+    }
+
+    const group = existingGroup || document.createElement("details");
+    group.className = "message system tool-use-notice";
+    group.classList.add("tool-use-group");
+    group.dataset.toolTurnId = call.turn_id;
+
+    const callMap = group._houseToolCalls instanceof Map ? group._houseToolCalls : new Map();
+    const previous = callMap.get(call.call_id);
+    callMap.set(call.call_id, {
+        ...(previous || {}),
+        ...call,
+        _houseOrder: previous?._houseOrder ?? callMap.size,
+    });
+    group._houseToolCalls = callMap;
+
+    renderToolUseGroupElement(group, [...callMap.values()], residentNameForToolCall(call));
+    if (!existingGroup) userMessage.after(group);
 }
 
 function updateTurnControls() {
@@ -5017,88 +5082,91 @@ function renderLiveStreamNow(stream) {
     if (!Array.isArray(stream.elements)) stream.elements = [];
     if (!Array.isArray(stream.toolNotices)) stream.toolNotices = [];
 
-    // Rebuild this turn's transient items in their conversational order:
-    // assistant text, completed tool notices, then the next assistant text.
+    // Keep all tool calls from this turn in one expandable group. Its position
+    // follows the segment that preceded the most recently created tool call.
     const residentName = residentNameForToolCall(stream.residentId);
+    const notices = Array.isArray(stream.toolNotices) ? [...stream.toolNotices] : [];
+    const lastToolSegmentIndex = notices.length
+        ? Math.min(
+            stream.segments.length - 1,
+            Math.max(0, ...notices.map(item =>
+                Number.isInteger(item.afterSegmentIndex) ? item.afterSegmentIndex : stream.segments.length - 1
+            ))
+        )
+        : -1;
+    const toolCalls = notices.map((notice, index) => ({
+        call_id: notice.callId || `live-tool-${index + 1}`,
+        turn_id: stream.turnId,
+        capability: notice.capability,
+        display_target: notice.displayTarget,
+        status: notice.status,
+        error: notice.error || null,
+        _houseOrder: index,
+    }));
     const items = [];
     stream.segments.forEach((segment, index) => {
         items.push({ kind: "assistant", index, text: segment });
-        for (const notice of stream.toolNotices) {
-            if (notice.afterSegmentIndex === index) items.push({ kind: "tool", notice });
+        if (toolCalls.length && index === lastToolSegmentIndex) {
+            items.push({ kind: "tool-group", calls: toolCalls });
         }
     });
 
     while (stream.elements.length > items.length) stream.elements.pop()?.remove();
-    while (stream.elements.length < items.length) {
-        const message = document.createElement("div");
-        message.className = "message assistant live-stream-message";
-        message.dataset.streamTurnId = stream.turnId;
-        if (stream.userMessageId) message.dataset.streamUserMessageId = stream.userMessageId;
-        message.setAttribute("aria-live", "polite");
-        message.setAttribute("aria-atomic", "false");
-        const speaker = document.createElement("div");
-        speaker.className = "message-speaker";
-        speaker.textContent = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
-        const content = document.createElement("div");
-        content.className = "message-content";
-        const status = document.createElement("div");
-        status.className = "live-message-status";
-        const statusLabel = document.createElement("span");
-        statusLabel.className = "live-message-status-label";
-        const elapsedLabel = document.createElement("span");
-        elapsedLabel.className = "live-message-elapsed";
-        elapsedLabel.setAttribute("aria-live", "off");
-        elapsedLabel.hidden = true;
-        status.append(statusLabel, elapsedLabel);
-        const detail = document.createElement("div");
-        detail.className = "live-message-detail";
-        message.append(speaker, content, status, detail);
-        stream.elements.push(message);
-    }
-
     items.forEach((item, itemIndex) => {
-        const message = stream.elements[itemIndex];
+        const expectedTag = item.kind === "tool-group" ? "DETAILS" : "DIV";
+        let message = stream.elements[itemIndex];
+        if (message && message.tagName !== expectedTag) {
+            message.remove();
+            message = null;
+        }
+        if (!message) {
+            message = document.createElement(item.kind === "tool-group" ? "details" : "div");
+            stream.elements[itemIndex] = message;
+            if (item.kind === "assistant") {
+                message.className = "message assistant live-stream-message";
+                message.dataset.streamTurnId = stream.turnId;
+                if (stream.userMessageId) message.dataset.streamUserMessageId = stream.userMessageId;
+                message.setAttribute("aria-live", "polite");
+                message.setAttribute("aria-atomic", "false");
+                const speaker = document.createElement("div");
+                speaker.className = "message-speaker";
+                speaker.textContent = residents.find(item => item.id === selectedResidentId)?.name || "Resident";
+                const content = document.createElement("div");
+                content.className = "message-content";
+                const status = document.createElement("div");
+                status.className = "live-message-status";
+                const statusLabel = document.createElement("span");
+                statusLabel.className = "live-message-status-label";
+                const elapsedLabel = document.createElement("span");
+                elapsedLabel.className = "live-message-elapsed";
+                elapsedLabel.setAttribute("aria-live", "off");
+                elapsedLabel.hidden = true;
+                status.append(statusLabel, elapsedLabel);
+                const detail = document.createElement("div");
+                detail.className = "live-message-detail";
+                message.append(speaker, content, status, detail);
+            }
+        }
         if (stream.userMessageId && message.dataset.streamUserMessageId !== stream.userMessageId) {
             message.dataset.streamUserMessageId = stream.userMessageId;
         }
         const messageTitle = stream.error || "";
         if (message.title !== messageTitle) message.title = messageTitle;
-        const nextClassName = item.kind === "tool"
+        const nextClassName = item.kind === "tool-group"
             ? "message system tool-use-notice live-tool-notice"
             : "message assistant live-stream-message";
         if (message.className !== nextClassName) message.className = nextClassName;
         if (message.dataset.streamTurnId !== stream.turnId) message.dataset.streamTurnId = stream.turnId;
-        if (item.kind === "tool") {
-            if (message.dataset.toolCallId !== item.notice.callId) message.dataset.toolCallId = item.notice.callId;
-            if (message.dataset.toolTurnId !== stream.turnId) message.dataset.toolTurnId = stream.turnId;
+        if (item.kind === "tool-group") {
+            message.classList.add("tool-use-group");
+            renderToolUseGroupElement(message, item.calls, residentName);
         } else {
+            message.classList.remove("tool-use-group");
             delete message.dataset.toolCallId;
             delete message.dataset.toolTurnId;
-        }
-        const content = message.querySelector(".message-content");
-        const status = message.querySelector(".live-message-status");
-        const detail = message.querySelector(".live-message-detail");
-        if (item.kind === "tool") {
-            const capability = String(item.notice.capability || "unknown capability");
-            const labels = {
-                requested: `${residentName} requested ${capability}.`,
-                awaiting_approval: `${residentName} is waiting for approval to use ${capability}.`,
-                executing: `${residentName} is using ${capability}.`,
-                succeeded: `${residentName} used ${capability}.`,
-                failed: `${residentName} tried ${capability}, but it failed.`,
-                not_executed: `${residentName} did not execute ${capability}.`,
-                uncertain: `${residentName} used ${capability}; the outcome is uncertain.`,
-            };
-            const label = labels[item.notice.status] || `${residentName} requested ${capability}.`;
-            const target = typeof item.notice.displayTarget === "string" ? item.notice.displayTarget : "";
-            const toolText = target ? `${label} · ${target}` : label;
-            if (content && content.textContent !== toolText) content.textContent = toolText;
-            if (status && !status.hidden) status.hidden = true;
-            if (detail) {
-                if (detail.textContent) detail.textContent = "";
-                if (!detail.hidden) detail.hidden = true;
-            }
-        } else {
+            const content = message.querySelector(".message-content");
+            const status = message.querySelector(".live-message-status");
+            const detail = message.querySelector(".live-message-detail");
             if (content) {
                 const renderMode = stream.active ? "plain" : "markdown";
                 if (message._houseRenderedText !== item.text || message.dataset.renderMode !== renderMode) {
@@ -5589,15 +5657,18 @@ function connectHouseEventStream() {
                     displayTarget: target,
                     afterSegmentIndex: Math.max(0, (stream.segments?.length || 1) - 1),
                     status,
+                    error: payload.data?.error || null,
+                    _houseOrder: notices.length,
                 };
                 notices.push(notice);
             } else {
                 notice.status = status;
                 notice.capability = capability || notice.capability;
                 notice.displayTarget = target || notice.displayTarget;
+                notice.error = payload.data?.error || notice.error || null;
             }
-            for (const duplicate of chatContainer.querySelectorAll(".tool-use-notice")) {
-                if (duplicate.dataset.toolCallId === callId &&
+            for (const duplicate of chatContainer.querySelectorAll(".tool-use-group")) {
+                if (duplicate.dataset.toolTurnId === stream.turnId &&
                     !duplicate.classList.contains("live-tool-notice")) duplicate.remove();
             }
             // Defer the split until assistant text resumes, but never hide the

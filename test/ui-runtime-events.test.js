@@ -277,13 +277,23 @@ test('browser renders resident preparation, queue, inference, and requested-tool
 });
 
 
+test('tool calls render as one expandable per-turn group with the latest call and total count visible', () => {
+  assert.match(source, /function renderToolUseGroupElement\(group, calls, residentName\)/);
+  assert.match(source, /const latest = orderedCalls\.at\(-1\)/);
+  assert.match(source, /tool-use-group-count/);
+  assert.match(source, /orderedCalls\.length === 1 \? "1 call"/);
+  assert.match(source, /kind: "tool-group"/);
+  assert.match(html, /\.tool-use-group > summary/);
+  assert.match(html, /\.tool-use-group-calls/);
+});
+
 test('conversation history restores durable tool-use notices after reload and sync', () => {
   assert.match(source, /renderConversationMessages\(messages, state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
   assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
   assert.match(source, /function renderToolCallNotice\(call\)/);
-  assert.match(source, /dataset\.toolCallId = call\.call_id/);
+  assert.match(source, /group\.dataset\.toolCallId = latest\.call_id/);
   assert.ok(source.includes("${residentName} used ${capability}."));
-  assert.match(source, /insertionAnchor\.after\(notice\)/);
+  assert.match(source, /userMessage\.after\(group\)/);
   assert.match(source, /tool-use-notice/);
 });
 
@@ -295,10 +305,10 @@ test('House runtime events carry the originating user message ID from turn creat
 
 test('tool notices wait for their originating prompt and reconcile with live call IDs', () => {
   assert.match(source, /payload\.data\?\.user_message\?\.id \|\| payload\.user_message_id/);
-  assert.match(source, /dataset\.toolCallId = item\.notice\.callId/);
+  assert.match(source, /group\.dataset\.toolCallId = latest\.call_id/);
   assert.match(source, /tool-use-notice live-tool-notice/);
   assert.match(source, /const liveNotice = liveStream\?\.toolNotices\?\.find/);
-  assert.match(source, /if \(!userMessage\) \{\s*notice\.remove\(\);\s*return;/);
+  assert.match(source, /if \(!userMessage\) \{\s*existingGroup\?\.remove\(\);\s*return;/);
   assert.doesNotMatch(source, /else chatContainer\.appendChild\(notice\)/);
   assert.match(source, /Keep the elements detached[\s\S]*?renderMessage supplies the canonical user-message anchor/);
   assert.match(source, /if \(element\.parentElement === chatContainer\) element\.remove\(\)/);
