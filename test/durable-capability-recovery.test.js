@@ -406,6 +406,13 @@ test('memory-link mutations reconcile from an exact atomic native-call receipt',
     }),
     false,
   );
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(
+      uncertainCall, { decision: 'confirmed_not_applied' }, { storage, turn: terminalTurn },
+    ),
+    CLASS.COMPLETED,
+    'an exact atomic House receipt takes precedence over contradictory owner metadata',
+  );
   assert.deepEqual(listResidentUnresolvedCapabilityOutcomes(storage, resident.id), []);
 
   const mismatchedCall = {
