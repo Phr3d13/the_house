@@ -2982,7 +2982,8 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
   const initialSystem = calls[0].messages.filter(message => message.role === 'system')
     .map(message => message.content).join('\n');
   assert.match(initialSystem, /HOUSE TOOL CATALOG/);
-  assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL|MEMORY CHECKPOINT/);
+  assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL:/);
+  assert.match(initialSystem, /RESPONSE CLOSURE:/);
   assert.deepEqual(executions, [{
     name: 'house_web_search',
     args: { query: 'Ollama API documentation' },
