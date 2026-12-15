@@ -2520,16 +2520,25 @@ func Serve(ln net.Listener) error {
 
 	blobsDir, err := manifest.BlobsPath("")
 	if err != nil {
-		return err
+		return fmt.Errorf("startup stage resolve model blob directory: %w", err)
 	}
+	slog.Info("startup stage started", "stage", "prune_split_model_directories", "path", blobsDir)
+	stageStarted := time.Now()
 	if err := llm.PruneSplitModelDirs(blobsDir, time.Now().Add(-layerPruneGracePeriod)); err != nil {
-		return err
+		return fmt.Errorf("startup stage prune_split_model_directories failed after %s: %w", time.Since(stageStarted), err)
 	}
+	slog.Info("startup stage completed", "stage", "prune_split_model_directories", "elapsed", time.Since(stageStarted).String())
+
+	slog.Info("startup stage started", "stage", "fix_blobs", "path", blobsDir)
+	stageStarted = time.Now()
 	if err := fixBlobs(blobsDir); err != nil {
-		return err
+		return fmt.Errorf("startup stage fix_blobs failed after %s: %w", time.Since(stageStarted), err)
 	}
+	slog.Info("startup stage completed", "stage", "fix_blobs", "elapsed", time.Since(stageStarted).String())
 
 	if !envconfig.NoPrune() {
+		slog.Info("startup stage started", "stage", "ordinary_pruning")
+		stageStarted = time.Now()
 		if _, err := manifest.Manifests(false); err != nil {
 			slog.Warn("corrupt manifests detected, skipping prune operation.  Re-pull or delete to clear", "error", err)
 		} else {
@@ -2549,6 +2558,9 @@ func Serve(ln net.Listener) error {
 				}
 			}
 		}
+		slog.Info("startup stage completed", "stage", "ordinary_pruning", "elapsed", time.Since(stageStarted).String())
+	} else {
+		slog.Info("startup stage skipped", "stage", "ordinary_pruning", "reason", "OLLAMA_NOPRUNE is enabled")
 	}
 
 	s := &Server{addr: ln.Addr()}
@@ -2574,6 +2586,7 @@ func Serve(ln net.Listener) error {
 	s.sched = sched
 	s.modelCaches.Start(ctx)
 
+	slog.Info("startup stage completed", "stage", "http_listener", "address", ln.Addr().String())
 	slog.Info(fmt.Sprintf("Listening on %s (version %s)", ln.Addr(), version.Version))
 	srvr := &http.Server{
 		// Use http.DefaultServeMux so we get net/http/pprof for
