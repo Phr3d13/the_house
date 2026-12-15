@@ -1587,6 +1587,18 @@ export class ToolExecutor {
             };
           }),
           {
+            capability: HOUSE_TOOL_CATALOG_NAME,
+            access_layer: 'house_managed',
+            registered: true,
+            enabled: catalogEnabled,
+            exposed_to_session: suppliedCapabilities?.has(HOUSE_TOOL_CATALOG_NAME) === true,
+            callable_now: catalogEnabled && suppliedCapabilities?.has(HOUSE_TOOL_CATALOG_NAME) === true,
+            availability: catalogEnabled ? 'available' : 'not_exposed_to_this_turn',
+            request_via: null,
+            requires_owner_approval: false,
+            notes: 'This is the discovery directory for resident tools. It reveals only tools enabled for this resident; discovery does not grant permission.',
+          },
+          {
             capability: 'image_inspection',
             access_layer: 'house_managed',
             registered: false,
