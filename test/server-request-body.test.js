@@ -11,7 +11,7 @@ function requestStream(url = '/api/v1/conversations/conversation/messages') {
 }
 
 test('request body parser preserves UTF-8 characters split across network chunks', async () => {
-  const server = new HouseServer();
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false });
   const request = requestStream();
   const parsed = server.readRequestBody(request);
   request.write(Buffer.from('{"content":"caf'));
@@ -22,7 +22,7 @@ test('request body parser preserves UTF-8 characters split across network chunks
 });
 
 test('request body parser rejects invalid UTF-8 instead of replacing bytes', async () => {
-  const server = new HouseServer();
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false });
   const request = requestStream();
   const parsed = server.readRequestBody(request);
   request.end(Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d]));
@@ -32,7 +32,7 @@ test('request body parser rejects invalid UTF-8 instead of replacing bytes', asy
 });
 
 test('request body parser settles when the client aborts during upload', async () => {
-  const server = new HouseServer();
+  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false });
   const request = requestStream();
   const parsed = server.readRequestBody(request);
   request.write(Buffer.from('{"content":"partial'));
