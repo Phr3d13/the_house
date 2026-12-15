@@ -141,7 +141,6 @@ func (b *blobDownload) discardPartialState(partFilePaths []string) error {
 		return fmt.Errorf("remove invalid partial blob %s: %w", b.Name+"-partial", err)
 	}
 	b.Parts = nil
-	b.Total = 0
 	b.Completed.Store(0)
 	return nil
 }
