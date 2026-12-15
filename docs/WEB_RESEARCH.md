@@ -1,6 +1,6 @@
 # House public web research
 
-The House provides two read-only resident capabilities for public internet
+The House provides three read-only resident capabilities for public internet
 research:
 
 - `house_web_search` searches ordinary public search-engine result pages. It
@@ -8,18 +8,29 @@ research:
   hostname asks House to restrict returned results to that site.
 - `house_web_read` opens a public HTTP/HTTPS page and returns bounded cleaned
   readable text, metadata, links, and the final URL after redirects.
+- `house_knowyourmeme` performs a complete KYM meme lookup in one call: it
+  searches from a plain meme name, selects among actual meme-entry URLs,
+  retrieves the best entry, and returns the page text, structured metadata,
+  named sections, and alternate candidates. An exact KYM meme-entry URL skips
+  discovery. Use this for meme lookups rather than manually chaining the two
+  general-purpose web tools.
 
 ## Know Your Meme support
 
-For meme research, residents call `house_web_search` with
-`site: "knowyourmeme.com"` and the plain meme name as the query. House
-automatically searches the ordinary text query `knowyourmeme {query}` first,
-then falls back to `site:knowyourmeme.com {query}` only if neither search
-engine finds a KYM page. It enforces the hostname locally, so results from
-Reddit or other sites are discarded even when a search engine ignores the site
-restriction. Jarvis should not type the `site:` operator into the query.
-KYM-specific search combines the public search-engine index with the site's
-own public discovery surfaces:
+For meme research, residents should use `house_knowyourmeme` and
+provide a plain meme name (for example, `"Loss"` or `"Dancing Baby"`). House
+searches `knowyourmeme {query}` first and falls back to
+`site:knowyourmeme.com {query}` only if neither engine finds an on-domain
+page. It filters results to actual KYM meme-entry routes, ranks likely matches,
+and opens up to three candidates automatically. It returns the first complete
+entry page and includes alternate entry URLs when the match is ambiguous. An
+exact HTTPS KYM meme-entry URL skips discovery. Jarvis does not need to invoke
+`house_web_search` or `house_web_read` for this workflow.
+
+The search is strictly constrained to Know Your Meme pages locally, so
+off-domain results from Reddit or other sites are discarded even when a search
+engine ignores the site restriction. KYM-specific search combines the public
+search-engine index with the site's own public discovery surfaces:
 
 - Confirmed-entry feed: `https://knowyourmeme.com/memes.rss`
 - Submission feed: `https://knowyourmeme.com/memes/submissions.rss`
@@ -55,52 +66,39 @@ API.
 
 ### Recommended resident workflow
 
-For a meme-origin question, the model-facing tool schemas include this same
-workflow:
-
-1. Search the meme name plainly. For example, use `house_web_search` with
-   query `"Dancing Baby"`, site `"knowyourmeme.com"`, and limit 5–8.
-   House adds the `knowyourmeme` keyword automatically. Add an angle such as
-   `origin` or `spread` when that will help identify the right entry.
-2. Choose a result whose title/URL matches the subject. Pass its exact `url`
-   to `house_web_read`; do not invent a slug. When a URL was provided by the
-   owner, skip search and read it directly.
-3. Read `data.content` and `data.knowyourmeme.section_content`. The latter
-   contains named section headings and extracted body text when the page's HTML
-   exposes them. Check status, type, year, origin, region, tags, and references
-   as supplementary metadata; do not substitute metadata labels for the
-   explanatory section text.
-4. Check `partial`. When it is `true`, the response is an RSS/sitemap summary,
-   not the complete entry. Do not state that the entry lacks history or
-   examples just because they are absent from the summary. Search a more
-   specific query, open another matching entry, or corroborate the claim from
-   another source.
-5. Keep the source URL with any factual conclusion. For historical claims,
-   separate the first documented appearance from later popularization and
-   distinguish KYM's account from independent corroboration.
-
-A search call has this argument shape:
+For a meme lookup, the model-facing tool schema exposes a single operation:
 
 ```json
 {
-  "query": "Dancing Baby",
-  "site": "knowyourmeme.com",
-  "limit": 8
+  "meme": "Dancing Baby"
 }
 ```
 
-A read call uses the exact result URL:
+The response includes `found`, the selected canonical `url`, complete
+`content`, `knowyourmeme.section_content`, metadata such as status/type/year
+and origin, and a `lookup` object. That object identifies whether the lookup
+used an exact URL or search, the number of candidates found/checked, whether
+the page was complete, and alternate KYM entry URLs.
 
-```json
-{
-  "url": "https://knowyourmeme.com/memes/dancing-baby",
-  "max_chars": 30000
-}
-```
+1. Call `house_knowyourmeme` with the meme name alone first. Add a
+   distinguishing phrase only when the name is ambiguous.
+2. Read the selected entry's full content and named sections. Do not rely on
+   title/snippet alone.
+3. Review `lookup.alternatives` when multiple entries could match. If the
+   selected page is not the intended meme, call the tool again with a more
+   distinctive name or the exact candidate URL.
+4. Check `found`, `partial`, and `lookup.complete_page`. A partial result
+   is only an official feed summary, not the full entry history. A
+   `found: false` result may include other KYM page types or candidates that
+   could not be read; inspect those leads rather than inventing an entry.
+5. Keep the canonical source URL with factual conclusions. For origin claims,
+   distinguish first documented appearance from later popularization and
+   corroborate important dates independently.
 
-The example URL is illustrative; models must use the actual returned or
-owner-provided URL, not assume that any slug exists. House tries the literal
-`knowyourmeme Dancing Baby` search before using a site operator.
+For broader research and independent corroboration, Jarvis can still use
+`house_web_search` and `house_web_read` as general-purpose tools. When the
+owner supplies an exact KYM meme-entry URL, pass it directly as the `meme`
+value; no separate search call is needed.
 
 ## Design boundary
 
