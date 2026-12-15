@@ -12,6 +12,7 @@ const API_BASE_URL = 'https://ollamadb.dev/api/v1';
 const CACHE_VERSION = 1;
 const MAX_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_POPULAR_MODELS = 100;
+const MAX_RECENT_MODELS = 100;
 const MAX_SEARCHES = 80;
 const MAX_MODELS_PER_SEARCH = 40;
 const DEFAULT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
@@ -130,6 +131,7 @@ export class OllamaDbCatalog {
     this.requestIntervalMs = options.requestIntervalMs ?? REQUEST_INTERVAL_MS;
     this.maxKeyedRequestsPerMinute = options.maxKeyedRequestsPerMinute ?? MAX_KEYED_REQUESTS_PER_MINUTE;
     this.popularModels = [];
+    this.recentModels = [];
     this.searches = Object.create(null);
     this.catalogUpdatedAt = null;
     this.lastRefreshedAt = null;
@@ -154,6 +156,7 @@ export class OllamaDbCatalog {
           const cache = JSON.parse(statAndText);
           if (cache?.version === CACHE_VERSION) {
             this.popularModels = extractModels({ data: cache.popular_models }).slice(0, MAX_POPULAR_MODELS);
+            this.recentModels = extractModels({ data: cache.recent_models }).slice(0, MAX_RECENT_MODELS);
             this.catalogUpdatedAt = asText(cache.catalog_updated_at, 100);
             this.lastRefreshedAt = asText(cache.last_refreshed_at, 80);
             this.lastCheckedAt = asText(cache.last_checked_at, 80);
@@ -208,6 +211,7 @@ export class OllamaDbCatalog {
     return {
       provider: 'ollamadb',
       popular_models: [...this.popularModels],
+      recent_models: [...this.recentModels],
       status: this.#status(),
     };
   }
@@ -319,17 +323,39 @@ export class OllamaDbCatalog {
       limit: String(MAX_POPULAR_MODELS),
     });
     const payload = await this.#request('/models?' + params.toString(), { apiKey });
-    const models = extractModels(payload).slice(0, MAX_POPULAR_MODELS);
-    if (models.length || Number(payload.total_count) === 0) {
-      this.popularModels = models;
-      this.lastRefreshedAt = new Date(this.now()).toISOString();
-      this.lastError = null;
-      const responseUpdatedAt = extractUpdatedAt(payload);
-      if (responseUpdatedAt) this.catalogUpdatedAt = responseUpdatedAt;
-      await this.#persist();
-    } else {
-      throw new Error('OllamaDB returned no valid model records');
+    const popularModels = extractModels(payload).slice(0, MAX_POPULAR_MODELS);
+    if (!popularModels.length && Number(payload.total_count) !== 0) {
+      throw new Error('OllamaDB returned no valid popular model records');
     }
+    this.popularModels = popularModels;
+
+    // A second bounded index gives newly published models a chance to appear
+    // before popularity counts catch up. Preserve the previous recent index if
+    // this optional request fails; the popular index remains usable.
+    if (await this.#acquireKeyedRequestSlot()) {
+      try {
+        const recentParams = new URLSearchParams({
+          sort_by: 'last_updated',
+          order: 'desc',
+          limit: String(MAX_RECENT_MODELS),
+        });
+        const recentPayload = await this.#request('/models?' + recentParams.toString(), { apiKey });
+        const recentModels = extractModels(recentPayload).slice(0, MAX_RECENT_MODELS);
+        if (recentModels.length || Number(recentPayload.total_count) === 0) {
+          this.recentModels = recentModels;
+        } else {
+          throw new Error('OllamaDB returned no valid recently updated model records');
+        }
+      } catch (error) {
+        this.lastError = 'Popular models refreshed; recent-model refresh failed: ' + sanitizeError(error);
+      }
+    }
+
+    this.lastRefreshedAt = new Date(this.now()).toISOString();
+    if (!this.lastError) this.lastError = null;
+    const responseUpdatedAt = extractUpdatedAt(payload);
+    if (responseUpdatedAt) this.catalogUpdatedAt = responseUpdatedAt;
+    await this.#persist();
     return this.#status();
   }
 
@@ -410,7 +436,7 @@ export class OllamaDbCatalog {
   }
 
   #findCachedModels(query) {
-    const models = [...this.popularModels];
+    const models = [...this.popularModels, ...this.recentModels];
     for (const entry of Object.values(this.searches)) {
       if (Array.isArray(entry?.models)) models.push(...entry.models);
     }
@@ -432,6 +458,7 @@ export class OllamaDbCatalog {
     const snapshot = JSON.stringify({
       version: CACHE_VERSION,
       popular_models: this.popularModels.slice(0, MAX_POPULAR_MODELS),
+      recent_models: this.recentModels.slice(0, MAX_RECENT_MODELS),
       searches: this.searches,
       catalog_updated_at: this.catalogUpdatedAt,
       last_refreshed_at: this.lastRefreshedAt,
