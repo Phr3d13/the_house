@@ -80,6 +80,9 @@ export class HouseServer extends CoreHouseServer {
       tlsEnabled: options.tlsEnabled ?? false,
       allowInsecureRemote: options.allowInsecureRemote ?? false,
       secureCookies: options.secureCookies ?? false,
+      // Unit/integration tests must not make outbound OllamaDB requests merely
+      // because the developer has configured a real API key in server.env.
+      ollamaDbCatalogAutoRefresh: options.ollamaDbCatalogAutoRefresh ?? false,
       runtimeFactory,
       ownerApiKey: options.ownerApiKey ?? TEST_OWNER_API_KEY,
     });
