@@ -2014,7 +2014,7 @@ export class ToolExecutor {
       ['house_workspace_write', 'Create, update, or delete a regular text file inside the owner-configured workspace. Every invocation requires one-time owner approval before execution. The approval request shows the operation and arguments. Absolute paths, hidden paths, symlinks, sensitive files, binary content, and directories are not allowed.', {
         type: 'object', properties: { operation: { type: 'string', enum: ['create', 'update', 'delete'] }, path: { type: 'string', minLength: 1, maxLength: 1000 }, content: { type: 'string', maxLength: 131072, description: 'UTF-8 file content, required for create and update; omit for delete.' } }, required: ['operation', 'path'],
       }],
-      ['house_list_capabilities', 'List House capabilities, whether the owner has enabled them, whether their function definitions are currently supplied, and whether they can be discovered through the House tool catalog. This reports authorization and discovery state, not proof that a tool has successfully run.', {
+      ['house_list_capabilities', 'Inventory House capabilities and their authorization/discovery state; this does not make the listed names callable. In catalog mode, availability=discoverable or not_exposed_to_this_turn means you must call house_tool_catalog using the exact request_via capability name (or a task description), then wait for its full function definition on the next inference step. Invoke only function definitions actually supplied to the current inference request. This reports access state, not proof that a tool has successfully run.', {
         type: 'object', properties: {},
       }],
       ['house_list_goals', 'List this resident\'s House goals.', {
