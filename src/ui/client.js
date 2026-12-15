@@ -1186,7 +1186,7 @@ async function refreshManagedModels() {
 
 async function openManagedModelManager() {
     managedModelManagerModal.classList.remove("hidden");
-    await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
+    await Promise.all([refreshManagedModels(), refreshManagedCatalog(true)]);
 }
 
 async function removeManagedModel(model) {
