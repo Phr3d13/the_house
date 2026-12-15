@@ -20,8 +20,8 @@ research:
 For meme research, residents should use `house_knowyourmeme` and
 provide a plain meme name (for example, `"Loss"` or `"Dancing Baby"`). House
 searches `knowyourmeme {query}` first and falls back to
-`site:knowyourmeme.com {query}` only if neither engine finds an on-domain
-page. It filters results to actual KYM meme-entry routes, ranks likely matches,
+`site:knowyourmeme.com {query}` only if that pass produces no KYM entry
+matches from either search engine or the supplemental feeds. It filters results to actual KYM meme-entry routes, ranks likely matches,
 and opens up to three candidates automatically. It returns the first complete
 entry page and includes alternate entry URLs when the match is ambiguous. An
 exact HTTPS KYM meme-entry URL skips discovery. Jarvis does not need to invoke
