@@ -163,9 +163,9 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status code %d while inspecting blob size", resp.StatusCode)
 	}
-	b.Total = resp.ContentLength
-	if b.Total <= 0 {
-		return fmt.Errorf("registry returned an invalid Content-Length %d while inspecting blob size", b.Total)
+	b.Total, err = strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
+	if err != nil || b.Total <= 0 {
+		return fmt.Errorf("registry returned an invalid Content-Length %q while inspecting blob size", resp.Header.Get("Content-Length"))
 	}
 
 	validPartialState := len(partFilePaths) > 0
