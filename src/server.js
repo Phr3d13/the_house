@@ -2160,7 +2160,7 @@ export class HouseServer {
         }
       }
 
-      const managedPullJobMatch = path.match(/^inference\\/managed\\/models\\/pull\\/([^/]+)(?:\\/(cancel))?$/);
+      const managedPullJobMatch = path.match(/^inference\/managed\/models\/pull\/([^/]+)(?:\/(cancel))?$/);
       if (managedPullJobMatch && managedPullJobMatch[2] === 'cancel' && method === 'POST') {
         try {
           const job = await this.managedModelPullManager.cancel(decodeURIComponent(managedPullJobMatch[1]));
