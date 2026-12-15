@@ -1052,6 +1052,7 @@ export class HouseServer {
               (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/visual-identity\/proposals\/[^/]+\/decision$/.test(path) && req.method === 'POST' ||
+              /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -2456,6 +2457,7 @@ export class HouseServer {
                 data: {
                   active_palette: identity.data.active_palette || null,
                   proposals: (identity.data.proposals || []).filter(item => item.status === 'pending'),
+                  palette_library: identity.data.palette_library || [],
                 },
               },
             };
@@ -2476,6 +2478,23 @@ export class HouseServer {
             statusCode: 200,
             body: this.api.reviewResidentVisualPalette(residentId, proposalMatch[2], body || {}, principal),
           };
+        }
+        const paletteLibraryMatch = path.match(/^residents\/([^/]+)\/visual-identity\/library\/([^/]+)\/(activate|favorite|duplicate)$/);
+        if (paletteLibraryMatch && method === 'POST') {
+          const [, residentId, paletteId, action] = paletteLibraryMatch;
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          }
+          if (!['owner', 'user'].includes(principal?.kind)) {
+            return { statusCode: 403, body: { success: false, error: 'Palette library access is not permitted' } };
+          }
+          const response = action === 'activate'
+            ? this.api.activateResidentVisualPalette(residentId, paletteId)
+            : action === 'favorite'
+              ? this.api.setResidentVisualPaletteFavorite(residentId, paletteId, body || {})
+              : this.api.duplicateResidentVisualPalette(residentId, paletteId, body || {});
+          return { statusCode: response.success ? 200 : 400, body: response };
         }
       }
 
