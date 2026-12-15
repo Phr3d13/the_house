@@ -234,7 +234,7 @@ export class HouseServer {
     this.managedInferenceFetch = options.managedInferenceFetch || globalThis.fetch;
     this.managedModelPullManager = options.managedModelPullManager || new ManagedModelPullManager({
       persistencePath: resolve(this.dataDir, 'inference', 'managed-model-pulls.json'),
-      fetchImpl: this.managedInferenceFetch,
+      fetchImpl: (...args) => this.managedInferenceFetch(...args),
       getEndpoint: () => this.#getManagedInferenceEndpoint(),
       onError: error => console.warn('[House model manager] Could not persist pull state:', error.message),
     });
