@@ -1172,6 +1172,8 @@ export class HouseTextResidentRuntime {
       // durable journal honest while a diagnostic request waits for the owner.
       let executionStarted = false;
       const lifecycle = {
+        exposed_capabilities: [...invocationExposedNames],
+        house_tool_catalog_enabled: catalogMode,
         onApprovalRequired: () => reportToolStep({ status: 'awaiting_approval' }),
         onExecutionStarting: async () => {
           if (executionStarted) return;
