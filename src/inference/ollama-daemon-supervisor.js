@@ -419,9 +419,9 @@ export class OllamaDaemonSupervisor {
     if (!this.exitResult && !this.spawnError) {
       try { child.kill('SIGTERM'); } catch { /* wait for the owned child and escalate below if needed */ }
       let outcome = await this.#waitForExit(this.shutdownTimeoutMs);
+      let forceSignalError = null;
       if (!outcome) {
         console.warn('[House inference] Daemon did not exit after SIGTERM; terminating only the child process House launched.');
-        let forceSignalError = null;
         try {
           if (child.kill('SIGKILL') === false) {
             forceSignalError = new Error('ChildProcess.kill returned false for SIGKILL');
