@@ -81,3 +81,9 @@ test('model manager suggests cached catalog matches while typing and enriches th
   assert.match(client, /managedModelMetadataLine/);
   assert.match(client, /managedModelSearchController\?\.abort\(\)/);
 });
+
+
+test('model manager reports when the last Ollama progress event arrived', () => {
+  assert.match(client, /job\.last_progress_at/);
+  assert.match(client, /last update/);
+});
