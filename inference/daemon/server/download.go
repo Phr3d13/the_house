@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,32 +131,101 @@ func (p *blobDownloadPart) Write(b []byte) (n int, err error) {
 	return n, nil
 }
 
+func (b *blobDownload) discardPartialState(partFilePaths []string) error {
+	for _, partFilePath := range partFilePaths {
+		if err := os.Remove(partFilePath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove invalid partial metadata %s: %w", partFilePath, err)
+		}
+	}
+	if err := os.Remove(b.Name + "-partial"); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove invalid partial blob %s: %w", b.Name+"-partial", err)
+	}
+	b.Parts = nil
+	b.Total = 0
+	b.Completed.Store(0)
+	return nil
+}
+
 func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *registryOptions) error {
 	partFilePaths, err := filepath.Glob(b.Name + "-partial-*")
 	if err != nil {
 		return err
 	}
 
-	for _, partFilePath := range partFilePaths {
-		part, err := b.readPart(partFilePath)
-		if err != nil {
-			return err
+	// Always confirm the blob size before restoring partial chunks. Sidecar
+	// metadata can be left incomplete if a previous process stops midway
+	// through final cleanup; trusting the sum of whatever files remain can
+	// produce a truncated or misaligned blob that only fails SHA verification.
+	resp, err := makeRequestWithRetry(ctx, http.MethodHead, requestURL, nil, nil, opts)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status code %d while inspecting blob size", resp.StatusCode)
+	}
+	b.Total = resp.ContentLength
+	if b.Total <= 0 {
+		return fmt.Errorf("registry returned an invalid Content-Length %d while inspecting blob size", b.Total)
+	}
+
+	validPartialState := len(partFilePaths) > 0
+	var restoredParts []*blobDownloadPart
+	if validPartialState {
+		for _, partFilePath := range partFilePaths {
+			part, readErr := b.readPart(partFilePath)
+			if readErr != nil {
+				validPartialState = false
+				break
+			}
+			completed := part.Completed.Load()
+			if part.N < 0 || part.Offset < 0 || part.Size <= 0 ||
+				completed < 0 || completed > part.Size ||
+				part.Offset > b.Total || part.Size > b.Total-part.Offset {
+				validPartialState = false
+				break
+			}
+			restoredParts = append(restoredParts, part)
+		}
+	}
+
+	if validPartialState {
+		sort.Slice(restoredParts, func(i, j int) bool {
+			return restoredParts[i].Offset < restoredParts[j].Offset
+		})
+		var expectedOffset int64
+		for _, part := range restoredParts {
+			if part.Offset != expectedOffset {
+				validPartialState = false
+				break
+			}
+			expectedOffset += part.Size
+		}
+		if expectedOffset != b.Total {
+			validPartialState = false
 		}
 
-		b.Total += part.Size
-		b.Completed.Add(part.Completed.Load())
-		b.Parts = append(b.Parts, part)
+		partialBlobInfo, statErr := os.Stat(b.Name + "-partial")
+		if statErr != nil || partialBlobInfo.Size() != b.Total {
+			validPartialState = false
+		}
+	}
+
+	if len(partFilePaths) > 0 {
+		if validPartialState {
+			b.Parts = restoredParts
+			for _, part := range b.Parts {
+				b.Completed.Add(part.Completed.Load())
+			}
+		} else {
+			slog.Warn("discarding incomplete or inconsistent partial blob state", "digest", b.Digest)
+			if err := b.discardPartialState(partFilePaths); err != nil {
+				return err
+			}
+		}
 	}
 
 	if len(b.Parts) == 0 {
-		resp, err := makeRequestWithRetry(ctx, http.MethodHead, requestURL, nil, nil, opts)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		b.Total, _ = strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
-
 		size := b.Total / numDownloadParts
 		switch {
 		case size < minDownloadPartSize:
