@@ -45,8 +45,7 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
     if (!checkpoint || checkpoint.resident_id !== residentId ||
         checkpoint.status !== 'interrupted' ||
         checkpoint.work_run_id || checkpoint.recovery_continuation_id ||
-        checkpoint.source_turn_id ||
-        (Array.isArray(checkpoint.source_event_ids) && checkpoint.source_event_ids.length > 0)) {
+        checkpoint.source_turn_id) {
       continue;
     }
 
@@ -57,6 +56,17 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
         !['failed', 'cancelled'].includes(item.status)) {
       continue;
     }
+    // #syncWorkCheckpoint always stores item.source_id as a source event. For
+    // this scheduler item that is its own resume-awake ID, not a conversation
+    // turn. Any additional source event could be real provenance and blocks
+    // automatic closure.
+    const expectedSourceIds = new Set([item.id, item.source_id].filter(
+      value => typeof value === 'string' && value,
+    ));
+    const sourceEventIds = Array.isArray(checkpoint.source_event_ids)
+      ? checkpoint.source_event_ids.filter(value => typeof value === 'string' && value)
+      : [];
+    if (sourceEventIds.some(value => !expectedSourceIds.has(value))) continue;
 
     const checkpointAttemptKey = checkpoint.associated_attempt_key ||
       checkpoint.active_attempt_key || null;
