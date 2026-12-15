@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -430,8 +431,24 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 		return err
 	}
 
-	// explicitly close the file so we can rename it
+	// explicitly close the file so we can verify it and rename it
 	if err := file.Close(); err != nil {
+		return err
+	}
+
+	// Validate the assembled bytes before promoting the partial file to a
+	// completed blob. A later verification failure would otherwise leave
+	// retries vulnerable to partial state that has already been discarded.
+	if err := verifyBlobFile(file.Name(), b.Digest); err != nil {
+		if errors.Is(err, errDigestMismatch) {
+			partPaths := make([]string, 0, len(b.Parts))
+			for _, part := range b.Parts {
+				partPaths = append(partPaths, part.Name())
+			}
+			if resetErr := b.discardPartialState(partPaths); resetErr != nil {
+				return fmt.Errorf("%v; discard corrupted partial state: %w", err, resetErr)
+			}
+		}
 		return err
 	}
 
@@ -743,4 +760,25 @@ func downloadBlob(ctx context.Context, opts downloadOpts) (cacheHit bool, _ erro
 	}
 
 	return false, download.Wait(ctx, opts.fn)
+}
+
+
+// verifyBlobFile checks a downloaded blob's SHA-256 before its partial file
+// is promoted to the final digest-named path.
+func verifyBlobFile(path, expectedDigest string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return fmt.Errorf("hash downloaded blob: %w", err)
+	}
+	actualDigest := fmt.Sprintf("sha256:%x", hash.Sum(nil))
+	if actualDigest != expectedDigest {
+		return fmt.Errorf("%w: want %s, got %s", errDigestMismatch, expectedDigest, actualDigest)
+	}
+	return nil
 }
