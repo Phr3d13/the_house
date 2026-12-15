@@ -123,7 +123,7 @@ export class ManagedModelPullManager {
       updated_at: this.now(),
       finished_at: null,
       progress: { status: 'Preparing to contact House Ollama', digest: null, total: null, completed: null },
-      last_progress_at: null,
+      last_progress_at: this.now(),
       error: null,
     };
     this.jobs.unshift(job);
@@ -214,12 +214,15 @@ export class ManagedModelPullManager {
       throw new DOMException('The operation was aborted', 'AbortError');
     }
 
+    const lastProgressAt = Date.parse(job.last_progress_at);
+    const baseline = Number.isFinite(lastProgressAt) ? lastProgressAt : Date.now();
+    const remainingMs = Math.max(1, baseline + this.progressStallTimeoutMs - Date.now());
     let timeout = null;
     let abortHandler = null;
     const stalled = new Promise((_, reject) => {
       timeout = setTimeout(() => reject(new Error(
         `No progress from House Ollama for ${Math.round(this.progressStallTimeoutMs / 1000)} seconds while downloading ${job.model}. The pull stream appears stalled. House stopped waiting; retry the same model tag to let Ollama resume retained data.`,
-      )), this.progressStallTimeoutMs);
+      )), remainingMs);
       abortHandler = () => reject(new DOMException('The operation was aborted', 'AbortError'));
       controller.signal.addEventListener('abort', abortHandler, { once: true });
     });
@@ -265,14 +268,27 @@ export class ManagedModelPullManager {
     if (typeof item.error === 'string' && item.error.trim()) throw new Error(item.error.trim());
 
     const progress = { ...job.progress };
-    if (typeof item.status === 'string' && item.status.trim()) progress.status = item.status.trim();
-    if (typeof item.digest === 'string') progress.digest = item.digest;
-    if (Number.isFinite(Number(item.total)) && Number(item.total) >= 0) progress.total = Number(item.total);
-    if (Number.isFinite(Number(item.completed)) && Number(item.completed) >= 0) progress.completed = Number(item.completed);
+    let madeProgress = false;
+    if (typeof item.status === 'string' && item.status.trim() && progress.status !== item.status.trim()) {
+      progress.status = item.status.trim();
+      madeProgress = true;
+    }
+    if (typeof item.digest === 'string' && progress.digest !== item.digest) {
+      progress.digest = item.digest;
+      madeProgress = true;
+    }
+    if (Number.isFinite(Number(item.total)) && Number(item.total) >= 0 && progress.total !== Number(item.total)) {
+      progress.total = Number(item.total);
+      madeProgress = true;
+    }
+    if (Number.isFinite(Number(item.completed)) && Number(item.completed) >= 0 && progress.completed !== Number(item.completed)) {
+      progress.completed = Number(item.completed);
+      madeProgress = true;
+    }
     job.progress = progress;
-    job.last_progress_at = this.now();
+    if (madeProgress) job.last_progress_at = this.now();
     job.status = 'pulling';
-    job.updated_at = job.last_progress_at;
+    job.updated_at = this.now();
     this.#schedulePersist();
     return item.status === 'success';
   }
