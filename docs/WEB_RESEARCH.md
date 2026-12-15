@@ -5,14 +5,19 @@ research:
 
 - `house_web_search` searches ordinary public search-engine result pages. It
   does not use a paid search API or require an API key. An optional `site`
-  hostname narrows a search (for example, `site:knowyourmeme.com`).
+  hostname asks House to restrict returned results to that site.
 - `house_web_read` opens a public HTTP/HTTPS page and returns bounded cleaned
   readable text, metadata, links, and the final URL after redirects.
 
 ## Know Your Meme support
 
-For meme research, residents can call `house_web_search` with
-`site: "knowyourmeme.com"`, then open the result with `house_web_read`.
+For meme research, residents call `house_web_search` with
+`site: "knowyourmeme.com"` and the plain meme name as the query. House
+automatically searches the ordinary text query `knowyourmeme {query}` first,
+then falls back to `site:knowyourmeme.com {query}` only if neither search
+engine finds a KYM page. It enforces the hostname locally, so results from
+Reddit or other sites are discarded even when a search engine ignores the site
+restriction. Jarvis should not type the `site:` operator into the query.
 KYM-specific search combines the public search-engine index with the site's
 own public discovery surfaces:
 
@@ -53,9 +58,10 @@ API.
 For a meme-origin question, the model-facing tool schemas include this same
 workflow:
 
-1. Search the subject and the angle together. For example, use
-   `house_web_search` with query `"Dancing Baby origin spread"`,
-   site `"knowyourmeme.com"`, and limit 5–8.
+1. Search the meme name plainly. For example, use `house_web_search` with
+   query `"Dancing Baby"`, site `"knowyourmeme.com"`, and limit 5–8.
+   House adds the `knowyourmeme` keyword automatically. Add an angle such as
+   `origin` or `spread` when that will help identify the right entry.
 2. Choose a result whose title/URL matches the subject. Pass its exact `url`
    to `house_web_read`; do not invent a slug. When a URL was provided by the
    owner, skip search and read it directly.
@@ -77,7 +83,7 @@ A search call has this argument shape:
 
 ```json
 {
-  "query": "Dancing Baby origin spread",
+  "query": "Dancing Baby",
   "site": "knowyourmeme.com",
   "limit": 8
 }
@@ -93,7 +99,8 @@ A read call uses the exact result URL:
 ```
 
 The example URL is illustrative; models must use the actual returned or
-owner-provided URL, not assume that any slug exists.
+owner-provided URL, not assume that any slug exists. House tries the literal
+`knowyourmeme Dancing Baby` search before using a site operator.
 
 ## Design boundary
 
