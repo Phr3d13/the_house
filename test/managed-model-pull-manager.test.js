@@ -140,15 +140,32 @@ test('a House restart marks interrupted pulls and preserves retry guidance', asy
   const manager = new ManagedModelPullManager({
     persistencePath,
     getEndpoint: () => endpoint,
-    fetchImpl: async () => { throw new Error('Should not start a pull while loading persisted state'); },
+    fetchImpl: async () => new Response(
+      '{"status":"downloading","total":100,"completed":100}\n' +
+      '{"status":"success"}\n',
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    ),
   });
   const status = await manager.getStatus();
   assert.equal(status.active_job, null);
   assert.equal(status.latest_job.status, 'interrupted');
   assert.match(status.latest_job.error, /partial model data is retained/);
 
+  const retried = await manager.start('qwen3:32b');
+  assert.notEqual(retried.id, 'previous-job');
+  const completed = await waitForJob(manager, retried.id, job => job?.status === 'succeeded');
+  assert.equal(completed.model, 'qwen3:32b');
+
+  const afterRetry = await manager.getStatus();
+  assert.equal(afterRetry.jobs[0].id, retried.id);
+  assert.equal(afterRetry.jobs[0].status, 'succeeded');
+  assert.equal(afterRetry.jobs[1].id, 'previous-job');
+  assert.equal(afterRetry.jobs[1].status, 'interrupted');
+
   const persisted = JSON.parse(await readFile(persistencePath, 'utf8'));
-  assert.equal(persisted.jobs[0].status, 'interrupted');
+  assert.equal(persisted.jobs[0].id, retried.id);
+  assert.equal(persisted.jobs[0].status, 'succeeded');
+  assert.equal(persisted.jobs[1].status, 'interrupted');
 });
 
 test('a cancelled pull can be retried for the same tag while both attempts remain in history', async t => {
