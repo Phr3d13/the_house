@@ -48,7 +48,14 @@ export function normalizeOllamaDbModel(item) {
     item.identifier ?? item.model_identifier ?? item.name ?? item.model ?? item.full_name ?? item.model_name,
     255,
   );
-  const identifier = suppliedIdentifier || (family ? (tag ? `${family}:${tag}` : family) : null);
+  const familyTagIdentifier = family && tag
+    ? (family.includes(':') ? family : `${family}:${tag}`)
+    : null;
+  // A display-oriented name may contain only the family. Prefer a complete
+  // family:tag identifier whenever the API supplies the tag separately.
+  const identifier = suppliedIdentifier?.includes(':')
+    ? suppliedIdentifier
+    : (familyTagIdentifier || suppliedIdentifier || family || null);
   if (!identifier || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(identifier) ||
       identifier.split('/').some(part => part === '..')) return null;
 
