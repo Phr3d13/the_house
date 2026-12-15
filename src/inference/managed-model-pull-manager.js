@@ -121,11 +121,21 @@ export class ManagedModelPullManager {
     };
     this.jobs.unshift(job);
     this.jobs = this.jobs.slice(0, MAX_RETAINED_JOBS);
-    await this.#persistNow();
+    const controller = new AbortController();
+    this.controllers.set(job.id, controller);
+    try {
+      await this.#persistNow();
+    } catch (error) {
+      this.controllers.delete(job.id);
+      this.jobs = this.jobs.filter(item => item.id !== job.id);
+      throw error;
+    }
 
     // The browser only receives this job record. The pull and its Ollama
     // response stream are owned and consumed by this server-side task.
-    const task = this.#run(job.id);
+    // The controller exists before persistence completes, so a concurrent
+    // cancel or shutdown can abort even this startup window.
+    const task = this.#run(job.id, controller);
     this.tasks.set(job.id, task);
     void task.finally(() => {
       if (this.tasks.get(job.id) === task) this.tasks.delete(job.id);
@@ -226,11 +236,12 @@ export class ManagedModelPullManager {
     return item.status === 'success';
   }
 
-  async #run(jobId) {
+  async #run(jobId, controller) {
     const job = this.jobs.find(item => item.id === jobId);
-    if (!job) return;
-    const controller = new AbortController();
-    this.controllers.set(jobId, controller);
+    if (!job) {
+      this.controllers.delete(jobId);
+      return;
+    }
 
     let reader = null;
     let streamCompleted = false;
