@@ -134,6 +134,7 @@ export class OllamaDbCatalog {
     this.recentModels = [];
     this.searches = Object.create(null);
     this.catalogUpdatedAt = null;
+    this.catalogRevision = 0;
     this.lastRefreshedAt = null;
     this.lastCheckedAt = null;
     this.lastError = null;
@@ -158,6 +159,8 @@ export class OllamaDbCatalog {
             this.popularModels = extractModels({ data: cache.popular_models }).slice(0, MAX_POPULAR_MODELS);
             this.recentModels = extractModels({ data: cache.recent_models }).slice(0, MAX_RECENT_MODELS);
             this.catalogUpdatedAt = asText(cache.catalog_updated_at, 100);
+            this.catalogRevision = Number.isSafeInteger(cache.catalog_revision) && cache.catalog_revision >= 0
+              ? cache.catalog_revision : 0;
             this.lastRefreshedAt = asText(cache.last_refreshed_at, 80);
             this.lastCheckedAt = asText(cache.last_checked_at, 80);
             const searches = cache.searches && typeof cache.searches === 'object' && !Array.isArray(cache.searches)
@@ -167,6 +170,7 @@ export class OllamaDbCatalog {
               if (!/^[a-z0-9 ._:/-]{2,100}$/i.test(query) || !Array.isArray(entry?.models)) continue;
               this.searches[query] = {
                 saved_at: asText(entry.saved_at, 80),
+                catalog_revision: Number.isSafeInteger(entry.catalog_revision) ? entry.catalog_revision : null,
                 models: extractModels({ data: entry.models }).slice(0, MAX_MODELS_PER_SEARCH),
               };
             }
@@ -354,6 +358,7 @@ export class OllamaDbCatalog {
       }
     }
 
+    this.catalogRevision += 1;
     this.lastRefreshedAt = new Date(this.now()).toISOString();
     const responseUpdatedAt = extractUpdatedAt(payload);
     if (responseUpdatedAt) this.catalogUpdatedAt = responseUpdatedAt;
@@ -371,10 +376,10 @@ export class OllamaDbCatalog {
     const key = search.toLowerCase();
     const cached = this.searches[key];
     const cachedAt = cached?.saved_at ? Date.parse(cached.saved_at) : 0;
-    const catalogRefreshedAt = this.lastRefreshedAt ? Date.parse(this.lastRefreshedAt) : 0;
     const cacheFresh = Array.isArray(cached?.models) && Number.isFinite(cachedAt) &&
-      this.now() - cachedAt < this.searchTtlMs &&
-      (!Number.isFinite(catalogRefreshedAt) || cachedAt >= catalogRefreshedAt);
+      Number.isSafeInteger(cached.catalog_revision) &&
+      cached.catalog_revision === this.catalogRevision &&
+      this.now() - cachedAt < this.searchTtlMs;
     const apiKey = this.#apiKey();
     if (!apiKey || !apiKey.startsWith('odb_') || cacheFresh) {
       return {
@@ -411,6 +416,7 @@ export class OllamaDbCatalog {
       }
       this.searches[key] = {
         saved_at: new Date(this.now()).toISOString(),
+        catalog_revision: this.catalogRevision,
         models: remote,
       };
       const keys = Object.keys(this.searches);
@@ -463,6 +469,7 @@ export class OllamaDbCatalog {
       recent_models: this.recentModels.slice(0, MAX_RECENT_MODELS),
       searches: this.searches,
       catalog_updated_at: this.catalogUpdatedAt,
+      catalog_revision: this.catalogRevision,
       last_refreshed_at: this.lastRefreshedAt,
       last_checked_at: this.lastCheckedAt,
     });
