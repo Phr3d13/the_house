@@ -1615,7 +1615,7 @@ async function saveSettings() {
         message.textContent = ownerDisplayName;
     }
     settingsModal.classList.add("hidden");
-    showSystemMessage("House settings saved." + (catalogCredentialChanged ? (result.data.ollamadb_api_key_configured ? " OllamaDB credential updated." : " OllamaDB credential removed.") : "") + " Network listener, HTTPS, and managed inference changes take effect after you restart House. Existing residents keep their assigned models.");
+    showSystemMessage("House settings saved." + (catalogCredentialChanged ? (result.data.ollamadb_api_key_configured ? " OllamaDB credential updated." : " OllamaDB credential removed.") : "") + " Any network listener, HTTPS, or managed-daemon startup changes require a House restart. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
     const resident = residents.find(item => item.id === selectedResidentId);
