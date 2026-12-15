@@ -99,7 +99,13 @@ function scoreDefinition(definition, terms) {
  * The caller is responsible for creating the permission-filtered definition set.
  */
 export function searchNativeToolDefinitions(definitions, query, limit = 6) {
-  const requestedLimit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(limit, 12)) : 6;
+  if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
+    throw new TypeError('House tool catalog query must contain 2 to 300 characters');
+  }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 12)) {
+    throw new TypeError('House tool catalog limit must be an integer from 1 to 12');
+  }
+  const requestedLimit = limit ?? 6;
   const queryTerms = tokenize(query);
   const expandedTerms = new Set(queryTerms);
   for (const term of queryTerms) {
