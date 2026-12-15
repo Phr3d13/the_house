@@ -1900,7 +1900,7 @@ export class HouseServer {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
-          .replace('from "../model-catalog-search.js"', `from "./managed-model-catalog-search.js?v=${await getUiClientVersion()}"`)
+          .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"');
