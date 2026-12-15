@@ -463,7 +463,7 @@ func TestInvalidRangeResponseDiscardsClassicPartialResumeState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobPath := filepath.Join(t.TempDir(), digest)
+	blobPath := filepath.Join(t.TempDir(), "blob")
 	download := &blobDownload{Name: blobPath, Digest: digest}
 	if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
 		t.Fatal(err)
