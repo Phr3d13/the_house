@@ -24,6 +24,10 @@ import {
   createAgencyActionLimitRejection,
   isMutatingResidentCapabilityInvocation,
 } from './action-limit.js';
+import {
+  HOUSE_TOOL_CATALOG_DEFINITION,
+  searchNativeToolDefinitions,
+} from './native-tool-catalog.js';
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
@@ -2211,6 +2215,20 @@ export class ToolExecutor {
       typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
       this.storage.isResidentCapabilityEnabled(residentId, tool.name)
     );
+  }
+
+  /** Return the one discovery tool exposed on ordinary House-native turns. */
+  getNativeToolCatalogDefinition() {
+    return structuredClone(HOUSE_TOOL_CATALOG_DEFINITION);
+  }
+
+  /**
+   * Search the exact permission-filtered function schemas for one resident.
+   * No schema is returned here unless its capability is enabled for the resident.
+   */
+  searchNativeToolDefinitions(residentId, capabilities = [], { query, limit } = {}) {
+    const definitions = this.getNativeToolDefinitions(residentId, capabilities);
+    return searchNativeToolDefinitions(definitions, query, limit);
   }
 
   /**
