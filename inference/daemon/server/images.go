@@ -1270,24 +1270,31 @@ func PullModel(ctx context.Context, name string, runner string, regOpts *registr
 
 	skipVerify := make(map[string]bool)
 	for _, layer := range layers {
-		cacheHit, err := downloadBlob(ctx, downloadOpts{
+		opts := downloadOpts{
 			n:       n,
 			digest:  layer.Digest,
 			regOpts: regOpts,
 			fn:      fn,
-		})
+		}
+		safeToSkipVerify, err := downloadBlob(ctx, opts)
+		if errors.Is(err, errDigestMismatch) {
+			// The partial download has been removed by run(). Retry once so a
+			// transient bad CDN response does not force the owner to restart
+			// the entire model pull manually.
+			slog.Warn("downloaded blob failed SHA-256 verification; retrying once", "digest", layer.Digest)
+			fn(api.ProgressResponse{Status: fmt.Sprintf("retrying %s", layer.Digest[7:19])})
+			safeToSkipVerify, err = downloadBlob(ctx, opts)
+		}
 		if err != nil {
 			return err
 		}
-		// If any download of a given digest was not a cache hit,
-		// always verify it. Without this guard, a config entry
-		// sharing a digest with a layer can overwrite the layer's
-		// false (needs verification) with true (cache hit), since
-		// the blob now exists on disk from the first download.
+		// Fresh downloads are hashed before promotion. Existing cache hits
+		// retain the historical cache-hit shortcut. Preserve a required final
+		// verification if any repeated manifest reference needs one.
 		if existing, ok := skipVerify[layer.Digest]; !ok {
-			skipVerify[layer.Digest] = cacheHit
+			skipVerify[layer.Digest] = safeToSkipVerify
 		} else {
-			skipVerify[layer.Digest] = existing && cacheHit
+			skipVerify[layer.Digest] = existing && safeToSkipVerify
 		}
 		delete(deleteMap, layer.Digest)
 	}
