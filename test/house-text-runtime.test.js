@@ -2909,7 +2909,11 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
       return [webSearchDefinition, disabledWorkspaceWriteDefinition];
     },
     capability_executor: async (name, args, _signal, lifecycle) => {
-      executions.push({ name, args });
+      executions.push({
+        name, args,
+        exposed_capabilities: lifecycle.exposed_capabilities,
+        house_tool_catalog_enabled: lifecycle.house_tool_catalog_enabled,
+      });
       await lifecycle.onExecutionStarting();
       return { success: true, data: { results: [{ title: 'Ollama API', url: 'https://example.invalid/api' }] } };
     },
@@ -2942,6 +2946,8 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
   assert.deepEqual(executions, [{
     name: 'house_web_search',
     args: { query: 'Ollama API documentation' },
+    exposed_capabilities: [HOUSE_TOOL_CATALOG_NAME, 'house_web_search'],
+    house_tool_catalog_enabled: true,
   }]);
   assert.deepEqual(journal.map(step => [step.capability, step.status]), [
     [HOUSE_TOOL_CATALOG_NAME, 'requested'],
