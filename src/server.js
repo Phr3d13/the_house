@@ -2084,15 +2084,14 @@ export class HouseServer {
       // daemon. Its API key remains inside the server-side catalog provider.
       if (path === 'inference/managed/catalog' && method === 'GET') {
         try {
+          const data = query.refresh === 'true'
+            ? await this.ollamaDbCatalog?.refresh?.({ force: true })
+            : this.ollamaDbCatalog?.getCatalog?.() || {
+              provider: 'ollamadb', popular_models: [], status: { configured: false },
+            };
           return {
             statusCode: 200,
-            body: {
-              success: true,
-              data: this.ollamaDbCatalog?.getCatalog?.({ force: query.refresh === 'true' }) || {
-                provider: 'ollamadb', popular_models: [], status: { configured: false },
-              },
-              timestamp: new Date().toISOString(),
-            },
+            body: { success: true, data, timestamp: new Date().toISOString() },
           };
         } catch (error) {
           return { statusCode: 502, body: { success: false, error: 'Could not load the cached OllamaDB catalog: ' + error.message } };
@@ -2101,7 +2100,7 @@ export class HouseServer {
 
       if (path === 'inference/managed/catalog/search' && method === 'GET') {
         const search = typeof query.q === 'string' ? query.q.trim() : '';
-        if (search.length > 100 || /[\\x00-\\x1f\\x7f]/.test(search)) {
+        if (search.length > 100 || [...search].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
           return { statusCode: 400, body: { success: false, error: 'Catalog search text must be no longer than 100 characters and contain no control characters.' } };
         }
         try {
