@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
 import { loadHouseConfiguration } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
+import { OllamaDbCatalog } from './providers/ollamadb-catalog.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
 import { HouseEventBus } from './events/house-event-bus.js';
@@ -231,6 +232,11 @@ export class HouseServer {
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(this.ollamaDiscoveryOptions);
     this.managedInferenceFetch = options.managedInferenceFetch || globalThis.fetch;
     this.managedModelPullActive = false;
+    this.ollamaDbCatalog = options.ollamaDbCatalog || new OllamaDbCatalog({
+      apiKeyProvider: () => this.api.secretSettings?.getOllamaDbApiKey?.() || '',
+      cachePath: options.ollamaDbCatalogCachePath || resolve(this.dataDir, 'cache', 'ollamadb-catalog.json'),
+      fetchImpl: options.ollamaDbFetch || globalThis.fetch,
+    });
     
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
@@ -409,6 +415,13 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
+    // Load the persistent catalog cache synchronously, but let any upstream
+    // refresh continue in the background. A catalog outage never blocks House.
+    try {
+      await this.ollamaDbCatalog?.initialize?.();
+    } catch (error) {
+      console.warn('[House model catalog] Cache initialization failed:', error?.message || error);
+    }
     try {
       // The House owns global inference admission. A stopped HouseServer gets
       // a fresh scheduler; adapters may consume it but must not close it.
@@ -2066,6 +2079,41 @@ export class HouseServer {
         }
       }
 
+
+      // Read-only OllamaDB catalog access is independent of the local inference
+      // daemon. Its API key remains inside the server-side catalog provider.
+      if (path === 'inference/managed/catalog' && method === 'GET') {
+        try {
+          return {
+            statusCode: 200,
+            body: {
+              success: true,
+              data: this.ollamaDbCatalog?.getCatalog?.({ force: query.refresh === 'true' }) || {
+                provider: 'ollamadb', popular_models: [], status: { configured: false },
+              },
+              timestamp: new Date().toISOString(),
+            },
+          };
+        } catch (error) {
+          return { statusCode: 502, body: { success: false, error: 'Could not load the cached OllamaDB catalog: ' + error.message } };
+        }
+      }
+
+      if (path === 'inference/managed/catalog/search' && method === 'GET') {
+        const search = typeof query.q === 'string' ? query.q.trim() : '';
+        if (search.length > 100 || /[\\x00-\\x1f\\x7f]/.test(search)) {
+          return { statusCode: 400, body: { success: false, error: 'Catalog search text must be no longer than 100 characters and contain no control characters.' } };
+        }
+        try {
+          const result = await this.ollamaDbCatalog.search(search);
+          return {
+            statusCode: 200,
+            body: { success: true, data: result, timestamp: new Date().toISOString() },
+          };
+        } catch (error) {
+          return { statusCode: 502, body: { success: false, error: 'OllamaDB model search failed: ' + error.message } };
+        }
+      }
 
       // Owner-only lifecycle management for the House-owned Ollama model store.
       // These routes fail closed in external-Ollama mode; they never mutate a
