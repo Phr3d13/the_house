@@ -5794,9 +5794,22 @@ async function init() {
         }
     });
     managedModelSuggestions?.addEventListener("keydown", event => {
+        const options = [...managedModelSuggestions.querySelectorAll("button[role=option]")];
+        const index = options.indexOf(document.activeElement);
         if (event.key === "Escape") {
+            event.preventDefault();
             hideManagedModelSuggestions();
             managedModelNameInput.focus();
+        } else if (event.key === "ArrowDown" && options.length) {
+            event.preventDefault();
+            options[Math.min(options.length - 1, index + 1)]?.focus();
+        } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            if (index <= 0) managedModelNameInput.focus();
+            else options[index - 1]?.focus();
+        } else if (event.key === "Enter" && index >= 0) {
+            event.preventDefault();
+            options[index]?.click();
         }
     });
     document.addEventListener("pointerdown", event => {
