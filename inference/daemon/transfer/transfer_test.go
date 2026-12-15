@@ -92,6 +92,93 @@ func createTestBlob(t *testing.T, dir string, size int) (Blob, []byte) {
 	return Blob{Digest: digest, Size: int64(size)}, data
 }
 
+func TestValidateDownloadResponse(t *testing.T) {
+	blob := Blob{Digest: "sha256:" + strings.Repeat("a", 64), Size: 100}
+	for _, tc := range []struct {
+		name          string
+		status        int
+		contentRange  string
+		contentLength int64
+		existingSize  int64
+		wantExisting  int64
+		wantErr       bool
+	}{
+		{name: "full response", status: http.StatusOK, contentLength: 100},
+		{name: "server ignores resume and sends full body", status: http.StatusOK, contentLength: 100, existingSize: 50},
+		{name: "valid resumed range", status: http.StatusPartialContent, contentRange: "bytes 50-99/100", contentLength: 50, existingSize: 50, wantExisting: 50},
+		{name: "valid complete range", status: http.StatusPartialContent, contentRange: "bytes 0-99/100", contentLength: 100},
+		{name: "wrong range start", status: http.StatusPartialContent, contentRange: "bytes 49-99/100", contentLength: 51, existingSize: 50, wantExisting: 50, wantErr: true},
+		{name: "wrong range end", status: http.StatusPartialContent, contentRange: "bytes 50-98/100", contentLength: 49, existingSize: 50, wantExisting: 50, wantErr: true},
+		{name: "wrong total", status: http.StatusPartialContent, contentRange: "bytes 50-99/101", contentLength: 50, existingSize: 50, wantExisting: 50, wantErr: true},
+		{name: "missing range", status: http.StatusPartialContent, contentLength: 50, existingSize: 50, wantExisting: 50, wantErr: true},
+		{name: "wrong content length", status: http.StatusPartialContent, contentRange: "bytes 50-99/100", contentLength: 49, existingSize: 50, wantExisting: 50, wantErr: true},
+		{name: "full response with wrong size", status: http.StatusOK, contentLength: 99, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: tc.status,
+				Header: http.Header{},
+				ContentLength: tc.contentLength,
+			}
+			if tc.contentRange != "" {
+				resp.Header.Set("Content-Range", tc.contentRange)
+			}
+			gotExisting, err := validateDownloadResponse(resp, blob, tc.existingSize)
+			if tc.wantErr {
+				if !errors.Is(err, errInvalidRangeResponse) {
+					t.Fatalf("validateDownloadResponse() error = %v, want errInvalidRangeResponse", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("validateDownloadResponse() error = %v, want nil", err)
+			}
+			if gotExisting != tc.wantExisting {
+				t.Fatalf("existing size = %d, want %d", gotExisting, tc.wantExisting)
+			}
+		})
+	}
+}
+
+type transferWriteFailure struct {
+	written int
+	err     error
+}
+
+func (w transferWriteFailure) Write(data []byte) (int, error) {
+	if w.written >= 0 {
+		return min(w.written, len(data)), w.err
+	}
+	return 0, w.err
+}
+
+func TestCopyPropagatesFileWriteFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		writer io.Writer
+		want   error
+	}{
+		{name: "disk error", writer: transferWriteFailure{written: 0, err: errors.New("disk full")}, want: errors.New("disk full")},
+		{name: "short write", writer: transferWriteFailure{written: 1}, want: io.ErrShortWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &downloader{
+				stallTimeout: time.Second,
+				progress:     newProgressTracker(3, nil),
+			}
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			n, err := d.copy(ctx, cancel, tc.writer, strings.NewReader("abc"), io.Discard)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("copy() error = %v, want %v", err, tc.want)
+			}
+			if n != 0 {
+				t.Fatalf("copy() recorded %d bytes after a failed write, want 0", n)
+			}
+		})
+	}
+}
+
 func TestTransferDigests(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "blobs")
