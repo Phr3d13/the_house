@@ -37,33 +37,6 @@ function digestParts(value) {
   return match ? { algorithm: 'sha256', hex: match[1].toLowerCase() } : null;
 }
 
-function canonicalBlobName(digest) {
-  const parsed = digestParts(digest);
-  return parsed ? 'sha256-' + parsed.hex : null;
-}
-
-function modelManifestRelativePath(modelName) {
-  if (typeof modelName !== 'string' || !modelName.trim()) return null;
-  let value = modelName.trim();
-  let registry = 'registry.ollama.ai';
-  const firstSlash = value.indexOf('/');
-  if (firstSlash >= 0) {
-    const first = value.slice(0, firstSlash);
-    if (first.includes('.') || first.includes(':') || first === 'localhost') {
-      registry = first;
-      value = value.slice(firstSlash + 1);
-    }
-  }
-  const colon = value.lastIndexOf(':');
-  const tag = colon >= 0 ? value.slice(colon + 1) : 'latest';
-  const namePath = colon >= 0 ? value.slice(0, colon) : value;
-  if (!namePath || !tag || namePath.split('/').some(part => !part || part === '.' || part === '..') ||
-      tag === '.' || tag === '..') return null;
-  const parts = namePath.split('/');
-  if (parts.length === 1) parts.unshift('library');
-  return [registry, ...parts, tag].join('/');
-}
-
 async function inspectDirectory(directoryPath) {
   if (typeof directoryPath !== 'string' || !directoryPath.trim()) {
     return { available: false, reason: 'not_configured', path: null };
@@ -572,7 +545,7 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
         item.digest === group.digest && item.partial_download));
     hypotheses.push({
       id: 'resumable_partial_download_artifacts',
-      confidence: 'medium',
+      confidence: 'low',
       conclusion: 'Ollama resumable partial-download files are present in the model store.',
       evidence: {
         partial_group_count: partialGroups.length,
@@ -729,7 +702,7 @@ export function createModelStoreTriager(options = {}) {
         unreferenced_blob_count: manifestScan.orphan_blob_count ?? null,
         unreferenced_blob_bytes: manifestScan.orphan_blob_bytes ?? null,
         partial_download_group_count: blobScan.partial_groups?.size ?? null,
-        partial_download_artifact_bytes: [...(blobScan.partial_groups?.values?.() || [])]
+        partial_download_logical_bytes: [...(blobScan.partial_groups?.values?.() || [])]
           .reduce((sum, group) => sum + (group.sparse_partial_size_bytes || 0) +
             group.sidecars.reduce((partSum, part) => partSum + (part.size_bytes || 0), 0), 0),
         zero_byte_blob_count: blobScan.zero_byte_files ?? null,
@@ -770,8 +743,9 @@ export function createModelStoreTriager(options = {}) {
       limitations: [
         'Blob contents were not read or cryptographically hashed; same-size blobs are not proven to match their SHA-256 names.',
         'Unreferenced blobs may be harmless leftovers from interrupted, replaced, or superseded pulls.',
-        'House retains only its most recent ten managed pull attempts; older attempts may be absent.',
+        'House retains only its most recent ten managed pull attempts. The earlier browser-streamed download flow did not persist per-download job records, so its failed or cancelled attempts may be absent from this history entirely.',
         'Logs are bounded to the last 512 KiB of each retained rotating log file and may no longer contain the original failure.',
+        'Partial blob files are sparse resumable downloads; their reported file sizes are logical lengths, not a measurement of physical disk blocks allocated.',
         'The scan does not modify, rename, repair, or delete model-store files.',
       ],
     };
