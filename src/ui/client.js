@@ -931,6 +931,10 @@ function managedModelMetadataLine(model) {
             ? `${Number(model.context_length).toLocaleString()} context` : null,
         model.quantization || null,
         Array.isArray(model.capability) && model.capability.length ? model.capability.join(", ") : null,
+        Number.isFinite(Number(model.pulls)) && Number(model.pulls) > 0
+            ? `${Number(model.pulls).toLocaleString()} pulls` : null,
+        model.last_updated && Number.isFinite(Date.parse(model.last_updated))
+            ? `updated ${new Date(model.last_updated).toLocaleDateString()}` : null,
     ].filter(Boolean);
     return parts.join(" · ") || "Model details not available";
 }
@@ -1088,6 +1092,8 @@ async function refreshManagedCatalog(force = false) {
             managedModelCatalogStatus.textContent = [
                 `${managedCatalogModels.length} models cached`,
                 status.refreshing ? "Catalog refresh running" : null,
+                status.catalog_updated_at && Number.isFinite(Date.parse(status.catalog_updated_at))
+                    ? `OllamaDB data updated ${new Date(status.catalog_updated_at).toLocaleDateString()}` : null,
                 status.cache_updated_at ? `Cache updated ${new Date(status.cache_updated_at).toLocaleString()}` : null,
                 status.last_error ? `Last refresh: ${status.last_error}` : null,
             ].filter(Boolean).join(" · ");
