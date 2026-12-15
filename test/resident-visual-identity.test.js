@@ -4,7 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
-import { proposeResidentPalette, getResidentVisualIdentity, reviewResidentPalette } from '../src/identity/resident-visual-identity.js';
+import {
+  proposeResidentPalette, getResidentVisualIdentity, reviewResidentPalette,
+  activateResidentPalette, setResidentPaletteFavorite, duplicateResidentPalette,
+} from '../src/identity/resident-visual-identity.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
@@ -125,4 +128,54 @@ test('House resident capability creates a persisted pending palette proposal', a
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'pending');
   assert.equal(getResidentVisualIdentity(storage, resident.id).proposals.length, 1);
+});
+
+
+test('palette proposals are idempotent and pending proposals are never evicted by a count limit', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-retention-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-retention', name: 'Palette Retention',
+    system_prompt: 'Test resident', state: {},
+  });
+  const first = proposeResidentPalette(storage, resident.id, palette);
+  const retry = proposeResidentPalette(storage, resident.id, palette);
+  assert.equal(retry.id, first.id, 'an identical pending retry must reuse the existing proposal');
+  for (let index = 0; index < 22; index += 1) {
+    proposeResidentPalette(storage, resident.id, { ...palette, name: `Palette ${index + 1}` });
+  }
+  const identity = getResidentVisualIdentity(storage, resident.id);
+  assert.equal(identity.proposals.length, 23);
+  assert.equal(identity.proposals.every(item => item.status === 'pending'), true);
+  assert.equal(identity.proposals.some(item => item.id === first.id), true);
+});
+
+test('approved palettes can be saved without activation, favorited, restored, and duplicated', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-visual-identity-library-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+  const resident = storage.createResident({
+    id: 'visual-identity-library', name: 'Palette Library',
+    system_prompt: 'Test resident', state: {},
+  });
+  const proposal = proposeResidentPalette(storage, resident.id, palette);
+  const saved = reviewResidentPalette(storage, resident.id, proposal.id, 'approved', '', { kind: 'user', subjectId: 'user-a' }, { activate: false });
+  assert.equal(saved.proposal.status, 'approved');
+  assert.equal(saved.active_palette, null, 'save-only approval must not change the active palette');
+  assert.equal(saved.palette_library.length, 1);
+  assert.equal(saved.palette_library[0].palette.name, 'Midnight Library');
+  assert.deepEqual(saved.palette_library[0].approved_by, { kind: 'user', id: 'user-a' });
+  const paletteId = saved.palette_library[0].id;
+  const favorite = setResidentPaletteFavorite(storage, resident.id, paletteId, true);
+  assert.equal(favorite.entry.favorite, true);
+  const duplicate = duplicateResidentPalette(storage, resident.id, paletteId, 'Midnight Library - Variant');
+  assert.equal(duplicate.entry.palette.name, 'Midnight Library - Variant');
+  assert.equal(duplicate.palette_library.length, 2);
+  const restored = activateResidentPalette(storage, resident.id, paletteId);
+  assert.equal(restored.active_palette.name, 'Midnight Library');
+  assert.equal(restored.active_palette.library_palette_id, paletteId);
+  assert.equal(getResidentVisualIdentity(storage, resident.id).palette_library.length, 2);
 });

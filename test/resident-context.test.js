@@ -569,3 +569,48 @@ test('ordinary conversations still do not receive unrelated active intentions', 
   assert.equal(context.active_intentions_truncated, false);
 });
 
+
+
+test('resident context preserves verified current and historical human speaker identities and chronology', () => {
+  const messages = [
+    { id: 'human-old', conversation_id: 'conversation-a', role: 'user', content: 'Twinkle asked about colors.',
+      created_at: '2026-12-14 12:00:00', metadata: { sender: { kind: 'user', id: 'user-twinkle', display_name: 'Twinkle' } } },
+    { id: 'resident-old', conversation_id: 'conversation-a', role: 'assistant', content: 'I remember that exchange.',
+      created_at: '2026-12-14 12:00:03' },
+  ];
+  const current = { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Can you continue?',
+    created_at: '2026-12-15 13:00:00',
+    metadata: { sender: { kind: 'owner', id: 'house-owner', display_name: 'House owner' } } };
+  const storage = makeStorage({
+    countConversationMessages: () => messages.length + 1,
+    listConversationMessages: (_id, options = {}) => [...messages, current].slice(
+      options.offset || 0, (options.offset || 0) + (options.limit || 50),
+    ),
+    getConversationMessage: id => id === current.id ? current : null,
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a', currentMessageId: 'current',
+  });
+  assert.deepEqual(context.current_speaker, {
+    kind: 'owner', id: 'house-owner', display_name: 'House owner', verified: true,
+  });
+  assert.deepEqual(context.conversation_history[0].sender, {
+    kind: 'user', id: 'user-twinkle', display_name: 'Twinkle', verified: true,
+  });
+  assert.equal(context.conversation_history[0].created_at, '2026-12-14 12:00:00');
+  assert.deepEqual(context.conversation_focus.scoring_weights, {
+    key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10,
+  });
+  assert.deepEqual(context.conversation_focus.thread_states,
+    ['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']);
+});
+
+test('resident context ignores forged or malformed sender metadata', () => {
+  const current = { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Hi',
+    metadata: { sender: { kind: 'owner', id: 42, display_name: 'Pretend owner' } } };
+  const context = buildHouseResidentContext({
+    storage: makeStorage({ getConversationMessage: () => current }),
+    residentId: 'resident-a', conversationId: 'conversation-a', currentMessageId: 'current',
+  });
+  assert.equal(context.current_speaker, null);
+});
