@@ -1058,6 +1058,122 @@ function scoreKymEntryCandidate(item, query) {
   return score;
 }
 
+async function searchKnowYourMemeEntries(query, options = {}) {
+  const baseQuery = String(query || '').trim().replace(/^knowyourmeme\\s+/i, '').trim() || String(query || '').trim();
+  const strategies = [
+    { name: 'knowyourmeme_keyword', query: `knowyourmeme ${baseQuery}` },
+    { name: 'site_operator_fallback', query: `site:knowyourmeme.com ${baseQuery}` },
+  ];
+  const providers = [
+    ['duckduckgo', 'https://html.duckduckgo.com/html/?q=', parseDuckDuckGo],
+    ['bing', 'https://www.bing.com/search?q=', parseBing],
+  ];
+  const otherKymResults = new Map();
+  let lastError = null;
+
+  for (const strategy of strategies) {
+    const encoded = encodeURIComponent(strategy.query);
+    const providerAttempts = await Promise.allSettled(providers.map(async ([provider, endpoint, parser]) => {
+      const { response } = await fetchPublic(endpoint + encoded, options);
+      const html = await readBoundedBody(response);
+      return {
+        provider,
+        results: parser(html)
+          .filter(item => isSearchResultOnSite(item.url, 'knowyourmeme.com')),
+      };
+    }));
+
+    const candidates = new Map();
+    const successfulProviders = [];
+    for (const attempt of providerAttempts) {
+      if (attempt.status !== 'fulfilled') {
+        lastError = attempt.reason;
+        continue;
+      }
+      successfulProviders.push(attempt.value.provider);
+      for (const item of attempt.value.results) {
+        const pageType = classifyKnowYourMemePath(new URL(item.url).pathname);
+        if (pageType !== 'meme_entry') {
+          const key = item.url.replace(/\\/$/, '').toLowerCase();
+          if (!otherKymResults.has(key)) otherKymResults.set(key, { ...item, page_type: pageType });
+          continue;
+        }
+        const key = item.url.replace(/\\/$/, '').toLowerCase();
+        const existing = candidates.get(key);
+        candidates.set(key, {
+          ...(existing || {}),
+          ...item,
+          page_type: 'meme_entry',
+          search_provider: existing?.search_provider
+            ? `${existing.search_provider}+${attempt.value.provider}`
+            : attempt.value.provider,
+        });
+      }
+    }
+
+    // RSS and the recent sitemap help with new entries, but are not a
+    // substitute for searching the full historical web index.
+    try {
+      const feedMatches = await searchKnowYourMemeFeeds(baseQuery, options);
+      for (const item of feedMatches.filter(candidate =>
+        candidate.page_type === 'meme_entry' &&
+        isSearchResultOnSite(candidate.url, 'knowyourmeme.com'))) {
+        const key = item.url.replace(/\\/$/, '').toLowerCase();
+        const existing = candidates.get(key);
+        candidates.set(key, {
+          ...(existing || {}),
+          ...item,
+          page_type: 'meme_entry',
+          ...(item.snippet || item.description
+            ? { kym_feed_summary: item.snippet || item.description }
+            : {}),
+          search_provider: existing?.search_provider || 'knowyourmeme-rss',
+        });
+      }
+    } catch (error) {
+      lastError = error;
+    }
+
+    const ranked = [...candidates.values()]
+      .map((item, index) => ({
+        ...item,
+        search_rank: index + 1,
+        match_score: scoreKymEntryCandidate(item, baseQuery),
+      }))
+      .sort((a, b) => b.match_score - a.match_score || a.search_rank - b.search_rank)
+      .slice(0, 10);
+
+    if (ranked.length) {
+      return {
+        query: baseQuery,
+        site: 'knowyourmeme.com',
+        provider: [...new Set(ranked.map(item => item.search_provider || 'unknown'))].join('+'),
+        providers_checked: successfulProviders,
+        search_strategy: strategy.name,
+        results: ranked,
+        other_kym_results: [...otherKymResults.values()].slice(0, 8),
+        retrieved_at: new Date().toISOString(),
+        note: 'Only Know Your Meme meme-entry URLs are returned as candidates. Search titles and snippets are untrusted leads; open a candidate before relying on its content.',
+      };
+    }
+
+    // Continue to the site: query when the natural-keyword pass only found
+    // unrelated domains or other KYM page types such as news and photos.
+  }
+
+  return {
+    query: baseQuery,
+    site: 'knowyourmeme.com',
+    provider: 'duckduckgo+bing',
+    search_strategy: 'site_operator_fallback',
+    results: [],
+    other_kym_results: [...otherKymResults.values()].slice(0, 8),
+    retrieved_at: new Date().toISOString(),
+    note: 'No KYM meme-entry candidates were found after the keyword and site-restricted searches. Other KYM page types are listed separately when present.',
+    ...(lastError ? { search_warning: String(lastError?.message || lastError).slice(0, 300) } : {}),
+  };
+}
+
 /**
  * Purpose-built Know Your Meme lookup. A plain meme name is expanded into
  * KYM keyword search, on-domain meme-entry candidates are ranked, and the
@@ -1106,24 +1222,10 @@ export async function lookupKnowYourMeme(memeOrUrl, {
   if (input.length > 300) {
     throw new Error('Know Your Meme search text must be 300 characters or fewer');
   }
-  const search = await searchPublicWeb(input, {
-    limit: 8,
-    site: 'knowyourmeme.com',
-    signal,
-    fetchImpl,
-    requestImpl,
-    dnsLookup,
+  const search = await searchKnowYourMemeEntries(input, {
+    signal, fetchImpl, requestImpl, dnsLookup,
   });
-  const candidates = search.results
-    .filter(item => isSearchResultOnSite(item.url, 'knowyourmeme.com'))
-    .map((item, index) => ({
-      ...item,
-      page_type: classifyKnowYourMemePath(new URL(item.url).pathname),
-      search_rank: index + 1,
-    }))
-    .filter(item => item.page_type === 'meme_entry')
-    .map(item => ({ ...item, match_score: scoreKymEntryCandidate(item, input) }))
-    .sort((a, b) => b.match_score - a.match_score || a.search_rank - b.search_rank);
+  const candidates = search.results;
 
   const candidateSummary = (item) => ({
     title: item.title,
@@ -1140,12 +1242,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
       search_provider: search.provider,
       search_strategy: search.search_strategy || null,
       candidates_found: 0,
-      other_kym_results: search.results.slice(0, 5).map(item => ({
-        ...candidateSummary({
-          ...item,
-          page_type: classifyKnowYourMemePath(new URL(item.url).pathname),
-        }),
-      })),
+      other_kym_results: (search.other_kym_results || []).slice(0, 5).map(candidateSummary),
       retrieved_at: new Date().toISOString(),
       note: 'No Know Your Meme meme-entry page was found for this query. Other KYM page types, if listed, are not confirmed meme entries. Try the meme name alone or a distinctive alternate name.',
     };
