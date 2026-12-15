@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,8 +33,9 @@ import (
 const maxRetries = 6
 
 var (
-	errMaxRetriesExceeded   = errors.New("max retries exceeded")
-	errPartStalled          = errors.New("part stalled")
+	errMaxRetriesExceeded    = errors.New("max retries exceeded")
+	errPartStalled           = errors.New("part stalled")
+	errInvalidRangeResponse = errors.New("invalid ranged download response")
 	errMaxRedirectsExceeded = errors.New("maximum redirects exceeded (10) for directURL")
 )
 
@@ -51,8 +53,10 @@ type blobDownload struct {
 	context.CancelFunc
 
 	done       chan struct{}
-	err        error
-	references atomic.Int32
+	finishOnce             sync.Once
+	invalidRangeResponse   atomic.Bool
+	err                    error
+	references             atomic.Int32
 }
 
 type blobDownloadPart struct {
@@ -128,34 +132,109 @@ func (p *blobDownloadPart) Write(b []byte) (n int, err error) {
 	return n, nil
 }
 
+func (b *blobDownload) discardPartialState(partFilePaths []string) error {
+	for _, partFilePath := range partFilePaths {
+		if err := os.Remove(partFilePath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove invalid partial metadata %s: %w", partFilePath, err)
+		}
+	}
+	if err := os.Remove(b.Name + "-partial"); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove invalid partial blob %s: %w", b.Name+"-partial", err)
+	}
+	b.Parts = nil
+	b.Completed.Store(0)
+	return nil
+}
+
 func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *registryOptions) error {
 	partFilePaths, err := filepath.Glob(b.Name + "-partial-*")
 	if err != nil {
 		return err
 	}
 
-	b.done = make(chan struct{})
+	// Always confirm the blob size before restoring partial chunks. Sidecar
+	// metadata can be left incomplete if a previous process stops midway
+	// through final cleanup; trusting the sum of whatever files remain can
+	// produce a truncated or misaligned blob that only fails SHA verification.
+	resp, err := makeRequestWithRetry(ctx, http.MethodHead, requestURL, nil, nil, opts)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status code %d while inspecting blob size", resp.StatusCode)
+	}
+	b.Total, err = strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
+	if err != nil || b.Total <= 0 {
+		return fmt.Errorf("registry returned an invalid Content-Length %q while inspecting blob size", resp.Header.Get("Content-Length"))
+	}
 
-	for _, partFilePath := range partFilePaths {
-		part, err := b.readPart(partFilePath)
-		if err != nil {
-			return err
+	validPartialState := len(partFilePaths) > 0
+	var restoredParts []*blobDownloadPart
+	seenPartNumbers := make(map[int]struct{}, len(partFilePaths))
+	if validPartialState {
+		for _, partFilePath := range partFilePaths {
+			part, readErr := b.readPart(partFilePath)
+			if readErr != nil {
+				validPartialState = false
+				break
+			}
+			filePartNumber, numberErr := strconv.Atoi(strings.TrimPrefix(
+				filepath.Base(partFilePath), filepath.Base(b.Name)+"-partial-",
+			))
+			completed := part.Completed.Load()
+			_, duplicatePartNumber := seenPartNumbers[part.N]
+			if numberErr != nil || filePartNumber != part.N || duplicatePartNumber ||
+				part.N < 0 || part.Offset < 0 || part.Size <= 0 ||
+				completed < 0 || completed > part.Size ||
+				part.Offset > b.Total || part.Size > b.Total-part.Offset {
+				validPartialState = false
+				break
+			}
+			seenPartNumbers[part.N] = struct{}{}
+			restoredParts = append(restoredParts, part)
+		}
+	}
+
+	if validPartialState {
+		sort.Slice(restoredParts, func(i, j int) bool {
+			return restoredParts[i].Offset < restoredParts[j].Offset
+		})
+		var expectedOffset int64
+		for index, part := range restoredParts {
+			// run() uses the part index to remove sidecar files after assembly,
+			// so restored part numbers must remain contiguous and offset-ordered.
+			if part.N != index || part.Offset != expectedOffset {
+				validPartialState = false
+				break
+			}
+			expectedOffset += part.Size
+		}
+		if expectedOffset != b.Total {
+			validPartialState = false
 		}
 
-		b.Total += part.Size
-		b.Completed.Add(part.Completed.Load())
-		b.Parts = append(b.Parts, part)
+		partialBlobInfo, statErr := os.Stat(b.Name + "-partial")
+		if statErr != nil || partialBlobInfo.Size() != b.Total {
+			validPartialState = false
+		}
+	}
+
+	if len(partFilePaths) > 0 {
+		if validPartialState {
+			b.Parts = restoredParts
+			for _, part := range b.Parts {
+				b.Completed.Add(part.Completed.Load())
+			}
+		} else {
+			slog.Warn("discarding incomplete or inconsistent partial blob state", "digest", b.Digest)
+			if err := b.discardPartialState(partFilePaths); err != nil {
+				return err
+			}
+		}
 	}
 
 	if len(b.Parts) == 0 {
-		resp, err := makeRequestWithRetry(ctx, http.MethodHead, requestURL, nil, nil, opts)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		b.Total, _ = strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
-
 		size := b.Total / numDownloadParts
 		switch {
 		case size < minDownloadPartSize:
@@ -185,9 +264,26 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 	return nil
 }
 
+func (b *blobDownload) finish(err error) {
+	b.finishOnce.Do(func() {
+		b.err = err
+		close(b.done)
+	})
+}
+
 func (b *blobDownload) Run(ctx context.Context, requestURL *url.URL, opts *registryOptions) {
-	defer close(b.done)
-	b.err = b.run(ctx, requestURL, opts)
+	b.finish(b.run(ctx, requestURL, opts))
+}
+
+func waitForDownloadRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func newBackoff(maxBackoff time.Duration) func(ctx context.Context) error {
@@ -227,7 +323,9 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 	defer file.Close()
 	setSparse(file)
 
-	_ = file.Truncate(b.Total)
+	if err := file.Truncate(b.Total); err != nil {
+		return fmt.Errorf("size partial blob to %d bytes: %w", b.Total, err)
+	}
 
 	directURL, err := func() (*url.URL, error) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -291,13 +389,18 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 				case errors.Is(err, context.Canceled), errors.Is(err, syscall.ENOSPC):
 					// return immediately if the context is canceled or the device is out of space
 					return err
+				case errors.Is(err, errInvalidRangeResponse):
+					// Repeating a response that misstates or ignores Range cannot repair the chunk.
+					return err
 				case errors.Is(err, errPartStalled):
 					try--
 					continue
 				case err != nil:
 					sleep := time.Second * time.Duration(math.Pow(2, float64(try)))
 					slog.Info(fmt.Sprintf("%s part %d attempt %d failed: %v, retrying in %s", b.Digest[7:19], part.N, try, err, sleep))
-					time.Sleep(sleep)
+					if err := waitForDownloadRetry(inner, sleep); err != nil {
+						return err
+					}
 					continue
 				default:
 					return nil
@@ -309,6 +412,21 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 	}
 
 	if err := g.Wait(); err != nil {
+		if errors.Is(err, errInvalidRangeResponse) || b.invalidRangeResponse.Load() {
+			// Do not preserve an offset that this registry response proved unsafe
+			// to resume from. Close the sparse file before removing it (notably
+			// required on Windows), then discard all chunk sidecars.
+			if closeErr := file.Close(); closeErr != nil {
+				return fmt.Errorf("%w; close partial blob before reset: %v", err, closeErr)
+			}
+			partPaths := make([]string, 0, len(b.Parts))
+			for _, part := range b.Parts {
+				partPaths = append(partPaths, part.Name())
+			}
+			if resetErr := b.discardPartialState(partPaths); resetErr != nil {
+				return fmt.Errorf("%w; reset invalid partial state: %v", err, resetErr)
+			}
+		}
 		return err
 	}
 
@@ -364,6 +482,58 @@ func sameRegistryOrigin(a, b *url.URL) bool {
 	return port(a) == port(b)
 }
 
+// validateDownloadRangeResponse rejects servers and intermediaries that ignore or
+// misstate a Range request. Copying a 200/full-body response into an offset
+// writer can silently assemble a corrupt blob which only fails much later at
+// whole-file SHA-256 verification.
+func validateDownloadRangeResponse(resp *http.Response, start, end, total int64) error {
+	// Some registries do not implement byte ranges. A complete 200 response is
+	// safe only when this request is the entire known blob and Content-Length
+	// proves that the response contains exactly that blob.
+	if resp.StatusCode == http.StatusOK && start == 0 && total > 0 &&
+		end+1 == total && (resp.ContentLength < 0 || resp.ContentLength == total) {
+		return nil
+	}
+	if resp.StatusCode == http.StatusOK {
+		return fmt.Errorf("%w: registry ignored byte range %d-%d and returned the full blob", errInvalidRangeResponse, start, end)
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("unexpected status code %d for byte range %d-%d (want %d)", resp.StatusCode, start, end, http.StatusPartialContent)
+	}
+
+	contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
+	rangeFields := strings.Fields(contentRange)
+	if len(rangeFields) != 2 || !strings.EqualFold(rangeFields[0], "bytes") {
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
+	}
+	rangeAndTotal := strings.SplitN(rangeFields[1], "/", 2)
+	if len(rangeAndTotal) != 2 || rangeAndTotal[1] == "*" {
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
+	}
+	bounds := strings.SplitN(rangeAndTotal[0], "-", 2)
+	if len(bounds) != 2 {
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
+	}
+	actualStart, startErr := strconv.ParseInt(bounds[0], 10, 64)
+	actualEnd, endErr := strconv.ParseInt(bounds[1], 10, 64)
+	actualTotal, totalErr := strconv.ParseInt(rangeAndTotal[1], 10, 64)
+	if startErr != nil || endErr != nil || totalErr != nil || actualStart < 0 ||
+		actualEnd < actualStart || actualTotal <= actualEnd {
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
+	}
+	if actualStart != start || actualEnd != end {
+		return fmt.Errorf("%w: unexpected Content-Range %q (want bytes %d-%d/%d)", errInvalidRangeResponse, contentRange, start, end, total)
+	}
+	if total > 0 && actualTotal != total {
+		return fmt.Errorf("%w: unexpected Content-Range total %d (want %d)", errInvalidRangeResponse, actualTotal, total)
+	}
+	expectedLength := end - start + 1
+	if resp.ContentLength >= 0 && resp.ContentLength != expectedLength {
+		return fmt.Errorf("%w: unexpected ranged response length %d (want %d)", errInvalidRangeResponse, resp.ContentLength, expectedLength)
+	}
+	return nil
+}
+
 func (b *blobDownload) downloadChunk(ctx context.Context, client *http.Client, requestURL *url.URL, w io.Writer, part *blobDownloadPart) error {
 	g, ctx := errgroup.WithContext(ctx)
 	attemptStarted := time.Now()
@@ -381,6 +551,15 @@ func (b *blobDownload) downloadChunk(ctx context.Context, client *http.Client, r
 			return err
 		}
 		defer resp.Body.Close()
+
+		start := part.StartsAt()
+		end := part.StopsAt() - 1
+		if err := validateDownloadRangeResponse(resp, start, end, b.Total); err != nil {
+			if errors.Is(err, errInvalidRangeResponse) {
+				b.invalidRangeResponse.Store(true)
+			}
+			return err
+		}
 
 		n, err := io.CopyN(w, io.TeeReader(resp.Body, part), part.Size-part.Completed.Load())
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -482,6 +661,7 @@ func (b *blobDownload) Wait(ctx context.Context, fn func(api.ProgressResponse)) 
 	defer b.release()
 
 	ticker := time.NewTicker(60 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-b.done:
@@ -533,19 +713,27 @@ func downloadBlob(ctx context.Context, opts downloadOpts) (cacheHit bool, _ erro
 		return true, nil
 	}
 
-	data, ok := blobDownloadManager.LoadOrStore(opts.digest, &blobDownload{Name: fp, Digest: opts.digest})
+	data, ok := blobDownloadManager.LoadOrStore(opts.digest, &blobDownload{
+		Name: fp, Digest: opts.digest, done: make(chan struct{}),
+	})
 	download := data.(*blobDownload)
 	if !ok {
 		requestURL := opts.n.BaseURL()
 		requestURL = requestURL.JoinPath("v2", opts.n.DisplayNamespaceModel(), "blobs", opts.digest)
-		// Deferred so a panic in Prepare doesn't leave the digest stuck.
+		// Other pulls may already be waiting on this shared digest while Prepare
+		// performs its HEAD request and restores partial-chunk metadata. Every
+		// exit from Prepare must close done, including errors and panics, or those
+		// waiters can remain blocked forever.
 		prepared := false
 		defer func() {
 			if !prepared {
-				blobDownloadManager.Delete(opts.digest)
+				blobDownloadManager.CompareAndDelete(opts.digest, download)
+				download.finish(errors.New("blob download preparation did not complete"))
 			}
 		}()
 		if err := download.Prepare(ctx, requestURL, opts.regOpts); err != nil {
+			blobDownloadManager.CompareAndDelete(opts.digest, download)
+			download.finish(err)
 			return false, err
 		}
 		prepared = true

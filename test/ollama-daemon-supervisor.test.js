@@ -216,3 +216,33 @@ test('House daemon supervisor does not report a stale PID after an unexpected da
   await supervisor.stop();
   assert.equal(supervisor.getStatus().state, 'stopped');
 });
+
+
+test('House daemon supervisor retains and reports the PID when forced exit cannot be confirmed', async () => {
+  const child = makeChild({ exitOnTerm: false, exitOnKill: false });
+  const supervisor = new OllamaDaemonSupervisor({
+    binaryPath: '/opt/the-house/ollama',
+    dataDir: '/tmp/house-data',
+    env: {},
+    platform: 'linux',
+    accessImpl: async () => {},
+    mkdirImpl: async () => {},
+    selectPort: async () => 41243,
+    spawnImpl: () => child,
+    fetchImpl: async () => response({ version: '0.40.22' }),
+    shutdownTimeoutMs: 1,
+    forceShutdownTimeoutMs: 1,
+    pollIntervalMs: 1,
+  });
+
+  await supervisor.start();
+  await assert.rejects(supervisor.stop(), /process stopped \(PID 4242\)/i);
+  assert.equal(supervisor.getStatus().state, 'failed');
+  assert.equal(supervisor.getStatus().pid, 4242, 'retain the child handle while its exit is unconfirmed');
+
+  // Once the operating system reports exit, a retry can release ownership.
+  child.emit('exit', 137, 'SIGKILL');
+  await supervisor.stop();
+  assert.equal(supervisor.getStatus().state, 'stopped');
+  assert.equal(supervisor.getStatus().pid, null);
+});

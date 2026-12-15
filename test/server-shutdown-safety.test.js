@@ -370,3 +370,36 @@ test('Ctrl+C during startup waits for initialization and never opens the HTTP li
     server.signalHandlers = null;
   }
 });
+
+
+test('a second Ctrl+C forces process exit when graceful shutdown has not completed', async () => {
+  const forceExitCodes = [];
+  const server = new HouseServer({
+    ollamaDbCatalogAutoRefresh: false,
+    dataDir: '/tmp/house-second-interrupt-test',
+    forceExitImpl: code => forceExitCodes.push(code),
+  });
+  let finishInitialization;
+  server.initialize = () => new Promise(resolve => { finishInitialization = resolve; });
+  let stopCalls = 0;
+  server.stop = async () => { stopCalls += 1; };
+
+  const startup = server.start();
+  assert.ok(server.signalHandlers, 'signal handlers are installed before startup');
+  server.signalHandlers.SIGINT();
+  assert.equal(server.shutdownRequested, true);
+  assert.deepEqual(forceExitCodes, []);
+
+  // A second interrupt must not merely join/retry the stuck graceful path.
+  server.signalHandlers.SIGINT();
+  assert.deepEqual(forceExitCodes, [130]);
+
+  finishInitialization();
+  await startup;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(stopCalls, 1, 'the first interrupt still completes its graceful shutdown attempt');
+
+  process.off('SIGTERM', server.signalHandlers.SIGTERM);
+  process.off('SIGINT', server.signalHandlers.SIGINT);
+  server.signalHandlers = null;
+});

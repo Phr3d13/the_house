@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import { readFile } from 'fs/promises';
 import { loadHouseConfiguration } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
+import { ManagedModelPullManager } from './inference/managed-model-pull-manager.js';
 import { OllamaDbCatalog } from './providers/ollamadb-catalog.js';
 import { DatabaseStorage } from './storage/index.js';
 import { HouseAPI } from './api/v1.js';
@@ -69,6 +70,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, '..', 'index.html'),
     resolve(SERVER_SOURCE_DIR, 'ui/client.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/model-catalog.js'),
+    resolve(SERVER_SOURCE_DIR, 'model-catalog-search.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
@@ -84,6 +86,7 @@ async function getUiClientVersion() {
 function watchUiAssets(onChange) {
   const directories = [
     resolve(SERVER_SOURCE_DIR, '..'),
+    SERVER_SOURCE_DIR,
     resolve(SERVER_SOURCE_DIR, 'ui'),
   ];
   let lastVersion = null;
@@ -193,6 +196,8 @@ export class HouseServer {
     this.signalHandlers = null;
     this.startPromise = null;
     this.shutdownRequested = false;
+    this.shutdownSignalCount = 0;
+    this.forceExitImpl = options.forceExitImpl || (code => process.exit(code));
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
     // Runtime integration (House-native runtime)
@@ -231,7 +236,12 @@ export class HouseServer {
     this.ollamaDiscoveryInjected = Boolean(options.ollamaDiscovery);
     this.ollamaDiscovery = options.ollamaDiscovery || new OllamaModelDiscovery(this.ollamaDiscoveryOptions);
     this.managedInferenceFetch = options.managedInferenceFetch || globalThis.fetch;
-    this.managedModelPullActive = false;
+    this.managedModelPullManager = options.managedModelPullManager || new ManagedModelPullManager({
+      persistencePath: resolve(this.dataDir, 'inference', 'managed-model-pulls.json'),
+      fetchImpl: (...args) => this.managedInferenceFetch(...args),
+      getEndpoint: () => this.#getManagedInferenceEndpoint(),
+      onError: error => console.warn('[House model manager] Could not persist pull state:', error.message),
+    });
     this.ollamaDbCatalog = options.ollamaDbCatalog || new OllamaDbCatalog({
       apiKeyProvider: () => this.api.secretSettings?.getOllamaDbApiKey?.() || '',
       cachePath: options.ollamaDbCatalogCachePath || resolve(this.dataDir, 'cache', 'ollamadb-catalog.json'),
@@ -625,9 +635,31 @@ export class HouseServer {
    */
   #installSignalHandlers() {
     if (this.signalHandlers) return;
+    this.shutdownSignalCount = 0;
     const handleSignal = async signal => {
-      this.shutdownRequested = true;
+      this.shutdownSignalCount += 1;
       console.log(`[House server] Received ${signal} at ${new Date().toISOString()}`);
+
+      // A repeated interrupt is an explicit request to stop waiting. Graceful
+      // shutdown keeps the database open when an owned process cannot be
+      // confirmed stopped; the owner still needs a reliable way to exit.
+      if (this.shutdownSignalCount > 1) {
+        const exitCode = signal === 'SIGTERM' ? 143 : 130;
+        const daemonStatus =
+          this.runtime?.inferenceDaemonSupervisor?.getStatus?.() ||
+          this.orphanedInferenceSupervisor?.getStatus?.();
+        console.error(
+          `[House server] Received a second interrupt; forcing process exit (${exitCode}). ` +
+          (Number.isInteger(daemonStatus?.pid)
+            ? `The managed inference daemon's last known PID is ${daemonStatus.pid} and may remain running.`
+            : 'An owned child process or unfinished operation may remain.'),
+        );
+        try { this.terminalHud?.stop?.(); } catch {}
+        this.forceExitImpl(exitCode);
+        return;
+      }
+
+      this.shutdownRequested = true;
       try {
         // A signal can arrive while storage/runtime initialization is still
         // in progress. Wait for startup to reach its safe boundary before
@@ -1482,7 +1514,22 @@ export class HouseServer {
     this.server = null;
     this.listenerClosePromise = null;
 
-    // Only after accepted requests and scheduled work have drained may the runtime be stopped.
+    // Stop server-owned model pulls before stopping their Ollama daemon.
+    // This lets Ollama persist completed partial chunks and release its pull
+    // request context cleanly instead of being killed underneath an active job.
+    const managedPullsStopped = this.managedModelPullManager
+      ? await attempt('Managed Ollama model pull shutdown', () =>
+        this.managedModelPullManager.stopAll({ timeoutMs: this.shutdownDrainTimeoutMs }))
+      : true;
+    if (!managedPullsStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: managed model downloads did not cancel cleanly; Ollama and storage were intentionally kept available. Retry shutdown after the pull settles.',
+      );
+    }
+
+    // Only after accepted requests, scheduled work, and model pulls have drained may the runtime be stopped.
     let runtimeStopped = !this.runtime && !this.orphanedInferenceSupervisor;
     if (this.runtime && typeof this.runtime.stop === 'function') {
       runtimeStopped = await attempt('Runtime shutdown', () => this.runtime.stop());
@@ -1709,13 +1756,15 @@ export class HouseServer {
       };
     });
 
+    const pullStatus = await this.managedModelPullManager.getStatus();
     return {
       provider: 'house-ollama',
       managed: true,
       models_directory: endpoint.supervisorStatus?.models_directory || null,
       discovered_at: discovery.discovered_at,
       running_models_error: discovery.running_models_error || null,
-      pull_in_progress: this.managedModelPullActive,
+      pull_in_progress: Boolean(pullStatus.active_job),
+      pull_job: pullStatus.active_job || pullStatus.latest_job,
       models,
     };
   }
@@ -1809,6 +1858,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the relevance-first search helper used by Model Manager autocomplete.
+    if (method === 'GET' && pathname === '/src/model-catalog-search.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'model-catalog-search.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to serve managed model catalog search helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load managed model catalog search helper' } };
+      }
+    }
+
     // Serve the shared interrupted-work count helpers used by both browser clients.
     if (method === 'GET' && pathname === '/src/ui/work-recovery-counts.js') {
       try {
@@ -1861,6 +1925,7 @@ export class HouseServer {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
+          .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"');
@@ -2141,6 +2206,37 @@ export class HouseServer {
         }
       }
 
+      if (path === 'inference/managed/models/pull' && method === 'GET') {
+        try {
+          return {
+            statusCode: 200,
+            body: { success: true, data: await this.managedModelPullManager.getStatus(), timestamp: new Date().toISOString() },
+          };
+        } catch (error) {
+          return { statusCode: 500, body: { success: false, error: 'Could not load model download status: ' + error.message } };
+        }
+      }
+
+      const managedPullJobMatch = path.match(/^inference\/managed\/models\/pull\/([^/]+)(?:\/(cancel))?$/);
+      if (managedPullJobMatch && managedPullJobMatch[2] === 'cancel' && method === 'POST') {
+        try {
+          const job = await this.managedModelPullManager.cancel(decodeURIComponent(managedPullJobMatch[1]));
+          if (!job) return { statusCode: 404, body: { success: false, error: 'Model download job not found.' } };
+          return { statusCode: 200, body: { success: true, data: { job }, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          return { statusCode: 500, body: { success: false, error: 'Could not cancel the model download: ' + error.message } };
+        }
+      }
+      if (managedPullJobMatch && !managedPullJobMatch[2] && method === 'GET') {
+        try {
+          const job = await this.managedModelPullManager.getJob(decodeURIComponent(managedPullJobMatch[1]));
+          if (!job) return { statusCode: 404, body: { success: false, error: 'Model download job not found.' } };
+          return { statusCode: 200, body: { success: true, data: { job }, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          return { statusCode: 500, body: { success: false, error: 'Could not load the model download job: ' + error.message } };
+        }
+      }
+
       if (path === 'inference/managed/models/pull' && method === 'POST') {
         const endpoint = this.#getManagedInferenceEndpoint();
         if (!endpoint) {
@@ -2153,50 +2249,21 @@ export class HouseServer {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(model) || model.split('/').some(part => part === '..')) {
           return { statusCode: 400, body: { success: false, error: 'Enter a valid Ollama model name, such as qwen3.5:4b or namespace/model:tag.' } };
         }
-        if (this.managedModelPullActive) {
-          return { statusCode: 409, body: { success: false, error: 'A House model download is already in progress.' } };
-        }
-
-        this.managedModelPullActive = true;
-        let pullResponse;
         try {
-          pullResponse = await this.managedInferenceFetch(endpoint.baseUrl + '/api/pull', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
-            body: JSON.stringify({ model, stream: true }),
-          });
+          const job = await this.managedModelPullManager.start(model);
+          return {
+            statusCode: 202,
+            body: { success: true, data: { job }, timestamp: new Date().toISOString() },
+          };
         } catch (error) {
-          this.managedModelPullActive = false;
+          if (error.code === 'PULL_ALREADY_ACTIVE') {
+            return {
+              statusCode: 409,
+              body: { success: false, error: error.message, data: { job: error.activeJob } },
+            };
+          }
           return { statusCode: 502, body: { success: false, error: 'Could not start the House model download: ' + error.message } };
         }
-        if (!pullResponse.ok) {
-          this.managedModelPullActive = false;
-          const detail = await pullResponse.json().catch(() => ({}));
-          return {
-            statusCode: 502,
-            body: { success: false, error: detail.error || 'House Ollama rejected the model pull (HTTP ' + pullResponse.status + ').' },
-          };
-        }
-        if (!pullResponse.body) {
-          this.managedModelPullActive = false;
-          return { statusCode: 502, body: { success: false, error: 'House Ollama did not provide a model-download progress stream.' } };
-        }
-        let finished = false;
-        const finishPull = () => {
-          if (finished) return;
-          finished = true;
-          this.managedModelPullActive = false;
-        };
-        return {
-          statusCode: 200,
-          headers: {
-            'Content-Type': 'application/x-ndjson; charset=utf-8',
-            'Cache-Control': 'no-store',
-            'X-Accel-Buffering': 'no',
-          },
-          stream: pullResponse.body,
-          onStreamComplete: finishPull,
-        };
       }
 
       if (path === 'inference/managed/models/delete' && method === 'POST') {
@@ -2211,7 +2278,8 @@ export class HouseServer {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(model) || model.split('/').some(part => part === '..')) {
           return { statusCode: 400, body: { success: false, error: 'A valid installed model name is required.' } };
         }
-        if (this.managedModelPullActive) {
+        const pullStatus = await this.managedModelPullManager.getStatus();
+        if (pullStatus.active_job) {
           return { statusCode: 409, body: { success: false, error: 'Wait for the active model download to finish before removing a model.' } };
         }
         try {

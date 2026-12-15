@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,8 +24,9 @@ import (
 )
 
 var (
-	errStalled = errors.New("download stalled")
-	errSlow    = errors.New("download too slow")
+	errStalled              = errors.New("download stalled")
+	errSlow                 = errors.New("download too slow")
+	errInvalidRangeResponse = errors.New("invalid ranged download response")
 )
 
 type downloader struct {
@@ -195,6 +198,17 @@ func (d *downloader) download(ctx context.Context, blob Blob) error {
 
 		d.progress.add(-n) // rollback
 
+		if errors.Is(err, errInvalidRangeResponse) {
+			// The existing offset is no longer trustworthy. Remove it so a
+			// subsequent pull starts from byte zero rather than repeating the
+			// same invalid range request.
+			dest := filepath.Join(d.destDir, digestToPath(blob.Digest))
+			if removeErr := os.Remove(dest + ".tmp"); removeErr != nil && !os.IsNotExist(removeErr) {
+				return fmt.Errorf("%w; could not discard partial blob: %v", err, removeErr)
+			}
+			return err
+		}
+
 		// Preserve partial .tmp files for large blobs to enable resume
 		if blob.Size < resumeThreshold {
 			dest := filepath.Join(d.destDir, digestToPath(blob.Digest))
@@ -205,6 +219,10 @@ func (d *downloader) download(ctx context.Context, blob Blob) error {
 
 		switch {
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return err
+		case errors.Is(err, errInvalidRangeResponse):
+			// A server that misstates a byte range cannot be repaired by replaying
+			// the same partial request; fail clearly instead of exhausting retries.
 			return err
 		case errors.Is(err, errStalled):
 			if stallRetries++; stallRetries >= maxTransientRetries {
@@ -220,6 +238,62 @@ func (d *downloader) download(ctx context.Context, blob Blob) error {
 		lastErr = err
 	}
 	return fmt.Errorf("%w: %w", errMaxRetriesExceeded, lastErr)
+}
+
+// validateDownloadResponse ensures a resumed transfer begins exactly where
+// the local partial file ends and covers the remaining bytes of the expected
+// blob. A mismatched Content-Range can otherwise append the wrong bytes and
+// defer discovery until the final SHA-256 check.
+func validateDownloadResponse(resp *http.Response, blob Blob, existingSize int64) (int64, error) {
+	if resp.StatusCode == http.StatusOK {
+		if resp.ContentLength >= 0 && resp.ContentLength != blob.Size {
+			return 0, fmt.Errorf("%w: full response length %d (want %d)", errInvalidRangeResponse, resp.ContentLength, blob.Size)
+		}
+		// A 200 means the server ignored Range or sent a fresh full response.
+		// Never append a full body to a partial file.
+		return 0, nil
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		return existingSize, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
+	fields := strings.Fields(contentRange)
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "bytes") {
+		return existingSize, fmt.Errorf("%w: invalid Content-Range %q", errInvalidRangeResponse, contentRange)
+	}
+	parts := strings.SplitN(fields[1], "/", 2)
+	if len(parts) != 2 || parts[1] == "*" {
+		return existingSize, fmt.Errorf("%w: invalid Content-Range %q", errInvalidRangeResponse, contentRange)
+	}
+	bounds := strings.SplitN(parts[0], "-", 2)
+	if len(bounds) != 2 {
+		return existingSize, fmt.Errorf("%w: invalid Content-Range %q", errInvalidRangeResponse, contentRange)
+	}
+	start, startErr := strconv.ParseInt(bounds[0], 10, 64)
+	end, endErr := strconv.ParseInt(bounds[1], 10, 64)
+	total, totalErr := strconv.ParseInt(parts[1], 10, 64)
+	if startErr != nil || endErr != nil || totalErr != nil ||
+		start < 0 || end < start || total <= end {
+		return existingSize, fmt.Errorf("%w: invalid Content-Range %q", errInvalidRangeResponse, contentRange)
+	}
+
+	expectedStart := existingSize
+	expectedEnd := blob.Size - 1
+	if blob.Size <= 0 || start != expectedStart || end != expectedEnd || total != blob.Size {
+		return existingSize, fmt.Errorf(
+			"%w: got %q, want bytes %d-%d/%d",
+			errInvalidRangeResponse, contentRange, expectedStart, expectedEnd, blob.Size,
+		)
+	}
+	expectedLength := blob.Size - expectedStart
+	if resp.ContentLength >= 0 && resp.ContentLength != expectedLength {
+		return existingSize, fmt.Errorf(
+			"%w: partial response length %d (want %d)",
+			errInvalidRangeResponse, resp.ContentLength, expectedLength,
+		)
+	}
+	return existingSize, nil
 }
 
 func (d *downloader) downloadOnce(ctx context.Context, blob Blob) (int64, error) {
@@ -280,14 +354,9 @@ func (d *downloader) downloadOnce(ctx context.Context, blob Blob) (int64, error)
 	}
 	defer func() { io.Copy(io.Discard, resp.Body); resp.Body.Close() }()
 
-	switch resp.StatusCode {
-	case http.StatusOK:
-		// Full response — reset any partial state
-		existingSize = 0
-	case http.StatusPartialContent:
-		// Resume succeeded
-	default:
-		return 0, fmt.Errorf("status %d", resp.StatusCode)
+	existingSize, err = validateDownloadResponse(resp, blob, existingSize)
+	if err != nil {
+		return 0, err
 	}
 
 	return d.save(ctx, cancel, blob, resp.Body, existingSize)
@@ -399,8 +468,20 @@ func (d *downloader) copy(ctx context.Context, cancel context.CancelCauseFunc, d
 		nr, err := src.Read(buf)
 		if nr > 0 {
 			lastRead.Store(time.Now().UnixNano())
-			dst.Write(buf[:nr])
-			h.Write(buf[:nr])
+			written, writeErr := dst.Write(buf[:nr])
+			if writeErr != nil {
+				return n.Load(), writeErr
+			}
+			if written != nr {
+				return n.Load(), io.ErrShortWrite
+			}
+			hashed, hashErr := h.Write(buf[:nr])
+			if hashErr != nil {
+				return n.Load(), hashErr
+			}
+			if hashed != nr {
+				return n.Load(), io.ErrShortWrite
+			}
 			d.progress.add(int64(nr))
 			n.Add(int64(nr))
 		}

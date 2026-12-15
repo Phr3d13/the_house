@@ -8,6 +8,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 
 import { describeHostResourceStatus } from "./host-resource-status.js";
 import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
+import { searchManagedModelCatalog as rankManagedModelSuggestions } from "../model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
 
@@ -713,7 +714,9 @@ const refreshManagedCatalogBtn = document.getElementById("refreshManagedCatalogB
 const managedModelSuggestions = document.getElementById("managedModelSuggestions");
 const managedModelCatalogStatus = document.getElementById("managedModelCatalogStatus");
 const managedModelSelectionDetails = document.getElementById("managedModelSelectionDetails");
-let managedModelPullController = null;
+let managedModelPullJob = null;
+let managedModelPullPollTimer = null;
+let managedModelPullPollInFlight = false;
 let managedModelSearchController = null;
 let managedModelSearchTimer = null;
 let managedModelSearchSequence = 0;
@@ -949,20 +952,7 @@ function mergeManagedCatalogModels(models) {
 }
 
 function filterManagedCatalogLocally(query) {
-    const needle = query.trim().toLowerCase();
-    if (needle.length < 2) return [];
-    return managedCatalogModels.filter(model => [
-        model.identifier, model.family, model.tag, model.description,
-        model.quantization, ...(Array.isArray(model.capability) ? model.capability : []),
-    ].some(value => typeof value === "string" && value.toLowerCase().includes(needle)))
-        .sort((a, b) => {
-            const aName = a.identifier.toLowerCase();
-            const bName = b.identifier.toLowerCase();
-            const aPrefix = aName.startsWith(needle) ? 0 : 1;
-            const bPrefix = bName.startsWith(needle) ? 0 : 1;
-            const popularity = (Number(b.pulls) || 0) - (Number(a.pulls) || 0);
-            return aPrefix - bPrefix || popularity || aName.localeCompare(bName);
-        }).slice(0, 12);
+    return rankManagedModelSuggestions(managedCatalogModels, query, 12);
 }
 
 function hideManagedModelSuggestions() {
@@ -1054,7 +1044,10 @@ async function searchManagedModelCatalog(query, sequence) {
         }
         const data = result.data || {};
         mergeManagedCatalogModels(data.models);
-        renderManagedModelSuggestions(data.models || [], query, data.source || "cache");
+        // Rank live results and cached suggestions together. The catalog
+        // provider's relevance/popularity order must not override exact
+        // model-name matches in the UI.
+        renderManagedModelSuggestions(filterManagedCatalogLocally(query), query, data.source || "cache");
         if (data.error) managedModelCatalogStatus.textContent += ` Catalog refresh unavailable: ${data.error}`;
         if (data.rate_limited) managedModelCatalogStatus.textContent += " Online search is rate-limited; showing cached matches.";
         if (data.status?.key_format_valid === false) {
@@ -1163,7 +1156,7 @@ async function refreshManagedModels() {
             remove.type = "button";
             remove.className = "btn btn-secondary";
             remove.textContent = "Remove";
-            remove.disabled = model.removable !== true || Boolean(managedModelPullController);
+            remove.disabled = model.removable !== true || isManagedModelPullActive(managedModelPullJob);
             remove.title = Array.isArray(model.removal_blockers) && model.removal_blockers.length
                 ? model.removal_blockers.join(" · ")
                 : "Remove this model from the House model store";
@@ -1197,12 +1190,128 @@ async function refreshManagedModels() {
     }
 }
 
+function isManagedModelPullActive(job) {
+    return Boolean(job && ["starting", "pulling", "cancelling"].includes(job.status));
+}
+
+function renderManagedModelPull(job) {
+    managedModelPullJob = job || null;
+    const active = isManagedModelPullActive(job);
+    managedModelPullBtn.disabled = active;
+    managedModelPullCancelBtn.disabled = !active || job?.status === "cancelling";
+    if (!job) {
+        managedModelPullProgress.hidden = true;
+        return;
+    }
+
+    managedModelPullProgress.hidden = false;
+    const progress = job.progress && typeof job.progress === "object" ? job.progress : {};
+    const parts = [job.model, progress.status || job.status];
+    if (progress.digest) parts.push(String(progress.digest).slice(0, 19));
+    const total = Number(progress.total);
+    const completed = Number(progress.completed);
+    if (Number.isFinite(total) && total > 0 && Number.isFinite(completed) && completed >= 0) {
+        const percent = Math.max(0, Math.min(100, completed / total * 100));
+        managedModelPullProgressBar.value = job.status === "succeeded" ? 100 : percent;
+        managedModelPullProgressLabel.textContent =
+            `${parts.join(" · ")} · ${percent.toFixed(1)}% (${formatModelBytes(completed)} / ${formatModelBytes(total)})`;
+    } else {
+        managedModelPullProgressBar.removeAttribute("value");
+        managedModelPullProgressLabel.textContent = parts.join(" · ");
+    }
+
+    if (["failed", "interrupted", "cancelled"].includes(job.status) &&
+        !managedModelNameInput.value.trim()) {
+        managedModelNameInput.value = job.model;
+    }
+
+    if (job.status === "succeeded") {
+        if (managedModelNameInput.value.trim() === job.model) managedModelNameInput.value = "";
+        managedModelPullProgressBar.value = 100;
+        managedModelPullProgressLabel.textContent = `Downloaded ${job.model}.`;
+        managedModelManagerStatus.textContent = `Model ${job.model} is installed in House Ollama.`;
+    } else if (job.status === "failed" || job.status === "interrupted") {
+        managedModelPullProgressLabel.textContent =
+            `Download ${job.status}: ${job.error || "No additional details reported."} Retry this exact model tag to let Ollama reuse any retained partial data.`;
+        managedModelManagerStatus.textContent = managedModelPullProgressLabel.textContent;
+    } else if (job.status === "cancelled") {
+        managedModelPullProgressLabel.textContent =
+            `${job.error || "Download cancelled."} Pull the same model tag again to resume any retained partial data.`;
+        managedModelManagerStatus.textContent = `The download request for ${job.model} was cancelled.`;
+    } else if (job.status === "cancelling") {
+        managedModelPullProgressLabel.textContent = `Cancelling ${job.model}…`;
+    } else if (active) {
+        managedModelManagerStatus.textContent =
+            `House Ollama is downloading ${job.model}. Closing this window or refreshing the page will not stop the download.`;
+    }
+}
+
+function scheduleManagedModelPullPoll(delayMs = 1000) {
+    if (managedModelPullPollTimer) window.clearTimeout(managedModelPullPollTimer);
+    if (managedModelManagerModal.classList.contains("hidden") || !isManagedModelPullActive(managedModelPullJob)) return;
+    managedModelPullPollTimer = window.setTimeout(() => {
+        managedModelPullPollTimer = null;
+        void refreshManagedModelPullStatus();
+    }, delayMs);
+}
+
+async function refreshManagedModelPullStatus() {
+    if (managedModelPullPollInFlight) return;
+    managedModelPullPollInFlight = true;
+    let shouldRefreshInventory = false;
+    try {
+        const previousStatus = managedModelPullJob?.status || null;
+        const response = await apiFetch(`${API_BASE_URL}/inference/managed/models/pull`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) {
+            throw new Error(result.error || "Could not load model download status");
+        }
+        const status = result.data || {};
+        const job = status.active_job || status.latest_job || null;
+        renderManagedModelPull(job);
+        shouldRefreshInventory = previousStatus && isManagedModelPullActive({ status: previousStatus }) &&
+            job && !isManagedModelPullActive(job) && job.status === "succeeded";
+    } catch (error) {
+        managedModelManagerStatus.textContent = "Download status unavailable: " + error.message;
+    } finally {
+        managedModelPullPollInFlight = false;
+        scheduleManagedModelPullPoll(isManagedModelPullActive(managedModelPullJob) ? 1000 : 3000);
+    }
+    if (shouldRefreshInventory) void refreshManagedModels();
+}
+
+async function cancelManagedModelPull() {
+    const job = managedModelPullJob;
+    if (!job?.id || !isManagedModelPullActive(job)) return;
+    managedModelPullCancelBtn.disabled = true;
+    managedModelPullProgressLabel.textContent = `Cancelling ${job.model}…`;
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/inference/managed/models/pull/${encodeURIComponent(job.id)}/cancel`,
+            { method: "POST" },
+        );
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Could not cancel the model download");
+        renderManagedModelPull(result.data?.job || job);
+        scheduleManagedModelPullPoll(250);
+    } catch (error) {
+        managedModelPullCancelBtn.disabled = false;
+        managedModelManagerStatus.textContent = "Could not cancel model download: " + error.message;
+    }
+}
+
 async function openManagedModelManager() {
     managedModelManagerModal.classList.remove("hidden");
-    // Populate from disk cache immediately. Refresh the online indexes after
-    // the cached results are already available for autocomplete.
+    // Ollama's pull belongs to House, not this modal or browser session.
+    // Load its state first so inventory actions are disabled when a pull is active.
+    await refreshManagedModelPullStatus();
+    const observedJob = managedModelPullJob;
     await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
+    // Inventory refresh updates the installed-model list; restore the observed
+    // job afterward so its precise state/error remains visible.
+    if (observedJob) renderManagedModelPull(observedJob);
     void refreshManagedCatalog(true);
+    scheduleManagedModelPullPoll();
 }
 
 async function removeManagedModel(model) {
@@ -1225,102 +1334,43 @@ async function removeManagedModel(model) {
 async function pullManagedModel(event) {
     event.preventDefault();
     const model = managedModelNameInput.value.trim();
-    if (!model || managedModelPullController) return;
-    const controller = new AbortController();
-    managedModelPullController = controller;
-    managedModelPullProgress.hidden = false;
-    managedModelPullProgressLabel.textContent = `Preparing to download ${model}…`;
-    managedModelPullProgressBar.value = 0;
-    managedModelPullProgressBar.removeAttribute("value");
+    if (!model || isManagedModelPullActive(managedModelPullJob)) return;
     managedModelPullBtn.disabled = true;
-    managedModelPullCancelBtn.disabled = false;
-    refreshManagedModelsBtn.disabled = true;
-
-    let sawSuccess = false;
-    let receivedError = null;
-    const updateProgress = line => {
-        if (!line.trim()) return;
-        let item;
-        try { item = JSON.parse(line); }
-        catch { throw new Error("House Ollama returned an invalid progress record."); }
-        if (item.error) throw new Error(item.error);
-        const label = item.status || "Downloading model";
-        const parts = [label];
-        if (item.digest) parts.push(String(item.digest).slice(0, 16));
-        if (Number.isFinite(Number(item.total)) && Number(item.total) > 0 &&
-            Number.isFinite(Number(item.completed))) {
-            const percent = Math.max(0, Math.min(100, Number(item.completed) / Number(item.total) * 100));
-            managedModelPullProgressBar.value = percent;
-            managedModelPullProgressLabel.textContent = `${parts.join(" · ")} · ${percent.toFixed(1)}% (${formatModelBytes(item.completed)} / ${formatModelBytes(item.total)})`;
-        } else {
-            managedModelPullProgressBar.removeAttribute("value");
-            managedModelPullProgressLabel.textContent = parts.join(" · ");
-        }
-        if (item.status === "success") {
-            sawSuccess = true;
-            managedModelPullProgressBar.value = 100;
-            managedModelPullProgressLabel.textContent = `Downloaded ${model}.`;
-        }
-    };
+    managedModelPullCancelBtn.disabled = true;
+    managedModelPullProgress.hidden = false;
+    managedModelPullProgressLabel.textContent = `Creating House download job for ${model}…`;
+    managedModelPullProgressBar.removeAttribute("value");
 
     try {
         const response = await apiFetch(`${API_BASE_URL}/inference/managed/models/pull`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ model }),
-            signal: controller.signal,
         });
-        if (!response.ok) {
-            const result = await response.json().catch(() => ({}));
+        const result = await response.json().catch(() => ({}));
+        if (response.status === 409 && result.data?.job) {
+            renderManagedModelPull(result.data.job);
+            scheduleManagedModelPullPoll();
+            return;
+        }
+        if (!response.ok || result.success !== true) {
             throw new Error(result.error || "House could not start the model download");
         }
-        if (!response.body?.getReader) throw new Error("House did not provide a download progress stream.");
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let pending = "";
-        let streamComplete = false;
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                pending += decoder.decode(value || new Uint8Array(), { stream: !done });
-                const records = pending.split(/\r?\n/);
-                pending = records.pop() || "";
-                for (const record of records) updateProgress(record);
-                if (done) {
-                    streamComplete = true;
-                    break;
-                }
-            }
-            if (pending.trim()) updateProgress(pending);
-        } finally {
-            if (!streamComplete) {
-                try { await reader.cancel(); } catch {}
-            }
-            try { reader.releaseLock(); } catch {}
-        }
-        if (!sawSuccess) throw new Error("The download stream ended before House Ollama confirmed success.");
-        managedModelManagerStatus.textContent = `Model ${model} is installed in House Ollama.`;
+        renderManagedModelPull(result.data?.job || null);
+        managedModelManagerStatus.textContent =
+            `House accepted the ${model} download. It continues independently of this window.`;
+        scheduleManagedModelPullPoll(250);
     } catch (error) {
-        if (controller.signal.aborted) {
-            managedModelPullProgressLabel.textContent = "Download cancelled.";
-            managedModelManagerStatus.textContent = `The download request for ${model} was cancelled.`;
-        } else {
-            receivedError = error;
-            managedModelPullProgressLabel.textContent = "Download failed: " + error.message;
-            managedModelManagerStatus.textContent = "Model download failed: " + error.message;
-        }
-    } finally {
-        if (managedModelPullController === controller) managedModelPullController = null;
         managedModelPullBtn.disabled = false;
         managedModelPullCancelBtn.disabled = true;
-        refreshManagedModelsBtn.disabled = false;
-        if (!receivedError && !controller.signal.aborted) managedModelNameInput.value = "";
-        await refreshManagedModels();
+        managedModelPullProgressLabel.textContent = "Download could not be started: " + error.message;
+        managedModelManagerStatus.textContent = managedModelPullProgressLabel.textContent;
     }
 }
 
 function closeManagedModelManager() {
-    if (managedModelPullController) managedModelPullController.abort();
+    if (managedModelPullPollTimer) window.clearTimeout(managedModelPullPollTimer);
+    managedModelPullPollTimer = null;
     if (managedModelSearchTimer) clearTimeout(managedModelSearchTimer);
     managedModelSearchController?.abort();
     hideManagedModelSuggestions();
@@ -5791,6 +5841,21 @@ async function init() {
     modelManagerBtn?.addEventListener("click", () => openManagedModelManager().catch(error => {
         managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
     }));
+    const modelPrefillParams = new URLSearchParams(window.location.search);
+    const requestedModelPrefill = modelPrefillParams.get("model");
+    if (currentAccessRole === "owner" && requestedModelPrefill &&
+        /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(requestedModelPrefill) &&
+        !requestedModelPrefill.split("/").some(part => part === "..")) {
+        managedModelNameInput.value = requestedModelPrefill;
+        modelPrefillParams.delete("model");
+        const remainingQuery = modelPrefillParams.toString();
+        const cleanUrl = window.location.pathname +
+            (remainingQuery ? "?" + remainingQuery : "") + window.location.hash;
+        window.history.replaceState(window.history.state, "", cleanUrl);
+        void openManagedModelManager().catch(error => {
+            managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
+        });
+    }
     managedModelNameInput?.addEventListener("input", scheduleManagedModelCatalogSearch);
     managedModelNameInput?.addEventListener("keydown", event => {
         if (event.key === "Escape") {
@@ -5836,7 +5901,7 @@ async function init() {
     refreshManagedCatalogBtn?.addEventListener("click", () => refreshManagedCatalog(true));
     document.getElementById("closeManagedModelManagerBtn")?.addEventListener("click", closeManagedModelManager);
     managedModelPullForm?.addEventListener("submit", pullManagedModel);
-    managedModelPullCancelBtn?.addEventListener("click", () => managedModelPullController?.abort());
+    managedModelPullCancelBtn?.addEventListener("click", () => void cancelManagedModelPull());
     refreshManagedModelsBtn?.addEventListener("click", () => refreshManagedModels());
     managedModelManagerModal?.addEventListener("click", event => {
         if (event.target === managedModelManagerModal) closeManagedModelManager();

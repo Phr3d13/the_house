@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -46,6 +47,9 @@ func TestDownloadChunkRedirects(t *testing.T) {
 					http.Redirect(w, r, location, http.StatusTemporaryRedirect)
 					return
 				}
+				w.Header().Set("Content-Length", "1")
+				w.Header().Set("Content-Range", "bytes 0-0/1")
+				w.WriteHeader(http.StatusPartialContent)
 				w.Write([]byte("x"))
 			}))
 			t.Cleanup(server.Close)
@@ -166,6 +170,9 @@ func TestDownloadRedirect(t *testing.T) {
 	var hits atomic.Int32
 	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		w.Header().Set("Content-Length", "1")
+		w.Header().Set("Content-Range", "bytes 0-0/1")
+		w.WriteHeader(http.StatusPartialContent)
 		w.Write([]byte("x"))
 	}))
 	t.Cleanup(cdn.Close)
@@ -200,6 +207,7 @@ func BenchmarkDownloadChunkCompletion(b *testing.B) {
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(data)-1, len(data)))
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write(data)
 	}))
@@ -223,9 +231,290 @@ func BenchmarkDownloadChunkCompletion(b *testing.B) {
 	}
 }
 
+
+func TestDownloadChunkRejectsInvalidRangeResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		contentRange string
+	}{
+		{name: "range ignored", status: http.StatusOK},
+		{name: "wrong start", status: http.StatusPartialContent, contentRange: "bytes 0-1/6"},
+		{name: "wrong total", status: http.StatusPartialContent, contentRange: "bytes 2-3/7"},
+		{name: "unknown total", status: http.StatusPartialContent, contentRange: "bytes 2-3/*"},
+		{name: "malformed range", status: http.StatusPartialContent, contentRange: "not-a-range"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Range"); got != "bytes=2-3" {
+					t.Errorf("Range header = %q, want bytes=2-3", got)
+				}
+				if tc.contentRange != "" {
+					w.Header().Set("Content-Range", tc.contentRange)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte("ab"))
+			}))
+			defer server.Close()
+
+			requestURL, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			download := &blobDownload{
+				Name: filepath.Join(t.TempDir(), "blob"),
+				Total: 6,
+				Digest: "sha256:" + strings.Repeat("0", 64),
+			}
+			part := &blobDownloadPart{blobDownload: download, Offset: 2, Size: 2}
+			var body bytes.Buffer
+			err = download.downloadChunk(t.Context(), server.Client(), requestURL, &body, part)
+			if err == nil {
+				t.Fatal("downloadChunk() succeeded with an invalid range response")
+			}
+			if !errors.Is(err, errInvalidRangeResponse) {
+				t.Fatalf("downloadChunk() error = %v, want errInvalidRangeResponse", err)
+			}
+			if body.Len() != 0 || part.Completed.Load() != 0 {
+				t.Fatalf("invalid response wrote bytes: body=%q completed=%d", body.String(), part.Completed.Load())
+			}
+		})
+	}
+}
+
+func TestDownloadChunkAcceptsExactWholeBlobWithoutRangeSupport(t *testing.T) {
+	payload := []byte("complete")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := &blobDownload{Total: int64(len(payload))}
+	part := &blobDownloadPart{blobDownload: download, Size: int64(len(payload))}
+	var body bytes.Buffer
+	if err := download.downloadChunk(t.Context(), server.Client(), requestURL, &body, part); err != nil {
+		t.Fatalf("downloadChunk() error = %v, want nil for exact full-blob response", err)
+	}
+	if body.String() != string(payload) || part.Completed.Load() != int64(len(payload)) {
+		t.Fatalf("downloadChunk() wrote %q and recorded %d bytes, want %q and %d",
+			body.String(), part.Completed.Load(), payload, len(payload))
+	}
+}
+
+func TestDownloadChunkAcceptsChunkedWholeBlobWithoutRangeSupport(t *testing.T) {
+	payload := []byte("complete")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := &blobDownload{Total: int64(len(payload))}
+	part := &blobDownloadPart{blobDownload: download, Size: int64(len(payload))}
+	var body bytes.Buffer
+	if err := download.downloadChunk(t.Context(), server.Client(), requestURL, &body, part); err != nil {
+		t.Fatalf("downloadChunk() error = %v, want nil for a complete chunked response", err)
+	}
+	if body.String() != string(payload) {
+		t.Fatalf("downloadChunk() wrote %q, want %q", body.String(), payload)
+	}
+}
+
+func TestPrepareResumesOnlyACompleteValidPartialPartition(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Errorf("request method = %s, want HEAD", r.Method)
+		}
+		w.Header().Set("Content-Length", "6")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("valid partial chunks are retained", func(t *testing.T) {
+		blobPath := filepath.Join(t.TempDir(), "blob")
+		download := &blobDownload{Name: blobPath, Digest: "sha256:" + strings.Repeat("a", 64)}
+		if err := os.WriteFile(blobPath+"-partial", []byte("abcdef"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range []struct {
+			n, offset, size, completed int64
+		}{
+			{n: 0, offset: 0, size: 3, completed: 3},
+			{n: 1, offset: 3, size: 3, completed: 1},
+		} {
+			part := &blobDownloadPart{
+				N: int(spec.n), Offset: spec.offset, Size: spec.size, blobDownload: download,
+			}
+			part.Completed.Store(spec.completed)
+			if err := download.writePart(part.Name(), part); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
+			t.Fatal(err)
+		}
+		if download.Total != 6 || len(download.Parts) != 2 || download.Completed.Load() != 4 {
+			t.Fatalf("restored state: total=%d parts=%d completed=%d, want 6/2/4",
+				download.Total, len(download.Parts), download.Completed.Load())
+		}
+	})
+
+	t.Run("missing chunk metadata restarts cleanly", func(t *testing.T) {
+		blobPath := filepath.Join(t.TempDir(), "blob")
+		download := &blobDownload{Name: blobPath, Digest: "sha256:" + strings.Repeat("b", 64)}
+		if err := os.WriteFile(blobPath+"-partial", []byte("abcdef"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		part := &blobDownloadPart{N: 0, Offset: 0, Size: 3, blobDownload: download}
+		part.Completed.Store(3)
+		if err := download.writePart(part.Name(), part); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
+			t.Fatal(err)
+		}
+		if download.Total != 6 || len(download.Parts) != 1 ||
+			download.Parts[0].Offset != 0 || download.Parts[0].Size != 6 ||
+			download.Completed.Load() != 0 {
+			t.Fatalf("inconsistent state was not reset: total=%d parts=%+v completed=%d",
+				download.Total, download.Parts, download.Completed.Load())
+		}
+		if _, err := os.Stat(blobPath + "-partial"); !os.IsNotExist(err) {
+			t.Fatalf("stale partial blob still exists after reset: %v", err)
+		}
+	})
+}
+
+func TestPrepareRejectsUnknownBlobSizeInsteadOfCreatingAnEmptyBlob(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	download := &blobDownload{Name: filepath.Join(t.TempDir(), "blob"), Digest: "sha256:" + strings.Repeat("c", 64)}
+	err = download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true})
+	if err == nil || !strings.Contains(err.Error(), "invalid Content-Length") {
+		t.Fatalf("Prepare() error = %v, want an invalid Content-Length error", err)
+	}
+	if len(download.Parts) != 0 {
+		t.Fatalf("Prepare() created %d parts without a known blob size", len(download.Parts))
+	}
+}
+
+func TestBlobDownloadFinishUnblocksWaitersOnPrepareFailure(t *testing.T) {
+	download := &blobDownload{
+		Digest: "sha256:" + strings.Repeat("0", 64),
+		Total:  1,
+		done:   make(chan struct{}),
+	}
+	waiterResult := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	go func() {
+		waiterResult <- download.Wait(ctx, func(api.ProgressResponse) {})
+	}()
+	select {
+	case <-time.After(20 * time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal("waiter context expired before preparation failure was reported")
+	}
+
+	prepareErr := errors.New("could not read partial download metadata")
+	download.finish(prepareErr)
+	select {
+	case err := <-waiterResult:
+		if !errors.Is(err, prepareErr) {
+			t.Fatalf("Wait() error = %v, want %v", err, prepareErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shared blob waiter remained blocked after preparation failed")
+	}
+}
+
+func TestWaitForDownloadRetryStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	started := time.Now()
+	err := waitForDownloadRetry(ctx, 5*time.Second)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("waitForDownloadRetry() error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("retry wait took %v after cancellation, want it to return promptly", elapsed)
+	}
+}
+
+func TestInvalidRangeResponseDiscardsClassicPartialResumeState(t *testing.T) {
+	const total = int64(6)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "5")
+		w.Header().Set("Content-Range", "bytes 1-5/6")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("wrong"))
+	}))
+	defer cdn.Close()
+
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", fmt.Sprint(total))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, cdn.URL, http.StatusTemporaryRedirect)
+	}))
+	defer registry.Close()
+
+	digest := "sha256:" + strings.Repeat("d", 64)
+	requestURL, err := url.Parse(registry.URL + "/v2/library/test/blobs/" + digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobPath := filepath.Join(t.TempDir(), "blob")
+	download := &blobDownload{Name: blobPath, Digest: digest}
+	if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(download.Parts) != 1 {
+		t.Fatalf("Prepare() created %d parts, want one", len(download.Parts))
+	}
+
+	err = download.run(t.Context(), requestURL, &registryOptions{Insecure: true})
+	if !errors.Is(err, errInvalidRangeResponse) {
+		t.Fatalf("run() error = %v, want errInvalidRangeResponse", err)
+	}
+	if _, err := os.Stat(blobPath + "-partial"); !os.IsNotExist(err) {
+		t.Fatalf("unsafe partial blob remains after invalid range response: %v", err)
+	}
+	if _, err := os.Stat(blobPath + "-partial-0"); !os.IsNotExist(err) {
+		t.Fatalf("unsafe part metadata remains after invalid range response: %v", err)
+	}
+}
+
 func TestDownloadChunkReturnsWhenTransferCompletes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1")
+		w.Header().Set("Content-Range", "bytes 0-0/1")
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write([]byte{0})
 	}))
@@ -254,6 +543,7 @@ func TestDownloadChunkDetectsStallBeforeFirstByte(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(requestStarted)
 		w.Header().Set("Content-Length", "1")
+		w.Header().Set("Content-Range", "bytes 0-0/1")
 		w.WriteHeader(http.StatusPartialContent)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
