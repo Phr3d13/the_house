@@ -1074,6 +1074,10 @@ async function searchKnowYourMemeEntries(query, options = {}) {
   ];
   const otherKymResults = new Map();
   let lastError = null;
+  const feedPromise = searchKnowYourMemeFeeds(baseQuery, options).then(
+    items => ({ items, error: null }),
+    error => ({ items: [], error }),
+  );
 
   for (const strategy of strategies) {
     const encoded = encodeURIComponent(strategy.query);
@@ -1115,27 +1119,25 @@ async function searchKnowYourMemeEntries(query, options = {}) {
     }
 
     // RSS and the recent sitemap help with new entries, but are not a
-    // substitute for searching the full historical web index.
-    try {
-      const feedMatches = await searchKnowYourMemeFeeds(baseQuery, options);
-      for (const item of feedMatches.filter(candidate =>
-        candidate.page_type === 'meme_entry' &&
-        isSearchResultOnSite(candidate.url, 'knowyourmeme.com'))) {
-        const key = new URL(item.url).href.toLowerCase();
-        const existing = candidates.get(key);
-        candidates.set(key, {
-          ...item,
-          ...(existing || {}),
-          page_type: 'meme_entry',
-          ...(item.snippet || item.description
-            ? { kym_feed_summary: item.snippet || item.description }
-            : {}),
-          source: existing?.source || item.source,
-          search_provider: existing?.search_provider || 'knowyourmeme-rss',
-        });
-      }
-    } catch (error) {
-      lastError = error;
+    // substitute for searching the full historical web index. Fetch them only
+    // once and reuse the results if the site: fallback is needed.
+    const feedResult = await feedPromise;
+    if (feedResult.error) lastError = feedResult.error;
+    for (const item of feedResult.items.filter(candidate =>
+      candidate.page_type === 'meme_entry' &&
+      isSearchResultOnSite(candidate.url, 'knowyourmeme.com'))) {
+      const key = new URL(item.url).href.toLowerCase();
+      const existing = candidates.get(key);
+      candidates.set(key, {
+        ...item,
+        ...(existing || {}),
+        page_type: 'meme_entry',
+        ...(item.snippet || item.description
+          ? { kym_feed_summary: item.snippet || item.description }
+          : {}),
+        source: existing?.source || item.source,
+        search_provider: existing?.search_provider || 'knowyourmeme-rss',
+      });
     }
 
     const ranked = [...candidates.values()]
