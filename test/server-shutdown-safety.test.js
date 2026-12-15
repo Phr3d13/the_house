@@ -349,7 +349,14 @@ test('Ctrl+C during startup waits for initialization and never opens the HTTP li
   const initializationGate = new Promise(resolve => { finishInitialization = resolve; });
   let finishStop;
   const stopFinished = new Promise(resolve => { finishStop = resolve; });
-  const server = new HouseServer({ ollamaDbCatalogAutoRefresh: false, dataDir: '/tmp/house-startup-sigint-test' });
+  const exitCodes = [];
+  let finishExit;
+  const exitFinished = new Promise(resolve => { finishExit = resolve; });
+  const server = new HouseServer({
+    ollamaDbCatalogAutoRefresh: false,
+    dataDir: '/tmp/house-startup-sigint-test',
+    exitImpl: code => { exitCodes.push(code); finishExit(); },
+  });
   server.initialize = async () => initializationGate;
   server.stop = async () => { finishStop(); };
 
@@ -361,9 +368,11 @@ test('Ctrl+C during startup waits for initialization and never opens the HTTP li
   finishInitialization();
   await startup;
   await stopFinished;
+  await exitFinished;
 
   assert.equal(server.server, null, 'shutdown requested during initialization must not open a listener');
   assert.equal(server.isRunning, false);
+  assert.deepEqual(exitCodes, [0], 'successful graceful shutdown exits the process after stop completes');
   if (server.signalHandlers) {
     process.off('SIGTERM', server.signalHandlers.SIGTERM);
     process.off('SIGINT', server.signalHandlers.SIGINT);
