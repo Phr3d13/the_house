@@ -7,6 +7,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { searchManagedModelCatalog } from '../ui/managed-model-catalog-search.js';
 
 const API_BASE_URL = 'https://ollamadb.dev/api/v1';
 const CACHE_VERSION = 1;
@@ -384,7 +385,7 @@ export class OllamaDbCatalog {
     if (!apiKey || !apiKey.startsWith('odb_') || cacheFresh) {
       return {
         search,
-        models: this.#mergeModels(cached?.models || [], local).slice(0, 25),
+        models: searchManagedModelCatalog(this.#mergeModels(cached?.models || [], local), search, 25),
         source: cacheFresh ? 'cache' : (local.length ? 'cache' : 'none'),
         refreshing: false,
         status: this.#status(),
@@ -394,7 +395,7 @@ export class OllamaDbCatalog {
     if (!await this.#acquireKeyedRequestSlot()) {
       return {
         search,
-        models: this.#mergeModels(cached?.models || [], local).slice(0, 25),
+        models: searchManagedModelCatalog(this.#mergeModels(cached?.models || [], local), search, 25),
         source: 'cache',
         refreshing: false,
         rate_limited: true,
@@ -425,7 +426,7 @@ export class OllamaDbCatalog {
       await this.#persist();
       return {
         search,
-        models: this.#mergeModels(remote, local).slice(0, 25),
+        models: searchManagedModelCatalog(this.#mergeModels(remote, local), search, 25),
         source: 'cache+ollamadb',
         refreshing: false,
         status: this.#status(),
@@ -434,7 +435,7 @@ export class OllamaDbCatalog {
       this.lastError = sanitizeError(error);
       return {
         search,
-        models: this.#mergeModels(cached?.models || [], local).slice(0, 25),
+        models: searchManagedModelCatalog(this.#mergeModels(cached?.models || [], local), search, 25),
         source: 'cache',
         refreshing: false,
         error: this.lastError,
