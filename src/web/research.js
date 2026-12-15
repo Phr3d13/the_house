@@ -507,16 +507,17 @@ function extractKnowYourMemeSections(text) {
   const sections = [];
   const navigationIndex = lines.findIndex(line => /^navigation\b/i.test(line));
   if (navigationIndex >= 0) {
-    // Browser/search extraction often flattens the site's navigation into one
-    // line: "Navigation About • Origin • Spread ...".
-    const navigation = lines.slice(navigationIndex, navigationIndex + 3).join(' ');
+    // Text-only extraction commonly flattens the site navigation into a
+    // single line instead of preserving each section as a separate heading.
+    const navigation = lines.slice(navigationIndex, navigationIndex + 3).join(' ').toLowerCase();
     for (const name of KYM_SECTION_NAMES) {
-      const pattern = new RegExp(`(?:^|[•|·\\s])${name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}(?=$|[•|·\\s])`, 'i');
-      if (pattern.test(navigation)) sections.push(name.replace(/\b\w/g, letter => letter.toUpperCase()));
+      if (navigation.includes(name)) {
+        sections.push(name.replace(/\b\w/g, letter => letter.toUpperCase()));
+      }
     }
   }
-  // When a navigation block is absent, only exact standalone headings count;
-  // a label like "Origin Entry" must not be mistaken for the Origin section.
+  // Only exact standalone headings count when navigation is absent; a label
+  // such as "Origin Entry" is not the article's Origin section.
   for (const line of lines) {
     const normalized = normalizeKymHeading(line);
     if (KYM_SECTION_NAMES.has(normalized)) {
@@ -696,10 +697,26 @@ const KYM_FEED_URLS = Object.freeze({
 });
 
 function xmlTagValue(block, tagName) {
-  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = block.match(new RegExp(`<(?:[\\w.-]+:)?${escaped}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?${escaped}\\s*>`, 'i'));
+  const safeTag = String(tagName || '').replace(/[^a-z0-9:_-]/gi, '');
+  if (!safeTag) return null;
+  const pattern = new RegExp(
+    '<(?:[\\w.-]+:)?' + safeTag + '\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?' + safeTag + '\\s*>',
+    'i',
+  );
+  const match = block.match(pattern);
   if (!match) return null;
-  return stripHtml(match[1].replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1')).replace(/\\s+/g, ' ').trim() || null;
+  const value = match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  return stripHtml(value).replace(/\s+/g, ' ').trim() || null;
+}
+
+function classifyKnowYourMemePath(pathname) {
+  const path = String(pathname || '').toLowerCase();
+  if (path.startsWith('/memes/') || path.startsWith('/sensitive/memes/')) return 'meme_entry';
+  if (path.startsWith('/photos/') || path.startsWith('/sensitive/photos/')) return 'photo';
+  if (path.startsWith('/videos/') || path.startsWith('/sensitive/videos/')) return 'video';
+  if (path.startsWith('/news/')) return 'news';
+  if (path.startsWith('/editorials/')) return 'editorial';
+  return 'page';
 }
 
 export function parseKnowYourMemeFeed(xml, { limit = 30 } = {}) {
@@ -709,7 +726,7 @@ export function parseKnowYourMemeFeed(xml, { limit = 30 } = {}) {
   const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 30;
   const channelTitle = xmlTagValue(xml, 'title');
   const items = [];
-  for (const match of xml.matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)) {
+  for (const match of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
     const block = match[1];
     const rawUrl = xmlTagValue(block, 'link');
     const title = xmlTagValue(block, 'title');
@@ -723,16 +740,11 @@ export function parseKnowYourMemeFeed(xml, { limit = 30 } = {}) {
     const published = xmlTagValue(block, 'pubDate');
     const parsedDate = published ? new Date(published) : null;
     const slug = url.pathname.split('/').filter(Boolean).at(-1) || null;
-    const pageType = /^\\/(?:sensitive\\/)?memes\\//i.test(url.pathname) ? 'meme_entry'
-      : /^\\/(?:sensitive\\/)?photos\\//i.test(url.pathname) ? 'photo'
-        : /^\\/(?:sensitive\\/)?videos\\//i.test(url.pathname) ? 'video'
-          : /^\\/news\\//i.test(url.pathname) ? 'news'
-            : /^\\/editorials\\//i.test(url.pathname) ? 'editorial' : 'page';
     items.push({
       title: title.slice(0, 500),
       url: url.href,
       slug,
-      page_type: pageType,
+      page_type: classifyKnowYourMemePath(url.pathname),
       published_at: parsedDate && Number.isFinite(parsedDate.getTime()) ? parsedDate.toISOString() : null,
       description: description.slice(0, 4000),
       snippet: description.slice(0, 1200),
@@ -751,9 +763,9 @@ async function fetchKnowYourMemeFeed(name, options = {}) {
     accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
   });
   const contentType = response.headers.get('content-type') || '';
-  if (!/(xml|rss|text\\/plain)/i.test(contentType)) {
+  if (!/(xml|rss|text\/plain)/i.test(contentType)) {
     await response.body?.cancel().catch(() => {});
-    throw new Error(`Know Your Meme ${name} feed returned an unexpected content type: ${contentType || 'unknown'}`);
+    throw new Error('Know Your Meme ' + name + ' feed returned an unexpected content type: ' + (contentType || 'unknown'));
   }
   return parseKnowYourMemeFeed(await readBoundedBody(response));
 }
@@ -763,7 +775,7 @@ function scoreKymFeedItem(item, query) {
   const terms = query.toLowerCase().match(/[a-z0-9][a-z0-9'-]*/g)?.filter(term => term.length > 1 && !stopWords.has(term)) || [];
   if (!terms.length) return 0;
   const title = item.title.toLowerCase();
-  const searchable = `${item.title} ${item.slug || ''} ${item.description || ''}`.toLowerCase();
+  const searchable = (item.title + ' ' + (item.slug || '') + ' ' + (item.description || '')).toLowerCase();
   const titleMatches = terms.filter(term => title.includes(term)).length;
   const allMatches = terms.filter(term => searchable.includes(term)).length;
   if (!allMatches) return 0;
@@ -782,7 +794,7 @@ async function searchKnowYourMemeFeeds(query, options = {}) {
     for (const item of result.value.items) {
       const score = scoreKymFeedItem(item, query);
       if (!score) continue;
-      const key = item.url.replace(/\\/$/, '').toLowerCase();
+      const key = item.url.replace(/\/$/, '').toLowerCase();
       const existing = unique.get(key);
       if (!existing || score > existing.relevance) unique.set(key, { ...item, relevance: score });
     }
@@ -978,12 +990,7 @@ export async function readPublicWeb(url, { maxChars = MAX_PAGE_CHARS, signal, fe
   const kymSections = knowYourMeme
     ? [...new Set([...extractKnowYourMemeSections(readableText), ...kymSectionContent.map(section => section.heading)])].slice(0, 24)
     : null;
-  const path = finalUrl.pathname.toLowerCase();
-  const kymPageType = /^\\/(?:sensitive\\/)?memes\\//.test(path) ? 'meme_entry'
-    : /^\\/(?:sensitive\\/)?photos\\//.test(path) ? 'photo'
-      : /^\\/(?:sensitive\\/)?videos\\//.test(path) ? 'video'
-        : path.startsWith('/news/') ? 'news'
-          : path.startsWith('/editorials/') ? 'editorial' : 'page';
+  const kymPageType = classifyKnowYourMemePath(finalUrl.pathname);
   return {
     url: finalUrl.href,
     title,
