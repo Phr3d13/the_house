@@ -3,6 +3,8 @@ import {
     writeActiveResidentId,
     readActiveConversationId,
     writeActiveConversationId,
+    resolveResidentSelection,
+    resolveConversationSelection,
 } from "./active-workspace.js";
 import { mergeModelCatalogs } from "./model-catalog.js";
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
@@ -3632,8 +3634,11 @@ async function loadConversations(residentId, revision = residentSelectionRevisio
         discoveryParseMs = performance.now() - discoveryParseStartedAt;
         if (revision !== residentSelectionRevision || residentId !== selectedResidentId) return;
         conversations = result.data || [];
-        const preferredConversationId = rememberedConversationSelection(residentId) || activeConversationId;
-        const preferredConversation = conversations.find(item => item.id === preferredConversationId) || conversations[0] || null;
+        const preferredConversation = resolveConversationSelection(
+            conversations,
+            rememberedConversationSelection(residentId),
+            activeConversationId,
+        );
         if (preferredConversation) {
             await loadConversationHistory(preferredConversation.id, revision);
         } else {
@@ -6284,9 +6289,8 @@ async function init() {
 
     // Restore the last resident and their last conversation when possible.
     if (residents.length > 0) {
-        const rememberedId = rememberedResidentSelection();
-        const rememberedResident = residents.find(resident => resident.id === rememberedId);
-        await selectResident(rememberedResident?.id || residents[0].id);
+        const initialResident = resolveResidentSelection(residents, rememberedResidentSelection());
+        if (initialResident) await selectResident(initialResident.id);
     }
     setHumanInteractionPageActive();
 

@@ -77,3 +77,14 @@ export function writeActiveConversationId(storage, fallbackStorage, role, reside
         conversationId,
     );
 }
+
+export function resolveResidentSelection(residents, rememberedResidentId) {
+    if (!Array.isArray(residents) || residents.length === 0) return null;
+    return residents.find(resident => resident.id === rememberedResidentId) || residents[0];
+}
+
+export function resolveConversationSelection(conversations, rememberedConversationId, activeConversationId = null) {
+    if (!Array.isArray(conversations) || conversations.length === 0) return null;
+    const preferredId = rememberedConversationId || activeConversationId;
+    return conversations.find(conversation => conversation.id === preferredId) || conversations[0];
+}

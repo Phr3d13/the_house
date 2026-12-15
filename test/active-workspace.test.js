@@ -76,3 +76,22 @@ test('clears a remembered conversation when a resident has no active thread', ()
 
     assert.equal(readActiveConversationId(persistent, session, 'owner', 'resident-a'), null);
 });
+
+test('restores the remembered resident when it still exists, otherwise uses the first available resident', async () => {
+    const { resolveResidentSelection } = await import('../src/ui/active-workspace.js');
+    const residents = [{ id: 'resident-a' }, { id: 'resident-b' }];
+
+    assert.equal(resolveResidentSelection(residents, 'resident-b').id, 'resident-b');
+    assert.equal(resolveResidentSelection(residents, 'deleted-resident').id, 'resident-a');
+    assert.equal(resolveResidentSelection([], 'resident-b'), null);
+});
+
+test('restores the remembered conversation only while it is still available', async () => {
+    const { resolveConversationSelection } = await import('../src/ui/active-workspace.js');
+    const conversations = [{ id: 'conversation-a' }, { id: 'conversation-b' }];
+
+    assert.equal(resolveConversationSelection(conversations, 'conversation-b').id, 'conversation-b');
+    assert.equal(resolveConversationSelection(conversations, 'deleted-conversation').id, 'conversation-a');
+    assert.equal(resolveConversationSelection(conversations, null, 'conversation-b').id, 'conversation-b');
+    assert.equal(resolveConversationSelection([], 'conversation-b'), null);
+});
