@@ -437,8 +437,7 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 	}
 
 	// Validate the assembled bytes before promoting the partial file to a
-	// completed blob. A later verification failure would otherwise leave
-	// retries vulnerable to partial state that has already been discarded.
+	// completed blob, so a corrupt blob never enters the shared cache.
 	if err := verifyBlobFile(file.Name(), b.Digest); err != nil {
 		if errors.Is(err, errDigestMismatch) {
 			partPaths := make([]string, 0, len(b.Parts))
@@ -704,7 +703,7 @@ type downloadOpts struct {
 }
 
 // downloadBlob downloads a blob from the registry and stores it in the blobs directory
-func downloadBlob(ctx context.Context, opts downloadOpts) (cacheHit bool, _ error) {
+func downloadBlob(ctx context.Context, opts downloadOpts) (verified bool, _ error) {
 	if opts.digest == "" {
 		return false, fmt.Errorf("%s: %s", opts.n.DisplayNamespaceModel(), "digest is empty")
 	}
@@ -759,9 +758,12 @@ func downloadBlob(ctx context.Context, opts downloadOpts) (cacheHit bool, _ erro
 		go download.Run(context.Background(), requestURL, opts.regOpts)
 	}
 
-	return false, download.Wait(ctx, opts.fn)
+	if err := download.Wait(ctx, opts.fn); err != nil {
+		return false, err
+	}
+	// Newly downloaded blobs have already passed verifyBlobFile before rename.
+	return true, nil
 }
-
 
 // verifyBlobFile checks a downloaded blob's SHA-256 before its partial file
 // is promoted to the final digest-named path.
