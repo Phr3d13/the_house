@@ -96,6 +96,18 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_propose_tool: HOUSE_MUTATION,
   house_propose_color_palette: HOUSE_MUTATION,
   house_save_memory: HOUSE_MUTATION,
+  house_update_memory: HOUSE_MUTATION,
+  house_dispute_memory: HOUSE_MUTATION,
+  house_archive_memory: HOUSE_MUTATION,
+  house_delete_memory: HOUSE_MUTATION,
+  house_restore_memory: HOUSE_MUTATION,
+  house_read_memory_history: REPEATABLE_READ,
+  house_link_memories: HOUSE_MUTATION,
+  house_retract_memory_link: HOUSE_MUTATION,
+  house_list_memory_links: REPEATABLE_READ,
+  // This capability also has a read-only "list" action; classify the capability
+  // conservatively as a mutation so a future retry can never assume safety.
+  house_manage_memory_tags: HOUSE_MUTATION,
   house_request_model_residency: HOUSE_MUTATION,
   house_request_model_handoff: HOUSE_MUTATION,
   house_return_to_assigned_model: HOUSE_MUTATION,
