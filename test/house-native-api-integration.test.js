@@ -178,55 +178,74 @@ test('House API persists multi-turn conversations through the native runtime and
 
 function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = false, toolCalls = [{ name: 'house_datetime', arguments: {} }] } = {}) {
   const requests = [];
+  const catalogName = 'house_tool_catalog';
+  const capabilityNames = toolCalls.map(call => call.name);
+  const emitEvents = (request, events) => ({
+    events: (async function* () {
+      for (let index = 0; index < events.length; index += 1) {
+        const event = events[index];
+        yield {
+          schema_version: 1, request_id: request.request_id, sequence: index + 1,
+          type: event.type, occurred_at: new Date().toISOString(), data: event.data,
+        };
+      }
+      yield {
+        schema_version: 1, request_id: request.request_id, sequence: events.length + 1,
+        type: 'completed', occurred_at: new Date().toISOString(),
+        data: { finish_reason: events.some(event => event.type === 'tool.call') ? 'tool_calls' : 'stop' },
+      };
+    })(),
+    async cancel() { return false; },
+    async close() { return true; },
+  });
+
   return {
     requests,
     providerId: 'fake',
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
     async startInference(request) {
       requests.push(request);
-      if (request.messages.some(message => message.role === 'tool')) {
-        if (failContinuation) throw new Error('simulated continuation failure after capability execution');
-        const toolMessage = [...request.messages].reverse().find(message => message.role === 'tool');
-        const outcome = JSON.parse(toolMessage.content);
-        const responseText = outcome.success
-          ? `The current date and time is ${outcome.data}.`
-          : `I couldn't access the House date/time capability: ${outcome.error || 'execution was denied'}.`;
-        return {
-          events: (async function* () {
-            yield {
-              schema_version: 1, request_id: request.request_id, sequence: 1,
-              type: 'content.delta', occurred_at: new Date().toISOString(),
-              data: { text: responseText },
-            };
-            yield {
-              schema_version: 1, request_id: request.request_id, sequence: 2,
-              type: 'completed', occurred_at: new Date().toISOString(),
-              data: { finish_reason: 'stop' },
-            };
-          })(),
-          async cancel() { return false; },
-          async close() { return true; },
-        };
+      const lastToolMessage = [...request.messages].reverse()
+        .find(message => message.role === 'tool');
+      const catalogSupplied = request.tools?.some(tool => tool.function?.name === catalogName);
+
+      if (catalogSupplied && lastToolMessage?.name === catalogName) {
+        // The catalog was queried in the previous inference. Now call the
+        // exact discovered definitions supplied in this request.
+        await beforeToolCall?.();
+        return emitEvents(request, toolCalls.map((call, index) => ({
+          type: 'tool.call',
+          data: { id: 'fake-call-' + (index + 1), ...call },
+        })));
       }
+
+      if (catalogSupplied && !lastToolMessage) {
+        return emitEvents(request, [{
+          type: 'tool.call',
+          data: {
+            id: 'fake-catalog-call',
+            name: catalogName,
+            arguments: { query: capabilityNames.join(' ') },
+          },
+        }]);
+      }
+
+      if (lastToolMessage) {
+        if (failContinuation) throw new Error('simulated continuation failure after capability execution');
+        const outcome = JSON.parse(lastToolMessage.content);
+        const responseText = outcome.success
+          ? 'The current date and time is ' + outcome.data + '.'
+          : "I couldn't access the House date/time capability: " + (outcome.error || 'execution was denied') + '.';
+        return emitEvents(request, [{ type: 'content.delta', data: { text: responseText } }]);
+      }
+
+      // Retain the original direct-tool behavior for legacy runtimes that do
+      // not provide a catalog schema.
       await beforeToolCall?.();
-      return {
-        events: (async function* () {
-          for (let index = 0; index < toolCalls.length; index += 1) {
-            yield {
-              schema_version: 1, request_id: request.request_id, sequence: index + 1,
-              type: 'tool.call', occurred_at: new Date().toISOString(),
-              data: { id: `fake-call-${index + 1}`, ...toolCalls[index] },
-            };
-          }
-          yield {
-            schema_version: 1, request_id: request.request_id, sequence: toolCalls.length + 1,
-            type: 'completed', occurred_at: new Date().toISOString(),
-            data: { finish_reason: 'tool_calls' },
-          };
-        })(),
-        async cancel() { return false; },
-        async close() { return true; },
-      };
+      return emitEvents(request, toolCalls.map((call, index) => ({
+        type: 'tool.call',
+        data: { id: 'fake-call-' + (index + 1), ...call },
+      })));
     },
   };
 }
