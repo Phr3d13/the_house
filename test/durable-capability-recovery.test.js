@@ -10,7 +10,8 @@ import {
   RECOVERY_ATTEMPT_CLASSIFICATIONS as CLASS,
 } from '../src/tool/recovery-coordinator.js';
 import { listResidentUnresolvedCapabilityOutcomes } from '../src/tool/capability-recovery.js';
-import { createResidentMemoryLink } from '../src/memory/lifecycle.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 
 const turn = {
   id: 'turn-recovery-evidence',
@@ -361,10 +362,21 @@ test('memory-link mutations reconcile from an exact atomic native-call receipt',
     capability: call.capability, status: 'executing',
   });
 
-  const linked = createResidentMemoryLink(storage, resident.id, args, {
-    createdBy: 'resident', turnId: sourceTurn.id, callId: call.call_id,
-  });
-  assert.ok(linked.some(link =>
+  const executor = new ToolExecutor({ storage });
+  const executed = await executor.executeResidentCapability(
+    resident.id,
+    'house_link_memories',
+    args,
+    createResidentPrincipal(resident.id),
+    null,
+    {
+      house_native_runtime: true,
+      turn_id: sourceTurn.id,
+      call_id: call.call_id,
+    },
+  );
+  assert.equal(executed.success, true);
+  assert.ok(executed.data.some(link =>
     link.source_memory_id === source.id &&
     link.target_memory_id === target.id &&
     link.relation === 'related_to'
