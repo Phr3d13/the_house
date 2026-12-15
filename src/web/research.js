@@ -1059,7 +1059,11 @@ function scoreKymEntryCandidate(item, query) {
 }
 
 async function searchKnowYourMemeEntries(query, options = {}) {
-  const baseQuery = String(query || '').trim().replace(/^knowyourmeme\\s+/i, '').trim() || String(query || '').trim();
+  const trimmedQuery = String(query || '').trim();
+  const prefix = 'knowyourmeme ';
+  const baseQuery = trimmedQuery.toLowerCase().startsWith(prefix)
+    ? (trimmedQuery.slice(prefix.length).trim() || trimmedQuery)
+    : trimmedQuery;
   const strategies = [
     { name: 'knowyourmeme_keyword', query: `knowyourmeme ${baseQuery}` },
     { name: 'site_operator_fallback', query: `site:knowyourmeme.com ${baseQuery}` },
@@ -1093,12 +1097,11 @@ async function searchKnowYourMemeEntries(query, options = {}) {
       successfulProviders.push(attempt.value.provider);
       for (const item of attempt.value.results) {
         const pageType = classifyKnowYourMemePath(new URL(item.url).pathname);
+        const key = new URL(item.url).href.toLowerCase();
         if (pageType !== 'meme_entry') {
-          const key = item.url.replace(/\\/$/, '').toLowerCase();
           if (!otherKymResults.has(key)) otherKymResults.set(key, { ...item, page_type: pageType });
           continue;
         }
-        const key = item.url.replace(/\\/$/, '').toLowerCase();
         const existing = candidates.get(key);
         candidates.set(key, {
           ...(existing || {}),
@@ -1118,7 +1121,7 @@ async function searchKnowYourMemeEntries(query, options = {}) {
       for (const item of feedMatches.filter(candidate =>
         candidate.page_type === 'meme_entry' &&
         isSearchResultOnSite(candidate.url, 'knowyourmeme.com'))) {
-        const key = item.url.replace(/\\/$/, '').toLowerCase();
+        const key = new URL(item.url).href.toLowerCase();
         const existing = candidates.get(key);
         candidates.set(key, {
           ...(existing || {}),
